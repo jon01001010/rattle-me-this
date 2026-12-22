@@ -3,13 +3,14 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: nothing is proven yet.** This folder holds the rules, and answers from NEos's C to compare the Rattle version with.
+**Status: the first piece is proven: the call gate in `gate/` (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
 | Part | On the Pi |
 |---|---|
-| Who may call what, domains, budgets, nesting | To be proven |
+| Who may call what, and domains | **Proven** |
+| Budgets and nesting | To be proven, next |
 | Module registry, the bridge that copies arguments, queues between cores | To be proven, later |
 | NB's checker and interpreter: a module touches only its own memory | To be proven, later. The gate alone doesn't separate modules. |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
@@ -19,20 +20,41 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 Rattle's own theorem about executables covers x86-64 Linux only, and Rattle has no model of ARM64 or of the Pi's hardware.
 See also [Rattle's threat model](../rattle/docs/THREAT_MODEL.md).
 
-## The first rules
+## The gate's rules
 
-These are the call gate's, from `reference/gate_core.h`. Each is to become a contract.
+**A new module is fenced until the person accepts it. A fenced one has nothing to call, and nothing can call it.**
 
-| Rule | In words |
+| In words | Where it is proven, for any number of modules and functions |
 |---|---|
-| N | A module in domain 0 reaches only its own functions. |
-| D | A module in another domain reaches its own functions, its domain's, and the system functions shared with it. |
-| F | The system reaches only the system's functions, so it never runs a fenced module's code. |
-| S | Only the system shares, only a system function is shared, never with domain 0, and the list stays in its room. |
-| P | The system finds a fenced module's function by name only if the name starts with the module's. |
-| R | A new domain's number is not reserved or in use. |
-| C | Calls in each second of the clock stay within the budget. |
-| K | Calls nest at most to a fixed depth, and the depth comes back. |
+| A call only ever goes to a function with that name, in the caller's own domain. | `find`, clause `only_its_domain` |
+| If the gate finds nothing, there is nothing by that name in the caller's domain. | `find`, clause `all_of_its_domain` |
+| A fenced module can call nothing. | `fenced_has_nothing_to_call` |
+| Nobody can call a fenced module's functions, not even the system. | `nothing_calls_a_fenced_one` |
+| After `fence`, a module is fenced. | `fence`, `fence_fences` |
+| Accepting or fencing a module moves no other. | `accept`, `fence`, `others_stay` |
+
+The first two and `accept` and `fence` are contracts in `gate/src/lib.rt`. The others are theorems in `gate/proofs/Lib.antt`.
+
+**What this doesn't say yet:**
+
+- **That only the person accepts.** Nothing stops kernel code from calling `accept`. That has to be proven where the key or the tap arrives.
+- That the registry calls `fence` for each new or replaced module, and that every call goes through `find`.
+- That a module can't write outside its memory. That is the interpreter's part.
+- Anything about budgets and nesting (rules C and K of `reference/gate_core.h`), which come next.
+
+NEos's gate also has shares between domains, and an exception for a module's own functions. This one needs neither: nothing is shared, and
+a module's calls to itself don't go through the gate.
+
+```sh
+bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
+bazel run //gate:gate.dev           # the quick check, while editing
+python3 gate/break.py               # breaks the gate in 15 ways, and checks that each is refused
+```
+
+A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
+
+[The plan](PLAN.md#step-2-set-up-bazel) says how to get Bazel, and `rattle/tools/prebuilt/rattle.sh get` fetches the compiler. Copy it to
+`rattle/build/rattle` for Bazel.
 
 ## Order of work
 

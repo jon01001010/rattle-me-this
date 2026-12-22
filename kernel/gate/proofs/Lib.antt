@@ -1,0 +1,73 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, ltb, not, refl, true, ℕ, ⊤,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.gate.crate.needs use
+    find-loop-i-preserved-goal, find-returns-clause-all_of_its_domain-goal,
+    find-returns-then-caller-len-clause-all_of_its_domain-goal
+from Rattle.gate.specs use Reaches, Together
+from Rattle.gate.types use Domain, Fenced, Function, Place
+
+pub ruleset default_tactic = (auto)
+
+-- Past the end of a list there is nothing.
+nothing_past : {A : Type 0} (items : List A) (i : ℕ) (x : A) → length items ≤ i → get_elem? items i ≢ Some x
+nothing_past items i x past found = grind (at_bound, elements)
+
+pub find-returns-then-caller-len-clause-all_of_its_domain {𝓁} : find-returns-then-caller-len-clause-all_of_its_domain-goal {𝓁}
+find-returns-then-caller-len-clause-all_of_its_domain known _ i (f , at_i , named , (d , mine , its)) =
+    nothing_past known.args.places.now known.args.caller (Domain d) (grind only (known.if-caller-len.is, known.len.ensures.value)) mine
+
+pub find-loop-i-preserved {𝓁} : find-loop-i-preserved-goal {𝓁}
+find-loop-i-preserved known j below (f , at_j , named , (d , mine , its)) =
+    let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega in
+    elim cases [
+      | inl lt ↦ known.loop-i.invariant j lt (f , at_j , named , (d , mine , its))
+      | inr here ↦ elim known.after-if-name-name.branch [
+          | inl way ↦ elim way.after-match-places-then-owner-len.branch [ inl other ↦ grind (elements) | inr fenced ↦ grind (elements) ]
+          | inr way ↦ elim way.not-then-name-name.branch [ inl other ↦ grind (elements) | inr past ↦ grind (elements, at_bound) ]
+        ]
+    ]
+
+pub find-returns-clause-all_of_its_domain {𝓁} : find-returns-clause-all_of_its_domain-goal {𝓁}
+find-returns-clause-all_of_its_domain known _ j (f , at_j , named , (d , mine , its)) =
+    let cases : (j < known.loop-i.i) ⊎ (known.loop-i.i ≤ j) = omega in
+    elim cases [
+      | inl lt ↦ known.loop-i.invariant j lt (f , at_j , named , (d , mine , its))
+      | inr past ↦ nothing_past known.args.functions.now j f (grind only (known.loop-i-test.is, known.len-2.ensures.value, past)) at_j
+    ]
+
+-- THE RULE, for every list of places and functions, of any size.
+
+-- A fenced module is with nobody, not even itself.
+pub fenced_is_alone : (places : List Place) (a b : ℕ) → get_elem? places a ≡ Some Fenced → ¬ Together places a b × ¬ Together places b a
+fenced_is_alone places a b fenced =
+    ((λ (d , mine , its). grind (fenced, mine)) , (λ (d , its , mine). grind (fenced, mine)))
+
+-- So it has nothing to call.
+pub fenced_has_nothing_to_call : (places : List Place) (functions : List Function) (a name i : ℕ) →
+    get_elem? places a ≡ Some Fenced → ¬ Reaches places functions a name i
+fenced_has_nothing_to_call places functions a name i fenced (f , at_i , named , together) =
+    (fenced_is_alone places a f.owner fenced).0 together
+
+-- And nothing can call its functions, whoever asks.
+pub nothing_calls_a_fenced_one : (places : List Place) (functions : List Function) (caller name i : ℕ) (f : Function) →
+    get_elem? functions i ≡ Some f → get_elem? places f.owner ≡ Some Fenced → ¬ Reaches places functions caller name i
+nothing_calls_a_fenced_one places functions caller name i f at_i fenced (g , at_i_too , named , (d , mine , its)) =
+    grind (at_i, at_i_too, fenced, its)
+
+-- A new module is fenced once `fence` has run.
+pub fence_fences : (places : List Place) (id : ℕ) → id < length places → get_elem? (set places id Fenced) id ≡ Some Fenced
+fence_fences places id below = grind (at_set_same, elements)
+
+-- Accepting or fencing one module moves no other.
+pub others_stay : (places : List Place) (id other : ℕ) (place : Place) → other ≢ id →
+    get_elem? (set places id place) other ≡ get_elem? places other
+others_stay places id other place apart = grind (at_set_other, elements)

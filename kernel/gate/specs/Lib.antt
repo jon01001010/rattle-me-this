@@ -1,0 +1,17 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, ltb, not, refl, true, ℕ, ⊤,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate.types use Domain, Fenced, Function, Place
+
+-- Module `a` and module `b` are on one domain.
+abbrev pub Together : List Place → ℕ → ℕ → Type 0
+Together places a b = (d : ℕ) × (get_elem? places a ≡ Some (Domain d)) × (get_elem? places b ≡ Some (Domain d))
+
+-- A call of `name` by `caller` can go to function `i`: that is its name, and its module is on the caller's domain.
+abbrev pub Reaches : List Place → List Function → ℕ → ℕ → ℕ → Type 0
+Reaches places functions caller name i =
+    (f : Function) × (get_elem? functions i ≡ Some f) × (f.name ≡ name) × Together places caller f.owner

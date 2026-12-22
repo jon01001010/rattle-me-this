@@ -1,0 +1,67 @@
+//! Who can call what.
+//!
+//! A module is in a domain, or it is fenced. A new one is fenced until the person accepts it. A name is looked up in the caller's own
+//! domain and nowhere else, so for a fenced module there is nothing to call, and nothing can call it.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use set };
+
+#[derive(Clone, Copy)]
+pub enum Place {
+    /// It is on no domain.
+    Fenced,
+    Domain(u32),
+}
+
+/// A function that a module provides. The registry gives each name a number.
+#[derive(Clone, Copy)]
+pub struct Function {
+    pub owner: usize,
+    pub name: u32,
+}
+
+/// Fences a module: each one that is new, or that was replaced.
+#[total]
+pub fn fence(places: &mut [Place], id: usize)
+    requires { id < length places.old }
+    ensures { places.new ≡ set places.old id types.Fenced }
+{
+    places[id] = Place::Fenced;
+}
+
+/// Puts a module on a domain. Call this only when the person has accepted it.
+#[total]
+pub fn accept(places: &mut [Place], id: usize, domain: u32)
+    requires { id < length places.old }
+    ensures { places.new ≡ set places.old id (types.Domain domain) }
+{
+    places[id] = Place::Domain(domain);
+}
+
+/// Finds the function that a module's call goes to.
+#[total]
+pub fn find(places: &[Place], functions: &[Function], caller: usize, name: u32) -> Option<usize>
+    ensures only_its_domain { (i : ℕ) → result ≡ Some i → specs.Reaches places.now functions.now caller name i }
+    ensures all_of_its_domain { result ≡ None → (i : ℕ) → ¬ specs.Reaches places.now functions.now caller name i }
+{
+    if caller >= places.len() {
+        return None;
+    }
+    let Place::Domain(domain) = places[caller] else {
+        return None;
+    };
+    let mut i = 0;
+    while i < functions.len() {
+        let function = functions[i];
+        if function.name == name && function.owner < places.len() {
+            if let Place::Domain(its) = places[function.owner] {
+                if its == domain {
+                    return Some(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}

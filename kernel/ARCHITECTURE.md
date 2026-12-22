@@ -92,8 +92,14 @@ come back afterwards, at EL0.
 The pipeline's `NB-DICTIONARY.md` lists them, and matches NEos's code at 7bb88b4 word for word and number for number. What needs
 more, such as 64-bit maths, is a module. So the interpreter can be proved once, against a language that stays still.
 
+**Every new module is fenced, and only the person can accept it.** Until then it can't do anything. A module is on a domain or it isn't, and
+a name is looked up in the caller's own domain and nowhere else. So a fenced module isn't refused: there is nothing for it to call, and
+nothing can find it. (The person, 2026-12-22: "All new modules need user to accept them, all are fenced and cant do anything. The os is
+domain dependent, anything not on the domain has no where and nothing to call".)
+
+**So nothing is shared between domains.** NEos has a list of shares and decided not to use it. The new gate doesn't have one.
+
 ## Open for the new kernel
 
 1. **When permission counts for a queued call.** NEos checks when it is queued. This hardly matters there, since nothing is shared with a
    fenced module and none of its code runs. It matters if we ever take trust or a share back.
-2. **Whether to keep sharing at all.** NEos has the mechanism and decided not to use it. Without it, rules D and S get much simpler.
