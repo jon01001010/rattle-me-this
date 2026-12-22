@@ -19,11 +19,15 @@ They need `gcc-aarch64-linux-gnu` and `qemu-system-arm`.
 2. On its small `bootfs` partition, replace `kernel8.img` with ours, and `config.txt` with the one here.
 3. Put it in the Pi and turn it on. The screen shows nothing of ours. The green light has the result.
 
-| Green light | Means |
+| Green light, after flickering while the card is read | Means |
 |---|---|
-| One second on, one second off | All cases passed |
-| Quick, five times a second | A case failed, or the processor reported an error |
+| Dark for about 4 seconds, then one second on, one second off | All cases passed |
+| 3 flashes, then 2 seconds dark, again and again | A case failed |
+| 5 flashes, then 2 seconds dark, again and again | The processor reported an error |
 | Anything else | It didn't get that far |
+
+The times come from the Pi's system timer, which runs at 1 MHz whatever the processor's speed. `test.sh` measures them in QEMU.
+The text on the serial cable also says how long a second was by the processor's own timer.
 
 A serial cable shows the text too, and is needed to find out why it failed. **It has to be a 3.3 V one, since 5 V can damage the Pi.** Use 115200 baud.
 

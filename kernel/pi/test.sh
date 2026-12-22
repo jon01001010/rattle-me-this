@@ -5,6 +5,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# light NAME FLASHES ON OFF PAUSE: measures the green light in QEMU with this computer's clock.
+light() { python3 "$here/light.py" "$work/$1/kernel8.img" "${@:2}" | sed "s/^/$1: /"; }
+
 # boot NAME LAST-LINE: runs it until that line, or for 20 seconds. The mini UART is QEMU's second one.
 boot() {
     timeout 20 qemu-system-aarch64 -M raspi3b -kernel "$work/$1/kernel8.img" -display none -monitor none \
@@ -30,3 +33,7 @@ sed 's/if (d == sys) return fdom == sys;/if (d == sys) return 1;/' "$here/../ref
 ! cmp -s "$here/../reference/gate_core.h" "$work/changed/gate_core.h"
 "$here/build.sh" "$work/bad-gate" -I"$work/changed"
 boot bad-gate '^FAIL'
+
+echo "== the green light, in milliseconds"
+light good 1 1000 1000 0 & light bad-gate 3 400 400 2000 & light fault 5 400 400 2000 &
+for job in 1 2 3; do wait -n; done

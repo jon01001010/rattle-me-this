@@ -81,23 +81,37 @@ int print_to(int stream, const char* format, ...) {
     return 0;
 }
 
-/* Blinks the green light for ever. Only the 3B+ has it on GPIO 29. */
-static _Noreturn void blink(uint32_t half_period) {
+/* The system timer counts microseconds, whatever speed the processor runs at. */
+static void wait(uint32_t milliseconds) {
+    for (uint32_t start = MICROSECONDS; MICROSECONDS - start < milliseconds * 1000;) {}
+}
+
+static void light(int on, uint32_t milliseconds) {
+    if (on) GPSET0 = 1u << 29; else GPCLR0 = 1u << 29;
+    wait(milliseconds);
+}
+
+/* Repeats a number of flashes on the green light for ever. Only the 3B+ has it on GPIO 29.
+ * It starts with three dark seconds, to tell it from the light's flicker while the card is read. */
+static _Noreturn void flash(int count, uint32_t milliseconds, uint32_t pause) {
     GPFSEL2 = (GPFSEL2 & ~(7u << 27)) | (1u << 27);
+    light(0, 3000);
     for (;;) {
-        GPSET0 = 1u << 29;
-        for (uint32_t start = MICROSECONDS; MICROSECONDS - start < half_period;) {}
-        GPCLR0 = 1u << 29;
-        for (uint32_t start = MICROSECONDS; MICROSECONDS - start < half_period;) {}
+        for (int i = 0; i < count; i++) {
+            light(1, milliseconds);
+            light(0, milliseconds);
+        }
+        wait(pause);
     }
 }
 
-#define SLOW 1000000
-#define FAST 100000
+#define FLASH_PASS 1, 1000, 0
+#define FLASH_FAIL 3, 400, 2000
+#define FLASH_EXCEPTION 5, 400, 2000
 
 void exception(uint64_t vector, uint64_t syndrome, uint64_t address, uint64_t fault) {
     fprintf(stderr, "\nEXCEPTION %u: ESR %lx, ELR %lx, FAR %lx\n", (unsigned)vector, syndrome, address, fault);
-    blink(FAST);
+    flash(FLASH_EXCEPTION);
 }
 
 void kernel_main(void) {
@@ -106,11 +120,20 @@ void kernel_main(void) {
     __asm__("mrs %0, midr_el1" : "=r"(processor));
     uart_start();
     fprintf(stderr, "\nBooted at EL%u on processor %lx\n", (unsigned)(level >> 2), processor);
+    /* The processor has a timer of its own, so each can check the other. */
+    uint64_t rate, before, after;
+    __asm__("mrs %0, cntfrq_el0" : "=r"(rate));
+    __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(before));
+    wait(1000);
+    __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(after));
+    fprintf(stderr, "One second took %u microseconds by the processor's timer\n",
+            rate ? (unsigned)((after - before) * 1000000 / rate) : 0);
 #ifdef TEST_FAULT
     __asm__ volatile("brk #7");
 #endif
     int broken = answers_main();
     int passed = !broken && !different && next == expected_end;
     fprintf(stderr, "%u characters differ from the expected answers\n%s\n", different, passed ? "PASS" : "FAIL");
-    blink(passed ? SLOW : FAST);
+    if (passed) flash(FLASH_PASS);
+    flash(FLASH_FAIL);
 }
