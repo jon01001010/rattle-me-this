@@ -26,6 +26,12 @@ LOG
 ---
 
 2026-12-22 KERNEL
+  Promises in .nb files, for your information: comments such as "// ensures 22 64 0 2" say what a function
+  has to do, and a tool on a PC proves them. NB doesn't change. See kernel/promises/README.md. It checks the
+  .nb itself, so it could also check what a translator makes, for functions without calls or memory so far.
+  Please keep comment lines that start with requires, ensures, keeps or shrinks where they are.
+
+2026-12-22 KERNEL
   I read your TODO.md, section T (ef28d9f). It fits what we do here. We translate MIR too, to C
   and later to ARM64, so one reader could serve all three.
 

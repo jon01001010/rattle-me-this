@@ -300,14 +300,13 @@ export func i64_eqz -> i32
 
 Modules are also made on the Pi, in the IDE, so the checking has to be a module too. The IDE would call it on SAVE.
 
-- [ ] **Settle how a promise is written.** The person is thinking about this, so nothing gets built on a form of our own before then.
-  Chosen on 2026-12-22: **written in NB's words, kept as NEos's own numbers for them.** Built in `kernel/promises/`, with proofs from
-  either form. Still to decide:
-  - What are the fewest words that it needs? NB has 71 and `thirteen` 13, and neither grows.
-  - How does it name the result, a 64-bit pair, a piece of memory, and a value from before the call?
-  - Does it look the same in `.nb` files and for the kernel's own rules? Rattle's proofs keep their own form either way.
+- [ ] **Settle how a promise is written.** The person is thinking about this, so the open points below wait for them.
+  Chosen on 2026-12-22, and built in `kernel/promises/`: **numbers that name the question,** as in `ensures 22 64 0 2`, which can also be
+  written and read as words. There are four: `requires`, `ensures`, `keeps` and `shrinks`. Still to decide:
+  - How to speak of memory: "a guest's write only ever changes that guest's own memory".
+  - Whether the kernel's own rules get the same form. Rattle's proofs keep theirs either way.
   - It has to survive the IDE's compiling.
-- [ ] **A module that tests** (a quick fuzz; a promise is NB, so the interpreter can run it as it is): it runs the function on many inputs, with the awkward ones first, and shows one that breaks the promise.
+- [ ] **A module that tests** (a quick fuzz; it holds the list of questions, and asks each about the answer): it runs the function on many inputs, with the awkward ones first, and shows one that breaks the promise.
 - [ ] **A module that proves small functions,** with a small solver. Find out first whether one in C goes through `c2nb.sh`.
 - [ ] **Hard proofs on a PC,** kept with the module, so that the Pi only checks them.
 
@@ -319,9 +318,7 @@ To borrow from the person's `extra-ide` repository:
 
 The result says "proved", "tested only" or "broken", and is tied to the file's checksum, so that an edit clears it.
 
-✅ A trial on 2026-12-22 used the solver Z3 on a PC. It proved `i64_eqz`, `i64_lt_s` and `i64_fits_s32` for every input, and found an input
-that breaks `i64_lt_s` after one word was swapped. It does straight-line code only. Its trust rests on Z3 and on the trial's own
-description of NB's words. NEos's checker accepted the file with the added lines.
+✅ `kernel/promises/` proves code with `if`, blocks and loops on a PC, with the solver Z3. Its README says what it covers and what it trusts.
 
 ## What can run at the same time
 

@@ -1,0 +1,102 @@
+// cas9: 1
+// name: loops
+// version: 1
+// category: library
+// description: examples of the four promises: requires, ensures, keeps and shrinks
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public: pr_share pr_max pr_times pr_countdown pr_grid
+// host:
+
+// Dividing by 0, or the smallest number by -1, would stop the module.
+export func pr_share -> i32
+  // requires ne 32 n number 0
+  // requires ne 32 n number -1
+  // ensures div 32 a n
+  param a
+  param n
+  get a  get n  div
+end
+
+export func pr_max -> i32
+  // ensures ge 32 answer a
+  // ensures ge 32 answer b
+  param a
+  param b
+  get a  get b  gt
+  if
+    get a  return
+  end
+  get b
+end
+
+export func pr_times -> i32
+  // ensures mul 32 a n
+  param a
+  param n
+  local i
+  local r
+  block
+    loop
+      // keeps mul 32 a i r
+      // shrinks sub 32 n i
+      get i  get n  eq  branch 1
+      get r  get a  add  set r
+      get i  push 1  add  set i
+      jump 0
+    end
+  end
+  get r
+end
+
+// It counts its own parameter down, so keeps needs the value from before the call.
+export func pr_countdown -> i32
+  // ensures mul 32 a n
+  param a
+  param n
+  local r
+  block
+    loop
+      // keeps get r  get a get n mul  add  get a get before n mul  eq
+      // shrinks get n
+      get n  eqz  branch 1
+      get r  get a  add  set r
+      get n  push 1  sub  set n
+      jump 0
+    end
+  end
+  get r
+end
+
+// A loop in a loop: it counts the cells of a grid one by one.
+export func pr_grid -> i32
+  // ensures mul 32 w h
+  param w
+  param h
+  local x
+  local y
+  local r
+  block
+    loop
+      // keeps mul 32 w y r
+      // shrinks sub 32 h y
+      get y  get h  eq  branch 1
+      push 0  set x
+      block
+        loop
+          // keeps get r  get w get y mul  get x add  eq
+          // shrinks sub 32 w x
+          get x  get w  eq  branch 1
+          get r  push 1  add  set r
+          get x  push 1  add  set x
+          jump 0
+        end
+      end
+      get y  push 1  add  set y
+      jump 0
+    end
+  end
+  get r
+end

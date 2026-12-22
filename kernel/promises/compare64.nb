@@ -11,17 +11,17 @@
 // host:
 //
 // An example for promises.py, and not for the card: i64.nb has the same functions.
-// The promises say it another way than the code does.
+// Five promises name a question. The last has none that fits, so it is written out in steps.
 
 export func i64_eqz -> i32
-  // ensures get result  get alo eqz  get ahi eqz  and  eq
+  // ensures eqz 64 alo
   param alo
   param ahi
   get alo  get ahi  or  eqz
 end
 
 export func i64_eq -> i32
-  // ensures get result  get alo get blo ne  get ahi get bhi ne  or  eqz  eq
+  // ensures eq 64 alo blo
   param alo
   param ahi
   param blo
@@ -30,7 +30,7 @@ export func i64_eq -> i32
 end
 
 export func i64_lt_s -> i32
-  // ensures get result  get alo get blo lt_u  get ahi get bhi lt  get ahi get bhi eq  select  eq
+  // ensures lt 64 alo blo
   param alo
   param ahi
   param blo
@@ -39,7 +39,7 @@ export func i64_lt_s -> i32
 end
 
 export func i64_lt_u -> i32
-  // ensures get result  get alo get blo lt_u  get ahi get bhi lt_u  get ahi get bhi eq  select  eq
+  // ensures lt_u 64 alo blo
   param alo
   param ahi
   param blo
@@ -48,7 +48,7 @@ export func i64_lt_u -> i32
 end
 
 export func i64_ge_s -> i32
-  // ensures get result  get alo get blo lt_u  get ahi get bhi lt  get ahi get bhi eq  select  eqz  eq
+  // ensures ge 64 alo blo
   param alo
   param ahi
   param blo
@@ -57,7 +57,7 @@ export func i64_ge_s -> i32
 end
 
 export func i64_fits_s32 -> i32
-  // ensures get result  get alo push 0 ge  get ahi eqz  and  get alo push 0 lt  get ahi push -1 eq  and  or  eq
+  // ensures get answer  get alo push 0 ge  get ahi eqz  and  get alo push 0 lt  get ahi push -1 eq  and  or  eq
   param alo
   param ahi
   get ahi  get alo  push 31  shr  eq
