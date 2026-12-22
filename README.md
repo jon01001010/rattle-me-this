@@ -6,7 +6,7 @@
 |---|---|
 | Source | https://github.com/anthropics/rattle, commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, unchanged |
 | Built | 2026-12-22, by `rattle/bootstrap.sh`, from source alone |
-| Which one | **Stage 2 of 5:** the whole compiler with its prover, but not optimized. Stages 4 and 5, which have to match, weren't done yet. |
+| Which one | Stage 5 of 5: the finished compiler, with its prover. Stages 4 and 5 were the same, byte for byte. |
 | Checksums | `SHA256SUMS`, for the packed and the unpacked file |
 
 **No theorem covers this file,** and you have to trust whoever built it. To avoid that, run `bootstrap.sh` yourself. A program built
