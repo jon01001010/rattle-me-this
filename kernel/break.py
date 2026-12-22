@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Breaks the proven crates on purpose, in a copy, and checks that the prover refuses each broken one.
 
-    break.py gate|clamp|registry [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
+    break.py gate|clamp|registry|bridge [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
 
 It uses the quick check (`gate.dev`). Prove the crate itself first, as by `bazel build //gate`.
 """
@@ -66,6 +66,30 @@ FAULTS = {"gate": [
     ("its last function stays", "    while i < functions.len() {\n        if functions", "    while i + 1 < functions.len() {\n        if functions"),
     ("a dead one comes back", "State::Loading | State::Ready => {", "State::Loading | State::Ready | State::Dead => {"),
     ("being ready opens the clamp", "clamp: module.clamp", "clamp: Clamp { level: clamp::Level::Open, budget: 0 }"),
+], "bridge": [
+    ("nothing changed", None, None),
+    ("one byte is left behind", "    while i < n {\n        to[at + i] = from[start + i];", "    while i + 1 < n {\n        to[at + i] = from[start + i];"),
+    ("a text loses its 0", "        if byte == 0 {\n            return Extent { len,", "        if byte == 0 {\n            return Extent { len: len - 1,"),
+    ("a cut text gets no 0", "            stage[piece.offset + piece.len - 1] = 0;\n", ""),
+    ("a cut text passes as whole", "        }\n    }\n    Extent { len, has_end: false }", "        }\n    }\n    Extent { len, has_end: true }"),
+    ("what isn't the caller's is let in", "        if !is_room(kind) && (from > memory.len() || len > memory.len() - from) {\n            return Taken::Refused;\n        }\n", ""),
+    ("no byte can be read, but it goes on", "    if extent.len == 0 {\n        return Taken::Refused;\n    }\n", ""),
+    ("a negative length counts", " || wanted >= 2147483648", ""),
+    ("the callee is told the caller's length", "values[a + 1] = piece.len as u32;", "values[a + 1] = values[a + 1];"),
+    ("a fifth piece", "if count >= PIECES {", "if count > PIECES {"),
+    ("a fifth piece is dropped without a word", "if count >= PIECES {\n                    return None;\n                }", "if count >= PIECES {\n                    a += 1;\n                    continue;\n                }"),
+    ("pieces overlap by a byte", "total += piece.len;", "total += piece.len - 1;"),
+    ("room isn't cleared", "        clear(stage, piece.offset, piece.len);\n", ""),
+    ("the last piece isn't fetched", "        fetch_one(memory, pieces[i], stage);", "        if i + 1 < job.count { fetch_one(memory, pieces[i], stage); }"),
+    ("it runs over the top of the bridge", " || total > top - *used", ""),
+    ("it starts below the bridge", "*used < base || ", ""),
+    ("always from the base", "{ base } else { *used }", "{ base } else { base }"),
+    ("the next call lands on this one", "*used = start + total;", "*used = start;"),
+    ("no bridge, but the caller's address stays", "} else { NOWHERE };", "} else { values[piece.argument] };"),
+    ("every argument points at the first piece", "(start + piece.offset) as u32", "start as u32"),
+    ("it writes back what wasn't `out`", "if is_room(piece.kind) && piece.from <=", "if piece.from <="),
+    ("an answer isn't given", "if is_room(piece.kind) && piece.from <=", "if is_room(piece.kind) && i > 0 && piece.from <="),
+    ("the pieces land one byte off", "copy(memory, start, stage, 0, job.total);", "copy(memory, start + 1, stage, 0, job.total);"),
 ]}
 
 crate = sys.argv[1]

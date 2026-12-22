@@ -1,0 +1,383 @@
+//! The bridge: what a call's arguments point at, copied between modules, which share no memory.
+//!
+//! 1. `collect`, on the caller's side: `plan` looks at the arguments and gives each piece its offset, one after the other,
+//!    and `fetch` copies the pieces from the caller's memory to the stage.
+//! 2. `put`, on the callee's side: `choose` picks where they go in its bridge, and `point` makes the arguments point there.
+//! 3. After the call, `copy` brings them back to the stage.
+//! 4. `give`, on the caller's side, writes the callee's answers into the caller's memory.
+//!
+//! For a callee without a bridge there is no 3 and no 4.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? };
+
+/// The most bytes that are copied for one argument.
+pub const MOST: usize = 4096;
+/// The most pointer arguments that a call carries.
+pub const PIECES: usize = 4;
+/// Past any module's memory.
+pub const NOWHERE: u32 = 4294967040;
+
+/// What a function's `extern` line says of an argument.
+#[derive(Clone, Copy)]
+pub enum Kind {
+    /// A number.
+    Plain,
+    /// `str`: a text that ends in 0.
+    Text,
+    /// `buf`: bytes. The next argument is their length.
+    Bytes,
+    /// `out`: room for the callee to write in. The next argument is its length.
+    Room,
+}
+
+/// An argument that points at something.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub argument: usize,
+    pub kind: Kind,
+    /// Where it is in the caller's memory.
+    pub from: usize,
+    pub len: usize,
+    /// Whether all of it is here. If not, it was cut at `MOST`, or a text had no 0. Then the last byte of a text becomes 0.
+    pub is_whole: bool,
+    /// Where it is in the stage, and from the start of the call's part of the bridge.
+    pub offset: usize,
+}
+
+/// Copies `n` bytes.
+#[total]
+pub fn copy(to: &mut [u8], at: usize, from: &[u8], start: usize, n: usize)
+    requires { (at + n ≤ length to.old) × (start + n ≤ length from.now) }
+    ensures inside { (j : ℕ) → j < n → get_elem? to.new (at + j) ≡ get_elem? from.now (start + j) }
+    ensures outside { (j : ℕ) → (j < at) ⊎ (at + n ≤ j) → get_elem? to.new j ≡ get_elem? to.old j }
+{
+    let mut i = 0;
+    while i < n {
+        to[at + i] = from[start + i];
+        i += 1;
+    }
+}
+
+/// Clears `n` bytes.
+#[total]
+pub fn clear(to: &mut [u8], at: usize, n: usize)
+    requires { at + n ≤ length to.old }
+    ensures inside { (j : ℕ) → j < n → get_elem? to.new (at + j) ≡ Some 0 }
+    ensures outside { (j : ℕ) → (j < at) ⊎ (at + n ≤ j) → get_elem? to.new j ≡ get_elem? to.old j }
+{
+    let mut i = 0;
+    while i < n {
+        to[at + i] = 0;
+        i += 1;
+    }
+}
+
+/// How far a text goes.
+#[derive(Clone, Copy)]
+pub struct Extent {
+    /// With its 0. It is 0 if not one byte can be read.
+    pub len: usize,
+    pub has_end: bool,
+}
+
+/// Measures a text: up to its 0, or `MOST` bytes, or the end of the memory.
+#[total]
+pub fn measure(memory: &[u8], start: usize) -> Extent
+    ensures most { result.len ≤ 4096 }
+    ensures inside { 0 < result.len → start + result.len ≤ length memory.now }
+    ensures end { result.has_end ≡ true → (0 < result.len) × (get_elem? memory.now (start + result.len - 1) ≡ Some 0) }
+    ensures no_end {
+        result.has_end ≡ false →
+            ((result.len ≡ 4096) ⊎ (length memory.now ≤ start + result.len))
+            × ((j : ℕ) → j < result.len → get_elem? memory.now (start + j) ≢ Some 0)
+    }
+{
+    let mut len = 0;
+    while len < MOST {
+        if start >= memory.len() || len >= memory.len() - start {
+            return Extent { len, has_end: false };
+        }
+        let byte = memory[start + len];
+        len += 1;
+        if byte == 0 {
+            return Extent { len, has_end: true };
+        }
+    }
+    Extent { len, has_end: false }
+}
+
+#[total]
+fn is_paired(kind: Kind) -> bool
+    ensures { result ≡ specs.is_paired kind }
+{
+    match kind {
+        Kind::Bytes | Kind::Room => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn is_room(kind: Kind) -> bool
+    ensures { result ≡ specs.is_room kind }
+{
+    match kind {
+        Kind::Room => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn is_plain(kind: Kind) -> bool
+    ensures { result ≡ specs.is_plain kind }
+{
+    match kind {
+        Kind::Plain => true,
+        _ => false,
+    }
+}
+
+/// What to do with one argument.
+#[derive(Clone, Copy)]
+pub enum Taken {
+    /// It is a number, or its length is 0 or less.
+    Nothing,
+    /// The call is refused: it points outside the caller's memory, or its length isn't a number.
+    Refused,
+    It(Piece),
+}
+
+/// Looks at argument `a`.
+#[total]
+pub fn take(memory: &[u8], kinds: &[Kind], values: &[u32], a: usize, offset: usize) -> Taken
+    requires { (a < length kinds.now) × (length kinds.now ≡ length values.now) }
+    ensures nothing { result ≡ types.Nothing → ¬ specs.HandedOver kinds.now values.now a }
+    ensures refused { result ≡ types.Refused → specs.HandedOver kinds.now values.now a }
+    ensures it {
+        (p : types.Piece) → result ≡ types.It p →
+            specs.Right memory.now kinds.now values.now p × (p.argument ≡ a) × (p.offset ≡ offset)
+    }
+{
+    let kind = kinds[a];
+    if is_plain(kind) {
+        return Taken::Nothing;
+    }
+    let from = values[a] as usize;
+    if is_paired(kind) {
+        if a + 1 >= kinds.len() {
+            return Taken::Nothing;
+        }
+        let wanted = values[a + 1];
+        if wanted == 0 || wanted >= 2147483648 {
+            return Taken::Nothing;
+        }
+        if !is_plain(kinds[a + 1]) {
+            return Taken::Refused;
+        }
+        let is_whole = wanted <= 4096;
+        let len = if is_whole { wanted as usize } else { MOST };
+        if !is_room(kind) && (from > memory.len() || len > memory.len() - from) {
+            return Taken::Refused;
+        }
+        return Taken::It(Piece { argument: a, kind, from, len, is_whole, offset });
+    }
+    let extent = measure(memory, from);
+    if extent.len == 0 {
+        return Taken::Refused;
+    }
+    Taken::It(Piece { argument: a, kind, from, len: extent.len, is_whole: extent.has_end, offset })
+}
+
+#[derive(Clone, Copy)]
+pub struct Job {
+    /// How many pieces there are.
+    pub count: usize,
+    /// Their bytes, all together.
+    pub total: usize,
+}
+
+/// Looks at all arguments, and lists the pieces. A length that is too long becomes the length that the callee gets.
+#[total]
+pub fn plan(memory: &[u8], kinds: &[Kind], values: &mut [u32], pieces: &mut [Piece]) -> Option<Job>
+    requires { (length kinds.now ≡ length values.old) × (length pieces.old ≡ 4) }
+    ensures {
+        (job : types.Job) → result ≡ Some job →
+            specs.Planned memory.now kinds.now values.old values.new pieces.new job.count job.total (length kinds.now)
+    }
+{
+    let mut count = 0;
+    let mut total = 0;
+    let mut a = 0;
+    while a < kinds.len() {
+        match take(memory, kinds, values, a, total) {
+            Taken::Nothing => {}
+            Taken::Refused => return None,
+            Taken::It(piece) => {
+                if count >= PIECES {
+                    return None;
+                }
+                if is_paired(piece.kind) {
+                    values[a + 1] = piece.len as u32;
+                }
+                pieces[count] = piece;
+                count += 1;
+                total += piece.len;
+            }
+        }
+        a += 1;
+    }
+    Some(Job { count, total })
+}
+
+/// Copies one piece to the stage. Room for the callee is cleared, so that it doesn't see what an earlier call left there.
+#[total]
+fn fetch_one(memory: &[u8], piece: Piece, stage: &mut [u8])
+    requires {
+        (0 < piece.len) × (piece.offset + piece.len ≤ length stage.old)
+        × (specs.is_room piece.kind ≡ false → piece.from + piece.len ≤ length memory.now)
+    }
+    ensures inside { (j : ℕ) → j < piece.len → get_elem? stage.new (piece.offset + j) ≡ specs.sent memory.now piece j }
+    ensures outside {
+        (j : ℕ) → (j < piece.offset) ⊎ (piece.offset + piece.len ≤ j) → get_elem? stage.new j ≡ get_elem? stage.old j
+    }
+{
+    if is_room(piece.kind) {
+        clear(stage, piece.offset, piece.len);
+    } else {
+        copy(stage, piece.offset, memory, piece.from, piece.len);
+        if !is_paired(piece.kind) && !piece.is_whole {
+            stage[piece.offset + piece.len - 1] = 0;
+        }
+    }
+}
+
+/// Copies all pieces from the caller's memory to the stage.
+#[total]
+pub fn fetch(memory: &[u8], pieces: &[Piece], job: Job, stage: &mut [u8])
+    requires {
+        specs.Laid pieces.now job.count job.total × specs.Readable memory.now pieces.now job.count
+        × (job.total ≤ length stage.old)
+    }
+    ensures {
+        (k : ℕ) (p : types.Piece) (j : ℕ) → k < job.count → get_elem? pieces.now k ≡ Some p → j < p.len →
+            get_elem? stage.new (p.offset + j) ≡ specs.sent memory.now p j
+    }
+{
+    let mut i = 0;
+    while i < job.count {
+        fetch_one(memory, pieces[i], stage);
+        i += 1;
+    }
+}
+
+/// Picks where a call's pieces start in the callee's bridge: after the last call's, or at the base if they don't fit there.
+#[total]
+pub fn choose(base: usize, top: usize, used: &mut usize, total: usize) -> usize
+    requires { (base + 16384 ≤ top) × (total ≤ 16384) }
+    ensures inside { (base ≤ result) × (result + total ≤ top) }
+    ensures used { used.new ≡ result + total }
+    ensures next { base ≤ used.old → used.old + total ≤ top → result ≡ used.old }
+{
+    let start = if *used < base || *used > top || total > top - *used { base } else { *used };
+    *used = start + total;
+    start
+}
+
+/// Makes the arguments point at their pieces, or nowhere if the callee has no bridge.
+#[total]
+pub fn point(pieces: &[Piece], job: Job, values: &mut [u32], has_bridge: bool, start: usize)
+    requires {
+        specs.Laid pieces.now job.count job.total × specs.Fits pieces.now job.count (length values.old)
+        × (start + job.total ≤ 4294967040)
+    }
+    ensures pointers {
+        (k : ℕ) (p : types.Piece) → k < job.count → get_elem? pieces.now k ≡ Some p →
+            get_elem? values.new p.argument ≡ Some (specs.aim has_bridge start p.offset)
+    }
+    ensures others {
+        (j : ℕ) → ((k : ℕ) (p : types.Piece) → k < job.count → get_elem? pieces.now k ≡ Some p → p.argument ≢ j) →
+            get_elem? values.new j ≡ get_elem? values.old j
+    }
+{
+    let mut i = 0;
+    while i < job.count {
+        let piece = pieces[i];
+        values[piece.argument] = if has_bridge { (start + piece.offset) as u32 } else { NOWHERE };
+        i += 1;
+    }
+}
+
+/// Writes what the callee put in its `out` pieces into the caller's memory. One that isn't all inside that memory is left out.
+#[total]
+pub fn give(pieces: &[Piece], job: Job, stage: &[u8], memory: &mut [u8])
+    requires { specs.Laid pieces.now job.count job.total × (job.total ≤ length stage.now) }
+    ensures {
+        (j : ℕ) →
+            ((get_elem? memory.new j ≡ get_elem? memory.old j) × (¬ specs.Covered pieces.now job.count (length memory.old) j))
+            ⊎ specs.Answered pieces.now job.count (length memory.old) stage.now j (get_elem? memory.new j)
+    }
+{
+    let mut i = 0;
+    while i < job.count {
+        let piece = pieces[i];
+        if is_room(piece.kind) && piece.from <= memory.len() && piece.len <= memory.len() - piece.from {
+            copy(memory, piece.from, stage, piece.offset, piece.len);
+        }
+        i += 1;
+    }
+}
+
+/// Before the call, on the caller's side. `None` refuses the call.
+#[total]
+pub fn collect(memory: &[u8], kinds: &[Kind], values: &mut [u32], pieces: &mut [Piece], stage: &mut [u8]) -> Option<Job>
+    requires { (length kinds.now ≡ length values.old) × (length pieces.old ≡ 4) × (16384 ≤ length stage.old) }
+    ensures planned {
+        (job : types.Job) → result ≡ Some job →
+            specs.Planned memory.now kinds.now values.old values.new pieces.new job.count job.total (length kinds.now)
+            × (job.total ≤ 16384)
+    }
+    ensures staged {
+        (job : types.Job) → result ≡ Some job →
+            (k : ℕ) (p : types.Piece) (j : ℕ) → k < job.count → get_elem? pieces.new k ≡ Some p → j < p.len →
+                get_elem? stage.new (p.offset + j) ≡ specs.sent memory.now p j
+    }
+{
+    let Some(job) = plan(memory, kinds, values, pieces) else {
+        return None;
+    };
+    fetch(memory, pieces, job, stage);
+    Some(job)
+}
+
+/// Before the call, on the callee's side: into its bridge, from `base` up to `top`. The result is where the pieces start.
+#[total]
+pub fn put(
+    memory: &mut [u8], base: usize, top: usize, used: &mut usize, pieces: &[Piece], job: Job, stage: &[u8], values: &mut [u32],
+) -> usize
+    requires {
+        specs.Laid pieces.now job.count job.total × specs.Fits pieces.now job.count (length values.old)
+        × (job.total ≤ 16384) × (job.total ≤ length stage.now)
+        × (base + 16384 ≤ top) × (top ≤ length memory.old) × (top ≤ 4294967040)
+    }
+    ensures only_the_bridge { (j : ℕ) → (j < base) ⊎ (top ≤ j) → get_elem? memory.new j ≡ get_elem? memory.old j }
+    ensures inside { (base ≤ result) × (result + job.total ≤ top) }
+    ensures used { used.new ≡ result + job.total }
+    ensures pointers {
+        (k : ℕ) (p : types.Piece) → k < job.count → get_elem? pieces.now k ≡ Some p →
+            get_elem? values.new p.argument ≡ Some (result + p.offset)
+    }
+    ensures placed {
+        (k : ℕ) (p : types.Piece) (j : ℕ) → k < job.count → get_elem? pieces.now k ≡ Some p → j < p.len →
+            get_elem? memory.new (result + p.offset + j) ≡ get_elem? stage.now (p.offset + j)
+    }
+    ensures others {
+        (j : ℕ) → ((k : ℕ) (p : types.Piece) → k < job.count → get_elem? pieces.now k ≡ Some p → p.argument ≢ j) →
+            get_elem? values.new j ≡ get_elem? values.old j
+    }
+{
+    let start = choose(base, top, used, job.total);
+    copy(memory, start, stage, 0, job.total);
+    point(pieces, job, values, true, start);
+    start
+}

@@ -1,0 +1,96 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.bridge.types use Bytes, Kind, Piece, Plain, Room, Text
+
+abbrev pub is_paired : Kind → Bool
+is_paired Plain = false
+is_paired Text = false
+is_paired Bytes = true
+is_paired Room = true
+
+abbrev pub is_room : Kind → Bool
+is_room Plain = false
+is_room Text = false
+is_room Bytes = false
+is_room Room = true
+
+abbrev pub is_plain : Kind → Bool
+is_plain Plain = true
+is_plain Text = false
+is_plain Bytes = false
+is_plain Room = false
+
+-- Argument `a` points at something for the callee: a text, or bytes or room with a length above 0 (as a signed number).
+abbrev pub HandedOver : List Kind → List ℕ → ℕ → Type 0
+HandedOver kinds args a =
+    (kind : Kind) × (get_elem? kinds a ≡ Some kind) × (is_plain kind ≡ false)
+    × (is_paired kind ≡ true → (n : ℕ) × (get_elem? args (a + 1) ≡ Some n) × (0 < n) × (n < 2147483648))
+
+-- What a piece says is so.
+pub record Right (memory : List ℕ) (kinds : List Kind) (args : List ℕ) (p : Piece) : Type 0 where
+  pub kind : get_elem? kinds p.argument ≡ Some p.kind
+  pub points : is_plain p.kind ≡ false
+  pub from : get_elem? args p.argument ≡ Some p.from
+  pub some : 0 < p.len
+  pub most : p.len ≤ 4096
+  pub inside : is_room p.kind ≡ false → p.from + p.len ≤ length memory
+  -- A whole text ends in its 0.
+  pub end : p.kind ≡ Text → p.is_whole ≡ true → get_elem? memory (p.from + p.len - 1) ≡ Some 0
+  -- It is no longer than the caller said.
+  pub paired : is_paired p.kind ≡ true →
+      (n : ℕ) × (get_elem? args (p.argument + 1) ≡ Some n) × (p.len ≤ n) × (get_elem? kinds (p.argument + 1) ≡ Some Plain)
+
+-- The first `count` pieces lie one after the other in `total` bytes, in the order of their arguments.
+pub record Laid (pieces : List Piece) (count total : ℕ) : Type 0 where
+  pub there : count ≤ length pieces
+  pub within : (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p → (0 < p.len) × (p.offset + p.len ≤ total)
+  pub apart : (k l : ℕ) (p q : Piece) → k < l → l < count → get_elem? pieces k ≡ Some p → get_elem? pieces l ≡ Some q →
+      (p.offset + p.len ≤ q.offset) × (p.argument < q.argument)
+
+-- All pieces that are read from the caller are in its memory.
+abbrev pub Readable : List ℕ → List Piece → ℕ → Type 0
+Readable memory pieces count = (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p →
+    is_room p.kind ≡ false → p.from + p.len ≤ length memory
+
+-- All pieces are arguments of a call with `n`.
+abbrev pub Fits : List Piece → ℕ → ℕ → Type 0
+Fits pieces count n = (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p → p.argument < n
+
+-- The pieces are right for the first `a` arguments. `before` are the arguments as they came, and `now` as they go on.
+pub record Planned (memory : List ℕ) (kinds : List Kind) (before now : List ℕ) (pieces : List Piece) (count total a : ℕ) : Type 0 where
+  pub few : count ≤ 4
+  pub small : total ≤ count * 4096
+  pub laid : Laid pieces count total
+  pub right : (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p → Right memory kinds before p × (p.argument < a)
+  -- The callee is told the length that it gets.
+  pub told : (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p → is_paired p.kind ≡ true →
+      get_elem? now (p.argument + 1) ≡ Some p.len
+  -- No argument that points at something is left out.
+  pub all : (j : ℕ) → j < a → HandedOver kinds before j →
+      (k : ℕ) × (p : Piece) × (k < count) × (get_elem? pieces k ≡ Some p) × (p.argument ≡ j)
+  -- Only numbers have changed.
+  pub same : (j : ℕ) → (get_elem? now j ≡ get_elem? before j) ⊎ ((get_elem? kinds j ≡ Some Plain) × (j ≤ a))
+  pub long : length now ≡ length before
+
+-- Byte `j` of a piece, as the callee gets it.
+abbrev pub sent : List ℕ → Piece → ℕ → Option ℕ
+sent memory p j = cond (is_room p.kind) (Some 0)
+    (cond (not (is_paired p.kind) && (not p.is_whole && eqb (j + 1) p.len)) (Some 0) (get_elem? memory (p.from + j)))
+
+-- What a pointer argument becomes.
+abbrev pub aim : Bool → ℕ → ℕ → ℕ
+aim has_bridge start offset = cond has_bridge (start + offset) 4294967040
+
+-- Byte `j` of the caller's memory, of `size` bytes, is in one of the first `count` pieces that the callee may write.
+abbrev pub Covered : List Piece → ℕ → ℕ → ℕ → Type 0
+Covered pieces count size j = (k : ℕ) × (p : Piece) × (k < count) × (get_elem? pieces k ≡ Some p) × (is_room p.kind ≡ true)
+    × (p.from + p.len ≤ size) × (p.from ≤ j) × (j < p.from + p.len)
+
+-- And its value is what the callee wrote there.
+abbrev pub Answered : List Piece → ℕ → ℕ → List ℕ → ℕ → Option ℕ → Type 0
+Answered pieces count size stage j value = (k : ℕ) × (p : Piece) × (k < count) × (get_elem? pieces k ≡ Some p) × (is_room p.kind ≡ true)
+    × (p.from + p.len ≤ size) × (p.from ≤ j) × (j < p.from + p.len) × (value ≡ get_elem? stage (p.offset + (j - p.from)))

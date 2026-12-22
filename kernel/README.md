@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`), the clamps (`clamp/`) and registration (`registry/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`) and the bridge (`bridge/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -12,7 +12,8 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 | Who may call what, and domains | **Proven** |
 | Clamps and nesting | **Proven** |
 | Registering modules and functions | **Proven** |
-| The bridge that copies arguments, queues between cores | To be proven, later |
+| The bridge that copies text and buffers between modules | **Proven** |
+| Queues between cores | To be proven, later |
 | NB's checker and interpreter: a module touches only its own memory | To be proven, later. The gate alone doesn't separate modules. |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
 | A generator of our own from MIR to ARM64, later | To be proven, if [step 10](PLAN.md#step-10-prove-the-arm64-code) works out |
@@ -50,7 +51,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, and `bridge`, in 22.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
@@ -98,10 +99,37 @@ They are those of `register_locked`, `register_fn_locked`, `kernel_unregister_mo
 - `pending`, the calls that run or wait, is to be kept by the code that makes the calls, which isn't written yet.
 - Handing out default settings isn't the kernel's work. The module `register.nb` does it.
 
+## The bridge's rules
+
+Modules share no memory, so what a `str`, `buf` or `out` argument points at is copied over. These are the six rules of NEos's
+`shell/bridge_core.h`, where CBMC checks them for small sizes. Here they hold for every size.
+
+| In words | Where it is proven |
+|---|---|
+| **W.** The callee's memory changes only inside its bridge. | `put`, clause `only_the_bridge` |
+| **L.** The callee is told no more than it gets, and gets no more than the caller said. | `Planned.told`, `Right.paired` |
+| **Z.** A text ends in 0, even if it was cut. | `a_text_has_its_end` |
+| **O.** No byte is in two arguments. | `no_byte_is_in_two` |
+| **B.** A pointer argument reaches the callee pointing at its copy, or nowhere. | `put`, clause `pointers`; `point`, clause `pointers` |
+| **F.** The caller's memory changes only inside its own `out` arguments. | `give` |
+
+Three more are proven, which NEos doesn't list: what arrives is byte for byte what the caller had (`collect`, clause `staged`, and `put`,
+clause `placed`), the answer that the caller gets is what the callee wrote (`give`), and no argument is dropped without a word: the call
+is refused instead (`Planned.all`).
+
+3,000 calls gave the same arguments and the same memory on both sides as NEos's C (`reference/bridges.c` and `bridges.rt`). 913 of them
+were refused, and 425 had something cut.
+
+- The limits are NEos's: 4 pointer arguments for a call, and 4 KB for each.
+- **Rule O is about one call.** If a module is called again before its first call is done, and together they carry more than the bridge
+  holds, then the later one starts at the base again, over the first one's arguments. That is so in NEos too.
+- The code that calls has to leave out the copy back for a callee without a bridge, and to say where the bridge lies. It isn't written yet.
+- An `extern` line whose length is itself a pointer refuses the call. NEos takes for granted that there is none.
+
 ## Order of work
 
 1. The call gate and domains.
-2. The registry, the bridge, a module's memory, NB's interpreter and the queues, still without hardware.
+2. The registry ✅, the bridge ✅, a module's memory, NB's interpreter and the queues, still without hardware.
 3. A thin layer for the Pi that boots and calls the proven core.
 
 [The architecture](ARCHITECTURE.md) is what we follow, and [the plan](PLAN.md) has the steps, commands and checks.
