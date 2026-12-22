@@ -301,13 +301,13 @@ export func i64_eqz -> i32
 Modules are also made on the Pi, in the IDE, so the checking has to be a module too. The IDE would call it on SAVE.
 
 - [ ] **Settle how a promise is written.** The person is thinking about this, so nothing gets built on a form of our own before then.
-  To decide:
-  - Symbols (`result == (a == 0)`), plain words (`result is a not more b`, as in their language `thirteen`), or both?
+  Chosen on 2026-12-22: **written in NB's words, kept as NEos's own numbers for them.** Built in `kernel/promises/`, with proofs from
+  either form. Still to decide:
   - What are the fewest words that it needs? NB has 71 and `thirteen` 13, and neither grows.
   - How does it name the result, a 64-bit pair, a piece of memory, and a value from before the call?
   - Does it look the same in `.nb` files and for the kernel's own rules? Rattle's proofs keep their own form either way.
   - It has to survive the IDE's compiling.
-- [ ] **A module that tests:** it runs the function on many inputs, with the awkward ones first, and shows one that breaks the promise.
+- [ ] **A module that tests** (a quick fuzz; a promise is NB, so the interpreter can run it as it is): it runs the function on many inputs, with the awkward ones first, and shows one that breaks the promise.
 - [ ] **A module that proves small functions,** with a small solver. Find out first whether one in C goes through `c2nb.sh`.
 - [ ] **Hard proofs on a PC,** kept with the module, so that the Pi only checks them.
 

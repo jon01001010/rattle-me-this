@@ -1,0 +1,64 @@
+// cas9: 1
+// name: compare64
+// version: 1
+// category: library
+// description: six 64-bit compares from i64.nb, unchanged, each with a promise added
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public: i64_eqz i64_eq i64_lt_s i64_lt_u i64_ge_s i64_fits_s32
+// host:
+//
+// An example for promises.py, and not for the card: i64.nb has the same functions.
+// The promises say it another way than the code does.
+
+export func i64_eqz -> i32
+  // ensures get result  get alo eqz  get ahi eqz  and  eq
+  param alo
+  param ahi
+  get alo  get ahi  or  eqz
+end
+
+export func i64_eq -> i32
+  // ensures get result  get alo get blo ne  get ahi get bhi ne  or  eqz  eq
+  param alo
+  param ahi
+  param blo
+  param bhi
+  get alo  get blo  eq  get ahi  get bhi  eq  and
+end
+
+export func i64_lt_s -> i32
+  // ensures get result  get alo get blo lt_u  get ahi get bhi lt  get ahi get bhi eq  select  eq
+  param alo
+  param ahi
+  param blo
+  param bhi
+  get ahi  get bhi  lt  get ahi  get bhi  eq  get alo  get blo  lt_u  and  or
+end
+
+export func i64_lt_u -> i32
+  // ensures get result  get alo get blo lt_u  get ahi get bhi lt_u  get ahi get bhi eq  select  eq
+  param alo
+  param ahi
+  param blo
+  param bhi
+  get ahi  get bhi  lt_u  get ahi  get bhi  eq  get alo  get blo  lt_u  and  or
+end
+
+export func i64_ge_s -> i32
+  // ensures get result  get alo get blo lt_u  get ahi get bhi lt  get ahi get bhi eq  select  eqz  eq
+  param alo
+  param ahi
+  param blo
+  param bhi
+  get ahi  get bhi  gt  get ahi  get bhi  eq  get alo  get blo  ge_u  and  or
+end
+
+export func i64_fits_s32 -> i32
+  // ensures get result  get alo push 0 ge  get ahi eqz  and  get alo push 0 lt  get ahi push -1 eq  and  or  eq
+  param alo
+  param ahi
+  get ahi  get alo  push 31  shr  eq
+end
