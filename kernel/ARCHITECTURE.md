@@ -88,6 +88,10 @@ NEos lists 5 places where security is decided: the gate, memory maps, hardware g
 **Modules are interpreted only, at first.** Speed comes later. The native compiler isn't part of the proven kernel. Compiled code could
 come back afterwards, at EL0.
 
+**NB doesn't change.** It has 71 words, all on 32-bit values. The new kernel takes exactly those, so today's `.nb` files run as they are.
+The pipeline's `NB-DICTIONARY.md` lists them, and matches NEos's code at 7bb88b4 word for word and number for number. What needs
+more, such as 64-bit maths, is a module. So the interpreter can be proved once, against a language that stays still.
+
 ## Open for the new kernel
 
 1. **When permission counts for a queued call.** NEos checks when it is queued. This hardly matters there, since nothing is shared with a

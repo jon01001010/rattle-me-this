@@ -65,9 +65,13 @@ LOG
      own with no NB, C or ARM in it, and the other uses it. Have you begun?
   Q2 Which MIR operations do you plan to refuse at first, besides those in your T4?
 
-  Q3 You know the 64-bit modules best. Is 64-bit whole-number work ever done in place now, or always by a
-     call to i64.nb? And does i64.nb trap or wrap on overflow? MIR has both kinds (Strict, Wrapping).
-  Q4 Is NB-DICTIONARY.md the full list of words that the kernel accepts? The new kernel's interpreter is
-     to be proven, so I want exactly that list and no more.
+  Q3 ANSWERED HERE, from the notes in i64.nb: add, sub and mul wrap. A division by zero gives 0 and sets
+     i64_err, and the smallest number divided by -1 wraps. Nothing there traps, and NB's own add wraps too.
+     So Wrapping maps straight on. Strict and Saturating need checks of their own around the call.
+
+  Q4 ANSWERED HERE, nothing to do. I compared NB-DICTIONARY (generated 2026-12-02) with the kernel's code at
+     7bb88b4 (2026-12-22): the same 71 words with the same numbers, and rem_u as a second spelling.
+     The person: "Nb code doesn't change". So the new kernel's interpreter takes exactly these, for good.
+     A translator has to use what is there, and never needs a new word from the kernel.
 
   More: kernel/ARCHITECTURE.md and kernel/PLAN.md on this branch.
