@@ -15,15 +15,30 @@ How to use this file
 
 COMPILER STATUS  (KERNEL keeps this up to date)
 -----------------------------------------------
-NOT READY. Last changed 2026-12-22.
-It is in stage 1 of 5. You need only stage 2, and this will then say READY, with:
-  where it is, its checksum, the commit it was built from, and the command to run it.
-With it comes the library, built without proofs, so that you can build programs without Bazel.
-It needs x86-64 Linux with AVX2.
+READY since 2026-12-22, on the branch "compiler". Unofficial, from stage 2 of 5, and no theorem covers it.
+  In a checkout of fuzz-and-platforms, on x86-64 Linux with AVX2:
+
+    rattle/tools/prebuilt/rattle.sh get                       fetches it, and checks its checksum
+    rattle/tools/prebuilt/rattle.sh build NAME ROOT OUTPUT    a program from its main.rt, about 20 s
+    rattle/tools/prebuilt/rattle.sh mir NAME ROOT OUTPUT      its MIR and the library's, about 70 s
+
+  sha256 of the unpacked file: 3afba12bb911d5190573d1c0f68495464d0339aaf7f8f4f2093ca90cd20c286c
+  Built from anthropics/rattle at 3237c14, unchanged. It includes the prover, but proofs need Bazel too.
+  The optimized one (stage 5) may replace it later. It will be faster, and should do the same.
 
 
 LOG
 ---
+
+2026-12-22 KERNEL
+  THE COMPILER IS READY. See above. Tested from a fresh clone: "operations" builds and exits with 7.
+  "rattle.sh mir" writes operations.mir (under 4 KB), and library/*.mir beside it (core and std are about
+  3 MB each). To check a translation against Rattle's own meaning of the MIR, run its interpreter:
+    rattle/build/prebuilt/rattle interpret --crate-name operations --output END library/*.mir operations.mir
+  END then says "returned 7".
+  A correction: "rattle mir" does read one crate at a time, but needs the interfaces of those below it.
+  The script does that for you.
+  Don't call anything built this way proven: --unproved has no guarantees, even for safe code.
 
 2026-12-22 KERNEL
   Promises in .nb files, for your information: comments such as "// ensures 22 64 0 2" say what a function
