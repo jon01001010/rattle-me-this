@@ -154,7 +154,7 @@ each finding by hand against the known bugs before calling it new.
 Model the kernel's state as one Rattle type whose invariant holds between calls. Add the registry, page ownership, then scheduling.
 
 **The important claim is that nothing goes around the gate.** Step 4 proves that the gate answers rightly. It doesn't prove that the
-kernel always asks. So a call into a module should need a value that only the gate can make.
+kernel always asks. So the jump into a module should need a value that only the gate can make, for that call alone.
 
 **Done when** each operation on the state is proved to keep the invariant, and the only way to call a module is through the gate.
 
@@ -220,14 +220,28 @@ stores (`ldar`, `stlr`) are in ARMv8.0.
 
 | Option | Works on the Pi | Proven | Effort |
 |---|---|---|---|
-| **A. One core decides,** and the others send it requests through queues | Yes | Can be, since a queue with one sender and one receiver needs only `ldar` and `stlr` | Small |
-| **B. One trusted lock,** a swap of about 4 instructions in assembly | Yes | No, but it is short enough to check by hand | Small |
-| **C. Prove that one swap loop** | Yes | Yes, for that fixed loop | Medium to hard |
+| **A. One trusted lock,** a swap of about 4 instructions in assembly | Yes | No, but it is short enough to check by hand | Small |
+| **B. Prove that one swap loop** | Yes | Yes, for that fixed loop | Medium to hard |
+| C. One core decides, and the others send it requests | Yes | Can be | Small, but wrong for a trampoline |
 | D. Teach Rattle the exclusive instructions in general | Yes | Yes | Large, and nothing here needs it |
 
-**Start with A or B, and leave C for step 10.** For C, the proof has to show that if the store succeeds, nobody else wrote in between.
-That the loop ever ends depends on the chip, so claim only that it is right when it ends. More than one core also needs ARM's memory
-order in the model of step 10, which is most of the work. With A, the deciding core's own code needs none of that.
+**Start with A, and leave B for step 10.** The kernel is a trampoline: a call bounces through it on the caller's own core. C would send
+each call to another core and back, so it is out.
+
+A fits how NEos already works. `kernel_call_prep` takes one lock, decides, lets go of it while an app module's code runs, and takes it
+again after. So only one core decides at a time, and the deciding code can be proved as plain code for one core. We trust that the lock
+keeps the others out. The proof then has two duties:
+
+- **The state's invariant holds each time the lock is let go,** also just before the module runs.
+- **Nothing known before the module ran is assumed after it,** since other cores may have changed the state. What has to last, such as
+  "this module isn't unloaded while it is busy", has to be in the invariant.
+
+**One thing to decide:** a call for a module on another core waits in that core's queue. NEos checks who may call when it is queued. When
+it runs, `run_request` checks again that the function exists, but not that the caller may still call it. If a share is taken back in
+between, the call still runs. Our rule has to say which moment counts.
+
+For B, the proof has to show that if the store succeeds, nobody else wrote in between. That the loop ever ends depends on the chip, so
+claim only that it is right when it ends. B also needs ARM's memory order in the model of step 10, which is most of its work.
 
 **The MMU and caches have to be on first,** on every core. Exclusives aren't guaranteed to work on memory with the caches off, which is
 how `pi/` runs today. QEMU doesn't show this fault, so only the board can test it.
