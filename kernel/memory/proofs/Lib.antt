@@ -1,0 +1,433 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.memory.crate.needs use
+    clear-loop-i-preserved-goal, find_free-returns-clause-none-goal, read-loop-i-preserved-goal,
+    read_byte-overflow_mul-f-goal, read_byte-overflow_add-f-goal, read_byte-in_bounds-bytes-goal,
+    write_byte-overflow_mul-f-goal, write_byte-overflow_add-f-goal, write_byte-in_bounds-bytes-goal,
+    write_byte-returns-clause-here-goal, write_byte-returns-clause-elsewhere-goal,
+    write_byte-returns-clause-step-goal, hold-in_bounds-frames-goal, hold-overflow_mul-f-goal,
+    hold-clear-requires-goal, hold-returns-clause-step-goal, hold-returns-clause-same-goal,
+    hold-returns-clause-held-goal, release-loop-g-preserved-goal, release-loop-f-preserved-goal,
+    release-returns-clause-nothing_left-goal
+from Rattle.memory.specs use Apart, Full, IsHeld, Sound, Step, byte, inside
+from Rattle.memory.types use Frame, Free, Held
+
+pub ruleset default_tactic = (auto)
+
+-- THE LOOPS
+
+pub clear-loop-i-preserved {𝓁} : clear-loop-i-preserved-goal {𝓁}
+clear-loop-i-preserved known =
+    let to = known.loop-i.to in
+    let at : ℕ = known.args.at + known.loop-i.i in
+    let next = known.i.is in
+    ( grind only (known.loop-i-test.is, known.i.is)
+    , grind (lengths, known.loop-i.invariant.1)
+    , (λ j below.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega in
+        elim cases [
+          | inl less ↦ at_set_other to at (known.args.at + j) 0 (λ e. omega) ∙ known.loop-i.invariant.2 j less
+          | inr here ↦ subst (λ k. get_elem? (set known.loop-i.to (known.args.at + known.loop-i.i) 0) (known.args.at + k) ≡ Some 0) (sym here)
+              (at_set_same to at 0 (at_bound _ _ known.element-to.is))
+        ])
+    , (λ j out. at_set_other to at j 0 (λ e. omega) ∙ known.loop-i.invariant.3 j omega)
+    )
+
+pub find_free-returns-clause-none {𝓁} : find_free-returns-clause-none-goal {𝓁}
+find_free-returns-clause-none known _ f is_free =
+    known.loop-f.invariant f (grind only (at_bound known.args.frames.now f is_free, known.loop-f-test.is, known.len.ensures.value)) is_free
+
+pub read-loop-i-preserved {𝓁} : read-loop-i-preserved-goal {𝓁}
+read-loop-i-preserved known =
+    let next = known.i.is in
+    ( grind only (known.loop-i-test.is, known.i.is)
+    , grind (lengths, known.loop-i.invariant.1)
+    , (λ j below.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega in
+        elim cases [
+          | inl less ↦ at_set_other known.loop-i.to known.loop-i.i j known.read_byte-to.result (λ e. omega) ∙ known.loop-i.invariant.2 j less
+          | inr here ↦ subst (λ k. get_elem? (set known.loop-i.to known.loop-i.i known.read_byte-to.result) k
+                ≡ byte known.args.map.now known.args.bytes.now (known.args.address + k)) (sym here)
+              (at_set_same known.loop-i.to known.loop-i.i known.read_byte-to.result (at_bound _ _ known.element-to.is)
+                ∙ sym known.read_byte-to.ensures.value)
+        ])
+    )
+
+-- WHERE A BYTE IS
+
+in_pool : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) (g f : ℕ) →
+    Sound me pages map frames bytes → get_elem? map g ≡ Some (Some f) → f * 4096 + 4096 ≤ length bytes
+in_pool me pages map frames bytes g f sound at_g =
+    let (its , _) = sound.mine g f at_g in
+    let below = at_bound frames f its in
+    let pool = sound.pool in
+    omega
+
+free_in_pool : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) (f : ℕ) →
+    Sound me pages map frames bytes → get_elem? frames f ≡ Some Free → f * 4096 + 4096 ≤ length bytes
+free_in_pool me pages map frames bytes f sound free =
+    let below = at_bound frames f free in
+    let pool = sound.pool in
+    omega
+
+pub read_byte-overflow_mul-f {𝓁} : read_byte-overflow_mul-f-goal {𝓁}
+read_byte-overflow_mul-f known =
+    let its = in_pool _ _ _ _ _ _ known.in-Some.field-0 known.requires.0 (known.element-map.is ∙ ap Some known.in-Some.is) in
+    let room = known.ranges.bytes-length in omega
+
+pub read_byte-overflow_add-f {𝓁} : read_byte-overflow_add-f-goal {𝓁}
+read_byte-overflow_add-f known =
+    let its = in_pool _ _ _ _ _ _ known.in-Some.field-0 known.requires.0 (known.element-map.is ∙ ap Some known.in-Some.is) in
+    let room = known.ranges.bytes-length in omega
+
+pub read_byte-in_bounds-bytes {𝓁} : read_byte-in_bounds-bytes-goal {𝓁}
+read_byte-in_bounds-bytes known =
+    let its = in_pool _ _ _ _ _ _ known.in-Some.field-0 known.requires.0 (known.element-map.is ∙ ap Some known.in-Some.is) in omega
+
+pub write_byte-overflow_mul-f {𝓁} : write_byte-overflow_mul-f-goal {𝓁}
+write_byte-overflow_mul-f known =
+    let its = in_pool _ _ _ _ _ _ known.in-Some.field-0 known.requires.0 (known.element-map.is ∙ ap Some known.in-Some.is) in
+    let room = known.ranges.bytes-length in omega
+
+pub write_byte-overflow_add-f {𝓁} : write_byte-overflow_add-f-goal {𝓁}
+write_byte-overflow_add-f known =
+    let its = in_pool _ _ _ _ _ _ known.in-Some.field-0 known.requires.0 (known.element-map.is ∙ ap Some known.in-Some.is) in
+    let room = known.ranges.bytes-length in omega
+
+pub write_byte-in_bounds-bytes {𝓁} : write_byte-in_bounds-bytes-goal {𝓁}
+write_byte-in_bounds-bytes known =
+    let its = in_pool _ _ _ _ _ _ known.in-Some.field-0 known.requires.0 (known.element-map.is ∙ ap Some known.in-Some.is) in omega
+
+-- WRITING A BYTE
+
+-- What each write does to the pool: one byte of a frame that the module holds.
+Poked : List (Option ℕ) → List ℕ → List ℕ → ℕ → ℕ → Type 0
+Poked map bytes bytes' address value = (f : ℕ) × (get_elem? map (address / 4096) ≡ Some (Some f))
+    × (bytes' ≡ set bytes (f * 4096 + address % 4096) value)
+
+poke_here : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes bytes' : List ℕ) (address value : ℕ) →
+    Sound me pages map frames bytes → Poked map bytes bytes' address value → byte map bytes' address ≡ Some value
+unfolding Poked
+poke_here me pages map frames bytes bytes' address value sound (f , at_g , is) =
+    let room = in_pool me pages map frames bytes (address / 4096) f sound at_g in
+    ap (λ m. inside m bytes' (address % 4096)) at_g ∙ ap (λ l. get_elem? l (f * 4096 + address % 4096)) is
+      ∙ at_set_same bytes (f * 4096 + address % 4096) value omega
+
+poke_elsewhere : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes bytes' : List ℕ) (address value : ℕ) →
+    Sound me pages map frames bytes → Poked map bytes bytes' address value → (a : ℕ) → a ≢ address → byte map bytes' a ≡ byte map bytes a
+unfolding Poked
+poke_elsewhere me pages map frames bytes bytes' address value sound (f , at_g , is) a other =
+    its (get_elem? map (a / 4096)) refl
+  where
+    its : (m : Option (Option ℕ)) → get_elem? map (a / 4096) ≡ m → inside (get_elem? map (a / 4096)) bytes' (a % 4096) ≡ inside (get_elem? map (a / 4096)) bytes (a % 4096)
+    its None at_a = ap (λ m. inside m bytes' (a % 4096)) at_a ∙ sym (ap (λ m. inside m bytes (a % 4096)) at_a)
+    its (Some None) at_a = ap (λ m. inside m bytes' (a % 4096)) at_a ∙ sym (ap (λ m. inside m bytes (a % 4096)) at_a)
+    its (Some (Some h)) at_a =
+        let (h_is , _) = sound.mine (a / 4096) h at_a in
+        let (f_is , _) = sound.mine (address / 4096) f at_g in
+        let one : h ≡ f → a / 4096 ≡ address / 4096 = λ e. grind (e, h_is, f_is) in
+        let cases : (a / 4096 ≡ address / 4096) ⊎ (a / 4096 ≢ address / 4096) = omega in
+        let apart : h * 4096 + a % 4096 ≢ f * 4096 + address % 4096 = elim cases [
+            | inl same ↦ λ e. omega
+            | inr differ ↦ λ e. differ (one omega)
+          ] in
+        ap (λ m. inside m bytes' (a % 4096)) at_a ∙ ap (λ l. get_elem? l (h * 4096 + a % 4096)) is
+          ∙ at_set_other bytes (f * 4096 + address % 4096) (h * 4096 + a % 4096) value apart
+          ∙ sym (ap (λ m. inside m bytes (a % 4096)) at_a)
+
+poke_step : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes bytes' : List ℕ) (address value : ℕ) →
+    Sound me pages map frames bytes → Poked map bytes bytes' address value → Step me pages map frames bytes map frames bytes'
+unfolding Poked
+poke_step me pages map frames bytes bytes' address value sound (f , at_g , is) =
+    let (f_is , _) = sound.mine (address / 4096) f at_g in
+    record {
+      sound = record { pool = grind (is, lengths, sound.pool); fits = sound.fits; most = sound.most; mine = sound.mine; };
+      apart = record {
+        theirs = λ _ _ _ _ held. held;
+        no_more = λ _ _ _ _ held. held;
+        same = λ h owner g o other held below.
+          let differ : h ≢ f = λ e. grind (e, held, f_is, other) in
+          ap (λ l. get_elem? l (h * 4096 + o)) is ∙ at_set_other bytes (f * 4096 + address % 4096) (h * 4096 + o) value (λ e. differ omega);
+      };
+      long = (refl , refl);
+      kept = λ _ _ held. held;
+    }
+
+poked : (map : List (Option ℕ)) (bytes bytes' : List ℕ) (address value f : ℕ) → get_elem? map (address / 4096) ≡ Some (Some f) →
+    bytes' ≡ set bytes (f * 4096 + address % 4096) value → Poked map bytes bytes' address value
+unfolding Poked
+poked map bytes bytes' address value f at_g is = (f , at_g , is)
+
+pub write_byte-returns-clause-here {𝓁} : write_byte-returns-clause-here-goal {𝓁}
+write_byte-returns-clause-here known =
+    poke_here _ _ _ _ _ _ _ _ known.requires.0 (elim known.after-match-map.branch [
+      | inl way ↦ poked _ _ _ _ _ _ (known.element-map.is ∙ ap Some way.in-Some.is) (known.end-bytes ∙ way.bytes-is)
+      | inr way ↦ let (f , at_g) = known.requires.1 in absurd (grind (at_g, known.element-map.is, way.in-None.is))
+    ])
+
+pub write_byte-returns-clause-elsewhere {𝓁} : write_byte-returns-clause-elsewhere-goal {𝓁}
+write_byte-returns-clause-elsewhere known =
+    poke_elsewhere _ _ _ _ _ _ _ known.args.value known.requires.0 (elim known.after-match-map.branch [
+      | inl way ↦ poked _ _ _ _ _ _ (known.element-map.is ∙ ap Some way.in-Some.is) (known.end-bytes ∙ way.bytes-is)
+      | inr way ↦ let (f , at_g) = known.requires.1 in absurd (grind (at_g, known.element-map.is, way.in-None.is))
+    ])
+
+pub write_byte-returns-clause-step {𝓁} : write_byte-returns-clause-step-goal {𝓁}
+write_byte-returns-clause-step known =
+    poke_step _ _ _ _ _ _ known.args.address known.args.value known.requires.0 (elim known.after-match-map.branch [
+      | inl way ↦ poked _ _ _ _ _ _ (known.element-map.is ∙ ap Some way.in-Some.is) (known.end-bytes ∙ way.bytes-is)
+      | inr way ↦ let (f , at_g) = known.requires.1 in absurd (grind (at_g, known.element-map.is, way.in-None.is))
+    ])
+
+-- HOLDING ONE MORE GRANULE
+
+pub hold-in_bounds-frames {𝓁} : hold-in_bounds-frames-goal {𝓁}
+hold-in_bounds-frames known = at_bound _ _ (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is)
+
+pub hold-overflow_mul-f {𝓁} : hold-overflow_mul-f-goal {𝓁}
+hold-overflow_mul-f known =
+    let its = free_in_pool _ _ _ _ _ _ known.requires.0 (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is) in
+    let room = known.ranges.bytes-length in omega
+
+pub hold-clear-requires {𝓁} : hold-clear-requires-goal {𝓁}
+hold-clear-requires known =
+    free_in_pool _ _ _ _ _ _ known.requires.0 (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is)
+
+-- The bytes outside frame `f` are as they were.
+ElseSame : List ℕ → List ℕ → ℕ → Type 0
+ElseSame bytes bytes' f = (j : ℕ) → (j < f * 4096) ⊎ (f * 4096 + 4096 ≤ j) → get_elem? bytes' j ≡ get_elem? bytes j
+
+taken_step : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes bytes' : List ℕ) (g f : ℕ) →
+    Sound me pages map frames bytes → g < pages * 16 → get_elem? map g ≡ Some None → get_elem? frames f ≡ Some Free →
+    length bytes' ≡ length bytes → ElseSame bytes bytes' f →
+    Step me pages map frames bytes (set map g (Some f)) (set frames f (Held me g)) bytes'
+unfolding ElseSame
+taken_step me pages map frames bytes bytes' g f sound below at_g free long else_same =
+    record {
+      sound = record {
+        pool = grind (lengths, sound.pool, long);
+        fits = grind (lengths, sound.fits);
+        most = sound.most;
+        mine = λ h k at_h. elim (at_set map g h (Some f) at_h) [
+          | inl (here , is) ↦
+              let same : k ≡ f = grind (is) in
+              (subst (λ x. get_elem? (set frames f (Held me g)) x ≡ Some (Held me h)) (sym same)
+                (at_set_same frames f (Held me g) (at_bound frames f free) ∙ ap (λ x. Some (Held me x)) (sym here)) , omega)
+          | inr (_ , was) ↦
+              let (its , inside_it) = sound.mine h k was in
+              (at_set_other frames f k (Held me g) (λ e. grind (e, its, free)) ∙ its , inside_it)
+        ];
+      };
+      apart = record {
+        theirs = λ k owner h other held. at_set_other frames f k (Held me g) (λ e. grind (e, held, free)) ∙ held;
+        no_more = λ k owner h other held. elim (at_set frames f k (Held me g) held) [
+          | inl (_ , is) ↦ absurd (grind (is, other))
+          | inr (_ , was) ↦ was
+        ];
+        same = λ k owner h o other held o_below.
+          let differ : k ≢ f = λ e. grind (e, held, free) in
+          else_same (k * 4096 + o) omega;
+      };
+      long = (grind (lengths) , grind (lengths));
+      kept = λ h k at_h. at_set_other map g h (Some f) (λ e. grind (e, at_h, at_g)) ∙ at_h;
+    }
+
+taken_same : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes bytes' : List ℕ) (g f : ℕ) →
+    Sound me pages map frames bytes → get_elem? map g ≡ Some None → get_elem? frames f ≡ Some Free →
+    ((j : ℕ) → j < 4096 → get_elem? bytes' (f * 4096 + j) ≡ Some 0) → ElseSame bytes bytes' f →
+    (a : ℕ) → byte (set map g (Some f)) bytes' a ≡ byte map bytes a
+unfolding ElseSame
+taken_same me pages map frames bytes bytes' g f sound at_g free cleared else_same a =
+    let cases : (a / 4096 ≡ g) ⊎ (a / 4096 ≢ g) = omega in
+    elim cases [
+      | inl here ↦
+          let new : get_elem? (set map g (Some f)) (a / 4096) ≡ Some (Some f) =
+              subst (λ x. get_elem? (set map g (Some f)) x ≡ Some (Some f)) (sym here) (at_set_same map g (Some f) (at_bound map g at_g)) in
+          ap (λ m. inside m bytes' (a % 4096)) new ∙ cleared (a % 4096) omega
+            ∙ sym (ap (λ x. inside (get_elem? map x) bytes (a % 4096)) here ∙ ap (λ m. inside m bytes (a % 4096)) at_g)
+      | inr other ↦ ap (λ m. inside m bytes' (a % 4096)) (at_set_other map g (a / 4096) (Some f) other)
+          ∙ its (get_elem? map (a / 4096)) refl
+    ]
+  where
+    its : (m : Option (Option ℕ)) → get_elem? map (a / 4096) ≡ m → inside (get_elem? map (a / 4096)) bytes' (a % 4096) ≡ inside (get_elem? map (a / 4096)) bytes (a % 4096)
+    its None at_a = ap (λ m. inside m bytes' (a % 4096)) at_a ∙ sym (ap (λ m. inside m bytes (a % 4096)) at_a)
+    its (Some None) at_a = ap (λ m. inside m bytes' (a % 4096)) at_a ∙ sym (ap (λ m. inside m bytes (a % 4096)) at_a)
+    its (Some (Some h)) at_a =
+        let (h_is , _) = sound.mine (a / 4096) h at_a in
+        let differ : h ≢ f = λ e. grind (e, h_is, free) in
+        ap (λ m. inside m bytes' (a % 4096)) at_a ∙ else_same (h * 4096 + a % 4096) omega ∙ sym (ap (λ m. inside m bytes (a % 4096)) at_a)
+
+pub hold-returns-clause-step {𝓁} : hold-returns-clause-step-goal {𝓁}
+unfolding ElseSame
+hold-returns-clause-step known =
+    let me = known.args.me in
+    let map = known.args.map.old in
+    let f = known.in-Some-find_free.field-0 in
+    let step = taken_step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old known.borrow-clear.new
+        known.args.g known.in-Some-find_free.field-0 known.requires.0 known.requires.1 (known.element-map.is ∙ ap Some known.in-None.is)
+        (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is) known.borrow-clear.length known.clear.ensures.outside in
+    subst (λ m. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old m known.args.frames.new known.args.bytes.new) (sym known.end-map)
+      (subst (λ fr. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old
+          (set known.args.map.old known.args.g (Some known.in-Some-find_free.field-0)) fr known.args.bytes.new) (sym known.end-frames)
+        (subst (λ b. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old
+            (set known.args.map.old known.args.g (Some known.in-Some-find_free.field-0))
+            (set known.args.frames.old known.in-Some-find_free.field-0 (Held known.args.me known.args.g)) b) (sym known.end-bytes) step))
+
+pub hold-returns-clause-same {𝓁} : hold-returns-clause-same-goal {𝓁}
+unfolding ElseSame
+hold-returns-clause-same known a =
+    ap (λ m. byte m known.args.bytes.new a) known.end-map
+      ∙ ap (λ b. byte (set known.args.map.old known.args.g (Some known.in-Some-find_free.field-0)) b a) known.end-bytes
+      ∙ taken_same known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old known.borrow-clear.new
+          known.args.g known.in-Some-find_free.field-0 known.requires.0 (known.element-map.is ∙ ap Some known.in-None.is)
+          (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is) known.clear.ensures.inside known.clear.ensures.outside a
+
+pub hold-returns-clause-held {𝓁} : hold-returns-clause-held-goal {𝓁}
+hold-returns-clause-held known _ =
+    (known.in-Some-find_free.field-0 , ap (λ m. get_elem? m known.args.g) known.end-map
+      ∙ at_set_same known.args.map.old known.args.g (Some known.in-Some-find_free.field-0) (at_bound _ _ known.element-map.is))
+
+-- GIVING BACK
+
+pub release-loop-g-preserved {𝓁} : release-loop-g-preserved-goal {𝓁}
+release-loop-g-preserved known =
+    let next = known.g.is in
+    ( grind (lengths, known.loop-g.invariant.0)
+    , (λ j below inside_it.
+        let cases : (j < known.loop-g.g) ⊎ (j ≡ known.loop-g.g) = omega in
+        elim cases [
+          | inl less ↦ at_set_other known.loop-g.map known.loop-g.g j None (λ e. omega) ∙ known.loop-g.invariant.1 j less inside_it
+          | inr here ↦ subst (λ k. get_elem? (set known.loop-g.map known.loop-g.g None) k ≡ Some None) (sym here)
+              (at_set_same known.loop-g.map known.loop-g.g None (at_bound _ _ known.element-map.is))
+        ])
+    )
+
+pub release-loop-f-preserved {𝓁} : release-loop-f-preserved-goal {𝓁}
+release-loop-f-preserved known =
+    let next = known.f.is in
+    let now = known.loop-f.frames in
+    let at = known.loop-f.f in
+    ( known.if-is_held_by.frames-keeps_length ∙ known.loop-f.invariant.0
+    , (λ j g below held.
+        let cases : (j < known.loop-f.f) ⊎ (j ≡ known.loop-f.f) = omega in
+        elim known.if-is_held_by.branch [
+          | inl way ↦
+              let held' : get_elem? (set known.loop-f.frames known.loop-f.f Free) j ≡ Some (Held known.args.me g) = sym (ap (λ l. get_elem? l j) way.frames-is) ∙ held in
+              elim (at_set known.loop-f.frames known.loop-f.f j Free held') [
+                | inl (_ , is) ↦ grind (is)
+                | inr (other , was) ↦ known.loop-f.invariant.1 j g omega was
+              ]
+          | inr way ↦
+              let held' : get_elem? known.loop-f.frames j ≡ Some (Held known.args.me g) = sym (ap (λ l. get_elem? l j) way.frames-is) ∙ held in
+              elim cases [
+                | inl less ↦ known.loop-f.invariant.1 j g less held'
+                | inr here ↦ known.is_held_by.ensures.no way.if-is_held_by.is g (grind (held', here, known.element-frames.is))
+              ]
+        ])
+    , (λ j owner g other held.
+        let was = known.loop-f.invariant.2 j owner g other held in
+        elim known.if-is_held_by.branch [
+          | inl way ↦
+              let (h , mine) = known.is_held_by.ensures.yes way.if-is_held_by.is in
+              ap (λ l. get_elem? l j) way.frames-is
+                ∙ at_set_other known.loop-f.frames known.loop-f.f j Free (λ e. grind (e, was, known.element-frames.is, mine, other)) ∙ was
+          | inr way ↦ ap (λ l. get_elem? l j) way.frames-is ∙ was
+        ])
+    )
+
+pub release-returns-clause-nothing_left {𝓁} : release-returns-clause-nothing_left-goal {𝓁}
+release-returns-clause-nothing_left known f g held =
+    let held' : get_elem? known.loop-f.frames f ≡ Some (Held known.args.me g) = sym (ap (λ l. get_elem? l f) known.end-frames) ∙ held in
+    known.loop-f.invariant.1 f g (grind only (at_bound known.loop-f.frames f held', known.loop-f-test.is, known.len-2.ensures.value)) held'
+
+-- WHAT IT ALL COMES TO
+
+-- No frame is in the maps of two modules, nor twice in one.
+pub no_frame_has_two : (me you pages pages' : ℕ) (map map' : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) (g h f : ℕ) →
+    Sound me pages map frames bytes → Sound you pages' map' frames bytes →
+    get_elem? map g ≡ Some (Some f) → get_elem? map' h ≡ Some (Some f) → (me ≡ you) × (g ≡ h)
+no_frame_has_two me you pages pages' map map' frames bytes g h f mine yours at_g at_h =
+    let (one , _) = mine.mine g f at_g in
+    let (two , _) = yours.mine h f at_h in
+    (grind (one, two) , grind (one, two))
+
+-- Whatever `me` does, every other module stays as it should be, and each of its bytes as it was.
+pub others_are_untouched : (me you pages pages' : ℕ) (map map1 map' : List (Option ℕ)) (frames frames1 : List Frame) (bytes bytes1 : List ℕ) →
+    Step me pages map frames bytes map1 frames1 bytes1 → Sound you pages' map' frames bytes → you ≢ me →
+    Sound you pages' map' frames1 bytes1 × ((a : ℕ) → byte map' bytes1 a ≡ byte map' bytes a)
+others_are_untouched me you pages pages' map map1 map' frames frames1 bytes bytes1 step yours other =
+    ( record {
+        pool = step.sound.pool;
+        fits = yours.fits;
+        most = yours.most;
+        mine = λ g f at_g. let (its , below) = yours.mine g f at_g in (step.apart.theirs f you g other its , below);
+      }
+    , (λ a. its a (get_elem? map' (a / 4096)) refl)
+    )
+  where
+    its : (a : ℕ) (m : Option (Option ℕ)) → get_elem? map' (a / 4096) ≡ m →
+        inside (get_elem? map' (a / 4096)) bytes1 (a % 4096) ≡ inside (get_elem? map' (a / 4096)) bytes (a % 4096)
+    its a None at_a = ap (λ m. inside m bytes1 (a % 4096)) at_a ∙ sym (ap (λ m. inside m bytes (a % 4096)) at_a)
+    its a (Some None) at_a = ap (λ m. inside m bytes1 (a % 4096)) at_a ∙ sym (ap (λ m. inside m bytes (a % 4096)) at_a)
+    its a (Some (Some f)) at_a =
+        let (held , _) = yours.mine (a / 4096) f at_a in
+        ap (λ m. inside m bytes1 (a % 4096)) at_a ∙ step.apart.same f you (a / 4096) (a % 4096) other held omega
+          ∙ sym (ap (λ m. inside m bytes (a % 4096)) at_a)
+
+-- When a module goes, the others keep all they have. (`release` doesn't touch the bytes.)
+pub others_outlive_it : (me you pages : ℕ) (map : List (Option ℕ)) (frames frames1 : List Frame) (bytes : List ℕ) →
+    length frames1 ≡ length frames →
+    ((f owner g : ℕ) → owner ≢ me → get_elem? frames f ≡ Some (Held owner g) → get_elem? frames1 f ≡ Some (Held owner g)) →
+    Sound you pages map frames bytes → you ≢ me → Sound you pages map frames1 bytes
+others_outlive_it me you pages map frames frames1 bytes long theirs yours other = record {
+  pool = grind (yours.pool, long);
+  fits = yours.fits;
+  most = yours.most;
+  mine = λ g f at_g. let (its , below) = yours.mine g f at_g in (theirs f you g other its , below);
+}
+
+-- A module that holds nothing is as it should be, and reads 0 wherever it may read. It never sees what another left.
+pub starts_with_zeros : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) →
+    length bytes ≡ length frames * 4096 → pages * 16 ≤ length map → pages ≤ 1024 →
+    ((g : ℕ) → g < length map → get_elem? map g ≡ Some None) →
+    Sound me pages map frames bytes × ((a : ℕ) → a < pages * 65536 → byte map bytes a ≡ Some 0)
+starts_with_zeros me pages map frames bytes pool fits most empty =
+    ( record {
+        pool = pool;
+        fits = fits;
+        most = most;
+        mine = λ g f at_g. absurd (grind (at_g, empty g (at_bound map g at_g)));
+      }
+    , (λ a below. ap (λ m. inside m bytes (a % 4096)) (empty (a / 4096) omega))
+    )
+
+-- `grow` changes no byte, and what it adds reads 0.
+pub growing_adds_zeros : (me pages pages' : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) →
+    Sound me pages map frames bytes → pages ≤ pages' → pages' * 16 ≤ length map → pages' ≤ 1024 →
+    Sound me pages' map frames bytes × ((a : ℕ) → pages * 65536 ≤ a → a < pages' * 65536 → byte map bytes a ≡ Some 0)
+growing_adds_zeros me pages pages' map frames bytes sound more fits most =
+    ( record {
+        pool = sound.pool;
+        fits = fits;
+        most = most;
+        mine = λ g f at_g. let (its , below) = sound.mine g f at_g in (its , omega);
+      }
+    , (λ a from to. its a from to (get_elem? map (a / 4096)) refl)
+    )
+  where
+    its : (a : ℕ) → pages * 65536 ≤ a → a < pages' * 65536 → (m : Option (Option ℕ)) → get_elem? map (a / 4096) ≡ m →
+        inside (get_elem? map (a / 4096)) bytes (a % 4096) ≡ Some 0
+    its a from to None at_a =
+        let there : a / 4096 < length map = omega in
+        let (x , is) = has_some map (a / 4096) there in
+        absurd (grind (at_a, is))
+    its a from to (Some None) at_a = ap (λ m. inside m bytes (a % 4096)) at_a
+    its a from to (Some (Some f)) at_a = let (_ , below) = sound.mine (a / 4096) f at_a in absurd (omega)

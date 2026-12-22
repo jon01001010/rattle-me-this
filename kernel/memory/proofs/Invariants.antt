@@ -1,0 +1,65 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.memory.crate.given use clear-given, find_free-given, hold_all-given, read-given, release-given, write-given
+from Rattle.memory.specs use IsHeld, Step, byte
+from Rattle.memory.types use Frame, Free, Held
+
+abbrev pub clear {𝓁} : clear-given {𝓁, _}
+clear = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.to.old ≡ length now.args.to.old)
+    × ((j : ℕ) → j < now.i → get_elem? now.to.old (now.at + j) ≡ Some 0)
+    × ((j : ℕ) → (j < now.at) ⊎ (now.at + now.i ≤ j) → get_elem? now.to.old j ≡ get_elem? now.args.to.old j);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub find_free {𝓁} : find_free-given {𝓁, _}
+find_free = record {
+  loop-f = λ now. (j : ℕ) → j < now.f → get_elem? now.frames.now j ≢ Some Free;
+  loop-f-measure = λ now. length now.frames - now.f;
+}
+
+abbrev pub hold_all {𝓁} : hold_all-given {𝓁, _}
+hold_all = record {
+  loop-g = λ now.
+    Step now.me now.pages now.args.map.old now.args.frames.old now.args.bytes.old now.map.old now.frames.old now.bytes.old
+    × ((a : ℕ) → byte now.map.old now.bytes.old a ≡ byte now.args.map.old now.args.bytes.old a)
+    × ((k : ℕ) → now.first ≤ k → k < now.g → IsHeld now.map.old k);
+  loop-g-measure = λ now. now.last + 1 - now.g;
+}
+
+abbrev pub write {𝓁} : write-given {𝓁, _}
+write = record {
+  loop-i = λ now. (now.i ≤ now.n)
+    × Step now.me now.pages now.args.map.old now.args.frames.old now.args.bytes.old now.map.old now.frames.old now.bytes.old
+    × ((k : ℕ) → now.address / 4096 ≤ k → k ≤ (now.address + now.n - 1) / 4096 → IsHeld now.map.old k)
+    × ((j : ℕ) → j < now.i → byte now.map.old now.bytes.old (now.address + j) ≡ get_elem? now.from.now j)
+    × ((a : ℕ) → (a < now.address) ⊎ (now.address + now.i ≤ a) →
+        byte now.map.old now.bytes.old a ≡ byte now.args.map.old now.args.bytes.old a);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub read {𝓁} : read-given {𝓁, _}
+read = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.to.old ≡ length now.args.to.old)
+    × ((j : ℕ) → j < now.i → get_elem? now.to.old j ≡ byte now.map.now now.bytes.now (now.address + j));
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub release {𝓁} : release-given {𝓁, _}
+release = record {
+  loop-g = λ now. (length now.map.old ≡ length now.args.map.old)
+    × ((j : ℕ) → j < now.g → j < length now.args.map.old → get_elem? now.map.old j ≡ Some None);
+  loop-g-measure = λ now. length now.map - now.g;
+  loop-f = λ now. (length now.frames.old ≡ length now.args.frames.old)
+    × ((j g : ℕ) → j < now.f → get_elem? now.frames.old j ≢ Some (Held now.me g))
+    × ((j owner g : ℕ) → owner ≢ now.me → get_elem? now.args.frames.old j ≡ Some (Held owner g) →
+        get_elem? now.frames.old j ≡ Some (Held owner g));
+  loop-f-measure = λ now. length now.frames - now.f;
+}

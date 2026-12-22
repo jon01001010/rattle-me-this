@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`) and the bridge (`bridge/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`) and a module's memory (`memory/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -14,7 +14,8 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 | Registering modules and functions | **Proven** |
 | The bridge that copies text and buffers between modules | **Proven** |
 | Queues between cores | To be proven, later |
-| NB's checker and interpreter: a module touches only its own memory | To be proven, later. The gate alone doesn't separate modules. |
+| Each module's memory, apart from all others | **Proven** |
+| NB's checker and interpreter: a module reaches memory only through that | To be proven, later |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
 | A generator of our own from MIR to ARM64, later | To be proven, if [step 10](PLAN.md#step-10-prove-the-arm64-code) works out |
 | Boot, MMU, exceptions, timer, UART | Trusted, and kept small |
@@ -43,7 +44,7 @@ The first three and `accept` and `fence` are contracts in `gate/src/lib.rt`. The
 - That `accept` runs only for the person's own key or tap. As in NEos, that is checked outside the gate. What is proven is that a fenced
   module can't call it, since it can't call anything. Code that the person has accepted is trusted.
 - That every call goes through `find`, and only to a module that is ready.
-- That a module can't write outside its memory. That is the interpreter's part.
+- That a module reaches memory only through `memory/`. That is the interpreter's part.
 
 NEos's gate also has shares between domains, and an exception for a module's own functions. This one needs neither: nothing is shared, and
 a module's calls to itself don't go through the gate.
@@ -51,7 +52,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, and `bridge`, in 22.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 22, and `memory`, in 24.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
@@ -126,10 +127,42 @@ were refused, and 425 had something cut.
 - The code that calls has to leave out the copy back for a callee without a bridge, and to say where the bridge lies. It isn't written yet.
 - An `extern` line whose length is itself a pointer refuses the call. NEos takes for granted that there is none.
 
+## A module's memory
+
+As in NEos, `memory: N` says how far a module's addresses go, in pages of 64 KB. It holds only the granules of 4 KB where it wrote, and the
+rest reads as 0.
+
+| In words | Where it is proven |
+|---|---|
+| **Whatever a module does, each byte of every other module stays as it was.** | `others_are_untouched` |
+| No frame belongs to two modules, or to one module twice. | `no_frame_has_two` |
+| A module never sees what another left: what it hasn't written reads as 0. | `starts_with_zeros`, `growing_adds_zeros`, `hold` |
+| **M1, M2.** An access that goes through is all inside the module's addresses, and in frames that it holds. | `write`, `read`, `Sound.mine` |
+| **M3.** One is refused only if it goes past them, or if no frame is free. Then it writes nothing. | `write`, clauses `outside`, `full`, `nothing` |
+| **M4.** Each address reads back what was last written there, and no write changes another address. | `write`, `read`, `grow` |
+| When a module goes, none of its frames stays taken, and the others keep theirs. | `release`, `others_outlive_it` |
+
+M1 to M5 are the rules of NEos's `tests/cbmc/mem.c`. After 60,000 steps of three modules, all answers and all their memory equal those of
+NEos's C (`reference/memories.c` and `memories.rt`).
+
+**What differs from NEos,** none of which a module can see:
+
+- NEos keeps a module's memory in two blocks that grow, move and join, and M5 is about their order. Here all frames lie in one pool, and
+  each says whose it is. So nothing moves, no large block is needed, and M5 becomes `no_frame_has_two`. They have the size of the
+  Pi's own pages, so its hardware could check the same borders later.
+- Reading what isn't held takes no frame. In NEos a load takes a granule too.
+
+**What is still missing:**
+
+- `bridge/` works on memory in one piece, and this one is in frames. The two have to be joined.
+- Whoever calls these functions has to pass the module's own number, map and pages. That will be the interpreter's part.
+- Looking for a free frame goes through all of them, and each byte is looked up by itself. Speed comes later.
+- NEos also gives modules outside the system 1,024 pages together. Here they are fenced, and run nothing.
+
 ## Order of work
 
 1. The call gate and domains.
-2. The registry ✅, the bridge ✅, a module's memory, NB's interpreter and the queues, still without hardware.
+2. The registry ✅, the bridge ✅, a module's memory ✅, NB's interpreter and the queues, still without hardware.
 3. A thin layer for the Pi that boots and calls the proven core.
 
 [The architecture](ARCHITECTURE.md) is what we follow, and [the plan](PLAN.md) has the steps, commands and checks.

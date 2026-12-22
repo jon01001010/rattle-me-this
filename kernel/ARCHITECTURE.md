@@ -59,7 +59,7 @@ NEos states these, and CBMC checks them for small sizes with `make prove`. They 
 |---|---|---|
 | The gate | N D F S P R C K, in [the README](README.md#the-first-rules) | `kernel/gate_core.h` |
 | The bridge | W: the callee is written only in its bridge region. L: it is told no more than was placed. Z: a string has its 0. O: two arguments never overlap. B: an argument never arrives as the caller's address. F: the copy back stays in the caller's buffer. | `shell/bridge_core.h` |
-| A module's memory | M2: an access that is given a place is within the module's most. M3: one that is refused is past it, or short of room. M4: each byte holds what was last written. M5: its two pieces stay in order. | `nb/nb_mem_core.h` |
+| A module's memory | M2: an access that is given a place is within the module's most. M3: one that is refused is past it, or short of room. M4: each byte holds what was last written. M5: its two pieces stay in order. (Here there are no pieces, but frames: [why](README.md#a-modules-memory).) | `nb/nb_mem_core.h` |
 
 NEos's own roadmap (`checked`) sorts proof into **A, no faults**, **B, isolation** ("no module reaches another's memory or a call
 its domain forbids") and **C, full correctness**, and doesn't plan C. **B is our goal too.** Rattle's safe code gives most of A as well.

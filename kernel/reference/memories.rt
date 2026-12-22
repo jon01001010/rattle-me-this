@@ -1,0 +1,71 @@
+// The steps of memories.c, in the proven memory: the two have to print the same. The last line is ours alone, about a full pool.
+use memory::{grow, read, release, write, Frame, Wrote};
+
+const FRAMES: usize = 192; // Three modules of 4 pages.
+
+fn r(seed: &mut u64, n: u32) -> u32 {
+    *seed = (*seed * 1103515245 + 12345) % 2147483648;
+    (*seed >> 8) as u32 % n
+}
+fn hash(h: u64, v: u32) -> u64 { (h * 31 + v as u64) % 4294967291 }
+
+fn main() {
+    let mut seed = 1u64;
+    let mut h = 7u64;
+    let mut frames = [Frame::Free; 192];
+    let mut bytes = Vec::new();
+    for _ in 0..FRAMES * 4096 { bytes.push(0u8); }
+    let mut maps = [[None::<usize>; 64]; 3];
+    let mut pages = [0usize; 3];
+    let mut buffer = [0u8; 6000];
+    for i in 0usize..3 { pages[i] = 1 + r(&mut seed, 2) as usize; }
+    for c in 0u32..60000 {
+        let me = r(&mut seed, 3) as usize;
+        let what = r(&mut seed, 1000);
+        if what == 0 {
+            release(me, &mut maps[me], &mut frames);
+            pages[me] = 1 + r(&mut seed, 2) as usize;
+        } else if what < 8 {
+            let more = r(&mut seed, 3);
+            h = hash(h, if grow(&maps[me], &mut pages[me], more) { 1 } else { 0 });
+        } else {
+            let n = if r(&mut seed, 20) == 0 { 1 + r(&mut seed, 6000) } else { 1u32 << r(&mut seed, 3) };
+            let size = pages[me] as u32 * 65536;
+            let a = if r(&mut seed, 12) == 0 { size - r(&mut seed, n + 8) }
+                else if r(&mut seed, 40) == 0 { 4294967295 - r(&mut seed, 9) }
+                else if r(&mut seed, 4) == 0 { r(&mut seed, 3000) } else { r(&mut seed, size) };
+            let to = &mut buffer[0..n as usize];
+            if what < 500 {
+                // The random bytes are drawn only if there is somewhere to put them, as in C.
+                if a as usize + n as usize <= size as usize { for i in 0..n as usize { to[i] = r(&mut seed, 256) as u8; } }
+                h = hash(h, match write(me, pages[me], &mut maps[me], &mut frames, &mut bytes, a as usize, to) { Wrote::Done => 1, _ => 0 });
+            } else {
+                let good = read(me, pages[me], &maps[me], &frames, &bytes, a as usize, to);
+                h = hash(h, if good { 1 } else { 0 });
+                if good { for i in 0..n as usize { h = hash(h, to[i] as u32); } }
+            }
+        }
+        if c % 1000 == 999 { println!("{} {}", c + 1, h); }
+    }
+    for me in 0usize..3 {
+        h = 7;
+        for a in 0..pages[me] * 65536 {
+            let mut one = [0u8; 1];
+            read(me, pages[me], &maps[me], &frames, &bytes, a, &mut one);
+            h = hash(h, one[0] as u32);
+        }
+        println!("{} {}", pages[me], h);
+    }
+    // Two frames for all: the third granule finds no room, also for a write that has only its second half there, and that writes nothing.
+    let mut few = [Frame::Free; 2];
+    let mut map = [None::<usize>; 16];
+    let mut line = String::new();
+    for a in [0usize, 4094, 8190, 5000] {
+        line.push(match write(7, 1, &mut map, &mut few, &mut bytes[0..8192], a, &[1, 2, 3, 4]) {
+            Wrote::Done => 'd', Wrote::Outside => 'o', Wrote::NoRoom => 'n',
+        });
+    }
+    let mut half = [9u8; 4];
+    read(7, 1, &map, &few, &bytes[0..8192], 8190, &mut half);
+    println!("{} {}", line, half[0] as u32 + half[1] as u32);
+}

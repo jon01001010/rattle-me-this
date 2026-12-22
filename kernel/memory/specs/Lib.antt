@@ -1,0 +1,46 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.memory.types use Frame, Free, Held
+
+-- What the module's granule holds at `o`. One without a frame holds zeros. `None`: the module has no such granule.
+abbrev pub inside : Option (Option ℕ) → List ℕ → ℕ → Option ℕ
+inside None bytes o = None
+inside (Some None) bytes o = Some 0
+inside (Some (Some f)) bytes o = get_elem? bytes (f * 4096 + o)
+
+-- The byte at address `a` of the module with this map.
+abbrev pub byte : List (Option ℕ) → List ℕ → ℕ → Option ℕ
+byte map bytes a = inside (get_elem? map (a / 4096)) bytes (a % 4096)
+
+abbrev pub IsHeld : List (Option ℕ) → ℕ → Type 0
+IsHeld map g = (f : ℕ) × (get_elem? map g ≡ Some (Some f))
+
+-- No frame is free.
+abbrev pub Full : List Frame → Type 0
+Full frames = (f : ℕ) → get_elem? frames f ≢ Some Free
+
+-- Module `me` is as it should be. Each frame in its map is its own, and for that granule alone.
+pub record Sound (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) : Type 0 where
+  pub pool : length bytes ≡ length frames * 4096
+  pub fits : pages * 16 ≤ length map
+  pub most : pages ≤ 1024
+  pub mine : (g f : ℕ) → get_elem? map g ≡ Some (Some f) → (get_elem? frames f ≡ Some (Held me g)) × (g < pages * 16)
+
+-- Nothing of any other module has changed, and none got anything.
+pub record Apart (me : ℕ) (frames : List Frame) (bytes : List ℕ) (frames' : List Frame) (bytes' : List ℕ) : Type 0 where
+  pub theirs : (f owner g : ℕ) → owner ≢ me → get_elem? frames f ≡ Some (Held owner g) → get_elem? frames' f ≡ Some (Held owner g)
+  pub no_more : (f owner g : ℕ) → owner ≢ me → get_elem? frames' f ≡ Some (Held owner g) → get_elem? frames f ≡ Some (Held owner g)
+  pub same : (f owner g o : ℕ) → owner ≢ me → get_elem? frames f ≡ Some (Held owner g) → o < 4096 →
+      get_elem? bytes' (f * 4096 + o) ≡ get_elem? bytes (f * 4096 + o)
+
+-- What `me` did: it is still as it should be, the others are untouched, and what it held it still holds, in the same place.
+pub record Step (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ)
+    (map' : List (Option ℕ)) (frames' : List Frame) (bytes' : List ℕ) : Type 0 where
+  pub sound : Sound me pages map' frames' bytes'
+  pub apart : Apart me frames bytes frames' bytes'
+  pub long : (length map' ≡ length map) × (length frames' ≡ length frames)
+  pub kept : (g f : ℕ) → get_elem? map g ≡ Some (Some f) → get_elem? map' g ≡ Some (Some f)

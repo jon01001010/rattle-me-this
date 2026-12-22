@@ -196,7 +196,7 @@ Do these in order, each with NEos's own rules from [the architecture](ARCHITECTU
 |---|---|---|
 | 1 | ✅ The registry: modules come, go and are trusted | One invariant for the whole state. A busy module isn't removed. Only the person's key or tap moves a fenced one. |
 | 2 | ✅ The bridge, which copies arguments and results | W, L, Z, O, B, F |
-| 3 | A module's memory | M2 to M5 |
+| 3 | ✅ A module's memory | M1 to M5, and that no module can change another's |
 | 4 | NB's checker and interpreter | Any text that the checker accepts touches only its own memory, and leaves it only through the gate |
 | 5 | Placement and queues between cores | A queued call runs once, for the caller who made it, and no call is lost |
 

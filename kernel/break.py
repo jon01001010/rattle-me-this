@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Breaks the proven crates on purpose, in a copy, and checks that the prover refuses each broken one.
 
-    break.py gate|clamp|registry|bridge [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
+    break.py gate|clamp|registry|bridge|memory [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
 
 It uses the quick check (`gate.dev`). Prove the crate itself first, as by `bazel build //gate`.
 """
@@ -90,6 +90,32 @@ FAULTS = {"gate": [
     ("it writes back what wasn't `out`", "if is_room(piece.kind) && piece.from <=", "if piece.from <="),
     ("an answer isn't given", "if is_room(piece.kind) && piece.from <=", "if is_room(piece.kind) && i > 0 && piece.from <="),
     ("the pieces land one byte off", "copy(memory, start, stage, 0, job.total);", "copy(memory, start + 1, stage, 0, job.total);"),
+], "memory": [
+    ("nothing changed", None, None),
+    ("a frame isn't cleared", "    clear(bytes, f * GRANULE, GRANULE);\n", ""),
+    ("the last byte isn't cleared", "clear(bytes, f * GRANULE, GRANULE);", "clear(bytes, f * GRANULE, GRANULE - 1);"),
+    ("another's frame is cleared too", "clear(bytes, f * GRANULE, GRANULE);", "clear(bytes, 0, GRANULE); clear(bytes, f * GRANULE, GRANULE);"),
+    ("a frame that is held is given out", "        if is_free(frames[f]) {", "        if !is_free(frames[f]) {"),
+    ("the last frame is never found", "while f < frames.len() {\n        if is_free", "while f + 1 < frames.len() {\n        if is_free"),
+    ("the frame isn't marked", "    frames[f] = Frame::Held(me, g);\n", ""),
+    ("the frame is marked as module 0's", "frames[f] = Frame::Held(me, g)", "frames[f] = Frame::Held(0, g)"),
+    ("the map isn't told", "    map[g] = Some(f);\n", ""),
+    ("the next frame goes into the map", "map[g] = Some(f);", "map[g] = Some(f + 1);"),
+    ("a granule that is held gets a new frame", "    if let Some(_) = map[g] {\n        return true;\n    }\n", ""),
+    ("the last granule isn't held", "while g <= last {", "while g < last {"),
+    ("a byte goes one further", "bytes[f * GRANULE + address % GRANULE] = value;", "bytes[f * GRANULE + (address + 1) % GRANULE] = value;"),
+    ("a byte is read one further", "        bytes[f * GRANULE + address % GRANULE]\n", "        bytes[f * GRANULE + (address + 1) % GRANULE]\n"),
+    ("what isn't held reads 1", "    } else {\n        0\n    }", "    } else {\n        1\n    }"),
+    ("one byte past the end is let in", "address <= size && n <= size - address", "address <= size && n <= size - address + 1"),
+    ("the last byte is refused", "address <= size && n <= size - address", "address <= size && n < size - address"),
+    ("the length isn't looked at", "address <= size && n <= size - address", "address <= size"),
+    ("no room, but it says done", "return Wrote::NoRoom;", "return Wrote::Done;"),
+    ("a refused read fills with zeros", "    if !is_inside(pages, address, n) {\n        return false;", "    if !is_inside(pages, address, n) {\n        if n > 0 { to[0] = 0; }\n        return false;"),
+    ("it grows past its map", " || after * EACH > map.len()", ""),
+    ("it grows past the most", " || after > MOST", ""),
+    ("it leaves its frames behind", "            frames[f] = Frame::Free;\n", ""),
+    ("it takes all frames along", "        if is_held_by(frames[f], me) {", "        if !is_free(frames[f]) {"),
+    ("its map stays", "        map[g] = None;\n", ""),
 ]}
 
 crate = sys.argv[1]

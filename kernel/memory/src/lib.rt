@@ -1,0 +1,266 @@
+//! A module's memory: addresses from 0, held in granules of 4 KB, of which it gets one when it first writes there.
+//!
+//! All modules' bytes lie in one pool, cut into frames of a granule each. `frames` says who holds each frame, and for which of
+//! its granules. A module's `map` says which frame each of its granules is in. A granule that isn't held reads as 0.
+//! `pages` is how far its addresses go, in pages of 64 KB, and `me` is its number.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? };
+
+/// Bytes in a granule, and in a frame.
+pub const GRANULE: usize = 4096;
+/// Granules in a page.
+pub const EACH: usize = 16;
+/// The most pages of a module: 64 MB.
+pub const MOST: usize = 1024;
+
+#[derive(Clone, Copy)]
+pub enum Frame {
+    Free,
+    /// By which module, and for which of its granules.
+    Held(usize, usize),
+}
+
+/// How a write went.
+#[derive(Clone, Copy)]
+pub enum Wrote {
+    Done,
+    /// It isn't all inside the module's addresses. Nothing is written.
+    Outside,
+    /// No frame is free. Nothing is written.
+    NoRoom,
+}
+
+#[total]
+fn is_free(frame: Frame) -> bool
+    ensures yes { result ≡ true → frame ≡ types.Free }
+    ensures no { result ≡ false → frame ≢ types.Free }
+{
+    match frame {
+        Frame::Free => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn is_held_by(frame: Frame, me: usize) -> bool
+    ensures yes { result ≡ true → (g : ℕ) × (frame ≡ types.Held me g) }
+    ensures no { result ≡ false → (g : ℕ) → frame ≢ types.Held me g }
+{
+    match frame {
+        Frame::Held(owner, _) => owner == me,
+        _ => false,
+    }
+}
+
+/// Clears `n` bytes.
+#[total]
+fn clear(to: &mut [u8], at: usize, n: usize)
+    requires { at + n ≤ length to.old }
+    ensures inside { (j : ℕ) → j < n → get_elem? to.new (at + j) ≡ Some 0 }
+    ensures outside { (j : ℕ) → (j < at) ⊎ (at + n ≤ j) → get_elem? to.new j ≡ get_elem? to.old j }
+{
+    let mut i = 0;
+    while i < n {
+        to[at + i] = 0;
+        i += 1;
+    }
+}
+
+/// Looks for a free frame.
+#[total]
+fn find_free(frames: &[Frame]) -> Option<usize>
+    ensures some { (f : ℕ) → result ≡ Some f → get_elem? frames.now f ≡ Some types.Free }
+    ensures none { result ≡ None → specs.Full frames.now }
+{
+    let mut f = 0;
+    while f < frames.len() {
+        if is_free(frames[f]) {
+            return Some(f);
+        }
+        f += 1;
+    }
+    None
+}
+
+/// Gives the module a frame for its granule `g`, unless it has one. The frame is cleared first, so that it doesn't see what another left.
+#[total]
+pub fn hold(me: usize, pages: usize, map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], g: usize) -> bool
+    requires { specs.Sound me pages map.old frames.old bytes.old × (g < pages * 16) }
+    ensures step { specs.Step me pages map.old frames.old bytes.old map.new frames.new bytes.new }
+    ensures same { (a : ℕ) → specs.byte map.new bytes.new a ≡ specs.byte map.old bytes.old a }
+    ensures held { result ≡ true → specs.IsHeld map.new g }
+    ensures full { result ≡ false → specs.Full frames.new }
+{
+    if let Some(_) = map[g] {
+        return true;
+    }
+    let Some(f) = find_free(frames) else {
+        return false;
+    };
+    frames[f] = Frame::Held(me, g);
+    clear(bytes, f * GRANULE, GRANULE);
+    map[g] = Some(f);
+    true
+}
+
+/// Holds the granules from `first` up to and with `last`.
+#[total]
+fn hold_all(
+    me: usize, pages: usize, map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], first: usize, last: usize,
+) -> bool
+    requires { specs.Sound me pages map.old frames.old bytes.old × (last < pages * 16) }
+    ensures step { specs.Step me pages map.old frames.old bytes.old map.new frames.new bytes.new }
+    ensures same { (a : ℕ) → specs.byte map.new bytes.new a ≡ specs.byte map.old bytes.old a }
+    ensures held { result ≡ true → (g : ℕ) → first ≤ g → g ≤ last → specs.IsHeld map.new g }
+    ensures full { result ≡ false → specs.Full frames.new }
+{
+    let mut g = first;
+    while g <= last {
+        if !hold(me, pages, map, frames, bytes, g) {
+            return false;
+        }
+        g += 1;
+    }
+    true
+}
+
+/// Writes one byte in a granule that is held.
+#[total]
+fn write_byte(me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &mut [u8], address: usize, value: u8)
+    requires { specs.Sound me pages map.now frames.now bytes.old × specs.IsHeld map.now (address / 4096) }
+    ensures step { specs.Step me pages map.now frames.now bytes.old map.now frames.now bytes.new }
+    ensures here { specs.byte map.now bytes.new address ≡ Some value }
+    ensures elsewhere { (a : ℕ) → a ≢ address → specs.byte map.now bytes.new a ≡ specs.byte map.now bytes.old a }
+{
+    if let Some(f) = map[address / GRANULE] {
+        bytes[f * GRANULE + address % GRANULE] = value;
+    }
+}
+
+/// Whether `n` bytes at `address` are all inside the module's addresses.
+#[total]
+pub fn is_inside(pages: usize, address: usize, n: usize) -> bool
+    requires { pages ≤ 1024 }
+    ensures yes { result ≡ true → address + n ≤ pages * 65536 }
+    ensures no { result ≡ false → pages * 65536 < address + n }
+{
+    let size = pages * EACH * GRANULE;
+    address <= size && n <= size - address
+}
+
+/// Writes all of `from` at `address`, or nothing.
+#[total]
+pub fn write(
+    me: usize, pages: usize, map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], address: usize, from: &[u8],
+) -> Wrote
+    requires { specs.Sound me pages map.old frames.old bytes.old }
+    ensures step { specs.Step me pages map.old frames.old bytes.old map.new frames.new bytes.new }
+    ensures done { result ≡ types.Done → address + length from.now ≤ pages * 65536 }
+    ensures written {
+        result ≡ types.Done → (i : ℕ) → i < length from.now →
+            specs.byte map.new bytes.new (address + i) ≡ get_elem? from.now i
+    }
+    ensures elsewhere {
+        (a : ℕ) → (a < address) ⊎ (address + length from.now ≤ a) → specs.byte map.new bytes.new a ≡ specs.byte map.old bytes.old a
+    }
+    ensures nothing { result ≢ types.Done → (a : ℕ) → specs.byte map.new bytes.new a ≡ specs.byte map.old bytes.old a }
+    ensures outside { result ≡ types.Outside → pages * 65536 < address + length from.now }
+    ensures full { result ≡ types.NoRoom → specs.Full frames.new }
+{
+    let n = from.len();
+    if !is_inside(pages, address, n) {
+        return Wrote::Outside;
+    }
+    if n == 0 {
+        return Wrote::Done;
+    }
+    if !hold_all(me, pages, map, frames, bytes, address / GRANULE, (address + n - 1) / GRANULE) {
+        return Wrote::NoRoom;
+    }
+    let mut i = 0;
+    while i < n {
+        write_byte(me, pages, map, frames, bytes, address + i, from[i]);
+        i += 1;
+    }
+    Wrote::Done
+}
+
+/// Reads one byte.
+#[total]
+pub fn read_byte(me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8], address: usize) -> u8
+    requires { specs.Sound me pages map.now frames.now bytes.now × (address < pages * 65536) }
+    ensures { specs.byte map.now bytes.now address ≡ Some result }
+{
+    if let Some(f) = map[address / GRANULE] {
+        bytes[f * GRANULE + address % GRANULE]
+    } else {
+        0
+    }
+}
+
+/// Fills `to` from `address` on. If that isn't all inside the module's addresses, it reads nothing, and the answer is `false`.
+#[total]
+pub fn read(me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8], address: usize, to: &mut [u8]) -> bool
+    requires { specs.Sound me pages map.now frames.now bytes.now }
+    ensures yes {
+        result ≡ true → (address + length to.old ≤ pages * 65536)
+            × ((i : ℕ) → i < length to.old → get_elem? to.new i ≡ specs.byte map.now bytes.now (address + i))
+    }
+    ensures no { result ≡ false → (pages * 65536 < address + length to.old) × (to.new ≡ to.old) }
+{
+    let n = to.len();
+    if !is_inside(pages, address, n) {
+        return false;
+    }
+    let mut i = 0;
+    while i < n {
+        to[i] = read_byte(me, pages, map, frames, bytes, address + i);
+        i += 1;
+    }
+    true
+}
+
+/// More addresses, in pages. They hold nothing yet. A module's most is what its map has room for.
+#[total]
+pub fn grow(map: &[Option<usize>], pages: &mut usize, more: u32) -> bool
+    requires { pages.old ≤ 1024 }
+    ensures yes { result ≡ true → (0 < more) × (pages.new ≡ pages.old + more) × (pages.new ≤ 1024) × (pages.new * 16 ≤ length map.now) }
+    ensures no {
+        result ≡ false → (pages.new ≡ pages.old)
+            × ((more ≡ 0) ⊎ (1024 < pages.old + more) ⊎ (length map.now < (pages.old + more) * 16))
+    }
+{
+    let after = *pages + more as usize;
+    if more == 0 || after > MOST || after * EACH > map.len() {
+        return false;
+    }
+    *pages = after;
+    true
+}
+
+/// Gives back all that the module holds.
+#[total]
+pub fn release(me: usize, map: &mut [Option<usize>], frames: &mut [Frame])
+    ensures map { (length map.new ≡ length map.old) × ((g : ℕ) → g < length map.old → get_elem? map.new g ≡ Some None) }
+    ensures long { length frames.new ≡ length frames.old }
+    ensures nothing_left { (f g : ℕ) → get_elem? frames.new f ≢ Some (types.Held me g) }
+    ensures others {
+        (f owner g : ℕ) → owner ≢ me → get_elem? frames.old f ≡ Some (types.Held owner g) →
+            get_elem? frames.new f ≡ Some (types.Held owner g)
+    }
+{
+    let mut g = 0;
+    while g < map.len() {
+        map[g] = None;
+        g += 1;
+    }
+    let mut f = 0;
+    while f < frames.len() {
+        if is_held_by(frames[f], me) {
+            frames[f] = Frame::Free;
+        }
+        f += 1;
+    }
+}
