@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Breaks the gate on purpose, in a copy, and checks that the prover refuses each broken one.
+"""Breaks the proven crates on purpose, in a copy, and checks that the prover refuses each broken one.
 
-    break.py [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
+    break.py gate|clamp [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
 
-It uses the quick check (`gate.dev`). Prove the gate itself first, by `bazel build //gate`.
+It uses the quick check (`gate.dev`). Prove the crate itself first, as by `bazel build //gate`.
 """
 import pathlib, shutil, subprocess, sys
 
-KERNEL = pathlib.Path(__file__).resolve().parent.parent
-FAULTS = [
+KERNEL = pathlib.Path(__file__).resolve().parent
+FAULTS = {"gate": [
     ("nothing changed", None, None),
     ("a new module goes straight onto domain 1", "places[id] = Place::Fenced", "places[id] = Place::Domain(1)"),
     ("accepting does nothing", "places[id] = Place::Domain(domain);", ""),
@@ -28,22 +28,43 @@ FAULTS = [
     ("the caller's place isn't checked to exist", "caller >= places.len()", "caller > places.len()"),
     ("the owner's place isn't checked to exist", " && function.owner < places.len()", ""),
     ("the last function is skipped", "i < functions.len()", "i + 1 < functions.len()"),
-]
+], "clamp": [
+    ("nothing changed", None, None),
+    ("a new second doesn't start from 0", "count.calls = 0;", ""),
+    ("every call starts from 0", "if count.second != second {", "if count.second != second || true {"),
+    ("one call too many", "count.calls >= clamp.budget", "count.calls > clamp.budget"),
+    ("one call too few", "count.calls >= clamp.budget", "count.calls + 1 >= clamp.budget"),
+    ("a budget of 0 lets nothing go", " && clamp.budget != 0", ""),
+    ("an open module is held too", "Level::Open => (false,", "Level::Open => (true,"),
+    ("a limited one has no budget", "Level::Limited => (true,", "Level::Limited => (false,"),
+    ("a held one may change another's file", "Level::Own => (true, true,", "Level::Own => (true, false,"),
+    ("a hard one has no list", "Level::Hard => (true, true, true)", "Level::Hard => (true, true, false)"),
+    ("a hard one gets what isn't listed", "!call.is_listed", "call.is_listed"),
+    ("calls aren't counted", "count.calls += 1;", ""),
+    ("calls count twice", "count.calls += 1;", "count.calls += 1; if count.calls < 9 { count.calls += 1; }"),
+    ("the count can run over", "if count.calls < 4294967295 {", "if true {"),
+    ("a clamped one may change clamps", "_ => false,", "_ => true,"),
+    ("33 deep", "DEEPEST: u32 = 32", "DEEPEST: u32 = 33"),
+    ("full, but it goes in", "        false\n    }\n}\n\n/// Comes back", "        true\n    }\n}\n\n/// Comes back"),
+    ("coming back loses two", "*depth -= 1;", "*depth = 0;"),
+]}
 
-copy = KERNEL / "gate_broken"
+crate = sys.argv[1]
+FAULTS = FAULTS[crate]
+copy = KERNEL / f"{crate}_broken"
 bad = 0
 try:
     for name, old, new in FAULTS:
         shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(KERNEL / "gate", copy)
+        shutil.copytree(KERNEL / crate, copy)
         source = copy / "src/lib.rt"
         text = source.read_text()
         if old is not None:
             assert text.count(old) == 1, (name, text.count(old))
             source.write_text(text.replace(old, new))
-        run = subprocess.run(["bazel", *sys.argv[1:], "run", "//gate_broken:gate.dev"], cwd=KERNEL, capture_output=True, text=True)
+        run = subprocess.run(["bazel", *sys.argv[2:], "run", f"//{crate}_broken:{crate}.dev"], cwd=KERNEL, capture_output=True, text=True)
         output = run.stdout + run.stderr
-        passed, refused = "gate passes its trial" in output, "found " in output and " error" in output
+        passed, refused = f"{crate} passes its trial" in output, "found " in output and " error" in output
         assert passed != refused, output[-3000:]
         good = passed == (old is None)
         bad += not good

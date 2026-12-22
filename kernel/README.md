@@ -3,14 +3,14 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the first piece is proven: the call gate in `gate/` (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`) and the clamps (`clamp/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
 | Part | On the Pi |
 |---|---|
 | Who may call what, and domains | **Proven** |
-| Budgets and nesting | To be proven, next |
+| Clamps and nesting | **Proven** |
 | Module registry, the bridge that copies arguments, queues between cores | To be proven, later |
 | NB's checker and interpreter: a module touches only its own memory | To be proven, later. The gate alone doesn't separate modules. |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
@@ -42,7 +42,6 @@ The first three and `accept` and `fence` are contracts in `gate/src/lib.rt`. The
   module can't call it, since it can't call anything. Code that the person has accepted is trusted.
 - That the registry calls `fence` for each new or replaced module, and that every call goes through `find`.
 - That a module can't write outside its memory. That is the interpreter's part.
-- Anything about budgets and nesting (rules C and K of `reference/gate_core.h`), which come next.
 
 NEos's gate also has shares between domains, and an exception for a module's own functions. This one needs neither: nothing is shared, and
 a module's calls to itself don't go through the gate.
@@ -50,13 +49,33 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 gate/break.py               # breaks the gate in 18 ways, and checks that each is refused
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp`, in 17.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
 
 [The plan](PLAN.md#step-2-set-up-bazel) says how to get Bazel, and `rattle/tools/prebuilt/rattle.sh get` fetches the compiler. Copy it to
 `rattle/build/rattle` for Bazel.
+
+## The clamps' rules
+
+**The guard, a module, decides which clamp each module gets, and when. The kernel decides nothing.** It counts the calls, and holds a module
+to the clamp that it was given. So `guard.nb` stays as it is.
+
+| In words | Where it is proven |
+|---|---|
+| An open module is never held. | `open_is_never_held` |
+| However many calls a module tries in a second, no more than its budget go. | `never_past_its_budget` |
+| One held to `own` changes no other module's file. | `own_changes_no_other` |
+| A `hard` one also calls only what is on its list. | `hard_calls_its_list` |
+| A clamped module changes no clamp. | `may_change_clamps` |
+| Calls nest at most 32 deep, and coming back takes off exactly one. | `enter`, `leave` |
+
+The answers equal those of NEos's C for 87,040 calls (`reference/clamps.c` and `clamps.rt`).
+
+- "A second" is one of the clock's. A burst at the end of one and another at the start of the next can come close together, as in NEos.
+- Whether a function is on the list, and whether it changes another module's file, come from outside, and aren't proven here.
+- NEos's 1,000 calls a second for modules outside the system isn't here: they are fenced, and run nothing.
 
 ## Order of work
 

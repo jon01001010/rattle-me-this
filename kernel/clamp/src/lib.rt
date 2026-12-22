@@ -1,0 +1,119 @@
+//! What a module's clamp lets it do, and how deep calls nest.
+//!
+//! The guard, a module, decides which clamp each module gets, and when. The kernel decides nothing: it counts, and holds a module to the
+//! clamp that it was given.
+
+#![targets("x86_64-linux")]
+
+#[derive(Clone, Copy)]
+pub enum Level {
+    /// Anything.
+    Open,
+    /// At most the budget of calls in one second.
+    Limited,
+    /// As `Limited`, and it changes no other module's file.
+    Own,
+    /// As `Own`, and only the functions on its list.
+    Hard,
+}
+
+#[derive(Clone, Copy)]
+pub struct Clamp {
+    pub level: Level,
+    /// The most calls in one second. 0 is no limit.
+    pub budget: u32,
+}
+
+/// The calls that a module has made in one second of the clock.
+#[derive(Clone, Copy)]
+pub struct Count {
+    pub second: u32,
+    pub calls: u32,
+}
+
+/// What the kernel knows of a call before it lets it go.
+#[derive(Clone, Copy)]
+pub struct Call {
+    /// It goes to another module's function that changes that module's file.
+    pub changes_another: bool,
+    /// The function is on the caller's list.
+    pub is_listed: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Answer {
+    Go,
+    OverBudget,
+    ChangesAnother,
+    NotListed,
+}
+
+/// Checks a call against its caller's clamp, and counts it if it may go.
+#[total]
+pub fn admit(clamp: &Clamp, count: &mut Count, second: u32, call: Call) -> Answer
+    ensures answer { result ≡ specs.decide clamp.now (specs.used count.old second) call }
+    ensures second { count.new.second ≡ second }
+    ensures counted { result ≡ types.Go → count.new.calls ≡ min (specs.used count.old second + 1) 4294967295 }
+    ensures not_counted { result ≢ types.Go → count.new.calls ≡ specs.used count.old second }
+{
+    if count.second != second {
+        count.second = second;
+        count.calls = 0;
+    }
+    let (is_clamped, is_own, is_hard) = match clamp.level {
+        Level::Open => (false, false, false),
+        Level::Limited => (true, false, false),
+        Level::Own => (true, true, false),
+        Level::Hard => (true, true, true),
+    };
+    if is_clamped && clamp.budget != 0 && count.calls >= clamp.budget {
+        return Answer::OverBudget;
+    }
+    if is_own && call.changes_another {
+        return Answer::ChangesAnother;
+    }
+    if is_hard && !call.is_listed {
+        return Answer::NotListed;
+    }
+    if count.calls < 4294967295 {
+        count.calls += 1;
+    }
+    Answer::Go
+}
+
+/// Whether a module may change clamps: only one that isn't clamped itself.
+#[total]
+pub fn may_change_clamps(own: &Clamp) -> bool
+    ensures { result ≡ specs.is_open own.now.level }
+{
+    match own.level {
+        Level::Open => true,
+        _ => false,
+    }
+}
+
+/// The most calls into modules that nest on one core.
+pub const DEEPEST: u32 = 32;
+
+/// Goes one call deeper, if there is room.
+#[total]
+pub fn enter(depth: &mut u32) -> bool
+    ensures entered { result ≡ true → (depth.new ≡ depth.old + 1) × (depth.new ≤ 32) }
+    ensures full { result ≡ false → (depth.new ≡ depth.old) × (32 ≤ depth.old) }
+{
+    if *depth < DEEPEST {
+        *depth += 1;
+        true
+    } else {
+        false
+    }
+}
+
+/// Comes back from a call that `enter` let in.
+#[total]
+pub fn leave(depth: &mut u32)
+    requires { 0 < depth.old }
+    ensures { depth.new + 1 ≡ depth.old }
+{
+    *depth -= 1;
+}

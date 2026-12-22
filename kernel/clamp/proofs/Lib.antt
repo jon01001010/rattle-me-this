@@ -1,0 +1,71 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, None, [], cond, eqb, false, inl, inr, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.clamp.specs use decide, is_hard, is_open, is_own, is_spent, used
+from Rattle.clamp.types use
+    Answer, Call, ChangesAnother, Clamp, Count, Go, Hard, Level, Limited, NotListed, Open, OverBudget, Own
+
+pub ruleset default_tactic = (auto)
+
+-- WHAT THE CLAMPS GUARANTEE
+
+-- An open module is never held.
+pub open_is_never_held : (clamp : Clamp) (n : ℕ) (call : Call) → clamp.level ≡ Open → decide clamp n call ≡ Go
+open_is_never_held record { level = Open; budget = b } n call _ = refl
+open_is_never_held record { level = Limited; budget = b } n call is = grind
+open_is_never_held record { level = Own; budget = b } n call is = grind
+open_is_never_held record { level = Hard; budget = b } n call is = grind
+
+-- One that is held to its own changes no other module's file.
+pub own_changes_no_other : (clamp : Clamp) (n : ℕ) (call : Call) →
+    is_own clamp.level ≡ true → decide clamp n call ≡ Go → call.changes_another ≡ false
+own_changes_no_other clamp n call own goes = grind
+
+-- A hard one calls only what is on its list, and changes no other module's file.
+pub hard_calls_its_list : (clamp : Clamp) (n : ℕ) (call : Call) →
+    clamp.level ≡ Hard → decide clamp n call ≡ Go → (call.is_listed ≡ true) × (call.changes_another ≡ false)
+hard_calls_its_list record { level = Hard; budget = b } n call _ goes = (grind , grind)
+hard_calls_its_list record { level = Open; budget = b } n call is _ = grind
+hard_calls_its_list record { level = Limited; budget = b } n call is _ = grind
+hard_calls_its_list record { level = Own; budget = b } n call is _ = grind
+
+-- With a budget, a call that goes is within it.
+within : (clamp : Clamp) (n : ℕ) (call : Call) →
+    is_open clamp.level ≡ false → clamp.budget ≢ 0 → decide clamp n call ≡ Go → n < clamp.budget
+within clamp n call held some goes = grind
+
+-- What goes, after an answer: one more, or not.
+abbrev after : Answer → (if_it_goes : ℕ) → (if_not : ℕ) → ℕ
+after Go more _ = 1 + more
+after OverBudget _ same = same
+after ChangesAnother _ same = same
+after NotListed _ same = same
+
+-- How many of these calls go, all in one second, when `n` have gone already.
+abbrev pub gone : Clamp → ℕ → List Call → ℕ
+gone clamp n [] = 0
+gone clamp n (call ∷ rest) = after (decide clamp n call) (gone clamp (n + 1) rest) (gone clamp n rest)
+
+-- However many calls it tries in a second, no more than its budget go.
+pub never_past_its_budget : (clamp : Clamp) (n : ℕ) (calls : List Call) →
+    is_open clamp.level ≡ false → clamp.budget ≢ 0 → n ≤ clamp.budget → n + gone clamp n calls ≤ clamp.budget
+never_past_its_budget clamp n [] held some room = omega
+never_past_its_budget clamp n (call ∷ rest) held some room =
+    step (never_past_its_budget clamp n rest held some room)
+        (λ less. never_past_its_budget clamp (n + 1) rest held some less) (decide clamp n call) refl
+  where
+    step : n + gone clamp n rest ≤ clamp.budget →
+        (n + 1 ≤ clamp.budget → (n + 1) + gone clamp (n + 1) rest ≤ clamp.budget) → (answer : Answer) → decide clamp n call ≡ answer →
+        n + after answer (gone clamp (n + 1) rest) (gone clamp n rest) ≤ clamp.budget
+    step same more Go goes =
+        let less : n < clamp.budget = within clamp n call held some goes in
+        let all : (n + 1) + gone clamp (n + 1) rest ≤ clamp.budget = more omega in
+        omega
+    step same _ OverBudget _ = same
+    step same _ ChangesAnother _ = same
+    step same _ NotListed _ = same

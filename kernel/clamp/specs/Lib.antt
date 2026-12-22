@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, None, [], cond, eqb, false, inl, inr, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.clamp.types use
+    Answer, Call, ChangesAnother, Clamp, Count, Go, Hard, Level, Limited, NotListed, Open, OverBudget, Own
+
+-- The calls made so far in this second. A new second starts from 0.
+abbrev pub used : Count → ℕ → ℕ
+used count second = cond (eqb count.second second) count.calls 0
+
+abbrev pub is_open : Level → Bool
+is_open Open = true
+is_open Limited = false
+is_open Own = false
+is_open Hard = false
+
+-- It may change no other module's file.
+abbrev pub is_own : Level → Bool
+is_own Open = false
+is_own Limited = false
+is_own Own = true
+is_own Hard = true
+
+-- It may call only what is on its list.
+abbrev pub is_hard : Level → Bool
+is_hard Open = false
+is_hard Limited = false
+is_hard Own = false
+is_hard Hard = true
+
+-- There is a budget, and `n` calls have used it up. A budget of 0 is no limit.
+abbrev pub is_spent : Clamp → ℕ → Bool
+is_spent clamp n = not (is_open clamp.level) && (not (eqb clamp.budget 0) && not (ltb n clamp.budget))
+
+-- NEos's rules, in its order, for a caller that has made `n` calls in this second.
+abbrev pub decide : Clamp → ℕ → Call → Answer
+decide clamp n call =
+    cond (is_spent clamp n) OverBudget
+        (cond (is_own clamp.level && call.changes_another) ChangesAnother
+            (cond (is_hard clamp.level && not call.is_listed) NotListed Go))

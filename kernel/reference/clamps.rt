@@ -1,0 +1,25 @@
+use clamp::{admit, enter, leave, Answer, Call, Clamp, Count, Level};
+fn main() {
+    let seconds = [5u32, 5, 5, 5, 6, 6, 9, 9, 9, 9, 9, 15, 15, 21, 21, 21, 21];
+    let levels = [Level::Open, Level::Limited, Level::Own, Level::Hard];
+    let budgets = [0u32, 1, 2, 3, 1000];
+    for level in levels { for budget in budgets { for p in 0u32..256 {
+        let clamp = Clamp { level, budget };
+        let mut count = Count { second: 0, calls: 0 };
+        let mut line = String::new();
+        let mut i = 0u32;
+        for second in seconds {
+            let call = Call { changes_another: (p >> (i % 4)) & 1 == 1, is_listed: (p >> (4 + i % 4)) & 1 == 1 };
+            line.push(match admit(&clamp, &mut count, second, call) {
+                Answer::Go => '0', Answer::OverBudget => '1', Answer::ChangesAnother => '2', Answer::NotListed => '3',
+            });
+            i += 1;
+        }
+        println!("{}", line);
+    } } }
+    let mut depth = 0u32;
+    let mut line = String::new();
+    for _ in 0u32..40 { line.push(if enter(&mut depth) { 'y' } else { 'n' }); }
+    leave(&mut depth);
+    println!("{} {}", line, depth);
+}

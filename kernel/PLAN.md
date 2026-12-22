@@ -95,8 +95,10 @@ While editing, run `bazel run //gate:gate.dev` in `kernel/`. Only `bazel build /
 
 **Changed on 2026-12-22, by the person's rule:** a module looks names up in its own domain only, and nothing is shared. So `find` does the
 work of `visible`, `share` and the old `find`, and rules N, D, F, S and P become the ones in [the README](README.md#the-gates-rules).
-✅ That part is proven, and `gate/break.py` breaks it in 18 ways, all refused.
-What is left of this step is `is_fresh`, `admit` and `enter`/`leave`. The order below is the old one.
+✅ That part is proven, and `break.py` breaks it in 18 ways, all refused.
+`admit`, `enter` and `leave` are proven
+too, in `clamp/`. The guard module still decides the clamps. `is_fresh` isn't needed while the system's domain is the only one. The order
+below is the old one.
 
 ### Order
 
