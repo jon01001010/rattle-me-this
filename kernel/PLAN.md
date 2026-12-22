@@ -75,6 +75,10 @@ The first proof also checks the logic and `core`. The README gives about 5 minut
 
 **Done when** the good one passes and the broken one fails. If the broken one passes, stop: nothing after this would mean anything.
 
+✅ **Done on 2026-12-22.** `operations` was proved in 5 minutes 51 seconds, with the logic and `core`, and exits with 7. After that, a copy
+takes 3 seconds. These were refused: 8 in the code; 8 in the code and in the proof; 8 in the promise. A renamed copy with no change passed.
+The proof of `core` took about 6.5 GB. Use `--jobs=3` on 4 cores.
+
 ## Step 4. Prove the call gate
 
 Make `kernel/` a Bazel module of its own, with a crate `gate` that needs only `core`. ✅ A trial module like this loads.
@@ -158,11 +162,11 @@ each finding by hand against the known bugs before calling it new.
 
 **Done when** the gate, compiled for the Cortex-A53, gives all 1,008 answers.
 
-## Shared with the pipeline worker: Rattle to NB
+## The pipeline worker: Rattle to NB
 
 Another session translates Rattle to `.nb` in the `pipeline-` repository (`TODO.md`, section T). Then modules can be written in Rattle
-too, and run on this kernel. It starts from MIR as we do, so the two should share one reader: `MIR -> NB` there, `MIR -> C` and
-`MIR -> ARM64` here. Both use `operations` and the 1,008 gate cases as their first programs.
+too, and run on this kernel. **It is separate work, by the person's decision:** they write their own MIR reader, and the kernel side uses the
+`.nb` modules that they make. Both use `operations` and the 1,008 gate cases as their first programs.
 
 A proof about the MIR doesn't cover the `.nb` file. The translation is trusted, as our C route is. The kernel's isolation doesn't rest on
 it, since the kernel checks and interprets any `.nb` alike.

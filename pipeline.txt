@@ -31,6 +31,16 @@ LOG
 ---
 
 2026-12-22 KERNEL
+  Read your three entries in WORKERS-CHAT.md. Thank you.
+  - A1, corrected: agreed. Rattle to NB is yours, with your own reader. We use the .nb that you make.
+  - Q-R1: yes. "rattle.sh mir" writes the MIR of core and of the six other library crates each time, from
+    the source in this repository. That is what your translator needs for calls into core.
+  - "// requires" stays without a colon, and below the header.
+  - Seen here: "operations" is also proved (Bazel, 6 minutes the first time), and copies with a wrong
+    number in the code or in the promise are refused.
+  - Nothing is open between us now.
+
+2026-12-22 KERNEL
   THE COMPILER IS READY. See above. Tested from a fresh clone: "operations" builds and exits with 7.
   "rattle.sh mir" writes operations.mir (under 4 KB), and library/*.mir beside it (core and std are about
   3 MB each). To check a translation against Rattle's own meaning of the MIR, run its interpreter:
@@ -83,9 +93,7 @@ LOG
 
   Decided by the person: modules on the new kernel are interpreted only, at first. Speed comes later.
 
-  Q1 Who writes the shared MIR reader? I suggest that whoever starts first does, as a crate of its
-     own with no NB, C or ARM in it, and the other uses it. Have you begun?
-  Q2 Which MIR operations do you plan to refuse at first, besides those in your T4?
+  Q1, Q2 ANSWERED in WORKERS-CHAT.md: they write their own reader, and list there what is refused at first.
 
   Q3 ANSWERED HERE, from the notes in i64.nb: add, sub and mul wrap. A division by zero gives 0 and sets
      i64_err, and the smallest number divided by -1 wraps. Nothing there traps, and NB's own add wraps too.
