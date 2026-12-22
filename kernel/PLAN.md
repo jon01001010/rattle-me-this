@@ -3,8 +3,8 @@
 Written on 2026-12-22, during stage 1 of the bootstrap. Commands start in `rattle/` unless they say otherwise.
 
 **In short:** start when stage 2 ends, not stage 5. Save the compiler, prove one known program, then prove the first rule of the
-call gate. The C route to the Pi and the hunt for compiler bugs follow. Booting comes last, since it needs both the gate and the
-C route.
+call gate. The C route puts that on the Pi first. A small ARM64 generator then replaces the C, and is proved last, so that the
+proof can reach the ARM instructions.
 
 | Marked | Means |
 |---|---|
@@ -174,7 +174,65 @@ kernel always asks. So a call into a module should need a value that only the ga
 
 **Done when** the board reports that all 1,008 cases pass with the gate from Rattle.
 
-## Step 9. Release the compiler, if wanted
+## Step 9. Rattle straight to ARM64, for the kernel only
+
+C gets us running, but then the C compiler has to be trusted. A generator for the kernel's subset removes it. It can be small, since
+kernel code uses little of ARM64. This counts the kinds of instruction in NEos and in our boot test:
+
+| Code | Kinds |
+|---|---|
+| All of the NEos image that is on its SD card, about 67,000 instructions | 147 |
+| Its `kernel.c`, compiled alone with flags of our own | 65, of which 38 make up 99% |
+| The call gate's checks in `pi/` | 29 |
+
+1. **Fix the subset:** integers, structs, enums, arrays, branches, loops and calls. No floats, `std`, `dyn` or threads. Anything else is
+   a build error.
+2. **Write the generator** on the MIR reader of step 6. Aim for about 40 kinds of instruction, and plain code over fast code. A guess is
+   2,000 to 4,000 lines. Step 6's count has to confirm it.
+3. **Compare three ways:** the interpreter, the C route and this one, on the 1,008 cases and on random programs, in QEMU and on the board.
+
+**Done when** the gate built this way passes on the board, and no test tells it from the C route.
+
+## Step 10. Prove the ARM64 code
+
+1. **Model the 40 or so instructions** in AnTT, from Arm's manual. Test the model against QEMU and the Pi with random inputs, since a
+   wrong model would prove nothing.
+2. **Prove one of these.** Choose after step 9, by trying both on `visible`:
+
+| Way | For | Against |
+|---|---|---|
+| The generator is right for every program | Done once | The larger proof |
+| Each build matches its MIR | Smaller, and the generator needn't be trusted. seL4 was done this way. | Each build needs its check to pass |
+
+3. **State what is left:** the front end, the model, the assembly of step 8, the lock below and the hardware.
+
+**Done when** a theorem says that the gate's ARM64 instructions do what its MIR says, and a wrong instruction makes it fail.
+
+This is a serious proof project, and the least certain step. If it stalls, step 9 still works as tested code.
+
+## Atomics on the Pi 3B+
+
+Rattle's logic has atomics. What it lacks is the load-exclusive and store-exclusive loop (`ldaxr`, `stxr`), which is the only way that
+this chip has to change a value in one step. The newer single instructions came with ARMv8.1. Plain acquire loads and release
+stores (`ldar`, `stlr`) are in ARMv8.0.
+
+**NEos's core needs only one such operation:** the swap in `spin_lock`. The rest are loads and stores.
+
+| Option | Works on the Pi | Proven | Effort |
+|---|---|---|---|
+| **A. One core decides,** and the others send it requests through queues | Yes | Can be, since a queue with one sender and one receiver needs only `ldar` and `stlr` | Small |
+| **B. One trusted lock,** a swap of about 4 instructions in assembly | Yes | No, but it is short enough to check by hand | Small |
+| **C. Prove that one swap loop** | Yes | Yes, for that fixed loop | Medium to hard |
+| D. Teach Rattle the exclusive instructions in general | Yes | Yes | Large, and nothing here needs it |
+
+**Start with A or B, and leave C for step 10.** For C, the proof has to show that if the store succeeds, nobody else wrote in between.
+That the loop ever ends depends on the chip, so claim only that it is right when it ends. More than one core also needs ARM's memory
+order in the model of step 10, which is most of the work. With A, the deciding core's own code needs none of that.
+
+**The MMU and caches have to be on first,** on every core. Exclusives aren't guaranteed to work on memory with the caches off, which is
+how `pi/` runs today. QEMU doesn't show this fault, so only the board can test it.
+
+## Step 11. Release the compiler, if wanted
 
 When stages 4 and 5 match, `build/rattle` could be a release on this fork, so that others can skip the bootstrap. It needs an
 "unofficial" label, the commit, the checksum, `LICENSE`, `NOTICE` and the licenses of what it links, such as AnTT's crates and musl.
@@ -183,7 +241,7 @@ When stages 4 and 5 match, `build/rattle` could be a release on this fork, so th
 
 ```
 stage 2 ─ 1 save ─ 2 Bazel ─ 3 known proof ─┬─ 4 gate ───────┬─ 7 core ─┐
-                                            ├─ 6 C to ARM64 ─┴──────────┴─ 8 boot
+                                            ├─ 6 C to ARM64 ─┴──────────┴─ 8 boot ─ 9 own ARM64 ─ 10 prove it
                                             └─ 5 compiler bugs
 ```
 
@@ -195,9 +253,14 @@ stage 2 ─ 1 save ─ 2 Bazel ─ 3 known proof ─┬─ 4 gate ────�
 | Memory runs out in stage 1's MIR batches | The script limits its jobs by free memory, and there are 28 GB of swap |
 | The gate needs more of the library than `core` | Prove that crate too, which costs time and not trust |
 | A compiler bug touches our code | Reduce it, write around it, and note it here |
+| The ARM64 proof is too large | Keep step 9 as tested code, and claim only what step 10 reached |
 | Real MIR needs far more operations than counted | Keep the kernel to simple code, with no `std`, `dyn` or threads |
 
 ## What we may say at the end
 
 **"A kernel with a proven core."** The rules would be proved of the MIR. The front end that made the MIR, the step through C, the C
-compiler, the boot code and the hardware stay trusted or tested. "A mathematically proven kernel" would claim more than that.
+compiler, the boot code and the hardware stay trusted or tested.
+
+After step 10: **"a kernel whose core is proven down to its ARM64 instructions."** The C compiler and our translator drop off that list.
+The front end, the ARM model, the boot code, any trusted lock and the hardware stay on it. "A mathematically proven kernel" would claim
+more than either.

@@ -12,6 +12,7 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 | Who may call what, domains, budgets, nesting | To be proven |
 | Module registry, page ownership, scheduling decisions | To be proven, later |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
+| A generator of our own from MIR to ARM64, later | To be proven, if [step 10](PLAN.md#step-10-prove-the-arm64-code) works out |
 | Boot, MMU, exceptions, timer, UART | Trusted, and kept small |
 
 Rattle's own theorem about executables covers x86-64 Linux only, and Rattle has no model of ARM64 or of the Pi's hardware.
