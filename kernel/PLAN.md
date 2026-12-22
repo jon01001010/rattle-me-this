@@ -166,12 +166,13 @@ kernel always asks. So a call into a module should need a value that only the ga
 | UART, timer, page tables | C | No |
 | Decisions | Rattle, through C | Up to the MIR |
 
-1. Boot in QEMU's `raspi3b` machine. Ubuntu's `qemu-system-arm` has a candidate to install here. ✅
-2. Print over the UART, then run the 1,008 cases on the board and print pass or fail.
-3. Write the image to an SD card, **which has to be done by hand**. It needs a Pi 3B+, a card and a 3.3 V USB serial cable. The
-   Pi's own boot files come from Raspberry Pi and stay out of this repository.
+1. Boot in QEMU's `raspi3b` machine, and run the 1,008 cases. ✅ [`pi/`](pi/README.md) does this, with the C gate for now.
+2. Do the same on the board. This doesn't need the compiler, so it can be done at any time.
+3. Write the image to an SD card, **which has to be done by hand**. It needs a Pi 3B+ and a card. A 3.3 V
+   USB serial cable helps, but the green light also shows the result. The Pi's own boot files stay out of this repository.
+4. Swap in the gate from step 6, and run it again in QEMU and on the board.
 
-**Done when** the board prints that all 1,008 cases pass.
+**Done when** the board reports that all 1,008 cases pass with the gate from Rattle.
 
 ## Step 9. Release the compiler, if wanted
 
