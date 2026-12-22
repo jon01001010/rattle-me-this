@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
 from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
 from std.Path use ap, subst, sym, ◌∙◌
-from Rattle.gate.types use Domain, Fenced, Function, Place
+from Rattle.gate.types use Domain, Fenced, Found, Function, Nothing, One, Place, Several
 
 -- Module `a` and module `b` are on one domain.
 abbrev pub Together : List Place → ℕ → ℕ → Type 0
@@ -15,3 +15,10 @@ Together places a b = (d : ℕ) × (get_elem? places a ≡ Some (Domain d)) × (
 abbrev pub Reaches : List Place → List Function → ℕ → ℕ → ℕ → Type 0
 Reaches places functions caller name i =
     (f : Function) × (get_elem? functions i ≡ Some f) × (f.name ≡ name) × Together places caller f.owner
+
+-- `found` is right about the first `n` functions, and no second one has turned up.
+abbrev pub Settled : List Place → List Function → ℕ → ℕ → ℕ → Found → Type 0
+Settled places functions caller name n Nothing = (j : ℕ) → j < n → ¬ Reaches places functions caller name j
+Settled places functions caller name n (One i) =
+    (i < n) × Reaches places functions caller name i × ((j : ℕ) → j < n → Reaches places functions caller name j → j ≡ i)
+Settled places functions caller name n Several = ⊥

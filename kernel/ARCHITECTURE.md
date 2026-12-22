@@ -97,7 +97,28 @@ a name is looked up in the caller's own domain and nowhere else. So a fenced mod
 nothing can find it. (The person, 2026-12-22: "All new modules need user to accept them, all are fenced and cant do anything. The os is
 domain dependent, anything not on the domain has no where and nothing to call".)
 
+**The architecture stays NEos's.** (The person, 2026-12-22: "Keep same architecture. Yes a module can change others...but only user can
+accept a module so its attack surface is usb in a parking lot".) So:
+
+- The person's accept is the one way in. What is inside is trusted, and system modules may change each other.
+- The IDE stays trusted, as decided on 2026-11-29: what it makes joins the system at once.
+- The main way to attack it is to get the person to accept something bad, like a USB stick found in a parking lot.
+
 **So nothing is shared between domains.** NEos has a list of shares and decided not to use it. The new gate doesn't have one.
+
+## What else `kernel.c` does
+
+Read in full on 2026-12-22. Beside the call path, the new kernel needs these:
+
+- **A name that several modules provide is refused** (`resolve_owner` in the shell). The gate does this.
+- **An entry isn't reused while anything still points at it.** A module can't leave while it is busy on another core or has calls waiting,
+  and a new one in its place starts with nothing.
+- **The kernel's own C counts as the system,** also in the middle of a module's call (`kernel_own_begin`).
+- **States:** only a module that is ready is called. Loading, dead and crashed ones aren't, and the number of arguments has to match.
+- **Clamps, set by the guard module:** open, limited, own (changes no other module's file), and hard (only what is on its list). A clamped
+  module can't change any clamp.
+- **Depth:** 32 nested calls on a core, and 128 KB of its stack is always left.
+- **Cores:** heavy modules get one of their own. A module moves only while it is idle. This decides speed, not safety.
 
 ## Open for the new kernel
 

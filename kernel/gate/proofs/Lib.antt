@@ -10,10 +10,10 @@ from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.gate.crate.needs use
-    find-loop-i-preserved-goal, find-returns-clause-all_of_its_domain-goal,
-    find-returns-then-caller-len-clause-all_of_its_domain-goal
-from Rattle.gate.specs use Reaches, Together
-from Rattle.gate.types use Domain, Fenced, Function, Place
+    find-loop-i-preserved-goal, find-returns-clause-nothing-goal, find-returns-clause-one-goal,
+    find-returns-then-caller-len-clause-nothing-goal
+from Rattle.gate.specs use Reaches, Settled, Together
+from Rattle.gate.types use Domain, Fenced, Found, Function, Nothing, One, Place, Several
 
 pub ruleset default_tactic = (auto)
 
@@ -21,28 +21,99 @@ pub ruleset default_tactic = (auto)
 nothing_past : {A : Type 0} (items : List A) (i : ℕ) (x : A) → length items ≤ i → get_elem? items i ≢ Some x
 nothing_past items i x past found = grind (at_bound, elements)
 
-pub find-returns-then-caller-len-clause-all_of_its_domain {𝓁} : find-returns-then-caller-len-clause-all_of_its_domain-goal {𝓁}
-find-returns-then-caller-len-clause-all_of_its_domain known _ i (f , at_i , named , (d , mine , its)) =
+-- A function that a call can go to is in the list.
+in_the_list : (places : List Place) (functions : List Function) (caller name j n : ℕ) →
+    length functions ≤ n → Reaches places functions caller name j → j < n
+in_the_list places functions caller name j n all (f , at_j , named , together) =
+    let cases : (j < n) ⊎ (n ≤ j) = omega in
+    elim cases [ inl lt ↦ lt | inr past ↦ absurd (nothing_past functions j f omega at_j) ]
+
+-- One more function, and the call can't go to it.
+keeps : (places : List Place) (functions : List Function) (caller name i next : ℕ) (found now : Found) →
+    next ≡ i + 1 → now ≡ found → ¬ Reaches places functions caller name i →
+    Settled places functions caller name i found → Settled places functions caller name next now
+keeps places functions caller name i next found now is_next same not_here settled =
+    subst (λ f. Settled places functions caller name next f) (sym same) (more found settled)
+  where
+    here : (j : ℕ) → j < next → (j < i) ⊎ (j ≡ i)
+    here j below = omega
+    more : (f : Found) → Settled places functions caller name i f → Settled places functions caller name next f
+    more Nothing none = λ j below reaches.
+        elim (here j below) [ inl lt ↦ none j lt reaches | inr is ↦ not_here (subst (λ k. Reaches places functions caller name k) is reaches) ]
+    more (One k) (lt , reaches , only) = (omega , reaches , λ j below other.
+        elim (here j below) [
+          | inl less ↦ only j less other
+          | inr is ↦ absurd (not_here (subst (λ k. Reaches places functions caller name k) is other))
+        ])
+    more Several never = never
+
+-- One more function, and it is the first that the call can go to.
+begins : (places : List Place) (functions : List Function) (caller name i next : ℕ) (found now : Found) →
+    next ≡ i + 1 → now ≡ One i → found ≡ Nothing → Reaches places functions caller name i →
+    Settled places functions caller name i found → Settled places functions caller name next now
+begins places functions caller name i next found now is_next same was reaches settled =
+    subst (λ f. Settled places functions caller name next f) (sym same) (omega , reaches , λ j below other.
+        let cases : (j < i) ⊎ (j ≡ i) = omega in
+        elim cases [
+          | inl less ↦ absurd (subst (λ f. Settled places functions caller name i f) was settled j less other)
+          | inr is ↦ is
+        ])
+
+-- After the whole list, `found` is right about every function.
+one_of_all : (places : List Place) (functions : List Function) (caller name n i : ℕ) (found : Found) →
+    length functions ≤ n → Settled places functions caller name n found → found ≡ One i →
+    Reaches places functions caller name i × ((j : ℕ) → Reaches places functions caller name j → j ≡ i)
+one_of_all places functions caller name n i found all settled is =
+    let at_one = subst (λ f. Settled places functions caller name n f) is settled in
+    (at_one.1 , λ j other. at_one.2 j (in_the_list places functions caller name j n all other) other)
+
+none_of_all : (places : List Place) (functions : List Function) (caller name n j : ℕ) (found : Found) →
+    length functions ≤ n → Settled places functions caller name n found → found ≡ Nothing → ¬ Reaches places functions caller name j
+none_of_all places functions caller name n j found all settled is other =
+    subst (λ f. Settled places functions caller name n f) is settled j (in_the_list places functions caller name j n all other) other
+
+pub find-returns-then-caller-len-clause-nothing {𝓁} : find-returns-then-caller-len-clause-nothing-goal {𝓁}
+find-returns-then-caller-len-clause-nothing known _ i (f , at_i , named , (d , mine , its)) =
     nothing_past known.args.places.now known.args.caller (Domain d) (grind only (known.if-caller-len.is, known.len.ensures.value)) mine
 
 pub find-loop-i-preserved {𝓁} : find-loop-i-preserved-goal {𝓁}
-find-loop-i-preserved known j below (f , at_j , named , (d , mine , its)) =
-    let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega in
-    elim cases [
-      | inl lt ↦ known.loop-i.invariant j lt (f , at_j , named , (d , mine , its))
-      | inr here ↦ elim known.after-if-name-name.branch [
-          | inl way ↦ elim way.after-match-places-then-owner-len.branch [ inl other ↦ grind (elements) | inr fenced ↦ grind (elements) ]
-          | inr way ↦ elim way.not-then-name-name.branch [ inl other ↦ grind (elements) | inr past ↦ grind (elements, at_bound) ]
-        ]
-    ]
+find-loop-i-preserved known = elim known.after-if-name-name.branch [
+    | inl way ↦ elim way.after-match-places-then-owner-len.branch [
+        | inl placed ↦ elim placed.if-its-domain.branch [
+            | inl same ↦ elim same.in_default.is [
+                | inl first ↦ begins _ _ _ _ known.loop-i.i known.i.result known.loop-i.found known.after-if-name-name.found
+                    known.i.is (grind only (way.found-is, placed.found-is, same.found-is)) first.is
+                    (known.element-functions.value , known.element-functions.is , way.if-name-name.is ,
+                        (known.in-Domain.field-0 , grind (known.element-places.is, known.in-Domain.is) ,
+                            grind (way.element-places-2.is, placed.in-Domain-places.is, same.if-its-domain.is)))
+                    known.loop-i.invariant
+                | inr full ↦ absurd (subst (λ f. Settled known.args.places.now known.args.functions.now known.args.caller known.args.name known.loop-i.i f) full.is known.loop-i.invariant)
+              ]
+            | inr other ↦ keeps _ _ _ _ known.loop-i.i known.i.result known.loop-i.found known.after-if-name-name.found
+                known.i.is (grind only (way.found-is, placed.found-is, other.found-is))
+                (λ (f , at_i , named , (d , mine , its)). grind (elements)) known.loop-i.invariant
+          ]
+        | inr fenced ↦ keeps _ _ _ _ known.loop-i.i known.i.result known.loop-i.found known.after-if-name-name.found
+            known.i.is (grind only (way.found-is, fenced.found-is))
+            (λ (f , at_i , named , (d , mine , its)). grind (elements)) known.loop-i.invariant
+      ]
+    | inr way ↦ keeps _ _ _ _ known.loop-i.i known.i.result known.loop-i.found known.after-if-name-name.found
+        known.i.is way.found-is
+        (λ (f , at_i , named , (d , mine , its)). elim way.not-then-name-name.branch [
+          | inl other ↦ grind (elements)
+          | inr past ↦ grind (elements, at_bound)
+        ]) known.loop-i.invariant
+  ]
 
-pub find-returns-clause-all_of_its_domain {𝓁} : find-returns-clause-all_of_its_domain-goal {𝓁}
-find-returns-clause-all_of_its_domain known _ j (f , at_j , named , (d , mine , its)) =
-    let cases : (j < known.loop-i.i) ⊎ (known.loop-i.i ≤ j) = omega in
-    elim cases [
-      | inl lt ↦ known.loop-i.invariant j lt (f , at_j , named , (d , mine , its))
-      | inr past ↦ nothing_past known.args.functions.now j f (grind only (known.loop-i-test.is, known.len-2.ensures.value, past)) at_j
-    ]
+pub find-returns-clause-one {𝓁} : find-returns-clause-one-goal {𝓁}
+find-returns-clause-one known i is =
+    one_of_all _ _ _ _ known.loop-i.i i known.loop-i.found
+        (grind only (known.loop-i-test.is, known.len-2.ensures.value)) known.loop-i.invariant is
+
+pub find-returns-clause-nothing {𝓁} : find-returns-clause-nothing-goal {𝓁}
+find-returns-clause-nothing known is j =
+    none_of_all _ _ _ _ known.loop-i.i j known.loop-i.found
+        (grind only (known.loop-i-test.is, known.len-2.ensures.value)) known.loop-i.invariant is
 
 -- THE RULE, for every list of places and functions, of any size.
 

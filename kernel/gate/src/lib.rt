@@ -39,29 +39,52 @@ pub fn accept(places: &mut [Place], id: usize, domain: u32)
     places[id] = Place::Domain(domain);
 }
 
+/// What `find` found.
+#[derive(Clone, Copy)]
+pub enum Found {
+    Nothing,
+    /// The function's place in the list.
+    One(usize),
+    /// Two or more functions have the name, so the call is refused: it isn't clear which one is meant.
+    Several,
+}
+
 /// Finds the function that a module's call goes to.
 #[total]
-pub fn find(places: &[Place], functions: &[Function], caller: usize, name: u32) -> Option<usize>
-    ensures only_its_domain { (i : ℕ) → result ≡ Some i → specs.Reaches places.now functions.now caller name i }
-    ensures all_of_its_domain { result ≡ None → (i : ℕ) → ¬ specs.Reaches places.now functions.now caller name i }
+pub fn find(places: &[Place], functions: &[Function], caller: usize, name: u32) -> Found
+    ensures one {
+        (i : ℕ) → result ≡ types.One i →
+            specs.Reaches places.now functions.now caller name i
+            × ((j : ℕ) → specs.Reaches places.now functions.now caller name j → j ≡ i)
+    }
+    ensures nothing { result ≡ types.Nothing → (i : ℕ) → ¬ specs.Reaches places.now functions.now caller name i }
+    ensures several {
+        result ≡ types.Several →
+            (i : ℕ) × (j : ℕ) × (i ≢ j)
+            × specs.Reaches places.now functions.now caller name i × specs.Reaches places.now functions.now caller name j
+    }
 {
     if caller >= places.len() {
-        return None;
+        return Found::Nothing;
     }
     let Place::Domain(domain) = places[caller] else {
-        return None;
+        return Found::Nothing;
     };
+    let mut found = Found::Nothing;
     let mut i = 0;
     while i < functions.len() {
         let function = functions[i];
         if function.name == name && function.owner < places.len() {
             if let Place::Domain(its) = places[function.owner] {
                 if its == domain {
-                    return Some(i);
+                    if let Found::One(_) = found {
+                        return Found::Several;
+                    }
+                    found = Found::One(i);
                 }
             }
         }
         i += 1;
     }
-    None
+    found
 }

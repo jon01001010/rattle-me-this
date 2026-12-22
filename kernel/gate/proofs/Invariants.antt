@@ -9,10 +9,10 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other
 from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.gate.crate.given use find-given
-from Rattle.gate.specs use Reaches
+from Rattle.gate.specs use Reaches, Settled
 
 abbrev pub find {𝓁} : find-given {𝓁, _}
 find = record {
-  loop-i = λ now. (j : ℕ) → j < now.i → ¬ Reaches now.places.now now.functions.now now.caller now.name j;
+  loop-i = λ now. Settled now.places.now now.functions.now now.caller now.name now.i now.found;
   loop-i-measure = λ now. length now.functions - now.i;
 }

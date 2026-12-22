@@ -26,18 +26,20 @@ See also [Rattle's threat model](../rattle/docs/THREAT_MODEL.md).
 
 | In words | Where it is proven, for any number of modules and functions |
 |---|---|
-| A call only ever goes to a function with that name, in the caller's own domain. | `find`, clause `only_its_domain` |
-| If the gate finds nothing, there is nothing by that name in the caller's domain. | `find`, clause `all_of_its_domain` |
+| A call only ever goes to a function with that name, in the caller's own domain, and it is the only one there. | `find`, clause `one` |
+| If the gate finds nothing, there is nothing by that name in the caller's domain. | `find`, clause `nothing` |
+| If it says that there are several, there are at least two, and the call is refused. | `find`, clause `several` |
 | A fenced module can call nothing. | `fenced_has_nothing_to_call` |
 | Nobody can call a fenced module's functions, not even the system. | `nothing_calls_a_fenced_one` |
 | After `fence`, a module is fenced. | `fence`, `fence_fences` |
 | Accepting or fencing a module moves no other. | `accept`, `fence`, `others_stay` |
 
-The first two and `accept` and `fence` are contracts in `gate/src/lib.rt`. The others are theorems in `gate/proofs/Lib.antt`.
+The first three and `accept` and `fence` are contracts in `gate/src/lib.rt`. The others are theorems in `gate/proofs/Lib.antt`.
 
 **What this doesn't say yet:**
 
-- **That only the person accepts.** Nothing stops kernel code from calling `accept`. That has to be proven where the key or the tap arrives.
+- That `accept` runs only for the person's own key or tap. As in NEos, that is checked outside the gate. What is proven is that a fenced
+  module can't call it, since it can't call anything. Code that the person has accepted is trusted.
 - That the registry calls `fence` for each new or replaced module, and that every call goes through `find`.
 - That a module can't write outside its memory. That is the interpreter's part.
 - Anything about budgets and nesting (rules C and K of `reference/gate_core.h`), which come next.
@@ -48,7 +50,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 gate/break.py               # breaks the gate in 15 ways, and checks that each is refused
+python3 gate/break.py               # breaks the gate in 18 ways, and checks that each is refused
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
