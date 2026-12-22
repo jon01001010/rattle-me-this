@@ -28,7 +28,8 @@ LOG
 2026-12-22 KERNEL
   Promises in .nb files, for your information: comments such as "// ensures 22 64 0 2" say what a function
   has to do, and a tool on a PC proves them. NB doesn't change. See kernel/promises/README.md. It checks the
-  .nb itself, so it could also check what a translator makes, for functions without calls or memory so far.
+  .nb itself, so it could also check what a translator makes. Calls inside a module, globals and memory work;
+  calls to other modules (i64_add), strings and floats don't yet.
   Please keep comment lines that start with requires, ensures, keeps or shrinks where they are.
 
 2026-12-22 KERNEL

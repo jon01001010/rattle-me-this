@@ -1,0 +1,144 @@
+// cas9: 1
+// name: memory
+// version: 1
+// category: library
+// description: examples of promises about calls, memory and globals
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public: pm_guest_put pm_fill pm_copy pm_two pm_sum pm_spend pm_twice pm_add_at
+// host:
+
+global budget 100
+
+// The rule that keeps guests apart: whatever a guest asks for, only its own memory changes.
+export func pm_guest_put -> i32
+  // requires inside 8 base size
+  // ensures only 8 base size
+  // ensures lt_u 32 where size
+  param base
+  param size
+  param where
+  param v
+  get where  get size  ge_u
+  if
+    push 0  return
+  end
+  get base  get where  add  get v  store8
+  push 1
+end
+
+export func pm_fill
+  // requires inside 8 p n
+  // ensures only 8 p n
+  // ensures filled 8 p n v
+  param p
+  param n
+  param v
+  local i
+  block
+    loop
+      // keeps only 8 p i
+      // keeps filled 8 p i v
+      // keeps le_u 32 i n
+      // shrinks sub 32 n i
+      get i  get n  eq  branch 1
+      get p  get i  add  get v  store8
+      get i  push 1  add  set i
+      jump 0
+    end
+  end
+end
+
+export func pm_copy
+  // requires inside 8 to n
+  // requires inside 8 from n
+  // requires apart 8 to n from n
+  // ensures only 8 to n
+  // ensures copied 8 to n from
+  param to
+  param from
+  param n
+  local i
+  block
+    loop
+      // keeps only 8 to i
+      // keeps copied 8 to i from
+      // keeps le_u 32 i n
+      // shrinks sub 32 n i
+      get i  get n  eq  branch 1
+      get to  get i  add
+      get from  get i  add  load8
+      store8
+      get i  push 1  add  set i
+      jump 0
+    end
+  end
+end
+
+// Two calls. It relies on what pm_fill ensures, and has to keep what pm_fill requires.
+export func pm_two
+  // requires inside 8 p n
+  // requires inside 8 q n
+  // requires apart 8 p n q n
+  // ensures only 8 p n q n
+  // ensures filled 8 p n number 1
+  // ensures filled 8 q n number 2
+  param p
+  param q
+  param n
+  get p  get n  push 1  call pm_fill
+  get q  get n  push 2  call pm_fill
+end
+
+// It calls itself, so it needs a shrinks of its own.
+export func pm_sum -> i32
+  // ensures mul 32 a n
+  // shrinks get n
+  param a
+  param n
+  get n  eqz
+  if
+    push 0  return
+  end
+  get a
+  get a  get n  push 1  sub  call pm_sum
+  add
+end
+
+// The budget goes down by one, or the answer is 0 and nothing changes.
+export func pm_spend -> i32
+  // ensures get answer  get before global budget push 0 ne  eq
+  // ensures get global budget  get before global budget get answer sub  eq
+  global_get budget  eqz
+  if
+    push 0  return
+  end
+  global_get budget  push 1  sub  global_set budget
+  push 1
+end
+
+// No ensures, so its code is checked where it is called.
+func double -> i32
+  param x
+  get x  get x  add
+end
+
+export func pm_twice -> i32
+  // ensures mul 32 x number 4
+  param x
+  get x  call double  call double
+end
+
+// It adds v to the number in memory at p.
+export func pm_add_at
+  // requires inside 8 p number 4
+  // ensures only 8 p number 4
+  // ensures get at p  get before at p get v add  eq
+  param p
+  param v
+  get p
+  get p  load  get v  add
+  store
+end
