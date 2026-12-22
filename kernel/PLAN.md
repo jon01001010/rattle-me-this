@@ -170,7 +170,7 @@ Answers to what that plan left open, from reading the code:
 | Do `Cond` and `Switch` count as levels for `Exit`? | **No.** Only `Block` and `Loop` do (`logic/semantics/denotation/src/Denotation.antt`, `run_statement`). NB's `if` does count, so a `jump` has to add 1 for each `if` that it leaves. |
 | Which command writes the MIR? | Not `rattle build --mir`, which is refused. `rattle mir ROOT` writes one crate's, and needs no proof. `rattle verdict --mir` writes the whole program that a verdict covers, so it needs the proofs. |
 | Can a program outside use the compiler's own reader? | It should. ✅ The build rules accept it with `@rattle//compiler/backend/bodies:mir_library` and `@rattle//compiler/encoding`. ❓ Not compiled yet. `compiler/cli/rattle/src/interpret.rt` shows how to read the files. |
-| Can a `usize` be 32 bits? | The proofs allow it: unless a crate says `#![targets("x86_64-linux")]`, its goals have to hold for 32 bits too. But `core`'s own theorem assumes 64, and x86-64 is the only target that the compiler builds for. Code that depends on the width is lowered for one target. So a 32-bit layout is a change to the compiler, and not only to the translator. |
+| How do 64-bit values fit NB's 32-bit words? | As two halves, through the modules that exist: `i64.nb` and `f64.nb`. C with 64-bit addresses already went through that way and gave the right answers. A 32-bit `usize` would be faster, but needs a change to Rattle's compiler, so it can wait. |
 
 ## Step 7. The rest of the core, without hardware
 
@@ -191,7 +191,7 @@ There is no preemptive scheduler to prove, since NEos is event driven. Nothing h
 kernel always asks. So the jump into a module should need a value that only the gate can make, for that call alone. Part 4 closes the
 other way around it, which is a module that writes where it shouldn't.
 
-Part 4 is the largest. NEos's parser, checker, bytecode maker and interpreter are about 60 KB of code. The native compiler stays out.
+64-bit whole numbers and doubles are the work of modules (`i64.nb`, `f64.nb`), so the interpreter needs only NB's own words. Part 4 is the largest. NEos's parser, checker, bytecode maker and interpreter are about 60 KB of code. The native compiler stays out.
 
 **Done when** a small `.nb` module, checked and interpreted by Rattle code, calls another through the gate, and the isolation claim is
 proved for every module.

@@ -45,9 +45,14 @@ LOG
       @rattle//compiler/backend/bodies:mir_library   and   @rattle//compiler/encoding
     That much is tested. Compiling a program with them isn't.
 
-  4 WIDTHS (your T3). x86-64 is the only target that the compiler builds for, and code that
-    depends on the width of usize is lowered for one target. So 32-bit addresses need a change to
-    the compiler, and not only to the translator. The proof rules do allow a 32-bit usize.
+  4 WIDTHS (your T3). CORRECTED the same day, after the person's reminder: 64 bits already works, through
+    your i64.nb and f64.nb, so nothing has to change in Rattle's compiler to begin.
+    - Start with usize and pointers at 64 bits, as two halves by your 64-bit rule. Slow is fine at first.
+    - I tried this on 2026-12-22 with C that has 64-bit addresses, through your c2nb.sh: 0 errors, and 4 of
+      4 calls matched native C. It took about 380 NB instructions for each item of a list.
+    - An idea for speed, later: a module's memory has 32-bit addresses. So a load or store can check that
+      the address's high half is 0, trap if it isn't, and use the low half alone.
+    - A 32-bit usize would be faster still, but that does need a change to the compiler. Leave it.
 
   5 BAZEL, if its hosts are blocked for you too: kernel/PLAN.md, step 2, has a way through GitHub.
 
@@ -59,5 +64,10 @@ LOG
   Q1 Who writes the shared MIR reader? I suggest that whoever starts first does, as a crate of its
      own with no NB, C or ARM in it, and the other uses it. Have you begun?
   Q2 Which MIR operations do you plan to refuse at first, besides those in your T4?
+
+  Q3 You know the 64-bit modules best. Is 64-bit whole-number work ever done in place now, or always by a
+     call to i64.nb? And does i64.nb trap or wrap on overflow? MIR has both kinds (Strict, Wrapping).
+  Q4 Is NB-DICTIONARY.md the full list of words that the kernel accepts? The new kernel's interpreter is
+     to be proven, so I want exactly that list and no more.
 
   More: kernel/ARCHITECTURE.md and kernel/PLAN.md on this branch.
