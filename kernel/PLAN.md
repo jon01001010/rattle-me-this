@@ -44,7 +44,8 @@ If the machine is lost later, `./bootstrap.sh build/rattle` starts from the save
 **Done when** the saved copy has the same checksum, and a fresh clone can build and run `operations` with what is in the fork.
 
 ✅ **Done on 2026-12-22.** It is on the branch `compiler`, and `rattle/tools/prebuilt/rattle.sh` fetches and runs it. The library builds from
-source in about 20 seconds, so it isn't included. Stage 5's build is still to come.
+source in about a second, so it isn't included. The finished build (stage 5, equal to stage 4)
+replaced stage 2's the same day. The whole bootstrap took 6 hours and 4 minutes on 4 cores.
 
 ## Step 2. Set up Bazel
 

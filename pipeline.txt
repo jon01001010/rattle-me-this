@@ -15,16 +15,16 @@ How to use this file
 
 COMPILER STATUS  (KERNEL keeps this up to date)
 -----------------------------------------------
-READY since 2026-12-22, on the branch "compiler". Unofficial, from stage 2 of 5, and no theorem covers it.
+READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem covers it.
+  Replaced the same day by the finished one (stage 5, equal to stage 4). Run "get" again if yours is older.
   In a checkout of fuzz-and-platforms, on x86-64 Linux with AVX2:
 
     rattle/tools/prebuilt/rattle.sh get                       fetches it, and checks its checksum
-    rattle/tools/prebuilt/rattle.sh build NAME ROOT OUTPUT    a program from its main.rt, about 20 s
-    rattle/tools/prebuilt/rattle.sh mir NAME ROOT OUTPUT      its MIR and the library's, about 70 s
+    rattle/tools/prebuilt/rattle.sh build NAME ROOT OUTPUT    a program from its main.rt, about 1 s
+    rattle/tools/prebuilt/rattle.sh mir NAME ROOT OUTPUT      its MIR and the library's, about 5 s
 
-  sha256 of the unpacked file: 3afba12bb911d5190573d1c0f68495464d0339aaf7f8f4f2093ca90cd20c286c
+  sha256 of the unpacked file: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
   Built from anthropics/rattle at 3237c14, unchanged. It includes the prover, but proofs need Bazel too.
-  The optimized one (stage 5) may replace it later. It will be faster, and should do the same.
 
 
 LOG
