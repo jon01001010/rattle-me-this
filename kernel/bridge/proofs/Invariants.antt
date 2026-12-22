@@ -8,14 +8,15 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other
 from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.bridge.crate.given use
-    clear-given, copy-given, fetch-given, give-given, measure-given, plan-given, point-given
+    clear-given, fetch-given, give-given, load-given, measure-given, plan-given, point-given
 from Rattle.bridge.specs use Answered, Covered, Planned, aim, sent
+from Rattle.memory.specs use Full, Step, byte
 from Rattle.bridge.types use Piece
 
-abbrev pub copy {𝓁} : copy-given {𝓁, _}
-copy = record {
+abbrev pub load {𝓁} : load-given {𝓁, _}
+load = record {
   loop-i = λ now. (now.i ≤ now.n) × (length now.to.old ≡ length now.args.to.old)
-    × ((j : ℕ) → j < now.i → get_elem? now.to.old (now.at + j) ≡ get_elem? now.from.now (now.start + j))
+    × ((j : ℕ) → j < now.i → get_elem? now.to.old (now.at + j) ≡ byte now.map.now now.bytes.now (now.start + j))
     × ((j : ℕ) → (j < now.at) ⊎ (now.at + now.i ≤ j) → get_elem? now.to.old j ≡ get_elem? now.args.to.old j);
   loop-i-measure = λ now. now.n - now.i;
 }
@@ -30,15 +31,15 @@ clear = record {
 
 abbrev pub measure {𝓁} : measure-given {𝓁, _}
 measure = record {
-  loop-len = λ now. (now.len ≤ 4096) × (0 < now.len → now.start + now.len ≤ length now.memory.now)
-    × ((j : ℕ) → j < now.len → get_elem? now.memory.now (now.start + j) ≢ Some 0);
+  loop-len = λ now. (now.len ≤ 4096) × (0 < now.len → now.start + now.len ≤ now.pages * 65536)
+    × ((j : ℕ) → j < now.len → byte now.map.now now.bytes.now (now.start + j) ≢ Some 0);
   loop-len-measure = λ now. 4096 - now.len;
 }
 
 abbrev pub plan {𝓁} : plan-given {𝓁, _}
 plan = record {
   loop-a = λ now. (length now.pieces.old ≡ 4) × (now.a ≤ length now.kinds.now)
-    × Planned now.memory.now now.kinds.now now.args.values.old now.values.old now.pieces.old now.count now.total now.a;
+    × Planned (byte now.map.now now.bytes.now) (now.pages * 65536) now.kinds.now now.args.values.old now.values.old now.pieces.old now.count now.total now.a;
   loop-a-measure = λ now. length now.kinds - now.a;
 }
 
@@ -46,7 +47,7 @@ abbrev pub fetch {𝓁} : fetch-given {𝓁, _}
 fetch = record {
   loop-i = λ now. (length now.stage.old ≡ length now.args.stage.old)
     × ((k : ℕ) (p : Piece) (j : ℕ) → k < now.i → k < now.job.count → get_elem? now.pieces.now k ≡ Some p → j < p.len →
-        get_elem? now.stage.old (p.offset + j) ≡ sent now.memory.now p j);
+        get_elem? now.stage.old (p.offset + j) ≡ sent (byte now.map.now now.bytes.now) p j);
   loop-i-measure = λ now. now.job.count - now.i;
 }
 
@@ -62,10 +63,12 @@ point = record {
 
 abbrev pub give {𝓁} : give-given {𝓁, _}
 give = record {
-  loop-i = λ now. (now.i ≤ now.job.count) × (length now.memory.old ≡ length now.args.memory.old)
+  loop-i = λ now. (now.i ≤ now.job.count)
+    × Step now.me now.pages now.args.map.old now.args.frames.old now.args.bytes.old now.map.old now.frames.old now.bytes.old
     × ((j : ℕ) →
-        ((get_elem? now.memory.old j ≡ get_elem? now.args.memory.old j)
-          × (¬ Covered now.pieces.now now.i (length now.args.memory.old) j))
-        ⊎ Answered now.pieces.now now.i (length now.args.memory.old) now.stage.now j (get_elem? now.memory.old j));
+        ((byte now.map.old now.bytes.old j ≡ byte now.args.map.old now.args.bytes.old j)
+          × (now.all ≡ true → ¬ Covered now.pieces.now now.i (now.pages * 65536) j))
+        ⊎ Answered now.pieces.now now.i (now.pages * 65536) now.stage.now j (byte now.map.old now.bytes.old j))
+    × (now.all ≡ false → Full now.frames.old);
   loop-i-measure = λ now. now.job.count - now.i;
 }

@@ -3,4 +3,5 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "bridge",
     visibility = ["//visibility:public"],
+    deps = ["//memory"],
 )

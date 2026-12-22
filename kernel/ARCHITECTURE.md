@@ -106,6 +106,16 @@ accept a module so its attack surface is usb in a parking lot".) So:
 
 **So nothing is shared between domains.** NEos has a list of shares and decided not to use it. The new gate doesn't have one.
 
+**NEos's way is the default, also for how a thing is done.** (The person, 2026-12-22: "maybe defer to the already working kernel for how
+to??") We leave it only where the proof needs that, and say so first. So far:
+
+| What | NEos | Here | |
+|---|---|---|---|
+| A module's memory | Two blocks that grow, move and join | Frames from one pool, each with its owner | Kept: "Keep mem pool and adjust if there is an issue". |
+| Reading memory that was never written | Takes a granule | Takes nothing, and reads 0 | A module can't tell. |
+| The bridge finds no room | Decided for each argument | Decided for all of a call's arguments together | They point nowhere, as in NEos. |
+| Tables of modules and functions | Grow, and are searched by a hash | Fixed size, searched one by one | To be done NEos's way, once speed matters. |
+
 ## Where NEos has already written it down
 
 Read these before designing a part.

@@ -3,14 +3,19 @@
 //! 1. `collect`, on the caller's side: `plan` looks at the arguments and gives each piece its offset, one after the other,
 //!    and `fetch` copies the pieces from the caller's memory to the stage.
 //! 2. `put`, on the callee's side: `choose` picks where they go in its bridge, and `point` makes the arguments point there.
-//! 3. After the call, `copy` brings them back to the stage.
+//! 3. After the call, `load` brings them back to the stage.
 //! 4. `give`, on the caller's side, writes the callee's answers into the caller's memory.
+//!
+//! A module's memory is reached only through `memory`: its `read_byte` and `write`.
 //!
 //! For a callee without a bridge there is no 3 and no 4.
 
 #![targets("x86_64-linux")]
 
+use memory::{read_byte, write, Frame, Wrote};
+
 ghost { from native.List use get_elem? };
+ghost { from Rattle.memory.specs use Full, Sound, Step, byte };
 
 /// The most bytes that are copied for one argument.
 pub const MOST: usize = 4096;
@@ -46,16 +51,19 @@ pub struct Piece {
     pub offset: usize,
 }
 
-/// Copies `n` bytes.
+/// Copies `n` bytes out of a module's memory.
 #[total]
-pub fn copy(to: &mut [u8], at: usize, from: &[u8], start: usize, n: usize)
-    requires { (at + n ≤ length to.old) × (start + n ≤ length from.now) }
-    ensures inside { (j : ℕ) → j < n → get_elem? to.new (at + j) ≡ get_elem? from.now (start + j) }
+pub fn load(
+    me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8], start: usize,
+    to: &mut [u8], at: usize, n: usize,
+)
+    requires { Sound me pages map.now frames.now bytes.now × (start + n ≤ pages * 65536) × (at + n ≤ length to.old) }
+    ensures inside { (j : ℕ) → j < n → get_elem? to.new (at + j) ≡ byte map.now bytes.now (start + j) }
     ensures outside { (j : ℕ) → (j < at) ⊎ (at + n ≤ j) → get_elem? to.new j ≡ get_elem? to.old j }
 {
     let mut i = 0;
     while i < n {
-        to[at + i] = from[start + i];
+        to[at + i] = read_byte(me, pages, map, frames, bytes, start + i);
         i += 1;
     }
 }
@@ -82,26 +90,28 @@ pub struct Extent {
     pub has_end: bool,
 }
 
-/// Measures a text: up to its 0, or `MOST` bytes, or the end of the memory.
+/// Measures a text: up to its 0, or `MOST` bytes, or the end of the module's addresses.
 #[total]
-pub fn measure(memory: &[u8], start: usize) -> Extent
+pub fn measure(me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8], start: usize) -> Extent
+    requires { Sound me pages map.now frames.now bytes.now }
     ensures most { result.len ≤ 4096 }
-    ensures inside { 0 < result.len → start + result.len ≤ length memory.now }
-    ensures end { result.has_end ≡ true → (0 < result.len) × (get_elem? memory.now (start + result.len - 1) ≡ Some 0) }
+    ensures inside { 0 < result.len → start + result.len ≤ pages * 65536 }
+    ensures end { result.has_end ≡ true → (0 < result.len) × (byte map.now bytes.now (start + result.len - 1) ≡ Some 0) }
     ensures no_end {
         result.has_end ≡ false →
-            ((result.len ≡ 4096) ⊎ (length memory.now ≤ start + result.len))
-            × ((j : ℕ) → j < result.len → get_elem? memory.now (start + j) ≢ Some 0)
+            ((result.len ≡ 4096) ⊎ (pages * 65536 ≤ start + result.len))
+            × ((j : ℕ) → j < result.len → byte map.now bytes.now (start + j) ≢ Some 0)
     }
 {
+    let size = pages * 65536;
     let mut len = 0;
     while len < MOST {
-        if start >= memory.len() || len >= memory.len() - start {
+        if start >= size || len >= size - start {
             return Extent { len, has_end: false };
         }
-        let byte = memory[start + len];
+        let value = read_byte(me, pages, map, frames, bytes, start + len);
         len += 1;
-        if byte == 0 {
+        if value == 0 {
             return Extent { len, has_end: true };
         }
     }
@@ -150,13 +160,16 @@ pub enum Taken {
 
 /// Looks at argument `a`.
 #[total]
-pub fn take(memory: &[u8], kinds: &[Kind], values: &[u32], a: usize, offset: usize) -> Taken
-    requires { (a < length kinds.now) × (length kinds.now ≡ length values.now) }
+pub fn take(
+    me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8],
+    kinds: &[Kind], values: &[u32], a: usize, offset: usize,
+) -> Taken
+    requires { Sound me pages map.now frames.now bytes.now × (a < length kinds.now) × (length kinds.now ≡ length values.now) }
     ensures nothing { result ≡ types.Nothing → ¬ specs.HandedOver kinds.now values.now a }
     ensures refused { result ≡ types.Refused → specs.HandedOver kinds.now values.now a }
     ensures it {
         (p : types.Piece) → result ≡ types.It p →
-            specs.Right memory.now kinds.now values.now p × (p.argument ≡ a) × (p.offset ≡ offset)
+            specs.Right (byte map.now bytes.now) (pages * 65536) kinds.now values.now p × (p.argument ≡ a) × (p.offset ≡ offset)
     }
 {
     let kind = kinds[a];
@@ -177,12 +190,12 @@ pub fn take(memory: &[u8], kinds: &[Kind], values: &[u32], a: usize, offset: usi
         }
         let is_whole = wanted <= 4096;
         let len = if is_whole { wanted as usize } else { MOST };
-        if !is_room(kind) && (from > memory.len() || len > memory.len() - from) {
+        if !is_room(kind) && (from > pages * 65536 || len > pages * 65536 - from) {
             return Taken::Refused;
         }
         return Taken::It(Piece { argument: a, kind, from, len, is_whole, offset });
     }
-    let extent = measure(memory, from);
+    let extent = measure(me, pages, map, frames, bytes, from);
     if extent.len == 0 {
         return Taken::Refused;
     }
@@ -199,18 +212,21 @@ pub struct Job {
 
 /// Looks at all arguments, and lists the pieces. A length that is too long becomes the length that the callee gets.
 #[total]
-pub fn plan(memory: &[u8], kinds: &[Kind], values: &mut [u32], pieces: &mut [Piece]) -> Option<Job>
-    requires { (length kinds.now ≡ length values.old) × (length pieces.old ≡ 4) }
+pub fn plan(
+    me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8],
+    kinds: &[Kind], values: &mut [u32], pieces: &mut [Piece],
+) -> Option<Job>
+    requires { Sound me pages map.now frames.now bytes.now × (length kinds.now ≡ length values.old) × (length pieces.old ≡ 4) }
     ensures {
         (job : types.Job) → result ≡ Some job →
-            specs.Planned memory.now kinds.now values.old values.new pieces.new job.count job.total (length kinds.now)
+            specs.Planned (byte map.now bytes.now) (pages * 65536) kinds.now values.old values.new pieces.new job.count job.total (length kinds.now)
     }
 {
     let mut count = 0;
     let mut total = 0;
     let mut a = 0;
     while a < kinds.len() {
-        match take(memory, kinds, values, a, total) {
+        match take(me, pages, map, frames, bytes, kinds, values, a, total) {
             Taken::Nothing => {}
             Taken::Refused => return None,
             Taken::It(piece) => {
@@ -232,12 +248,15 @@ pub fn plan(memory: &[u8], kinds: &[Kind], values: &mut [u32], pieces: &mut [Pie
 
 /// Copies one piece to the stage. Room for the callee is cleared, so that it doesn't see what an earlier call left there.
 #[total]
-fn fetch_one(memory: &[u8], piece: Piece, stage: &mut [u8])
+fn fetch_one(
+    me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8],
+    piece: Piece, stage: &mut [u8],
+)
     requires {
-        (0 < piece.len) × (piece.offset + piece.len ≤ length stage.old)
-        × (specs.is_room piece.kind ≡ false → piece.from + piece.len ≤ length memory.now)
+        Sound me pages map.now frames.now bytes.now × (0 < piece.len) × (piece.offset + piece.len ≤ length stage.old)
+        × (specs.is_room piece.kind ≡ false → piece.from + piece.len ≤ pages * 65536)
     }
-    ensures inside { (j : ℕ) → j < piece.len → get_elem? stage.new (piece.offset + j) ≡ specs.sent memory.now piece j }
+    ensures inside { (j : ℕ) → j < piece.len → get_elem? stage.new (piece.offset + j) ≡ specs.sent (byte map.now bytes.now) piece j }
     ensures outside {
         (j : ℕ) → (j < piece.offset) ⊎ (piece.offset + piece.len ≤ j) → get_elem? stage.new j ≡ get_elem? stage.old j
     }
@@ -245,7 +264,7 @@ fn fetch_one(memory: &[u8], piece: Piece, stage: &mut [u8])
     if is_room(piece.kind) {
         clear(stage, piece.offset, piece.len);
     } else {
-        copy(stage, piece.offset, memory, piece.from, piece.len);
+        load(me, pages, map, frames, bytes, piece.from, stage, piece.offset, piece.len);
         if !is_paired(piece.kind) && !piece.is_whole {
             stage[piece.offset + piece.len - 1] = 0;
         }
@@ -254,19 +273,22 @@ fn fetch_one(memory: &[u8], piece: Piece, stage: &mut [u8])
 
 /// Copies all pieces from the caller's memory to the stage.
 #[total]
-pub fn fetch(memory: &[u8], pieces: &[Piece], job: Job, stage: &mut [u8])
+pub fn fetch(
+    me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8],
+    pieces: &[Piece], job: Job, stage: &mut [u8],
+)
     requires {
-        specs.Laid pieces.now job.count job.total × specs.Readable memory.now pieces.now job.count
+        Sound me pages map.now frames.now bytes.now × specs.Laid pieces.now job.count job.total × specs.Readable (pages * 65536) pieces.now job.count
         × (job.total ≤ length stage.old)
     }
     ensures {
         (k : ℕ) (p : types.Piece) (j : ℕ) → k < job.count → get_elem? pieces.now k ≡ Some p → j < p.len →
-            get_elem? stage.new (p.offset + j) ≡ specs.sent memory.now p j
+            get_elem? stage.new (p.offset + j) ≡ specs.sent (byte map.now bytes.now) p j
     }
 {
     let mut i = 0;
     while i < job.count {
-        fetch_one(memory, pieces[i], stage);
+        fetch_one(me, pages, map, frames, bytes, pieces[i], stage);
         i += 1;
     }
 }
@@ -309,67 +331,95 @@ pub fn point(pieces: &[Piece], job: Job, values: &mut [u32], has_bridge: bool, s
 }
 
 /// Writes what the callee put in its `out` pieces into the caller's memory. One that isn't all inside that memory is left out.
+/// The answer is `false` if one had to be left out because no frame is free.
 #[total]
-pub fn give(pieces: &[Piece], job: Job, stage: &[u8], memory: &mut [u8])
-    requires { specs.Laid pieces.now job.count job.total × (job.total ≤ length stage.now) }
-    ensures {
-        (j : ℕ) →
-            ((get_elem? memory.new j ≡ get_elem? memory.old j) × (¬ specs.Covered pieces.now job.count (length memory.old) j))
-            ⊎ specs.Answered pieces.now job.count (length memory.old) stage.now j (get_elem? memory.new j)
+pub fn give(
+    me: usize, pages: usize, map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8],
+    pieces: &[Piece], job: Job, stage: &[u8],
+) -> bool
+    requires {
+        Sound me pages map.old frames.old bytes.old × specs.Laid pieces.now job.count job.total × (job.total ≤ length stage.now)
     }
+    ensures step { Step me pages map.old frames.old bytes.old map.new frames.new bytes.new }
+    ensures bytes {
+        (j : ℕ) →
+            ((byte map.new bytes.new j ≡ byte map.old bytes.old j)
+                × (result ≡ true → ¬ specs.Covered pieces.now job.count (pages * 65536) j))
+            ⊎ specs.Answered pieces.now job.count (pages * 65536) stage.now j (byte map.new bytes.new j)
+    }
+    ensures full { result ≡ false → Full frames.new }
 {
+    let mut all = true;
     let mut i = 0;
     while i < job.count {
         let piece = pieces[i];
-        if is_room(piece.kind) && piece.from <= memory.len() && piece.len <= memory.len() - piece.from {
-            copy(memory, piece.from, stage, piece.offset, piece.len);
+        if is_room(piece.kind) {
+            match write(me, pages, map, frames, bytes, piece.from, &stage[piece.offset..piece.offset + piece.len]) {
+                Wrote::NoRoom => all = false,
+                _ => {}
+            }
         }
         i += 1;
     }
+    all
 }
 
 /// Before the call, on the caller's side. `None` refuses the call.
 #[total]
-pub fn collect(memory: &[u8], kinds: &[Kind], values: &mut [u32], pieces: &mut [Piece], stage: &mut [u8]) -> Option<Job>
-    requires { (length kinds.now ≡ length values.old) × (length pieces.old ≡ 4) × (16384 ≤ length stage.old) }
+pub fn collect(
+    me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8],
+    kinds: &[Kind], values: &mut [u32], pieces: &mut [Piece], stage: &mut [u8],
+) -> Option<Job>
+    requires {
+        Sound me pages map.now frames.now bytes.now
+        × (length kinds.now ≡ length values.old) × (length pieces.old ≡ 4) × (16384 ≤ length stage.old)
+    }
     ensures planned {
         (job : types.Job) → result ≡ Some job →
-            specs.Planned memory.now kinds.now values.old values.new pieces.new job.count job.total (length kinds.now)
+            specs.Planned (byte map.now bytes.now) (pages * 65536) kinds.now values.old values.new pieces.new job.count job.total (length kinds.now)
             × (job.total ≤ 16384)
     }
     ensures staged {
         (job : types.Job) → result ≡ Some job →
             (k : ℕ) (p : types.Piece) (j : ℕ) → k < job.count → get_elem? pieces.new k ≡ Some p → j < p.len →
-                get_elem? stage.new (p.offset + j) ≡ specs.sent memory.now p j
+                get_elem? stage.new (p.offset + j) ≡ specs.sent (byte map.now bytes.now) p j
     }
 {
-    let Some(job) = plan(memory, kinds, values, pieces) else {
+    let Some(job) = plan(me, pages, map, frames, bytes, kinds, values, pieces) else {
         return None;
     };
-    fetch(memory, pieces, job, stage);
+    fetch(me, pages, map, frames, bytes, pieces, job, stage);
     Some(job)
 }
 
 /// Before the call, on the callee's side: into its bridge, from `base` up to `top`. The result is where the pieces start.
+/// `None`: no frame is free for them. Then nothing is written, and all pointer arguments point nowhere, as without a bridge.
 #[total]
 pub fn put(
-    memory: &mut [u8], base: usize, top: usize, used: &mut usize, pieces: &[Piece], job: Job, stage: &[u8], values: &mut [u32],
-) -> usize
+    me: usize, pages: usize, map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8],
+    base: usize, top: usize, used: &mut usize, pieces: &[Piece], job: Job, stage: &[u8], values: &mut [u32],
+) -> Option<usize>
     requires {
-        specs.Laid pieces.now job.count job.total × specs.Fits pieces.now job.count (length values.old)
+        Sound me pages map.old frames.old bytes.old
+        × specs.Laid pieces.now job.count job.total × specs.Fits pieces.now job.count (length values.old)
         × (job.total ≤ 16384) × (job.total ≤ length stage.now)
-        × (base + 16384 ≤ top) × (top ≤ length memory.old) × (top ≤ 4294967040)
+        × (base + 16384 ≤ top) × (top ≤ pages * 65536)
     }
-    ensures only_the_bridge { (j : ℕ) → (j < base) ⊎ (top ≤ j) → get_elem? memory.new j ≡ get_elem? memory.old j }
-    ensures inside { (base ≤ result) × (result + job.total ≤ top) }
-    ensures used { used.new ≡ result + job.total }
+    ensures step { Step me pages map.old frames.old bytes.old map.new frames.new bytes.new }
+    ensures only_the_bridge { (a : ℕ) → (a < base) ⊎ (top ≤ a) → byte map.new bytes.new a ≡ byte map.old bytes.old a }
+    ensures inside { (start : ℕ) → result ≡ Some start → (base ≤ start) × (start + job.total ≤ top) × (used.new ≡ start + job.total) }
     ensures pointers {
-        (k : ℕ) (p : types.Piece) → k < job.count → get_elem? pieces.now k ≡ Some p →
-            get_elem? values.new p.argument ≡ Some (result + p.offset)
+        (start k : ℕ) (p : types.Piece) → result ≡ Some start → k < job.count → get_elem? pieces.now k ≡ Some p →
+            get_elem? values.new p.argument ≡ Some (start + p.offset)
     }
     ensures placed {
-        (k : ℕ) (p : types.Piece) (j : ℕ) → k < job.count → get_elem? pieces.now k ≡ Some p → j < p.len →
-            get_elem? memory.new (result + p.offset + j) ≡ get_elem? stage.now (p.offset + j)
+        (start k : ℕ) (p : types.Piece) (j : ℕ) → result ≡ Some start → k < job.count → get_elem? pieces.now k ≡ Some p → j < p.len →
+            byte map.new bytes.new (start + p.offset + j) ≡ get_elem? stage.now (p.offset + j)
+    }
+    ensures nowhere {
+        result ≡ None → Full frames.new × ((a : ℕ) → byte map.new bytes.new a ≡ byte map.old bytes.old a)
+            × ((k : ℕ) (p : types.Piece) → k < job.count → get_elem? pieces.now k ≡ Some p →
+                get_elem? values.new p.argument ≡ Some 4294967040)
     }
     ensures others {
         (j : ℕ) → ((k : ℕ) (p : types.Piece) → k < job.count → get_elem? pieces.now k ≡ Some p → p.argument ≢ j) →
@@ -377,7 +427,15 @@ pub fn put(
     }
 {
     let start = choose(base, top, used, job.total);
-    copy(memory, start, stage, 0, job.total);
-    point(pieces, job, values, true, start);
-    start
+    match write(me, pages, map, frames, bytes, start, &stage[0..job.total]) {
+        Wrote::Done => {
+            point(pieces, job, values, true, start);
+            Some(start)
+        }
+        _ => {
+            *used = start;
+            point(pieces, job, values, false, 0);
+            None
+        }
+    }
 }

@@ -44,3 +44,4 @@ pub record Step (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame)
   pub apart : Apart me frames bytes frames' bytes'
   pub long : (length map' ≡ length map) × (length frames' ≡ length frames)
   pub kept : (g f : ℕ) → get_elem? map g ≡ Some (Some f) → get_elem? map' g ≡ Some (Some f)
+  pub none_freed : (f : ℕ) → get_elem? frames' f ≡ Some Free → get_elem? frames f ≡ Some Free

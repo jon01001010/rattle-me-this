@@ -4,16 +4,21 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
     ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
-from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, at_take, has_some
+from Prim.Native.Nat use suc, zero
+from native.List use drop, elements, get_elem?, get_elem?-eq-none, length-drop, length-take, lengths, set, take
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.bridge.crate.needs use
-    clear-loop-i-preserved-goal, copy-loop-i-preserved-goal, fetch_one-returns-clause-inside-goal,
-    fetch_one-returns-clause-outside-goal, give-loop-i-preserved-goal, plan-in_bounds-values-goal, plan-loop-a-preserved-goal,
-    point-loop-i-preserved-goal, put-returns-clause-placed-goal, take-returns-then-a-len-clause-nothing-goal
+    clear-loop-i-preserved-goal, load-loop-i-preserved-goal, fetch_one-returns-clause-inside-goal,
+    fetch_one-returns-clause-outside-goal, give-loop-i-preserved-goal, put-returns-clause-placed-goal,
+    plan-in_bounds-values-goal, plan-loop-a-preserved-goal,
+    point-loop-i-preserved-goal, take-returns-then-a-len-clause-nothing-goal
 from Rattle.bridge.specs use
     Answered, Covered, Fits, HandedOver, Laid, Planned, Readable, Right, aim, is_paired, is_plain, is_room, sent
+from Rattle.core.specs.slice use between
+from Rattle.memory.types use Done, Frame, Free, NoRoom, Outside, Wrote
+from Rattle.memory.specs use Full, Sound, Step, byte
 from Rattle.bridge.types use Bytes, Kind, Piece, Plain, Room, Text
 
 pub ruleset default_tactic = (auto)
@@ -38,14 +43,14 @@ elsewhere first now next_ at i next v is_next is old j out =
     let still : (j < at) ⊎ (at + i ≤ j) = omega in
     ap (λ l. get_elem? l j) is ∙ at_set_other now (at + i) j v apart ∙ old j still
 
-pub copy-loop-i-preserved {𝓁} : copy-loop-i-preserved-goal {𝓁}
-copy-loop-i-preserved known =
+pub load-loop-i-preserved {𝓁} : load-loop-i-preserved-goal {𝓁}
+load-loop-i-preserved known =
     ( grind only (known.loop-i-test.is, known.i.is)
     , grind (lengths, known.loop-i.invariant.1)
-    , one_more known.loop-i.to _ known.args.at known.loop-i.i known.i.result known.element-from.value
-        (λ j. get_elem? known.args.from.now (known.args.start + j)) known.i.is refl (at_bound _ _ known.element-to.is)
-        known.element-from.is known.loop-i.invariant.2
-    , elsewhere known.args.to.old known.loop-i.to _ known.args.at known.loop-i.i known.i.result known.element-from.value
+    , one_more known.loop-i.to _ known.args.at known.loop-i.i known.i.result known.read_byte-to.result
+        (λ j. byte known.args.map.now known.args.bytes.now (known.args.start + j)) known.i.is refl (at_bound _ _ known.element-to.is)
+        known.read_byte-to.ensures.value known.loop-i.invariant.2
+    , elsewhere known.args.to.old known.loop-i.to _ known.args.at known.loop-i.i known.i.result known.read_byte-to.result
         known.i.is refl known.loop-i.invariant.3
     )
 
@@ -72,18 +77,18 @@ not_plain : (k : Kind) (kinds : List Kind) (j : ℕ) → is_plain k ≡ false �
 not_plain k kinds j points at_j plain = grind (points, at_j, plain)
 
 -- The arguments that `take` looks at are still as they came.
-as_it_came : {memory : List ℕ} {kinds : List Kind} {before now : List ℕ} {pieces : List Piece} {count total a : ℕ} →
-    Planned memory kinds before now pieces count total a → get_elem? kinds a ≢ Some Plain → get_elem? now a ≡ get_elem? before a
+as_it_came : {memory : ℕ → Option ℕ} {size : ℕ} {kinds : List Kind} {before now : List ℕ} {pieces : List Piece} {count total a : ℕ} →
+    Planned memory size kinds before now pieces count total a → get_elem? kinds a ≢ Some Plain → get_elem? now a ≡ get_elem? before a
 as_it_came {a = a} planned points = elim (planned.same a) [ inl is ↦ is | inr (plain , _) ↦ absurd (points plain) ]
 
-next_as_it_came : {memory : List ℕ} {kinds : List Kind} {before now : List ℕ} {pieces : List Piece} {count total a : ℕ} →
-    Planned memory kinds before now pieces count total a → get_elem? now (a + 1) ≡ get_elem? before (a + 1)
+next_as_it_came : {memory : ℕ → Option ℕ} {size : ℕ} {kinds : List Kind} {before now : List ℕ} {pieces : List Piece} {count total a : ℕ} →
+    Planned memory size kinds before now pieces count total a → get_elem? now (a + 1) ≡ get_elem? before (a + 1)
 next_as_it_came {a = a} planned = elim (planned.same (a + 1)) [ inl is ↦ is | inr (_ , below) ↦ absurd (omega) ]
 
-skips : (memory : List ℕ) (kinds : List Kind) (before now : List ℕ) (pieces : List Piece) (count total a : ℕ) →
-    Planned memory kinds before now pieces count total a → ¬ HandedOver kinds now a →
-    Planned memory kinds before now pieces count total (a + 1)
-skips memory kinds before now pieces count total a planned nothing = record {
+skips : (memory : ℕ → Option ℕ) (size : ℕ) (kinds : List Kind) (before now : List ℕ) (pieces : List Piece) (count total a : ℕ) →
+    Planned memory size kinds before now pieces count total a → ¬ HandedOver kinds now a →
+    Planned memory size kinds before now pieces count total (a + 1)
+skips memory size kinds before now pieces count total a planned nothing = record {
   few = planned.few;
   small = planned.small;
   laid = planned.laid;
@@ -109,9 +114,9 @@ in_the_list pieces count k p q below at_k = elim (at_set pieces count k p at_k) 
     | inr (isnt , was) ↦ inl (omega , was)
   ]
 
-right_as_it_came : (memory : List ℕ) (kinds : List Kind) (before now : List ℕ) (pieces : List Piece) (count total a : ℕ) (p : Piece) →
-    Planned memory kinds before now pieces count total a → p.argument ≡ a → Right memory kinds now p → Right memory kinds before p
-right_as_it_came memory kinds before now pieces count total a p planned here r = record {
+right_as_it_came : (memory : ℕ → Option ℕ) (size : ℕ) (kinds : List Kind) (before now : List ℕ) (pieces : List Piece) (count total a : ℕ) (p : Piece) →
+    Planned memory size kinds before now pieces count total a → p.argument ≡ a → Right memory size kinds now p → Right memory size kinds before p
+right_as_it_came memory size kinds before now pieces count total a p planned here r = record {
   kind = r.kind;
   points = r.points;
   from = sym (subst (λ i. get_elem? now i ≡ get_elem? before i) (sym here)
@@ -128,11 +133,11 @@ right_as_it_came memory kinds before now pieces count total a p planned here r =
 abbrev Next : List ℕ → List ℕ → ℕ → Piece → Type 0
 Next now next a p = ((is_paired p.kind ≡ true) × (next ≡ set now (a + 1) p.len)) ⊎ ((is_paired p.kind ≡ false) × (next ≡ now))
 
-takes : (memory : List ℕ) (kinds : List Kind) (before now next : List ℕ) (pieces : List Piece) (count total a : ℕ) (p : Piece) →
-    Planned memory kinds before now pieces count total a → Right memory kinds now p → p.argument ≡ a → p.offset ≡ total →
+takes : (memory : ℕ → Option ℕ) (size : ℕ) (kinds : List Kind) (before now next : List ℕ) (pieces : List Piece) (count total a : ℕ) (p : Piece) →
+    Planned memory size kinds before now pieces count total a → Right memory size kinds now p → p.argument ≡ a → p.offset ≡ total →
     count < 4 → length pieces ≡ 4 → length kinds ≡ length now → Next now next a p →
-    Planned memory kinds before next (set pieces count p) (count + 1) (total + p.len) (a + 1)
-takes memory kinds before now next pieces count total a p planned r here lies few four long is_next = record {
+    Planned memory size kinds before next (set pieces count p) (count + 1) (total + p.len) (a + 1)
+takes memory size kinds before now next pieces count total a p planned r here lies few four long is_next = record {
   few = omega;
   small = omega only (planned.small, r.most);
   laid = record {
@@ -157,8 +162,8 @@ takes memory kinds before now next pieces count total a p planned r here lies fe
   };
   right = λ k q below at_k. elim (in_the_list pieces count k p q below at_k) [
     | inl (less , was) ↦ let (q_right , earlier) = planned.right k q less was in (q_right , omega)
-    | inr (_ , same) ↦ subst (λ x. Right memory kinds before x × (x.argument < a + 1)) (sym same)
-        (right_as_it_came memory kinds before now pieces count total a p planned here r , omega)
+    | inr (_ , same) ↦ subst (λ x. Right memory size kinds before x × (x.argument < a + 1)) (sym same)
+        (right_as_it_came memory size kinds before now pieces count total a p planned here r , omega)
   ];
   told = λ k q below at_k paired. elim (in_the_list pieces count k p q below at_k) [
     | inl (less , was) ↦
@@ -219,7 +224,7 @@ plan-loop-a-preserved known =
     , grind only (known.loop-a-test.is, known.len.ensures.value, known.a.is)
     , elim known.match-take.branch [
         | inl way ↦
-            let step = skips _ _ _ _ _ _ _ _ known.loop-a.invariant.2 (known.take.ensures.nothing way.in-Nothing.is) in
+            let step = skips _ _ _ _ _ _ _ _ _ known.loop-a.invariant.2 (known.take.ensures.nothing way.in-Nothing.is) in
             to_here known.match-take.values known.loop-a.values known.match-take.pieces known.loop-a.pieces
               known.match-take.count known.loop-a.count known.match-take.total known.loop-a.total known.a.result known.loop-a.a
               way.values-is way.pieces-is way.count-is way.total-is known.a.is step
@@ -230,10 +235,10 @@ plan-loop-a-preserved known =
                   | inl long ↦ inl (sym way.is_paired.ensures.value ∙ long.if-is_paired.is , long.values-is)
                   | inr short ↦ inr (sym way.is_paired.ensures.value ∙ short.if-is_paired.is , short.values-is)
                 ] in
-            let step = takes known.args.memory.now known.args.kinds.now known.args.values.old known.loop-a.values way.if-is_paired.values
+            let step = takes (byte known.args.map.now known.args.bytes.now) (known.args.pages * 65536) known.args.kinds.now known.args.values.old known.loop-a.values way.if-is_paired.values
                 known.loop-a.pieces known.loop-a.count known.loop-a.total known.loop-a.a way.in-It.field-0
                 known.loop-a.invariant.2 r here lies way.if-count-ge4.is known.loop-a.invariant.0
-                (known.requires.0 ∙ sym known.loop-a.invariant.2.long) is_next in
+                (known.requires.1 ∙ sym known.loop-a.invariant.2.long) is_next in
             to_here known.match-take.values way.if-is_paired.values known.match-take.pieces _
               known.match-take.count (known.loop-a.count + 1) known.match-take.total (known.loop-a.total + way.in-It.field-0.len)
               known.a.result known.loop-a.a
@@ -241,27 +246,27 @@ plan-loop-a-preserved known =
       ]
     )
   where
-    to_here : {memory : List ℕ} {kinds : List Kind} {before : List ℕ} (v v_is : List ℕ) (ps ps_is : List Piece) (c c_is t t_is a a_is : ℕ) →
+    to_here : {memory : ℕ → Option ℕ} {size : ℕ} {kinds : List Kind} {before : List ℕ} (v v_is : List ℕ) (ps ps_is : List Piece) (c c_is t t_is a a_is : ℕ) →
         v ≡ v_is → ps ≡ ps_is → c ≡ c_is → t ≡ t_is → a ≡ a_is + 1 →
-        Planned memory kinds before v_is ps_is c_is t_is (a_is + 1) → Planned memory kinds before v ps c t a
-    to_here {memory} {kinds} {before} v v_is ps ps_is c c_is t t_is a a_is ev eps ec et ea planned =
-        subst (λ x. Planned memory kinds before x ps c t a) (sym ev)
-          (subst (λ x. Planned memory kinds before v_is x c t a) (sym eps)
-            (subst (λ x. Planned memory kinds before v_is ps_is x t a) (sym ec)
-              (subst (λ x. Planned memory kinds before v_is ps_is c_is x a) (sym et)
-                (subst (λ x. Planned memory kinds before v_is ps_is c_is t_is x) (sym ea) planned))))
+        Planned memory size kinds before v_is ps_is c_is t_is (a_is + 1) → Planned memory size kinds before v ps c t a
+    to_here {memory} {size} {kinds} {before} v v_is ps ps_is c c_is t t_is a a_is ev eps ec et ea planned =
+        subst (λ x. Planned memory size kinds before x ps c t a) (sym ev)
+          (subst (λ x. Planned memory size kinds before v_is x c t a) (sym eps)
+            (subst (λ x. Planned memory size kinds before v_is ps_is x t a) (sym ec)
+              (subst (λ x. Planned memory size kinds before v_is ps_is c_is x a) (sym et)
+                (subst (λ x. Planned memory size kinds before v_is ps_is c_is t_is x) (sym ea) planned))))
 
 -- FETCHING
 
-sent_room : (memory : List ℕ) (p : Piece) (j : ℕ) → is_room p.kind ≡ true → sent memory p j ≡ Some 0
+sent_room : (memory : ℕ → Option ℕ) (p : Piece) (j : ℕ) → is_room p.kind ≡ true → sent memory p j ≡ Some 0
 sent_room memory p j room = grind
 
-sent_cut : (memory : List ℕ) (p : Piece) (j : ℕ) → is_room p.kind ≡ false → is_paired p.kind ≡ false → p.is_whole ≡ false →
+sent_cut : (memory : ℕ → Option ℕ) (p : Piece) (j : ℕ) → is_room p.kind ≡ false → is_paired p.kind ≡ false → p.is_whole ≡ false →
     j + 1 ≡ p.len → sent memory p j ≡ Some 0
 sent_cut memory p j room paired cut last = grind
 
-sent_rest : (memory : List ℕ) (p : Piece) (j : ℕ) → is_room p.kind ≡ false →
-    (is_paired p.kind ≡ true) ⊎ (p.is_whole ≡ true) ⊎ (j + 1 ≢ p.len) → sent memory p j ≡ get_elem? memory (p.from + j)
+sent_rest : (memory : ℕ → Option ℕ) (p : Piece) (j : ℕ) → is_room p.kind ≡ false →
+    (is_paired p.kind ≡ true) ⊎ (p.is_whole ≡ true) ⊎ (j + 1 ≢ p.len) → sent memory p j ≡ memory (p.from + j)
 sent_rest memory p j room (inl paired) = grind
 sent_rest memory p j room (inr (inl whole)) = grind
 sent_rest memory p j room (inr (inr early)) = grind
@@ -269,14 +274,14 @@ sent_rest memory p j room (inr (inr early)) = grind
 pub fetch_one-returns-clause-inside {𝓁} : fetch_one-returns-clause-inside-goal {𝓁}
 fetch_one-returns-clause-inside known j below =
     let p = known.args.piece in
-    let memory = known.args.memory.now in
+    let memory = byte known.args.map.now known.args.bytes.now in
     let at = known.args.piece.offset + j in
     ap (λ l. get_elem? l at) known.end-stage ∙ elim known.if-is_room.branch [
       | inl way ↦ ap (λ l. get_elem? l at) way.stage-is ∙ way.clear.ensures.inside j below
           ∙ sym (sent_room memory p j (sym known.is_room.ensures.value ∙ way.if-is_room.is))
       | inr way ↦
           let room : is_room known.args.piece.kind ≡ false = sym known.is_room.ensures.value ∙ way.if-is_room.is in
-          let copied = way.copy.ensures.inside j below in
+          let copied = way.load.ensures.inside j below in
           ap (λ l. get_elem? l at) way.stage-is ∙ elim way.after-if-not-is_paired.branch [
             | inl cut ↦
                 let last : ℕ = (known.args.piece.offset + known.args.piece.len) - 1 in
@@ -284,10 +289,10 @@ fetch_one-returns-clause-inside known j below =
                 ap (λ l. get_elem? l at) cut.stage-is ∙ elim cases [
                   | inl here ↦
                       let same : at ≡ last = omega in
-                      subst (λ i. get_elem? (set way.borrow-copy.new last 0) i ≡ sent memory p j) (sym same)
-                        (at_set_same way.borrow-copy.new last 0 (at_bound _ _ cut.element-stage.is)
+                      subst (λ i. get_elem? (set way.borrow-load.new last 0) i ≡ sent memory p j) (sym same)
+                        (at_set_same way.borrow-load.new last 0 (at_bound _ _ cut.element-stage.is)
                           ∙ sym (sent_cut memory p j room (sym way.is_paired.ensures.value ∙ cut.if-not-is_paired.is) cut.if-not-is_whole.is here))
-                  | inr early ↦ at_set_other way.borrow-copy.new last at 0 (λ e. omega) ∙ copied
+                  | inr early ↦ at_set_other way.borrow-load.new last at 0 (λ e. omega) ∙ copied
                       ∙ sym (sent_rest memory p j room (inr (inr early)))
                 ]
             | inr rest ↦ ap (λ l. get_elem? l at) rest.stage-is ∙ copied ∙ sym (sent_rest memory p j room
@@ -306,9 +311,9 @@ fetch_one-returns-clause-outside known j out =
           | inl cut ↦
               let some = known.requires.0 in
               ap (λ l. get_elem? l j) cut.stage-is
-                ∙ at_set_other way.borrow-copy.new ((known.args.piece.offset + known.args.piece.len) - 1) j 0 (λ e. omega)
-                ∙ way.copy.ensures.outside j out
-          | inr rest ↦ ap (λ l. get_elem? l j) rest.stage-is ∙ way.copy.ensures.outside j out
+                ∙ at_set_other way.borrow-load.new ((known.args.piece.offset + known.args.piece.len) - 1) j 0 (λ e. omega)
+                ∙ way.load.ensures.outside j out
+          | inr rest ↦ ap (λ l. get_elem? l j) rest.stage-is ∙ way.load.ensures.outside j out
         ]
     ]
 
@@ -338,85 +343,175 @@ point-loop-i-preserved known =
         (λ e. none known.loop-i.i its known.loop-i-test.is known.element-pieces.is (sym e)) ∙ known.loop-i.invariant.2 j none)
     )
 
--- GIVING BACK
+-- PUTTING THEM IN THE BRIDGE, AND GIVING BACK
 
 -- One more piece: either byte `j` is in it, or what was so before is still so.
-abbrev Before : List Piece → ℕ → ℕ → List ℕ → List ℕ → ℕ → Option ℕ → Type 0
-Before pieces count size first stage j value =
-    ((value ≡ get_elem? first j) × (¬ Covered pieces count size j)) ⊎ Answered pieces count size stage j value
+abbrev Before : List Piece → ℕ → ℕ → Bool → List ℕ → ℕ → Option ℕ → Option ℕ → Type 0
+Before pieces count size all stage j first value =
+    ((value ≡ first) × (all ≡ true → ¬ Covered pieces count size j)) ⊎ Answered pieces count size stage j value
 
-not_in_this : (pieces : List Piece) (i next size : ℕ) (p : Piece) (first stage : List ℕ) (j : ℕ) (old new : Option ℕ) →
-    next ≡ i + 1 → get_elem? pieces i ≡ Some p →
-    ¬ ((is_room p.kind ≡ true) × (p.from + p.len ≤ size) × (p.from ≤ j) × (j < p.from + p.len)) →
-    new ≡ old → Before pieces i size first stage j old → Before pieces next size first stage j new
-not_in_this pieces i next size p first stage j old new is_next at_i out same (inl (was , bare)) =
-    inl (same ∙ was , (λ (k , q , below , at_k , room , fits , from , to).
+not_in_this : (pieces : List Piece) (i next size : ℕ) (all all' : Bool) (p : Piece) (stage : List ℕ) (j : ℕ) (first old new : Option ℕ) →
+    next ≡ i + 1 → get_elem? pieces i ≡ Some p → (all' ≡ true → all ≡ true) →
+    (all' ≡ true → ¬ ((is_room p.kind ≡ true) × (p.from + p.len ≤ size) × (p.from ≤ j) × (j < p.from + p.len))) →
+    new ≡ old → Before pieces i size all stage j first old → Before pieces next size all' stage j first new
+not_in_this pieces i next size all all' p stage j first old new is_next at_i still out same (inl (was , bare)) =
+    inl (same ∙ was , (λ good (k , q , below , at_k , room , fits , from , to).
       let cases : (k < i) ⊎ (k ≡ i) = omega in
       elim cases [
-        | inl less ↦ bare (k , q , less , at_k , room , fits , from , to)
+        | inl less ↦ bare (still good) (k , q , less , at_k , room , fits , from , to)
         | inr here ↦
             let its : q ≡ p = grind (at_k, here, at_i) in
-            out (subst (λ x. (is_room x.kind ≡ true) × (x.from + x.len ≤ size) × (x.from ≤ j) × (j < x.from + x.len)) its (room , fits , from , to))
+            out good (subst (λ x. (is_room x.kind ≡ true) × (x.from + x.len ≤ size) × (x.from ≤ j) × (j < x.from + x.len)) its (room , fits , from , to))
       ]))
-not_in_this pieces i next size p first stage j old new is_next at_i out same (inr (k , q , below , at_k , room , fits , from , to , value)) =
+not_in_this pieces i next size all all' p stage j first old new is_next at_i still out same (inr (k , q , below , at_k , room , fits , from , to , value)) =
     inr (k , q , omega , at_k , room , fits , from , to , same ∙ value)
+
+-- One step after another.
+then : (me pages : ℕ) (map map1 map2 : List (Option ℕ)) (frames frames1 frames2 : List Frame) (bytes bytes1 bytes2 : List ℕ) →
+    Step me pages map frames bytes map1 frames1 bytes1 → Step me pages map1 frames1 bytes1 map2 frames2 bytes2 →
+    Step me pages map frames bytes map2 frames2 bytes2
+then me pages map map1 map2 frames frames1 frames2 bytes bytes1 bytes2 a b = record {
+  sound = b.sound;
+  apart = record {
+    theirs = λ f owner g other held. b.apart.theirs f owner g other (a.apart.theirs f owner g other held);
+    no_more = λ f owner g other held. a.apart.no_more f owner g other (b.apart.no_more f owner g other held);
+    same = λ f owner g o other held below. b.apart.same f owner g o other (a.apart.theirs f owner g other held) below ∙ a.apart.same f owner g o other held below;
+  };
+  long = (b.long.0 ∙ a.long.0 , b.long.1 ∙ a.long.1);
+  kept = λ g f held. b.kept g f (a.kept g f held);
+  none_freed = λ f free. a.none_freed f (b.none_freed f free);
+}
+
+-- What a part of the stage holds.
+part_long : (l : List ℕ) (start n : ℕ) → start + n ≤ length l → length (between l start (start + n)) ≡ n
+part_long l start n room = grind (length-drop, length-take)
+
+front_long : (l : List ℕ) (n : ℕ) → n ≤ length l → length (between l 0 n) ≡ n
+front_long l n room = grind (length-take)
+
+at_dropped : (l : List ℕ) (n i : ℕ) → get_elem? (drop n l) i ≡ get_elem? l (n + i)
+at_dropped l zero i = grind
+at_dropped [] (suc n) i = grind
+at_dropped (_ ∷ rest) (suc n) i = grind (at_dropped rest n i)
+
+part_at : (l : List ℕ) (start n j : ℕ) → j < n → get_elem? (between l start (start + n)) j ≡ get_elem? l (start + j)
+part_at l start n j below = at_dropped (take (start + n) l) start j ∙ at_take l (start + n) (start + j) omega
+
+pub put-returns-clause-placed {𝓁} : put-returns-clause-placed-goal {𝓁}
+put-returns-clause-placed known start k p j is below at_k inside =
+    let within = known.requires.1.within k p below at_k in
+    elim known.match-write.branch [
+      | inl way ↦
+          let same : start ≡ known.choose-start.result = grind (is, way.value-is) in
+          let long : length known.index.result.now ≡ known.args.job.total =
+              ap length known.index.ensures.value ∙ front_long known.args.stage.now known.args.job.total known.requires.4 in
+          let part = known.write.ensures.written way.in-Done.is (p.offset + j) (omega only (within, inside, long)) in
+          let there : start + p.offset + j ≡ known.choose-start.result + (p.offset + j) = omega in
+          ap (λ m. byte m known.args.bytes.new (start + p.offset + j)) known.end-map
+            ∙ ap (λ b. byte known.borrow-write.new b (start + p.offset + j)) known.end-bytes
+            ∙ ap (λ a. byte known.borrow-write.new known.borrow-write-3.new a) there ∙ part
+            ∙ ap (λ l. get_elem? l (p.offset + j)) known.index.ensures.value
+            ∙ at_take known.args.stage.now known.args.job.total (p.offset + j) (omega only (within, inside))
+      | inr way ↦ absurd (grind (is, way.value-is))
+    ]
 
 pub give-loop-i-preserved {𝓁} : give-loop-i-preserved-goal {𝓁}
 give-loop-i-preserved known =
-    ( grind only (known.loop-i-test.is, known.i.is)
-    , known.after-if-is_room.memory-keeps_length ∙ known.loop-i.invariant.1
-    , (λ j.
-        let p : Piece = known.element-pieces.value in
-        let size = length known.args.memory.old in
-        let step = not_in_this known.args.pieces.now known.loop-i.i known.i.result (length known.args.memory.old) known.element-pieces.value
-            known.args.memory.old known.args.stage.now j (get_elem? known.loop-i.memory j) (get_elem? known.after-if-is_room.memory j)
-            known.i.is known.element-pieces.is in
-        let long : length known.loop-i.memory ≡ length known.args.memory.old = known.loop-i.invariant.1 in
-        elim known.after-if-is_room.branch [
-          | inl way ↦
-              let fits : known.element-pieces.value.from + known.element-pieces.value.len ≤ length known.args.memory.old =
-                  grind only (long, way.len.ensures.value, way.if-from-len.is, way.len-then-from-len.ensures.value, way.if-len-len.is) in
+    elim known.if-is_room.branch [
+      | inl way ↦
+          let step = then _ _ _ _ _ _ _ _ _ _ _ known.loop-i.invariant.1 way.write.ensures.step in
+          let within = known.requires.1.within known.loop-i.i known.element-pieces.value known.loop-i-test.is known.element-pieces.is in
+          let inside_stage : known.element-pieces.value.offset + known.element-pieces.value.len ≤ length known.args.stage.now =
+              omega only (within, known.requires.2) in
+          let long : length way.index.result.now ≡ known.element-pieces.value.len =
+              ap length way.index.ensures.value ∙ part_long known.args.stage.now known.element-pieces.value.offset known.element-pieces.value.len inside_stage in
+          let room : is_room known.element-pieces.value.kind ≡ true = sym known.is_room.ensures.value ∙ way.if-is_room.is in
+          let now_all : (known.if-is_room.all ≡ true) → (known.loop-i.all ≡ true) × (way.write.result ≢ NoRoom) = λ good.
+              elim way.match-write.branch [
+                | inl no_room ↦ absurd (grind (good, way.all-is, no_room.all-is))
+                | inr other ↦ (sym other.all-is ∙ sym way.all-is ∙ good , λ e. elim other.in_default.is [
+                    | inl one ↦ grind (one.is, e)
+                    | inr two ↦ grind (two.is, e)
+                  ])
+              ] in
+          ( grind only (known.loop-i-test.is, known.i.is)
+          , subst (λ m. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old m known.if-is_room.frames known.if-is_room.bytes) (sym way.map-is)
+              (subst (λ f. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old way.borrow-write.new f known.if-is_room.bytes) (sym way.frames-is)
+                (subst (λ b. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old way.borrow-write.new way.borrow-write-then-is_room.new b) (sym way.bytes-is) step))
+          , (λ j.
+              let now : byte known.if-is_room.map known.if-is_room.bytes j ≡ byte way.borrow-write.new way.borrow-write-then-is_room-2.new j =
+                  ap (λ m. byte m known.if-is_room.bytes j) way.map-is ∙ ap (λ b. byte way.borrow-write.new b j) way.bytes-is in
+              let next = not_in_this known.args.pieces.now known.loop-i.i known.i.result (known.args.pages * 65536) known.loop-i.all known.if-is_room.all
+                  known.element-pieces.value known.args.stage.now j (byte known.args.map.old known.args.bytes.old j)
+                  (byte known.loop-i.map known.loop-i.bytes j) (byte known.if-is_room.map known.if-is_room.bytes j) known.i.is known.element-pieces.is
+                  (λ good. let (was , _) = now_all good in was) in
+              let missed : (way.write.result ≢ Done) → (known.if-is_room.all ≡ true) →
+                  ¬ ((is_room known.element-pieces.value.kind ≡ true) × (known.element-pieces.value.from + known.element-pieces.value.len ≤ known.args.pages * 65536)
+                    × (known.element-pieces.value.from ≤ j) × (j < known.element-pieces.value.from + known.element-pieces.value.len)) =
+                λ failed good (_ , fits , _ , _).
+                  let (_ , had_room) = now_all good in
+                  elim (which way.write.result) [
+                    | inl done ↦ failed done
+                    | inr (inl outside) ↦ let past = way.write.ensures.outside outside in omega only (past, long, fits)
+                    | inr (inr no_room) ↦ had_room no_room
+                  ] in
               let cases : ((known.element-pieces.value.from ≤ j) × (j < known.element-pieces.value.from + known.element-pieces.value.len))
                   ⊎ ((j < known.element-pieces.value.from) ⊎ (known.element-pieces.value.from + known.element-pieces.value.len ≤ j)) = omega in
-              elim cases [
-                | inl (from , to) ↦
-                    let m : ℕ = j - known.element-pieces.value.from in
-                    let back : known.element-pieces.value.from + (j - known.element-pieces.value.from) ≡ j = omega in
-                    let copied = way.copy.ensures.inside (j - known.element-pieces.value.from) omega in
-                    inr (known.loop-i.i , known.element-pieces.value , grind only (known.i.is) , known.element-pieces.is ,
-                      sym known.is_room.ensures.value ∙ way.if-is_room.is , fits , from , to ,
-                      ap (λ l. get_elem? l j) way.memory-is ∙ sym (ap (get_elem? way.borrow-copy.new) back) ∙ copied)
-                | inr out ↦ step (λ (_ , _ , from , to). omega)
-                    (ap (λ l. get_elem? l j) way.memory-is ∙ way.copy.ensures.outside j out) (known.loop-i.invariant.2 j)
-              ]
-          | inr way ↦ step
-              (λ (room , fits , _ , _). elim way.not-then-is_room.branch [
-                | inl one ↦ grind (room, known.is_room.ensures.value, one.if-is_room.is)
-                | inr (inl two) ↦ grind only (fits, long, two.len.ensures.value, two.if-from-len.is)
-                | inr (inr three) ↦ grind only (fits, long, three.len.ensures.value, three.if-from-len.is,
-                    three.len-then-from-len.ensures.value, three.if-len-len.is)
+              elim (is_done way.write.result) [
+                | inr failed ↦ next (missed failed) (now ∙ way.write.ensures.nothing failed j) (known.loop-i.invariant.2 j)
+                | inl done ↦ elim cases [
+                    | inr out ↦ next (λ _ (_ , _ , from , to). omega)
+                        (now ∙ way.write.ensures.elsewhere j (omega only (out, long))) (known.loop-i.invariant.2 j)
+                    | inl (from , to) ↦
+                        let fits = way.write.ensures.done done in
+                        let back : known.element-pieces.value.from + (j - known.element-pieces.value.from) ≡ j = omega in
+                        let small : j - known.element-pieces.value.from < known.element-pieces.value.len = omega in
+                        let written = way.write.ensures.written done (j - known.element-pieces.value.from) (omega only (small, long)) in
+                        inr (known.loop-i.i , known.element-pieces.value , grind only (known.i.is) , known.element-pieces.is , room ,
+                          omega only (fits, long) , from , to ,
+                          now ∙ sym (ap (byte way.borrow-write.new way.borrow-write-then-is_room-2.new) back) ∙ written
+                            ∙ ap (λ l. get_elem? l (j - known.element-pieces.value.from)) way.index.ensures.value
+                            ∙ part_at known.args.stage.now known.element-pieces.value.offset known.element-pieces.value.len
+                                (j - known.element-pieces.value.from) small)
+                  ]
               ])
-              (ap (λ l. get_elem? l j) way.memory-is) (known.loop-i.invariant.2 j)
-        ])
-    )
-
--- PUTTING THEM IN THE BRIDGE
-
-pub put-returns-clause-placed {𝓁} : put-returns-clause-placed-goal {𝓁}
-put-returns-clause-placed known k p j below at_k inside =
-    let within = known.requires.0.within k p below at_k in
-    let copied = known.copy.ensures.inside (p.offset + j) (omega only (within, inside)) in
-    let there : known.choose-start.result + p.offset + j ≡ known.choose-start.result + (p.offset + j) = omega in
-    let zero : 0 + (p.offset + j) ≡ p.offset + j = omega in
-    ap (λ l. get_elem? l (known.choose-start.result + p.offset + j)) known.end-memory ∙ ap (get_elem? known.borrow-copy.new) there ∙ copied
-      ∙ ap (get_elem? known.args.stage.now) zero
+          , (λ bad f free.
+              let free' : get_elem? way.borrow-write-then-is_room.new f ≡ Some Free = sym (ap (λ l. get_elem? l f) way.frames-is) ∙ free in
+              elim way.match-write.branch [
+                | inl no_room ↦ way.write.ensures.full no_room.in-NoRoom.is f free'
+                | inr other ↦ known.loop-i.invariant.3 (sym other.all-is ∙ sym way.all-is ∙ bad) f (way.write.ensures.step.none_freed f free')
+              ])
+          )
+      | inr way ↦
+          ( grind only (known.loop-i-test.is, known.i.is)
+          , subst (λ m. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old m known.if-is_room.frames known.if-is_room.bytes) (sym way.map-is)
+              (subst (λ f. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old known.loop-i.map f known.if-is_room.bytes) (sym way.frames-is)
+                (subst (λ b. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old known.loop-i.map known.loop-i.frames b) (sym way.bytes-is) known.loop-i.invariant.1))
+          , (λ j. not_in_this known.args.pieces.now known.loop-i.i known.i.result (known.args.pages * 65536) known.loop-i.all known.if-is_room.all
+                known.element-pieces.value known.args.stage.now j (byte known.args.map.old known.args.bytes.old j)
+                (byte known.loop-i.map known.loop-i.bytes j) (byte known.if-is_room.map known.if-is_room.bytes j) known.i.is known.element-pieces.is
+                (λ good. sym way.all-is ∙ good)
+                (λ _ (room , _ , _ , _). grind (room, known.is_room.ensures.value, way.if-is_room.is))
+                (ap (λ m. byte m known.if-is_room.bytes j) way.map-is ∙ ap (λ b. byte known.loop-i.map b j) way.bytes-is) (known.loop-i.invariant.2 j))
+          , (λ bad f free. known.loop-i.invariant.3 (sym way.all-is ∙ bad) f (sym (ap (λ l. get_elem? l f) way.frames-is) ∙ free))
+          )
+    ]
+  where
+    is_done : (w : Wrote) → (w ≡ Done) ⊎ (w ≢ Done)
+    is_done Done = inl refl
+    is_done Outside = inr (λ e. grind (e))
+    is_done NoRoom = inr (λ e. grind (e))
+    which : (w : Wrote) → (w ≡ Done) ⊎ (w ≡ Outside) ⊎ (w ≡ NoRoom)
+    which Done = inl refl
+    which Outside = inr (inl refl)
+    which NoRoom = inr (inr refl)
 
 -- THE RULES THAT FOLLOW
 
 -- Z: a text ends in 0, whether it had one or was cut.
-pub a_text_has_its_end : (memory : List ℕ) (kinds : List Kind) (values : List ℕ) (p : Piece) →
-    Right memory kinds values p → p.kind ≡ Text → sent memory p (p.len - 1) ≡ Some 0
-a_text_has_its_end memory kinds values p r text =
+pub a_text_has_its_end : (memory : ℕ → Option ℕ) (size : ℕ) (kinds : List Kind) (values : List ℕ) (p : Piece) →
+    Right memory size kinds values p → p.kind ≡ Text → sent memory p (p.len - 1) ≡ Some 0
+a_text_has_its_end memory size kinds values p r text =
     let room : is_room p.kind ≡ false = grind (text) in
     let paired : is_paired p.kind ≡ false = grind (text) in
     let some = r.some in
@@ -426,7 +521,7 @@ a_text_has_its_end memory kinds values p r text =
     whole true is room paired =
         let some = r.some in
         let same : p.from + (p.len - 1) ≡ p.from + p.len - 1 = omega in
-        sent_rest memory p (p.len - 1) room (inr (inl is)) ∙ ap (get_elem? memory) same ∙ r.end text is
+        sent_rest memory p (p.len - 1) room (inr (inl is)) ∙ ap memory same ∙ r.end text is
     whole false is room paired =
         let some = r.some in
         sent_cut memory p (p.len - 1) room paired is omega

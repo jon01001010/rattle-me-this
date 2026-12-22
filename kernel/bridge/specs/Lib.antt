@@ -31,15 +31,15 @@ HandedOver kinds args a =
     × (is_paired kind ≡ true → (n : ℕ) × (get_elem? args (a + 1) ≡ Some n) × (0 < n) × (n < 2147483648))
 
 -- What a piece says is so.
-pub record Right (memory : List ℕ) (kinds : List Kind) (args : List ℕ) (p : Piece) : Type 0 where
+pub record Right (memory : ℕ → Option ℕ) (size : ℕ) (kinds : List Kind) (args : List ℕ) (p : Piece) : Type 0 where
   pub kind : get_elem? kinds p.argument ≡ Some p.kind
   pub points : is_plain p.kind ≡ false
   pub from : get_elem? args p.argument ≡ Some p.from
   pub some : 0 < p.len
   pub most : p.len ≤ 4096
-  pub inside : is_room p.kind ≡ false → p.from + p.len ≤ length memory
+  pub inside : is_room p.kind ≡ false → p.from + p.len ≤ size
   -- A whole text ends in its 0.
-  pub end : p.kind ≡ Text → p.is_whole ≡ true → get_elem? memory (p.from + p.len - 1) ≡ Some 0
+  pub end : p.kind ≡ Text → p.is_whole ≡ true → memory (p.from + p.len - 1) ≡ Some 0
   -- It is no longer than the caller said.
   pub paired : is_paired p.kind ≡ true →
       (n : ℕ) × (get_elem? args (p.argument + 1) ≡ Some n) × (p.len ≤ n) × (get_elem? kinds (p.argument + 1) ≡ Some Plain)
@@ -52,20 +52,20 @@ pub record Laid (pieces : List Piece) (count total : ℕ) : Type 0 where
       (p.offset + p.len ≤ q.offset) × (p.argument < q.argument)
 
 -- All pieces that are read from the caller are in its memory.
-abbrev pub Readable : List ℕ → List Piece → ℕ → Type 0
-Readable memory pieces count = (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p →
-    is_room p.kind ≡ false → p.from + p.len ≤ length memory
+abbrev pub Readable : ℕ → List Piece → ℕ → Type 0
+Readable size pieces count = (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p →
+    is_room p.kind ≡ false → p.from + p.len ≤ size
 
 -- All pieces are arguments of a call with `n`.
 abbrev pub Fits : List Piece → ℕ → ℕ → Type 0
 Fits pieces count n = (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p → p.argument < n
 
 -- The pieces are right for the first `a` arguments. `before` are the arguments as they came, and `now` as they go on.
-pub record Planned (memory : List ℕ) (kinds : List Kind) (before now : List ℕ) (pieces : List Piece) (count total a : ℕ) : Type 0 where
+pub record Planned (memory : ℕ → Option ℕ) (size : ℕ) (kinds : List Kind) (before now : List ℕ) (pieces : List Piece) (count total a : ℕ) : Type 0 where
   pub few : count ≤ 4
   pub small : total ≤ count * 4096
   pub laid : Laid pieces count total
-  pub right : (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p → Right memory kinds before p × (p.argument < a)
+  pub right : (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p → Right memory size kinds before p × (p.argument < a)
   -- The callee is told the length that it gets.
   pub told : (k : ℕ) (p : Piece) → k < count → get_elem? pieces k ≡ Some p → is_paired p.kind ≡ true →
       get_elem? now (p.argument + 1) ≡ Some p.len
@@ -77,9 +77,9 @@ pub record Planned (memory : List ℕ) (kinds : List Kind) (before now : List �
   pub long : length now ≡ length before
 
 -- Byte `j` of a piece, as the callee gets it.
-abbrev pub sent : List ℕ → Piece → ℕ → Option ℕ
+abbrev pub sent : (ℕ → Option ℕ) → Piece → ℕ → Option ℕ
 sent memory p j = cond (is_room p.kind) (Some 0)
-    (cond (not (is_paired p.kind) && (not p.is_whole && eqb (j + 1) p.len)) (Some 0) (get_elem? memory (p.from + j)))
+    (cond (not (is_paired p.kind) && (not p.is_whole && eqb (j + 1) p.len)) (Some 0) (memory (p.from + j)))
 
 -- What a pointer argument becomes.
 abbrev pub aim : Bool → ℕ → ℕ → ℕ

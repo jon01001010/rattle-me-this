@@ -52,7 +52,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 22, and `memory`, in 24.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, and `memory`, in 24.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
@@ -118,12 +118,17 @@ Three more are proven, which NEos doesn't list: what arrives is byte for byte wh
 clause `placed`), the answer that the caller gets is what the callee wrote (`give`), and no argument is dropped without a word: the call
 is refused instead (`Planned.all`).
 
-3,000 calls gave the same arguments and the same memory on both sides as NEos's C (`reference/bridges.c` and `bridges.rt`). 913 of them
-were refused, and 425 had something cut.
+As in NEos, the bridge reaches a module's memory only through that memory's own `read_byte` and `write`. So whatever it does for one module,
+it can't touch another's (clauses `step` of `put` and `give`).
+
+3,000 calls gave the same arguments and the same memory on both sides as NEos's C (`reference/bridges.c` and `bridges.rt`). 347 of them
+were refused, and 529 had something cut.
 
 - The limits are NEos's: 4 pointer arguments for a call, and 4 KB for each.
 - **Rule O is about one call.** If a module is called again before its first call is done, and together they carry more than the bridge
   holds, then the later one starts at the base again, over the first one's arguments. That is so in NEos too.
+- If no frame is free for the arguments, all of them point nowhere, and `put` says so. NEos decides that for each argument by itself.
+- If no frame is free for an answer, `give` says so. NEos drops it without a word.
 - The code that calls has to leave out the copy back for a callee without a bridge, and to say where the bridge lies. It isn't written yet.
 - An `extern` line whose length is itself a pointer refuses the call. NEos takes for granted that there is none.
 
@@ -154,7 +159,6 @@ NEos's C (`reference/memories.c` and `memories.rt`).
 
 **What is still missing:**
 
-- `bridge/` works on memory in one piece, and this one is in frames. The two have to be joined.
 - Whoever calls these functions has to pass the module's own number, map and pages. That will be the interpreter's part.
 - Looking for a free frame goes through all of them, and each byte is looked up by itself. Speed comes later.
 - NEos also gives modules outside the system 1,024 pages together. Here they are fenced, and run nothing.

@@ -159,6 +159,7 @@ poke_step me pages map frames bytes bytes' address value sound (f , at_g , is) =
       };
       long = (refl , refl);
       kept = λ _ _ held. held;
+      none_freed = λ _ free. free;
     }
 
 poked : (map : List (Option ℕ)) (bytes bytes' : List ℕ) (address value f : ℕ) → get_elem? map (address / 4096) ≡ Some (Some f) →
@@ -238,6 +239,10 @@ taken_step me pages map frames bytes bytes' g f sound below at_g free long else_
       };
       long = (grind (lengths) , grind (lengths));
       kept = λ h k at_h. at_set_other map g h (Some f) (λ e. grind (e, at_h, at_g)) ∙ at_h;
+      none_freed = λ k is_free. elim (at_set frames f k (Held me g) is_free) [
+        | inl (_ , is) ↦ absurd (grind (is))
+        | inr (_ , was) ↦ was
+      ];
     }
 
 taken_same : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes bytes' : List ℕ) (g f : ℕ) →
