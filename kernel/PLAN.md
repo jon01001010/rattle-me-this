@@ -300,10 +300,22 @@ export func i64_eqz -> i32
 
 Modules are also made on the Pi, in the IDE, so the checking has to be a module too. The IDE would call it on SAVE.
 
-- [ ] **Settle how a promise is written,** for `requires` and `ensures`, and check that it survives the IDE's compiling.
+- [ ] **Settle how a promise is written.** The person is thinking about this, so nothing gets built on a form of our own before then.
+  To decide:
+  - Symbols (`result == (a == 0)`), plain words (`result is a not more b`, as in their language `thirteen`), or both?
+  - What are the fewest words that it needs? NB has 71 and `thirteen` 13, and neither grows.
+  - How does it name the result, a 64-bit pair, a piece of memory, and a value from before the call?
+  - Does it look the same in `.nb` files and for the kernel's own rules? Rattle's proofs keep their own form either way.
+  - It has to survive the IDE's compiling.
 - [ ] **A module that tests:** it runs the function on many inputs, with the awkward ones first, and shows one that breaks the promise.
 - [ ] **A module that proves small functions,** with a small solver. Find out first whether one in C goes through `c2nb.sh`.
 - [ ] **Hard proofs on a PC,** kept with the module, so that the Pi only checks them.
+
+To borrow from the person's `extra-ide` repository:
+
+- [ ] **`hold`'s guest kernels as test cases for isolation.** They run guests as data, and stop one that writes outside its own part. The
+  promise to prove is "a guest's write only ever changes that guest's own memory".
+- [ ] **`hold`'s step-back view,** to show what went wrong when a promise breaks.
 
 The result says "proved", "tested only" or "broken", and is tied to the file's checksum, so that an edit clears it.
 
