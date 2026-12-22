@@ -1,0 +1,202 @@
+# Plan for when the compiler is built
+
+Written on 2026-12-22, during stage 1 of the bootstrap. Commands start in `rattle/` unless they say otherwise.
+
+**In short:** start when stage 2 ends, not stage 5. Save the compiler, prove one known program, then prove the first rule of the
+call gate. The C route to the Pi and the hunt for compiler bugs follow. Booting comes last, since it needs both the gate and the
+C route.
+
+| Marked | Means |
+|---|---|
+| ✅ | Tried on this machine, or read in the code |
+| ❓ | Expected, but it needs the compiler to check |
+
+## Step 0. Know when to start
+
+| Stage | What it leaves | Use it? |
+|---|---|---|
+| 1 | A slow compiler with no prover | No |
+| **2** | **`build/stage2/rattle`, the whole compiler with its prover** | **Yes, start here** |
+| 3 | The same, faster | Not needed |
+| 4 and 5 | The optimized compiler, built twice. They have to match. | Yes, switch to `build/rattle` |
+
+Stage 2 is done when `build/bootstrap.log` says `Stage 3`. Never run `./bootstrap.sh` again without need: it deletes every stage first. ✅
+
+**Memory:** this machine has 15 GiB and 4 cores. One proof step of the library can take 7.9 GB (`bazel/proofs.bzl`), so don't run it
+beside a stage that needs as much. If memory is short, the bootstrap goes first.
+
+## Step 1. Save the compiler
+
+The machine is temporary, so this comes before anything else.
+
+1. Record the commit and `sha256sum build/stage2/rattle`.
+2. Copy the file out of the machine.
+3. Copy it to `build/rattle`, where the build rules look for it. The bootstrap replaces that copy when it ends.
+
+If the machine is lost later, `./bootstrap.sh build/rattle` starts from the saved file. The README gives 45 minutes for that on
+12 cores. The saved compiler is then trusted, and isn't rebuilt from nothing.
+
+**Done when** the saved copy has the same checksum.
+
+## Step 2. Set up Bazel
+
+Proofs run through Bazel 9.3.1. Its usual hosts are blocked here, but GitHub has the official files. ✅ The checksum matched,
+and all the rules loaded for `separate/a`, `operations` and `std`.
+
+```sh
+V=https://github.com/bazelbuild/bazel/releases/download/9.3.1/bazel-9.3.1-linux-x86_64
+curl -fLO $V && curl -fLO $V.sha256 && sha256sum -c bazel-9.3.1-linux-x86_64.sha256
+```
+
+Install it as `bazel`. Then put this in `rattle/user.bazelrc`, which git ignores:
+
+```
+common --registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/main
+common --lockfile_mode=off
+```
+
+**Done when** `bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}` exits with 0. ❓
+
+## Step 3. Prove something known, then break it
+
+1. `bazel build //tests/programs/operations`, then run `bazel-bin/tests/programs/operations/operations`. It has to exit with 7.
+2. In a copy, change the 7 in the code to 8 and leave the contract. **The build has to refuse it.**
+
+The first proof also checks the logic and `core`. The README gives about 5 minutes for the logic and whole library on 12 cores.
+
+**Done when** the good one passes and the broken one fails. If the broken one passes, stop: nothing after this would mean anything.
+
+## Step 4. Prove the call gate
+
+Make `kernel/` a Bazel module of its own, with a crate `gate` that needs only `core`. ✅ A trial module like this loads.
+
+```
+kernel/MODULE.bazel          bazel_dep(name = "rattle"), and local_path_override with path = "../rattle"
+kernel/gate/BUILD.bazel      rattle_library(name = "gate")
+kernel/gate/src/lib.rt       the code, with contracts
+kernel/gate/specs/Lib.antt   the rules
+kernel/gate/proofs/Lib.antt  the proofs
+```
+
+While editing, run `bazel run //gate:gate.dev` in `kernel/`. Only `bazel build //gate` counts as proved.
+
+### Order
+
+| # | Rules | Function | Why in this order |
+|---|---|---|---|
+| 1 | N, F | `visible` | No loop except the search of the list |
+| 2 | D | `visible` | Needs a loop invariant for that search |
+| 3 | S | `share` | Changes state, and needs "the list has at most 8" to stay true |
+| 4 | K | `enter`, `leave` | Small. The most depth is 32. |
+| 5 | R | `is_fresh` | Takes the domains in use as a list, and not a callback as the C does |
+| 6 | C | `admit` | Hardest, for the reasons below |
+| 7 | P | `is_named_for` | Compares names. Nothing else needs it. |
+
+State each rule as its own clause. A contract that only repeats the code proves nothing useful.
+
+### What reading the C for this plan turned up
+
+- **N needs an assumption.** `gate_visible` tests "is the caller the system?" before "is the caller nobody?". If the system's
+  domain were 0, a module in domain 0 would reach system functions. So the contract has to require that it isn't 0, and the kernel
+  has to keep that true.
+- **C is weaker than our README says.** The budget counts calls in each second of the clock. A burst at the end of one second and
+  another at the start of the next can put nearly twice the budget into one second's length. Either claim "in each second of
+  the clock", or change the design.
+- **C isn't enforced by `gate_rate` alone.** It checks, and its caller counts afterwards. In Rattle one function should do both, so
+  that no caller can forget.
+- **C needs a clock that never goes back,** since the buckets are emptied when it does.
+
+These are about the reference and our wording. They aren't known faults in NEos, whose callers may already prevent them.
+
+### Checks beside the proof
+
+- Run the Rattle version on the 1,008 cases, and compare with `reference/answers.txt`.
+- For each rule, break the code on purpose and see the build refuse it.
+
+**Done when** `bazel build //gate` exits with 0 with no `unproved`, `axioms` or `proved = False`, and both checks pass.
+
+## Step 5. Look for compiler bugs
+
+The front end is trusted and has known miscompilations, so our proofs are only as good as it is. This can run beside step 4.
+
+```sh
+R="--rattle build/rattle --library bazel-bin/library"
+tools/rustc-compare/compare.py sample $R
+tools/rustc-compare/compare.py fuzz 1 20 --topics pair,numbers,order --findings build/findings $R
+```
+
+Run `sample` first and fix the harness until it passes, since it has only run with a stand-in. ❓ Then widen to `--topics all`. Read
+each finding by hand against the known bugs before calling it new.
+
+**Done when** the sample passes and every finding of the first 20 seeds is explained.
+
+## Step 6. Rattle to C to ARM64
+
+1. **Count first.** Write a small tool that reads the compiler's MIR files, follows `main`, and lists the operations it reaches. Run it
+   on `operations`, `hello` and `first_programs`. It replaces our estimate of about 108 of 143 operations with a real number.
+2. **Decide how the kernel gets in.** A kernel has no Rattle `main`, so the tool also has to start from a list of functions.
+3. **First program.** `operations` through C returns 7 on x86-64, then in `qemu-aarch64 -cpu cortex-a53`.
+4. **The gate through C.** All 1,008 answers match on both.
+5. **Grow it.** 27 programs without `std`, then 85, then 103. The kernel needs only the first group. These counts are upper estimates.
+
+| Choice | Why |
+|---|---|
+| `-mcpu=cortex-a53 -mno-outline-atomics` | The Pi 3B+ is ARMv8.0, with no LSE atomics |
+| `-ffp-contract=off` | ✅ Without it, ARM64 gave another float result than x86 |
+| `-mfix-cortex-a53-835769 -mfix-cortex-a53-843419` | The chip's known faults |
+| `__ATOMIC_SEQ_CST` everywhere at first | x86's plain loads aren't enough on ARM |
+| Refuse any operation it doesn't know | A build error is better than wrong code |
+
+**Done when** the gate, compiled for the Cortex-A53, gives all 1,008 answers.
+
+## Step 7. The rest of the core, without hardware
+
+Model the kernel's state as one Rattle type whose invariant holds between calls. Add the registry, page ownership, then scheduling.
+
+**The important claim is that nothing goes around the gate.** Step 4 proves that the gate answers rightly. It doesn't prove that the
+kernel always asks. So a call into a module should need a value that only the gate can make.
+
+**Done when** each operation on the state is proved to keep the invariant, and the only way to call a module is through the gate.
+
+## Step 8. Boot on the Pi 3B+
+
+| Part | Language | Proven? |
+|---|---|---|
+| Entry, dropping from EL2 to EL1, exception vectors | Assembly | No |
+| UART, timer, page tables | C | No |
+| Decisions | Rattle, through C | Up to the MIR |
+
+1. Boot in QEMU's `raspi3b` machine. Ubuntu's `qemu-system-arm` has a candidate to install here. ✅
+2. Print over the UART, then run the 1,008 cases on the board and print pass or fail.
+3. Write the image to an SD card, **which has to be done by hand**. It needs a Pi 3B+, a card and a 3.3 V USB serial cable. The
+   Pi's own boot files come from Raspberry Pi and stay out of this repository.
+
+**Done when** the board prints that all 1,008 cases pass.
+
+## Step 9. Release the compiler, if wanted
+
+When stages 4 and 5 match, `build/rattle` could be a release on this fork, so that others can skip the bootstrap. It needs an
+"unofficial" label, the commit, the checksum, `LICENSE`, `NOTICE` and the licenses of what it links, such as AnTT's crates and musl.
+
+## What can run at the same time
+
+```
+stage 2 ─ 1 save ─ 2 Bazel ─ 3 known proof ─┬─ 4 gate ───────┬─ 7 core ─┐
+                                            ├─ 6 C to ARM64 ─┴──────────┴─ 8 boot
+                                            └─ 5 compiler bugs
+```
+
+## What could stop us
+
+| Risk | What we would do |
+|---|---|
+| The machine is lost before stage 2 | Start the bootstrap again. The pushed work is safe. |
+| Memory runs out in stage 1's MIR batches | The script limits its jobs by free memory, and there are 28 GB of swap |
+| The gate needs more of the library than `core` | Prove that crate too, which costs time and not trust |
+| A compiler bug touches our code | Reduce it, write around it, and note it here |
+| Real MIR needs far more operations than counted | Keep the kernel to simple code, with no `std`, `dyn` or threads |
+
+## What we may say at the end
+
+**"A kernel with a proven core."** The rules would be proved of the MIR. The front end that made the MIR, the step through C, the C
+compiler, the boot code and the hardware stay trusted or tested. "A mathematically proven kernel" would claim more than that.

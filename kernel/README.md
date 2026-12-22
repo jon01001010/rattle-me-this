@@ -29,7 +29,7 @@ These are the call gate's, from `reference/gate_core.h`. Each is to become a con
 | S | Only the system shares, only a system function is shared, never with domain 0, and the list stays in its room. |
 | P | The system finds a fenced module's function by name only if the name starts with the module's. |
 | R | A new domain's number is not reserved or in use. |
-| C | Calls in any one second stay within the budget. |
+| C | Calls in each second of the clock stay within the budget. |
 | K | Calls nest at most to a fixed depth, and the depth comes back. |
 
 ## Order of work
@@ -37,6 +37,8 @@ These are the call gate's, from `reference/gate_core.h`. Each is to become a con
 1. The call gate and domains.
 2. The registry, page ownership and scheduling, still without hardware.
 3. A thin layer for the Pi that boots and calls the proven core.
+
+[The plan](PLAN.md) has the steps, commands and checks.
 
 ## Reference
 
