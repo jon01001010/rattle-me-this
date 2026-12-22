@@ -83,10 +83,13 @@ NEos lists 5 places where security is decided: the gate, memory maps, hardware g
 | Native compiler | Hard. What it writes is ARM code, so the proof would need the ARM model and more. |
 | Memory maps, grants, events | Thin and trusted. Rattle has no model of the hardware. |
 
+## Decided for the new kernel
+
+**Modules are interpreted only, at first.** Speed comes later. The native compiler isn't part of the proven kernel. Compiled code could
+come back afterwards, at EL0.
+
 ## Open for the new kernel
 
-1. **Interpreted first?** We suggest that proven modules run in the interpreter, as `checked` also says ("interpreter only where it must be
-   checked"). It is slower. Compiled code could come back later, at EL0.
-2. **When permission counts for a queued call.** NEos checks when it is queued. This hardly matters there, since nothing is shared with a
+1. **When permission counts for a queued call.** NEos checks when it is queued. This hardly matters there, since nothing is shared with a
    fenced module and none of its code runs. It matters if we ever take trust or a share back.
-3. **Whether to keep sharing at all.** NEos has the mechanism and decided not to use it. Without it, rules D and S get much simpler.
+2. **Whether to keep sharing at all.** NEos has the mechanism and decided not to use it. Without it, rules D and S get much simpler.

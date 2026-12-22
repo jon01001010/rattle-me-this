@@ -36,7 +36,12 @@ The machine is temporary, so this comes before anything else.
 If the machine is lost later, `./bootstrap.sh build/rattle` starts from the saved file. The README gives 45 minutes for that on
 12 cores. The saved compiler is then trusted, and isn't rebuilt from nothing.
 
-**Done when** the saved copy has the same checksum.
+4. **Put it in this fork for the pipeline worker, who is waiting for it.** Include the library built without proofs, so that
+   `rattle build --unproved` works there without Bazel. GitHub takes files up to 100 MB, so compress it, and use a release or a branch of
+   its own, never `main`. Add the commit, the checksums, `LICENSE`, `NOTICE` and the licenses of what it links. Say that it is
+   unofficial, comes from stage 2, and that no theorem covers it. Stage 5's replaces it later.
+
+**Done when** the saved copy has the same checksum, and a fresh clone can build and run `operations` with what is in the fork.
 
 ## Step 2. Set up Bazel
 
@@ -148,6 +153,24 @@ each finding by hand against the known bugs before calling it new.
 | Refuse any operation it doesn't know | A build error is better than wrong code |
 
 **Done when** the gate, compiled for the Cortex-A53, gives all 1,008 answers.
+
+## Shared with the pipeline worker: Rattle to NB
+
+Another session translates Rattle to `.nb` in the `pipeline-` repository (`TODO.md`, section T). Then modules can be written in Rattle
+too, and run on this kernel. It starts from MIR as we do, so the two should share one reader: `MIR -> NB` there, `MIR -> C` and
+`MIR -> ARM64` here. Both use `operations` and the 1,008 gate cases as their first programs.
+
+A proof about the MIR doesn't cover the `.nb` file. The translation is trusted, as our C route is. The kernel's isolation doesn't rest on
+it, since the kernel checks and interprets any `.nb` alike.
+
+Answers to what that plan left open, from reading the code:
+
+| Question | Answer |
+|---|---|
+| Do `Cond` and `Switch` count as levels for `Exit`? | **No.** Only `Block` and `Loop` do (`logic/semantics/denotation/src/Denotation.antt`, `run_statement`). NB's `if` does count, so a `jump` has to add 1 for each `if` that it leaves. |
+| Which command writes the MIR? | Not `rattle build --mir`, which is refused. `rattle mir ROOT` writes one crate's, and needs no proof. `rattle verdict --mir` writes the whole program that a verdict covers, so it needs the proofs. |
+| Can a program outside use the compiler's own reader? | It should. ✅ The build rules accept it with `@rattle//compiler/backend/bodies:mir_library` and `@rattle//compiler/encoding`. ❓ Not compiled yet. `compiler/cli/rattle/src/interpret.rt` shows how to read the files. |
+| Can a `usize` be 32 bits? | The proofs allow it: unless a crate says `#![targets("x86_64-linux")]`, its goals have to hold for 32 bits too. But `core`'s own theorem assumes 64, and x86-64 is the only target that the compiler builds for. Code that depends on the width is lowered for one target. So a 32-bit layout is a change to the compiler, and not only to the translator. |
 
 ## Step 7. The rest of the core, without hardware
 
