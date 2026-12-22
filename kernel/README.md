@@ -10,7 +10,8 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 | Part | On the Pi |
 |---|---|
 | Who may call what, domains, budgets, nesting | To be proven |
-| Module registry, page ownership, scheduling decisions | To be proven, later |
+| Module registry, the bridge that copies arguments, queues between cores | To be proven, later |
+| NB's checker and interpreter: a module touches only its own memory | To be proven, later. The gate alone doesn't separate modules. |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
 | A generator of our own from MIR to ARM64, later | To be proven, if [step 10](PLAN.md#step-10-prove-the-arm64-code) works out |
 | Boot, MMU, exceptions, timer, UART | Trusted, and kept small |
@@ -36,10 +37,10 @@ These are the call gate's, from `reference/gate_core.h`. Each is to become a con
 ## Order of work
 
 1. The call gate and domains.
-2. The registry, page ownership and scheduling, still without hardware.
+2. The registry, the bridge, a module's memory, NB's interpreter and the queues, still without hardware.
 3. A thin layer for the Pi that boots and calls the proven core.
 
-[The plan](PLAN.md) has the steps, commands and checks.
+[The architecture](ARCHITECTURE.md) is what we follow, and [the plan](PLAN.md) has the steps, commands and checks.
 
 ## Reference
 

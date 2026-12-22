@@ -1,6 +1,6 @@
 # Plan for when the compiler is built
 
-Written on 2026-12-22, during stage 1 of the bootstrap. Commands start in `rattle/` unless they say otherwise.
+Written on 2026-12-22, during stage 1 of the bootstrap. It follows [the architecture](ARCHITECTURE.md). Commands start in `rattle/` unless they say otherwise.
 
 **In short:** start when stage 2 ends, not stage 5. Save the compiler, prove one known program, then prove the first rule of the
 call gate. The C route puts that on the Pi first. A small ARM64 generator then replaces the C, and is proved last, so that the
@@ -90,7 +90,7 @@ While editing, run `bazel run //gate:gate.dev` in `kernel/`. Only `bazel build /
 | 4 | K | `enter`, `leave` | Small. The most depth is 32. |
 | 5 | R | `is_fresh` | Takes the domains in use as a list, and not a callback as the C does |
 | 6 | C | `admit` | Hardest, for the reasons below |
-| 7 | P | `is_named_for` | Compares names. Nothing else needs it. |
+| 7 | P | `find` | Turns a name into its module: the caller's own domain first, then what it may see. It has to say so if several match. |
 
 State each rule as its own clause. A contract that only repeats the code proves nothing useful.
 
@@ -151,19 +151,34 @@ each finding by hand against the known bugs before calling it new.
 
 ## Step 7. The rest of the core, without hardware
 
-Model the kernel's state as one Rattle type whose invariant holds between calls. Add the registry, page ownership, then scheduling.
+The goal is isolation: **no module reaches another's memory, or a call that its domain forbids.** The gate gives only the second half.
+Do these in order, each with NEos's own rules from [the architecture](ARCHITECTURE.md#rules-that-already-exist):
+
+| # | Part | To prove |
+|---|---|---|
+| 1 | The registry: modules come, go and are trusted | One invariant for the whole state. A busy module isn't removed. Only the person's key or tap moves a fenced one. |
+| 2 | The bridge, which copies arguments and results | W, L, Z, O, B, F |
+| 3 | A module's memory | M2 to M5 |
+| 4 | NB's checker and interpreter | Any text that the checker accepts touches only its own memory, and leaves it only through the gate |
+| 5 | Placement and queues between cores | A queued call runs once, for the caller who made it, and no call is lost |
+
+There is no preemptive scheduler to prove, since NEos is event driven. Nothing here may add a timer or a sweep.
 
 **The important claim is that nothing goes around the gate.** Step 4 proves that the gate answers rightly. It doesn't prove that the
-kernel always asks. So the jump into a module should need a value that only the gate can make, for that call alone.
+kernel always asks. So the jump into a module should need a value that only the gate can make, for that call alone. Part 4 closes the
+other way around it, which is a module that writes where it shouldn't.
 
-**Done when** each operation on the state is proved to keep the invariant, and the only way to call a module is through the gate.
+Part 4 is the largest. NEos's parser, checker, bytecode maker and interpreter are about 60 KB of code. The native compiler stays out.
+
+**Done when** a small `.nb` module, checked and interpreted by Rattle code, calls another through the gate, and the isolation claim is
+proved for every module.
 
 ## Step 8. Boot on the Pi 3B+
 
 | Part | Language | Proven? |
 |---|---|---|
 | Entry, dropping from EL2 to EL1, exception vectors | Assembly | No |
-| UART, timer, page tables | C | No |
+| UART, clock, page tables | C | No |
 | Decisions | Rattle, through C | Up to the MIR |
 
 1. Boot in QEMU's `raspi3b` machine, and run the 1,008 cases. ✅ [`pi/`](pi/README.md) does this, with the C gate for now.

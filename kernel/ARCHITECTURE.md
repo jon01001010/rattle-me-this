@@ -1,0 +1,92 @@
+# The architecture that we follow
+
+This is NEos's design, read from its `CLAUDE.md`, its `rings`, `checked` and `prove` notes, and its code (commit 7bb88b4). NEos itself is
+read-only for us. What is still open for the new kernel is at the end.
+
+## In one page
+
+- **There are two kinds of code: the kernel, and modules.** The kernel is a trampoline. Everything else is a module.
+- **A module is an `.nb` file,** which is WebAssembly as readable text, with a header (`cas9`) and a footer of settings (`cas10`). It is
+  checked and built on the device. Nothing is shipped compiled, and the text is never lost.
+- **A call names only the function.** The kernel finds the module that has it.
+- **Every call between modules goes through one place,** on the caller's core.
+- **Modules share no memory.** Text and buffers are copied from the caller to the callee, and results are copied back.
+- **It is event driven and quiet.** Nothing runs unless the person did something or left something open. There is no preemptive
+  scheduler and no timer sweep.
+- **Only the person trusts a module.** A new one is fenced, and none of its code runs until their own key or tap allows it.
+
+## A call, step by step
+
+| # | Step | In NEos |
+|---|---|---|
+| 1 | The module's code calls a function by name | `extern_tramp` |
+| 2 | Find who provides it: the caller's own domain first, then what it may see | `kernel_provider` |
+| 3 | Copy in what text and buffer arguments point at | `bridge_collect`, `bridge_put` |
+| 4 | Enter the gate, by `svc #1` | `kernel_call_prep`, `gate_entry` |
+| 5 | Take the lock. Check that it exists, may be seen, has the right arguments, and is within its limits. | `kernel_gate_body` |
+| 6 | If the module is placed on another core, queue the call there and wait | `run_remote` |
+| 7 | Check the depth, let go of the lock, and run the module | `run_here` |
+| 8 | Take the lock again, copy `out` buffers back, and return | `bridge_finish` |
+
+Step 3's copies are made on the callee's core, just before and after it runs.
+
+## Domains
+
+| Domain | Who | May reach |
+|---|---|---|
+| 0, nobody | Any module that hasn't been placed, so a bug fails safe | Its own functions |
+| The system, a new random number at each boot | The kernel's services and the modules in `MODULES` | The system's functions |
+| Others, a new number each | Modules from elsewhere (`FOREIGN`) | Their own domain's functions, and what is shared with it. **NEos decided to share nothing.** |
+
+A fenced module's pictures and text can be shown, since that only reads its file. Trusting it moves it to the system's domain.
+
+## What keeps modules apart today
+
+| Wall | What it rests on |
+|---|---|
+| A module's code touches only its own memory | **NB's bounds checks,** in the interpreter and in the native compiler |
+| Code can't be written, and data can't be run | The MMU |
+| Compiled code at EL0 with a map of its own | The MMU. It is built, but only for modules outside the system. The system's modules run at EL1 by choice. |
+
+So for the modules that run, the first wall is the one that counts. **A proven gate alone doesn't separate modules.** If one could write
+outside its memory, it could change the kernel's tables and pass any gate.
+
+## Rules that already exist
+
+NEos states these, and CBMC checks them for small sizes with `make prove`. They are what we should prove for all sizes.
+
+| Place | Rules | File |
+|---|---|---|
+| The gate | N D F S P R C K, in [the README](README.md#the-first-rules) | `kernel/gate_core.h` |
+| The bridge | W: the callee is written only in its bridge region. L: it is told no more than was placed. Z: a string has its 0. O: two arguments never overlap. B: an argument never arrives as the caller's address. F: the copy back stays in the caller's buffer. | `shell/bridge_core.h` |
+| A module's memory | M2: an access that is given a place is within the module's most. M3: one that is refused is past it, or short of room. M4: each byte holds what was last written. M5: its two pieces stay in order. | `nb/nb_mem_core.h` |
+
+NEos's own roadmap (`checked`) sorts proof into **A, no faults**, **B, isolation** ("no module reaches another's memory or a call
+its domain forbids") and **C, full correctness**, and doesn't plan C. **B is our goal too.** Rattle's safe code gives most of A as well.
+
+## Working rules that we keep
+
+- **Modules before the kernel.** The kernel gets general mechanisms, and never a feature.
+- **First make it work as a module, and then right. Speed comes last.**
+- **Every part has a limit,** even if it is switched off.
+- What boots the machine stays in the kernel. NEos stopped moving things out, for reliability, at about 330 KB of at most 350 KB.
+- Attacks come through software. Physical access and planted devices are out of scope.
+
+## What Rattle changes
+
+NEos lists 5 places where security is decided: the gate, memory maps, hardware grants, the loader, and events. Rattle fits them unevenly:
+
+| Part | Fit |
+|---|---|
+| Gate, bridge, finding a name, registry, queues | Good. Plain data and decisions. |
+| **NB's checker and interpreter** | **Good, and the most valuable.** Written in Rattle, "a module touches only its own memory" can be proved with no model of the MMU. |
+| Native compiler | Hard. What it writes is ARM code, so the proof would need the ARM model and more. |
+| Memory maps, grants, events | Thin and trusted. Rattle has no model of the hardware. |
+
+## Open for the new kernel
+
+1. **Interpreted first?** We suggest that proven modules run in the interpreter, as `checked` also says ("interpreter only where it must be
+   checked"). It is slower. Compiled code could come back later, at EL0.
+2. **When permission counts for a queued call.** NEos checks when it is queued. This hardly matters there, since nothing is shared with a
+   fenced module and none of its code runs. It matters if we ever take trust or a share back.
+3. **Whether to keep sharing at all.** NEos has the mechanism and decided not to use it. Without it, rules D and S get much simpler.
