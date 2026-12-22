@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.clamp.types use Clamp, Open
+from Rattle.gate.types use Domain, Fenced, Function, Place
+from Rattle.registry.types use Dead, Free, Loading, Module, Ready, State
+
+abbrev pub nobody : ℕ
+nobody = 18446744073709551615
+
+abbrev pub is_free : State → Bool
+is_free Free = true
+is_free Loading = false
+is_free Ready = false
+is_free Dead = false
+
+abbrev pub fenced : Place
+fenced = Fenced
+
+-- What a new module starts with.
+abbrev pub newcomer : ℕ → Clamp → Module
+newcomer name clamp = record { name = name; state = Loading; clamp = clamp; pending = 0 }
+
+abbrev pub free : Module
+free = record { name = 0; state = Free; clamp = record { level = Open; budget = 0 }; pending = 0 }
+
+abbrev pub function : ℕ → ℕ → Function
+function owner name = record { owner = owner; name = name }
+
+-- The slot exists, and no module has it.
+abbrev pub IsFree : List Module → ℕ → Type 0
+IsFree modules id = (m : Module) × (get_elem? modules id ≡ Some m) × (is_free m.state ≡ true)
+
+abbrev pub InUse : List Module → ℕ → Type 0
+InUse modules id = (m : Module) × (get_elem? modules id ≡ Some m) × (is_free m.state ≡ false)
+
+-- A module, with no call running or waiting.
+abbrev pub IsIdle : List Module → ℕ → Type 0
+IsIdle modules id = (m : Module) × (get_elem? modules id ≡ Some m) × (is_free m.state ≡ false) × (m.pending ≡ 0)
+
+abbrev pub NameTaken : List Module → ℕ → Type 0
+NameTaken modules name = (id : ℕ) × (m : Module) × (get_elem? modules id ≡ Some m) × (is_free m.state ≡ false) × (m.name ≡ name)
+
+-- The slot exists, and holds no function.
+abbrev pub IsVacant : List Function → ℕ → Type 0
+IsVacant functions i = (f : Function) × (get_elem? functions i ≡ Some f) × (f.owner ≡ nobody)
+
+-- Module `owner` has registered a function with this name.
+abbrev pub Has : List Function → ℕ → ℕ → Type 0
+Has functions owner name = (i : ℕ) × (f : Function) × (get_elem? functions i ≡ Some f) × (f.owner ≡ owner) × (f.name ≡ name)
+
+-- A slot, once module `id` has left.
+abbrev pub without : ℕ → Option Function → Option Function
+without id None = None
+without id (Some f) = Some (cond (eqb f.owner id) (function nobody 0) f)
+
+-- Sound tables.
+-- 1: a slot without a module owns no function. 2: no two modules have one name. 3: no module has two functions with one name.
+pub record Sound (modules : List Module) (functions : List Function) : Type 0 where
+  pub owned : (i : ℕ) (f : Function) → get_elem? functions i ≡ Some f → f.owner ≢ nobody → InUse modules f.owner
+  pub one_name : (a b : ℕ) (m n : Module) → get_elem? modules a ≡ Some m → get_elem? modules b ≡ Some n →
+      is_free m.state ≡ false → is_free n.state ≡ false → m.name ≡ n.name → a ≡ b
+  pub one_each : (i j : ℕ) (f g : Function) → get_elem? functions i ≡ Some f → get_elem? functions j ≡ Some g →
+      f.owner ≢ nobody → f.owner ≡ g.owner → f.name ≡ g.name → i ≡ j
+
+
+abbrev pub can_start : State → Bool
+can_start Free = false
+can_start Loading = true
+can_start Ready = true
+can_start Dead = false
+
+abbrev pub ready : Module → Module
+ready m = record { name = m.name; state = Ready; clamp = m.clamp; pending = m.pending }

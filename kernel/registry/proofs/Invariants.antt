@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.clamp.types use Clamp, Open
+from Rattle.gate.types use Domain, Fenced, Function, Place
+from Rattle.registry.crate.given use add_function-given, add_module-given, remove_module-given
+from Rattle.registry.specs use IsFree, IsVacant, is_free, nobody, without
+from Rattle.registry.types use Module
+
+abbrev pub add_module {𝓁} : add_module-given {𝓁, _}
+add_module = record {
+  loop-m = λ now. (now.modules.old ≡ now.args.modules.old) × (now.places.old ≡ now.args.places.old)
+    × ((now.slot ≡ nobody) ⊎ IsFree now.modules.old now.slot)
+    × ((j : ℕ) (m : Module) → j < now.m → get_elem? now.modules.old j ≡ Some m → is_free m.state ≡ false → m.name ≢ now.name);
+  loop-m-measure = λ now. length now.modules - now.m;
+}
+
+abbrev pub add_function {𝓁} : add_function-given {𝓁, _}
+add_function = record {
+  loop-i = λ now. (now.functions.old ≡ now.args.functions.old)
+    × ((now.slot ≡ nobody) ⊎ IsVacant now.functions.old now.slot)
+    × ((j : ℕ) (f : Function) → j < now.i → get_elem? now.functions.old j ≡ Some f → f.owner ≡ now.owner → f.name ≢ now.name);
+  loop-i-measure = λ now. length now.functions - now.i;
+}
+
+abbrev pub remove_module {𝓁} : remove_module-given {𝓁, _}
+remove_module = record {
+  loop-i = λ now. (now.modules.old ≡ now.args.modules.old) × (now.places.old ≡ now.args.places.old)
+    × (length now.functions.old ≡ length now.args.functions.old)
+    × ((j : ℕ) → j < now.i → get_elem? now.functions.old j ≡ without now.id (get_elem? now.args.functions.old j))
+    × ((j : ℕ) → now.i ≤ j → get_elem? now.functions.old j ≡ get_elem? now.args.functions.old j);
+  loop-i-measure = λ now. length now.functions - now.i;
+}

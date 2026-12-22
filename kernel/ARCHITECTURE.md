@@ -106,6 +106,18 @@ accept a module so its attack surface is usb in a parking lot".) So:
 
 **So nothing is shared between domains.** NEos has a list of shares and decided not to use it. The new gate doesn't have one.
 
+## Where NEos has already written it down
+
+Read these before designing a part.
+
+| For | Read |
+|---|---|
+| The roadmap to a proven kernel, in 7 steps | `modules/shell/checked.nb` |
+| What is already checked for small sizes, and what comes next | `modules/shell/prove.nb`, `tests/cbmc/` |
+| What NB code may do, and its limits | `NB-DICTIONARY.md` in `pipeline-`, "Encoding and limits" |
+| How modules are loaded, and late loading | `CLAUDE.md`, "Lazy load" and "Kernel tables" |
+| What each kernel function has to do | The tests: `tests/test_ktables.c`, `tests/test_domains.c`, `tests/security/` |
+
 ## What else `kernel.c` does
 
 Read in full on 2026-12-22. Beside the call path, the new kernel needs these:

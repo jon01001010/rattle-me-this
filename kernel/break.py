@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Breaks the proven crates on purpose, in a copy, and checks that the prover refuses each broken one.
 
-    break.py gate|clamp [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
+    break.py gate|clamp|registry [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
 
 It uses the quick check (`gate.dev`). Prove the crate itself first, as by `bazel build //gate`.
 """
@@ -47,6 +47,25 @@ FAULTS = {"gate": [
     ("33 deep", "DEEPEST: u32 = 32", "DEEPEST: u32 = 33"),
     ("full, but it goes in", "        false\n    }\n}\n\n/// Comes back", "        true\n    }\n}\n\n/// Comes back"),
     ("coming back loses two", "*depth -= 1;", "*depth = 0;"),
+], "registry": [
+    ("nothing changed", None, None),
+    ("a new module isn't fenced", "    places[slot] = Place::Fenced;\n", ""),
+    ("a new module goes onto domain 1", "places[slot] = Place::Fenced", "places[slot] = Place::Domain(1)"),
+    ("a new module is ready at once", "state: State::Loading, clamp, pending", "state: State::Ready, clamp, pending"),
+    ("a new module is open", "state: State::Loading, clamp, pending", "state: State::Loading, clamp: Clamp { level: clamp::Level::Open, budget: 0 }, pending"),
+    ("a taken name is let in", "} else if module.name == name {\n            return Added::Taken;\n        }", "}"),
+    ("a used slot is given out", "if is_free(module.state) {\n            slot = m;", "if !is_free(module.state) {\n            slot = m;"),
+    ("a function for no module", " || is_free(modules[owner].state)", ""),
+    ("a function twice", "} else if function.owner == owner && function.name == name {\n            return Added::Taken;\n        }", "}"),
+    ("a function over another", "if function.owner == NOBODY {", "if function.owner != NOBODY {"),
+    ("a function for another module", "functions[slot] = Function { owner, name }", "functions[slot] = Function { owner: 0, name }"),
+    ("a busy module leaves", " || modules[id].pending != 0", ""),
+    ("it leaves its functions behind", "functions[i] = Function { owner: NOBODY, name: 0 };", ""),
+    ("it takes another's functions along", "if functions[i].owner == id {", "if functions[i].owner >= id {"),
+    ("it leaves its place behind", "    places[id] = Place::Fenced;\n", ""),
+    ("its last function stays", "    while i < functions.len() {\n        if functions", "    while i + 1 < functions.len() {\n        if functions"),
+    ("a dead one comes back", "State::Loading | State::Ready => {", "State::Loading | State::Ready | State::Dead => {"),
+    ("being ready opens the clamp", "clamp: module.clamp", "clamp: Clamp { level: clamp::Level::Open, budget: 0 }"),
 ]}
 
 crate = sys.argv[1]

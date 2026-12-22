@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`) and the clamps (`clamp/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`) and registration (`registry/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -11,7 +11,8 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 |---|---|
 | Who may call what, and domains | **Proven** |
 | Clamps and nesting | **Proven** |
-| Module registry, the bridge that copies arguments, queues between cores | To be proven, later |
+| Registering modules and functions | **Proven** |
+| The bridge that copies arguments, queues between cores | To be proven, later |
 | NB's checker and interpreter: a module touches only its own memory | To be proven, later. The gate alone doesn't separate modules. |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
 | A generator of our own from MIR to ARM64, later | To be proven, if [step 10](PLAN.md#step-10-prove-the-arm64-code) works out |
@@ -40,7 +41,7 @@ The first three and `accept` and `fence` are contracts in `gate/src/lib.rt`. The
 
 - That `accept` runs only for the person's own key or tap. As in NEos, that is checked outside the gate. What is proven is that a fenced
   module can't call it, since it can't call anything. Code that the person has accepted is trusted.
-- That the registry calls `fence` for each new or replaced module, and that every call goes through `find`.
+- That every call goes through `find`, and only to a module that is ready.
 - That a module can't write outside its memory. That is the interpreter's part.
 
 NEos's gate also has shares between domains, and an exception for a module's own functions. This one needs neither: nothing is shared, and
@@ -49,7 +50,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp`, in 17.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
@@ -76,6 +77,26 @@ The answers equal those of NEos's C for 87,040 calls (`reference/clamps.c` and `
 - "A second" is one of the clock's. A burst at the end of one and another at the start of the next can come close together, as in NEos.
 - Whether a function is on the list, and whether it changes another module's file, come from outside, and aren't proven here.
 - NEos's 1,000 calls a second for modules outside the system isn't here: they are fenced, and run nothing.
+
+## Registration's rules
+
+They are those of `register_locked`, `register_fn_locked`, `kernel_unregister_module` and `kernel_mark_ready` in NEos's `kernel.c`.
+
+| In words | Where it is proven |
+|---|---|
+| A new module is fenced, still loading, and has the guard's clamp for new ones. | `add_module`, `starts_fenced` |
+| It has no functions, whoever had its slot before. | `starts_with_nothing` |
+| No two modules have one name, and no module has two functions with one name. | `Sound`, kept by all four |
+| Every function belongs to a module that is there. | `Sound` |
+| A module leaves only when no call of it is running or waiting, and none of its functions stays. | `remove_module`, `leaves_nothing` |
+| What is refused changes nothing. | The clauses `refused` and `stays` |
+
+`reference/tables.rt` makes the checks of NEos's `tests/test_ktables.c` with 1,000 modules, and all pass.
+
+- It differs from NEos in two ways: the tables have a fixed size, and it searches them one by one instead of by a hash. Speed comes later.
+- A name is a number here. Nothing yet turns the text of a name into its number.
+- `pending`, the calls that run or wait, is to be kept by the code that makes the calls, which isn't written yet.
+- Handing out default settings isn't the kernel's work. The module `register.nb` does it.
 
 ## Order of work
 

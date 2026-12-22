@@ -1,3 +1,6 @@
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
-rattle_library(name = "clamp")
+rattle_library(
+    name = "clamp",
+    visibility = ["//visibility:public"],
+)

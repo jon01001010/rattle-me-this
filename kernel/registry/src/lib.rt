@@ -1,0 +1,170 @@
+//! The modules, and the functions that they register.
+//!
+//! Both tables have a fixed size, with free slots. A module's number is its slot, and `places` has its place under the same number.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem?, set };
+
+use clamp::Clamp;
+use gate::{Function, Place};
+
+#[derive(Clone, Copy)]
+pub enum State {
+    /// No module has this slot.
+    Free,
+    /// It is registering its functions, and can't be called yet.
+    Loading,
+    Ready,
+    Dead,
+}
+
+#[derive(Clone, Copy)]
+pub struct Module {
+    pub name: u32,
+    pub state: State,
+    pub clamp: Clamp,
+    /// Its calls that are running or waiting.
+    pub pending: u32,
+}
+
+/// The owner of a free slot in the table of functions. No module has this number.
+pub const NOBODY: usize = 18446744073709551615;
+
+#[derive(Clone, Copy)]
+pub enum Added {
+    /// Its slot.
+    At(usize),
+    /// The name is taken.
+    Taken,
+    Full,
+    NoSuchModule,
+}
+
+#[total]
+fn is_free(state: State) -> bool
+    ensures { result ≡ specs.is_free state }
+{
+    match state {
+        State::Free => true,
+        _ => false,
+    }
+}
+
+/// Registers a new module: fenced, loading, and with the clamp that the guard has set for new ones.
+#[total]
+pub fn add_module(modules: &mut [Module], places: &mut [Place], name: u32, clamp: Clamp) -> Added
+    requires { length modules.old ≡ length places.old }
+    ensures at {
+        (id : ℕ) → result ≡ types.At id →
+            specs.IsFree modules.old id
+            × (¬ specs.NameTaken modules.old name)
+            × (modules.new ≡ set modules.old id (specs.newcomer name clamp))
+            × (places.new ≡ set places.old id specs.fenced)
+    }
+    ensures refused { ((id : ℕ) → result ≢ types.At id) → (modules.new ≡ modules.old) × (places.new ≡ places.old) }
+{
+    let mut slot = NOBODY;
+    let mut m = 0;
+    while m < modules.len() {
+        let module = modules[m];
+        if is_free(module.state) {
+            slot = m;
+        } else if module.name == name {
+            return Added::Taken;
+        }
+        m += 1;
+    }
+    if slot == NOBODY {
+        return Added::Full;
+    }
+    modules[slot] = Module { name, state: State::Loading, clamp, pending: 0 };
+    places[slot] = Place::Fenced;
+    Added::At(slot)
+}
+
+/// Registers a function of a module.
+#[total]
+pub fn add_function(modules: &[Module], functions: &mut [Function], owner: usize, name: u32) -> Added
+    ensures at {
+        (i : ℕ) → result ≡ types.At i →
+            specs.InUse modules.now owner
+            × specs.IsVacant functions.old i
+            × (¬ specs.Has functions.old owner name)
+            × (functions.new ≡ set functions.old i (specs.function owner name))
+    }
+    ensures refused { ((i : ℕ) → result ≢ types.At i) → functions.new ≡ functions.old }
+{
+    if owner >= modules.len() || is_free(modules[owner].state) {
+        return Added::NoSuchModule;
+    }
+    let mut slot = NOBODY;
+    let mut i = 0;
+    while i < functions.len() {
+        let function = functions[i];
+        if function.owner == NOBODY {
+            slot = i;
+        } else if function.owner == owner && function.name == name {
+            return Added::Taken;
+        }
+        i += 1;
+    }
+    if slot == NOBODY {
+        return Added::Full;
+    }
+    functions[slot] = Function { owner, name };
+    Added::At(slot)
+}
+
+/// Takes a module out, with all its functions. It says no while calls of the module are running or waiting.
+#[total]
+pub fn remove_module(modules: &mut [Module], places: &mut [Place], functions: &mut [Function], id: usize) -> bool
+    requires { length modules.old ≡ length places.old }
+    ensures gone {
+        result ≡ true →
+            specs.IsIdle modules.old id
+            × (modules.new ≡ set modules.old id specs.free)
+            × (places.new ≡ set places.old id specs.fenced)
+            × ((i : ℕ) → get_elem? functions.new i ≡ specs.without id (get_elem? functions.old i))
+    }
+    ensures stays {
+        result ≡ false → (modules.new ≡ modules.old) × (places.new ≡ places.old) × (functions.new ≡ functions.old)
+    }
+{
+    if id >= modules.len() || is_free(modules[id].state) || modules[id].pending != 0 {
+        return false;
+    }
+    let mut i = 0;
+    while i < functions.len() {
+        if functions[i].owner == id {
+            functions[i] = Function { owner: NOBODY, name: 0 };
+        }
+        i += 1;
+    }
+    modules[id] = Module { name: 0, state: State::Free, clamp: Clamp { level: clamp::Level::Open, budget: 0 }, pending: 0 };
+    places[id] = Place::Fenced;
+    true
+}
+
+/// Marks a module ready, once its functions are registered. Only then can it be called. A dead one stays dead.
+#[total]
+pub fn make_ready(modules: &mut [Module], id: usize) -> bool
+    ensures ready {
+        result ≡ true →
+            (m : types.Module) × (get_elem? modules.old id ≡ Some m) × (specs.can_start m.state ≡ true)
+            × (modules.new ≡ set modules.old id (specs.ready m))
+    }
+    ensures stays { result ≡ false → modules.new ≡ modules.old }
+{
+    if id >= modules.len() {
+        return false;
+    }
+    let module = modules[id];
+    match module.state {
+        State::Loading | State::Ready => {
+            modules[id] = Module { name: module.name, state: State::Ready, clamp: module.clamp, pending: module.pending };
+            true
+        }
+        State::Free | State::Dead => false,
+    }
+}

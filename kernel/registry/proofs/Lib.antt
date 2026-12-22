@@ -1,0 +1,258 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.clamp.types use Clamp, Open
+from Rattle.gate.types use Domain, Fenced, Function, Place
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.registry.crate.needs use
+    add_function-in_bounds-functions-2-goal, add_function-returns-clause-at-goal, add_module-in_bounds-modules-2-goal,
+    add_module-in_bounds-places-goal, add_module-returns-clause-at-goal, remove_module-loop-i-preserved-goal,
+    remove_module-returns-clause-gone-goal
+from Rattle.registry.specs use
+    Has, InUse, IsFree, IsIdle, IsVacant, NameTaken, Sound, can_start, fenced, free, function, is_free, newcomer, nobody, ready, without
+from Rattle.registry.types use At, Dead, Free, Full, Loading, Module, NoSuchModule, Ready, State, Taken
+
+pub ruleset default_tactic = (auto)
+
+-- The slot that a loop has found, if it has found one.
+the_slot : (P : ℕ → Type 0) {slot : ℕ} → (slot ≡ nobody) ⊎ P slot → slot ≢ nobody → P slot
+the_slot _ (inl none) some = absurd (some none)
+the_slot _ (inr it) _ = it
+
+pub add_module-in_bounds-modules-2 {𝓁} : add_module-in_bounds-modules-2-goal {𝓁}
+add_module-in_bounds-modules-2 known =
+    let it = the_slot (IsFree known.args.modules.old) known.loop-m.invariant.2 known.if-slot-eq18446744073709551615.is in
+    at_bound _ _ it.1
+
+pub add_module-in_bounds-places {𝓁} : add_module-in_bounds-places-goal {𝓁}
+add_module-in_bounds-places known =
+    let it = the_slot (IsFree known.args.modules.old) known.loop-m.invariant.2 known.if-slot-eq18446744073709551615.is in
+    subst (λ n. known.loop-m.slot < n) known.requires (at_bound _ _ it.1)
+
+pub add_module-returns-clause-at {𝓁} : add_module-returns-clause-at-goal {𝓁}
+add_module-returns-clause-at known id is =
+    let same : known.loop-m.slot ≡ id = grind only (is) in
+    let it = the_slot (IsFree known.args.modules.old) known.loop-m.invariant.2 known.if-slot-eq18446744073709551615.is in
+    ( subst (IsFree known.args.modules.old) same it
+    , (λ (j , m , at_j , used , named). known.loop-m.invariant.3 j m
+        (let below = at_bound known.args.modules.old j at_j in grind only (below, known.loop-m-test.is, known.len.ensures.value)) at_j used named)
+    , subst (λ k. known.args.modules.new ≡ set known.args.modules.old k (newcomer known.args.name known.args.clamp)) same known.end-modules
+    , subst (λ k. known.args.places.new ≡ set known.args.places.old k Fenced) same known.end-places
+    )
+
+pub add_function-in_bounds-functions-2 {𝓁} : add_function-in_bounds-functions-2-goal {𝓁}
+add_function-in_bounds-functions-2 known =
+    let it = the_slot (IsVacant known.args.functions.old) known.loop-i.invariant.1 known.if-slot-eq18446744073709551615.is in
+    at_bound _ _ it.1
+
+pub add_function-returns-clause-at {𝓁} : add_function-returns-clause-at-goal {𝓁}
+add_function-returns-clause-at known i is =
+    let same : known.loop-i.slot ≡ i = grind only (is) in
+    let it = the_slot (IsVacant known.args.functions.old) known.loop-i.invariant.1 known.if-slot-eq18446744073709551615.is in
+    ( (known.element-modules.value , known.element-modules.is , sym known.is_free.ensures.value ∙ known.if-is_free.is)
+    , subst (IsVacant known.args.functions.old) same it
+    , (λ (j , f , at_j , owned , named). known.loop-i.invariant.2 j f
+        (let below = at_bound known.args.functions.old j at_j in grind only (below, known.loop-i-test.is, known.len-2.ensures.value)) at_j owned named)
+    , subst (λ k. known.args.functions.new ≡ set known.args.functions.old k (function known.args.owner known.args.name)) same known.end-functions
+    )
+
+-- One more slot looked at, on the way through the table when module `id` leaves.
+cleared : (id i : ℕ) (before now next : List Function) (f : Function) →
+    get_elem? now i ≡ Some f → length now ≡ length before →
+    ((j : ℕ) → j < i → get_elem? now j ≡ without id (get_elem? before j)) →
+    ((j : ℕ) → i ≤ j → get_elem? now j ≡ get_elem? before j) →
+    ((f.owner ≡ id) × (next ≡ set now i (function nobody 0))) ⊎ ((f.owner ≢ id) × (next ≡ now)) →
+    (length next ≡ length before)
+    × ((j : ℕ) → j < i + 1 → get_elem? next j ≡ without id (get_elem? before j))
+    × ((j : ℕ) → i + 1 ≤ j → get_elem? next j ≡ get_elem? before j)
+cleared id i before now next f at_i long done rest (inl (its , is)) =
+    ( grind (is, long, lengths)
+    , (λ j below. let cases : (j < i) ⊎ (j ≡ i) = omega in elim cases [
+        | inl less ↦ ap (λ l. get_elem? l j) is ∙ at_set_other now i j (function nobody 0) (λ e. omega) ∙ done j less
+        | inr here ↦
+            let old : get_elem? before i ≡ Some f = sym (rest i omega) ∙ at_i in
+            let new : get_elem? next i ≡ Some (function nobody 0) =
+                ap (λ l. get_elem? l i) is ∙ at_set_same now i (function nobody 0) (at_bound _ _ at_i) in
+            subst (λ k. get_elem? next k ≡ without id (get_elem? before k)) (sym here) (grind (old, new, its))
+      ])
+    , (λ j above. ap (λ l. get_elem? l j) is ∙ at_set_other now i j (function nobody 0) (λ e. omega) ∙ rest j omega)
+    )
+cleared id i before now next f at_i long done rest (inr (other , is)) =
+    ( grind (is, long)
+    , (λ j below. let cases : (j < i) ⊎ (j ≡ i) = omega in elim cases [
+        | inl less ↦ ap (λ l. get_elem? l j) is ∙ done j less
+        | inr here ↦
+            let old : get_elem? before i ≡ Some f = sym (rest i omega) ∙ at_i in
+            let new : get_elem? next i ≡ Some f = ap (λ l. get_elem? l i) is ∙ at_i in
+            subst (λ k. get_elem? next k ≡ without id (get_elem? before k)) (sym here) (grind (old, new, other))
+      ])
+    , (λ j above. ap (λ l. get_elem? l j) is ∙ rest j omega)
+    )
+
+pub remove_module-loop-i-preserved {𝓁} : remove_module-loop-i-preserved-goal {𝓁}
+remove_module-loop-i-preserved known =
+    let step = cleared known.args.id known.loop-i.i known.args.functions.old known.loop-i.functions known.if-owner-id.functions
+        known.element-functions.value known.element-functions.is known.loop-i.invariant.2 known.loop-i.invariant.3 known.loop-i.invariant.4
+        (elim known.if-owner-id.branch [
+          | inl way ↦ inl (way.if-owner-id.is , way.functions-is)
+          | inr way ↦ inr (way.if-owner-id.is , way.functions-is)
+        ]) in
+    subst (λ n. (known.args.modules.old ≡ known.args.modules.old) × (known.args.places.old ≡ known.args.places.old)
+        × (length known.if-owner-id.functions ≡ length known.args.functions.old)
+        × ((j : ℕ) → j < n → get_elem? known.if-owner-id.functions j ≡ without known.args.id (get_elem? known.args.functions.old j))
+        × ((j : ℕ) → n ≤ j → get_elem? known.if-owner-id.functions j ≡ get_elem? known.args.functions.old j))
+      (sym known.i.is) (refl , refl , step.0 , step.1 , step.2)
+
+-- Past the end, nothing is left to clear.
+past_the_end : (id : ℕ) (before now : List Function) (n i : ℕ) → length now ≤ n → length now ≡ length before →
+    ((j : ℕ) → j < n → get_elem? now j ≡ without id (get_elem? before j)) → get_elem? now i ≡ without id (get_elem? before i)
+past_the_end id before now n i all long done =
+    let cases : (i < n) ⊎ (n ≤ i) = omega in
+    elim cases [
+      | inl less ↦ done i less
+      | inr past ↦
+          let gone : get_elem? now i ≡ None = grind (get_elem?-eq-none) in
+          let was : get_elem? before i ≡ None = grind (get_elem?-eq-none) in
+          grind (gone, was)
+    ]
+
+pub remove_module-returns-clause-gone {𝓁} : remove_module-returns-clause-gone-goal {𝓁}
+remove_module-returns-clause-gone known _ =
+    ( (known.element-modules.value , known.element-modules.is , sym known.is_free.ensures.value ∙ known.if-is_free.is , known.if-pending-ne0.is)
+    , known.end-modules
+    , known.end-places
+    , (λ i. ap (λ l. get_elem? l i) known.end-functions ∙ past_the_end known.args.id known.args.functions.old known.loop-i.functions known.loop-i.i i
+        (grind only (known.loop-i-test.is, known.len-2.ensures.value)) known.loop-i.invariant.2 known.loop-i.invariant.3)
+    )
+
+-- THE TABLES STAY SOUND (`Sound` is in the specs)
+
+-- A new module has no functions, whoever had its slot before. So it starts with nothing.
+pub starts_with_nothing : (modules : List Module) (functions : List Function) (id i : ℕ) (f : Function) →
+    Sound modules functions → IsFree modules id → get_elem? functions i ≡ Some f → f.owner ≢ nobody → f.owner ≢ id
+starts_with_nothing modules functions id i f sound (m , at_id , is) at_i some same =
+    let (n , at_n , used) = sound.owned i f at_i some in grind (at_id, at_n, same, is, used)
+
+-- And it is fenced, by `add_module`'s contract.
+pub starts_fenced : (places : List Place) (id : ℕ) → id < length places → get_elem? (set places id fenced) id ≡ Some Fenced
+starts_fenced places id below = at_set_same places id Fenced below
+
+pub add_module_keeps : (modules : List Module) (functions : List Function) (id name : ℕ) (clamp : Clamp) →
+    Sound modules functions → IsFree modules id → ¬ NameTaken modules name → Sound (set modules id (newcomer name clamp)) functions
+add_module_keeps modules functions id name clamp sound (old , at_id , was) fresh = record {
+  owned = λ i f at_i some.
+    let (n , at_n , used) = sound.owned i f at_i some in
+    let apart : f.owner ≢ id = starts_with_nothing modules functions id i f sound (old , at_id , was) at_i some in
+    (n , at_set_other modules id f.owner (newcomer name clamp) apart ∙ at_n , used);
+  one_name = λ a b m n at_a at_b m_used n_used same.
+    elim (at_set modules id a (newcomer name clamp) at_a) [
+      | inl (a_is , m_is) ↦ elim (at_set modules id b (newcomer name clamp) at_b) [
+          | inl (b_is , n_is) ↦ a_is ∙ sym b_is
+          | inr (b_isnt , n_was) ↦ absurd (fresh (b , n , n_was , n_used , grind (m_is, same)))
+        ]
+      | inr (a_isnt , m_was) ↦ elim (at_set modules id b (newcomer name clamp) at_b) [
+          | inl (b_is , n_is) ↦ absurd (fresh (a , m , m_was , m_used , grind (n_is, same)))
+          | inr (b_isnt , n_was) ↦ sound.one_name a b m n m_was n_was m_used n_used same
+        ]
+    ];
+  one_each = sound.one_each;
+}
+
+pub add_function_keeps : (modules : List Module) (functions : List Function) (slot owner name : ℕ) →
+    Sound modules functions → InUse modules owner → ¬ Has functions owner name →
+    Sound modules (set functions slot (function owner name))
+add_function_keeps modules functions slot owner name sound used fresh = record {
+  owned = λ i f at_i some. elim (at_set functions slot i (function owner name) at_i) [
+    | inl (i_is , f_is) ↦ subst (InUse modules) (sym (ap (λ g. g.owner) f_is)) used
+    | inr (i_isnt , f_was) ↦ sound.owned i f f_was some
+  ];
+  one_name = sound.one_name;
+  one_each = λ i j f g at_i at_j some owners names. elim (at_set functions slot i (function owner name) at_i) [
+    | inl (i_is , f_is) ↦ elim (at_set functions slot j (function owner name) at_j) [
+        | inl (j_is , g_is) ↦ i_is ∙ sym j_is
+        | inr (j_isnt , g_was) ↦ absurd (fresh (j , g , g_was , grind (f_is, owners) , grind (f_is, names)))
+      ]
+    | inr (i_isnt , f_was) ↦ elim (at_set functions slot j (function owner name) at_j) [
+        | inl (j_is , g_is) ↦ absurd (fresh (i , f , f_was , grind (g_is, owners) , grind (g_is, names)))
+        | inr (j_isnt , g_was) ↦ sound.one_each i j f g f_was g_was some owners names
+      ]
+  ];
+}
+
+-- What a slot held before module `id` left, if it still holds something.
+still : (id : ℕ) (before : Option Function) (f : Function) → without id before ≡ Some f → f.owner ≢ nobody →
+    (before ≡ Some f) × (f.owner ≢ id)
+still id None f is some = grind
+still id (Some g) f is some =
+    let cases : (g.owner ≡ id) ⊎ (g.owner ≢ id) = omega in
+    elim cases [ inl its ↦ absurd (some (grind)) | inr other ↦ (grind , grind) ]
+
+-- Once a module has left, none of its functions is there.
+pub leaves_nothing : (id i : ℕ) (functions after : List Function) (f : Function) →
+    ((k : ℕ) → get_elem? after k ≡ without id (get_elem? functions k)) → get_elem? after i ≡ Some f → f.owner ≢ nobody → f.owner ≢ id
+leaves_nothing id i functions after f cleared at_i some = (still id (get_elem? functions i) f (sym (cleared i) ∙ at_i) some).1
+
+pub remove_module_keeps : (modules : List Module) (functions after : List Function) (id : ℕ) →
+    Sound modules functions → ((k : ℕ) → get_elem? after k ≡ without id (get_elem? functions k)) → Sound (set modules id free) after
+remove_module_keeps modules functions after id sound cleared = record {
+  owned = λ i f at_i some.
+    let (was , apart) = still id (get_elem? functions i) f (sym (cleared i) ∙ at_i) some in
+    let (n , at_n , used) = sound.owned i f was some in
+    (n , at_set_other modules id f.owner free apart ∙ at_n , used);
+  one_name = λ a b m n at_a at_b m_used n_used same. elim (at_set modules id a free at_a) [
+    | inl (a_is , m_is) ↦ grind (m_is, m_used)
+    | inr (a_isnt , m_was) ↦ elim (at_set modules id b free at_b) [
+        | inl (b_is , n_is) ↦ grind (n_is, n_used)
+        | inr (b_isnt , n_was) ↦ sound.one_name a b m n m_was n_was m_used n_used same
+      ]
+  ];
+  one_each = λ i j f g at_i at_j some owners names.
+    let (f_was , _) = still id (get_elem? functions i) f (sym (cleared i) ∙ at_i) some in
+    let (g_was , _) = still id (get_elem? functions j) g (sym (cleared j) ∙ at_j) (λ e. some (owners ∙ e)) in
+    sound.one_each i j f g f_was g_was some owners names;
+}
+
+-- Tables with no module and no function are sound.
+pub empty_is_sound : (modules : List Module) (functions : List Function) →
+    ((id : ℕ) (m : Module) → get_elem? modules id ≡ Some m → is_free m.state ≡ true) →
+    ((i : ℕ) (f : Function) → get_elem? functions i ≡ Some f → f.owner ≡ nobody) → Sound modules functions
+empty_is_sound modules functions no_modules no_functions = record {
+  owned = λ i f at_i some. absurd (some (no_functions i f at_i));
+  one_name = λ a b m n at_a at_b used _ _. let is = no_modules a m at_a in grind (is, used);
+  one_each = λ i j f g at_i at_j some _ _. absurd (some (no_functions i f at_i));
+}
+
+could_start : (state : State) → can_start state ≡ true → is_free state ≡ false
+could_start Free is = grind
+could_start Loading _ = refl
+could_start Ready _ = refl
+could_start Dead _ = refl
+
+pub make_ready_keeps : (modules : List Module) (functions : List Function) (id : ℕ) (old : Module) →
+    Sound modules functions → get_elem? modules id ≡ Some old → can_start old.state ≡ true → Sound (set modules id (ready old)) functions
+make_ready_keeps modules functions id old sound at_id can = record {
+  owned = λ i f at_i some.
+    let (n , at_n , used) = sound.owned i f at_i some in
+    let cases : (f.owner ≡ id) ⊎ (f.owner ≢ id) = omega in
+    elim cases [
+      | inl here ↦ (ready old , ap (get_elem? (set modules id (ready old))) here ∙ at_set_same modules id (ready old) (at_bound _ _ at_id) , refl)
+      | inr apart ↦ (n , at_set_other modules id f.owner (ready old) apart ∙ at_n , used)
+    ];
+  one_name = λ a b m n at_a at_b m_used n_used same. elim (at_set modules id a (ready old) at_a) [
+    | inl (a_is , m_is) ↦ elim (at_set modules id b (ready old) at_b) [
+        | inl (b_is , n_is) ↦ a_is ∙ sym b_is
+        | inr (b_isnt , n_was) ↦ a_is ∙ sound.one_name id b old n at_id n_was (could_start old.state can) n_used (sym (ap (λ x. x.name) m_is) ∙ same)
+      ]
+    | inr (a_isnt , m_was) ↦ elim (at_set modules id b (ready old) at_b) [
+        | inl (b_is , n_is) ↦ sound.one_name a id m old m_was at_id m_used (could_start old.state can) (same ∙ ap (λ x. x.name) n_is) ∙ sym b_is
+        | inr (b_isnt , n_was) ↦ sound.one_name a b m n m_was n_was m_used n_used same
+      ]
+  ];
+  one_each = sound.one_each;
+}
