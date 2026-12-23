@@ -21,12 +21,12 @@ Another gcc version will most likely give other bytes. Then compare what the ima
 
     ./test.sh
 
-It boots four images in QEMU's Pi 3B and has to end with `PASS`. The sums it prints here:
+It boots four images in QEMU's Pi 3B and has to end with `PASS`. The sums it prints here, where they are the same each time:
 
 | Part | Sum |
 |---|---|
 | gfx: one module paints | picture `04f4b57d` |
-| desktop: 28 modules, scripted | screen `5725c0f9` |
+| desktop: 28 modules, scripted | no fixed sum: the clock and the uptime are in the picture |
 | live: clock, pointer, click, drag, typed lines, wheel | screen `96ed4b38` |
 | usb: NEos's `usb.nb` finds QEMU's keyboard and mouse | screen `04525ae3` |
 
