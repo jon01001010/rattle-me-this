@@ -1,0 +1,161 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, lengths, replicate, set
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- How many entries wait between two counters. A counter has 32 bits and wraps, and this is right across the wrap.
+abbrev pub count : ℕ → ℕ → ℕ
+count head tail = (tail + 4294967296 - head) % 4294967296
+
+-- A counter, one further.
+abbrev pub next : ℕ → ℕ
+next i = (i + 1) % 4294967296
+
+-- A counter's place in the ring.
+abbrev pub slot : ℕ → ℕ
+slot i = i % 512
+
+-- The `n` entries from counter `place` on, in order.
+abbrev pub window : List ℕ → ℕ → ℕ → List ℕ
+window ring place zero = []
+window ring place (suc n) = get_or ring (place % 512) 0 ∷ window ring (suc place) n
+
+-- THE MODEL: the entries that wait, the oldest first.
+abbrev pub inside : List ℕ → ℕ → ℕ → List ℕ
+inside ring head tail = window ring head (count head tail)
+
+-- The ring and its true counters are as they should be: never more than 512 wait.
+abbrev pub Sound : List ℕ → ℕ → ℕ → Type 0
+Sound ring head tail = (length ring ≡ 512) × (head < 4294967296) × (tail < 4294967296) × (count head tail ≤ 512)
+
+-- What the writer saw of `head` may be old: the reader has taken entries since, and never past `tail`.
+abbrev pub Behind : ℕ → ℕ → ℕ → Type 0
+Behind seen head tail = (seen < 4294967296) × (count seen head + count head tail ≡ count seen tail) × (count seen tail ≤ 512)
+
+-- What the reader saw of `tail` may be old: the writer has put entries since, and never more than fit.
+abbrev pub Ahead : ℕ → ℕ → ℕ → Type 0
+Ahead seen head tail = (seen < 4294967296) × (count head seen ≤ count head tail)
+
+-- TWO CORES AT ONCE
+--
+-- A model of the writer and the reader running at the same time. Each does one load or store of shared memory in a move, and the
+-- moves of the two come in any order. `put` and `take` in the code decide and compute exactly what the moves here do.
+
+-- Where the writer is in a `put`.
+pub data Writer : Type 0 where
+  -- Between two puts.
+  resting : Writer
+  -- It has the value to put, and has loaded `head`: this is what it saw.
+  saw_head : ℕ → ℕ → Writer
+  -- It has written the value into the ring, and hasn't stored the new `tail` yet.
+  filled : ℕ → Writer
+
+-- Where the reader is in a `take`.
+pub data Reader : Type 0 where
+  waiting : Reader
+  -- It has loaded `tail`: this is what it saw.
+  saw_tail : ℕ → Reader
+  -- It has read this entry from the ring, and hasn't stored the new `head` yet.
+  holds : ℕ → Reader
+
+-- The shared memory, where each side is, and for the claim what has been put and taken so far, in order.
+pub record World : Type 0 where
+  pub ring : List ℕ
+  pub head : ℕ
+  pub tail : ℕ
+  pub writer : Writer
+  pub reader : Reader
+  pub sent : List ℕ
+  pub got : List ℕ
+
+pub data Move : Type 0 where
+  -- The writer begins to put this value, and loads `head`.
+  writer_loads : ℕ → Move
+  -- It writes the value into the ring at `tail`, or gives up since the ring is full as far as it saw.
+  writer_fills : Move
+  -- It stores the new `tail`. Only now is the value in the queue.
+  writer_stores : Move
+  -- The reader loads `tail`.
+  reader_loads : Move
+  -- It reads the entry at `head`, or gives up since nothing waits as far as it saw.
+  reader_reads : Move
+  -- It stores the new `head`. Only now is the entry out of the queue.
+  reader_stores : Move
+
+abbrev pub writer_loads_to : ℕ → World → Writer → World
+writer_loads_to v s resting = record s { writer = saw_head v s.head }
+writer_loads_to v s (saw_head a b) = s
+writer_loads_to v s (filled a) = s
+
+abbrev pub writer_fills_to : World → Writer → World
+writer_fills_to s resting = s
+writer_fills_to s (saw_head v seen) =
+    cond (ltb (count seen s.tail) 512) (record s { ring = set s.ring (slot s.tail) v; writer = filled v }) (record s { writer = resting })
+writer_fills_to s (filled a) = s
+
+abbrev pub writer_stores_to : World → Writer → World
+writer_stores_to s resting = s
+writer_stores_to s (saw_head a b) = s
+writer_stores_to s (filled v) = record s { tail = next s.tail; writer = resting; sent = s.sent ++ [ v ] }
+
+abbrev pub reader_loads_to : World → Reader → World
+reader_loads_to s waiting = record s { reader = saw_tail s.tail }
+reader_loads_to s (saw_tail a) = s
+reader_loads_to s (holds a) = s
+
+abbrev pub reader_reads_to : World → Reader → World
+reader_reads_to s waiting = s
+reader_reads_to s (saw_tail seen) =
+    cond (eqb s.head seen) (record s { reader = waiting }) (record s { reader = holds (get_or s.ring (slot s.head) 0) })
+reader_reads_to s (holds a) = s
+
+abbrev pub reader_stores_to : World → Reader → World
+reader_stores_to s waiting = s
+reader_stores_to s (saw_tail a) = s
+reader_stores_to s (holds x) = record s { head = next s.head; reader = waiting; got = s.got ++ [ x ] }
+
+-- One move. A move that its side isn't ready for does nothing.
+abbrev pub step : Move → World → World
+step (writer_loads v) s = writer_loads_to v s s.writer
+step writer_fills s = writer_fills_to s s.writer
+step writer_stores s = writer_stores_to s s.writer
+step reader_loads s = reader_loads_to s s.reader
+step reader_reads s = reader_reads_to s s.reader
+step reader_stores s = reader_stores_to s s.reader
+
+-- Any moves, one after the other: every way that the two sides can take turns is such a list.
+abbrev pub run : List Move → World → World
+run [] s = s
+run (m ∷ rest) s = run rest (step m s)
+
+-- An empty queue on any ring, with both counters at any one value, and both sides between steps.
+abbrev pub start : List ℕ → ℕ → World
+start ring first = record { ring = ring; head = first; tail = first; writer = resting; reader = waiting; sent = []; got = [] }
+
+-- What holds for the writer, wherever it is.
+abbrev pub WriterOk : Writer → List ℕ → ℕ → ℕ → Type 0
+WriterOk resting ring head tail = ⊤
+WriterOk (saw_head v seen) ring head tail = Behind seen head tail
+WriterOk (filled v) ring head tail = (count head tail < 512) × (get_or ring (slot tail) 0 ≡ v)
+
+-- What holds for the reader, wherever it is.
+abbrev pub ReaderOk : Reader → List ℕ → ℕ → ℕ → Type 0
+ReaderOk waiting ring head tail = ⊤
+ReaderOk (saw_tail seen) ring head tail = Ahead seen head tail
+ReaderOk (holds x) ring head tail = (0 < count head tail) × (get_or ring (slot head) 0 ≡ x)
+
+-- What holds after any moves.
+pub record Good (s : World) : Type 0 where
+  pub sound : Sound s.ring s.head s.tail
+  -- Everything that was put was taken or still waits, once, and in the order in which it was put.
+  pub all : s.sent ≡ s.got ++ inside s.ring s.head s.tail
+  pub writer : WriterOk s.writer s.ring s.head s.tail
+  pub reader : ReaderOk s.reader s.ring s.head s.tail

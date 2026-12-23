@@ -1,0 +1,31 @@
+use queue::{count, put, take, Taken};
+fn main() {
+    let mut ring = vec![0usize; 512];
+    let mut head = 0xfffffe00u32;
+    let mut tail = 0xfffffe00u32;
+    let mut seed = 1u64;
+    let (mut done, mut refused, mut taken, mut nothing, mut sum) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut i = 1u64;
+    while i <= 2000000 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let r = (seed >> 33) % 4;
+        let puts = if (i / 4096) % 2 == 0 { r != 0 } else { r == 0 };
+        if puts {
+            match put(&mut ring, head, tail, i as usize) {
+                Some(next) => { tail = next; done += 1; sum = sum.wrapping_mul(31).wrapping_add(1); }
+                None => { refused += 1; sum = sum.wrapping_mul(31).wrapping_add(2); }
+            }
+        } else {
+            let v = match take(&ring, head, tail) {
+                Taken::Entry(v, next) => { head = next; taken += 1; v as u64 }
+                Taken::Nothing => { nothing += 1; 0 }
+            };
+            sum = sum.wrapping_mul(31).wrapping_add(3).wrapping_add(v);
+        }
+        if i % 50000 == 0 {
+            println!("{} steps: {} put, {} refused, {} taken, {} times nothing, {} wait, sum {}", i, done, refused, taken, nothing,
+                count(head, tail), sum);
+        }
+        i += 1;
+    }
+}

@@ -13,7 +13,7 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 | Clamps and nesting | **Proven** |
 | Registering modules and functions | **Proven** |
 | The bridge that copies text and buffers between modules | **Proven** |
-| Queues between cores | To be proven, later |
+| Queues between cores | The ring is proven (`queue/`). Requests, placement and the loop's use of it are to come |
 | Each module's memory, apart from all others | **Proven** |
 | NB's interpreter: whatever bytecode it gets, a module reaches memory only through that | **Proven** |
 | NB's parser and bytecode maker | To be written |
@@ -195,6 +195,39 @@ the steps together. The bytecode can be anything, also broken or hostile: no pro
 - `reference/edges.nb` has two cases that such runs hardly reach: asking outside with a full stack, and a call with too few numbers. NEos's
   prover found both in its interpreter on 2026-12-23. Ours took the numbers of the caller's caller too, and didn't check for room before
   it asked. Both are now in the contracts. Neither let a module reach another's memory.
+
+## The queue between cores
+
+`queue/` is the ring that carries calls from one core to another, as NEos's `qpush` and `qpop`: 512 entries, two counters that run
+free and wrap at 2^32, several writers under a lock and one reader. `put` is the writer's step and `take` the reader's. They get the
+counters as plain numbers, and the glue around them loads and stores those.
+
+| In words | Where it is proven |
+|---|---|
+| A writer changes one entry, and a refusal changes nothing. The reader changes nothing | `put`: `put`, `full`. `take`: `entry`, `nothing` |
+| What waits stays in order: a put adds at the end, and a take gives the first in line | `kept` of each, against the list `specs.inside` |
+| That holds too when the other side has moved on since this side looked | `kept`, for any head or tail in `specs.Behind`, `specs.Ahead` |
+| Full and empty are told apart, and an old view errs only to the safe side | `empty_is_equal`, `full_is_not_empty`, `full_was_full`, `room_stays`, `entry_stays` |
+| For any order of the six small moves of one writer and one reader, what was put is what was taken and then what waits, and at most 512 wait | `in_order`, over the model `specs.World` |
+
+`python3 queue/faults.py` plants 77 faults, and each is refused. `queue/stress.sh` runs the translated C under threads, on x86-64, on
+ARM64 and under the thread sanitizer. `pi/cores/test.sh` boots four cores in QEMU's Pi 3B: core 1 puts 100,000 and core 2 takes them
+with no lock, then three cores put 300,000 under the lock.
+
+**Not proven:**
+
+- The hardware's memory model. The model takes it that loads and stores happen in one order for all cores.
+- The atomic loads and stores, the barriers, and the lock that keeps writers apart. Those are in C, copied from NEos.
+- That the model's moves are what `put` and `take` do. They use the same expressions, and no theorem ties them.
+- That a put or a take ever succeeds, and the waiting with `wfe` and `sev`.
+- The image runs with the MMU and caches off. ARM doesn't promise that the lock's instructions work on such memory, so it may fail on
+  a real Pi. QEMU also orders memory more strictly than a Cortex-A53.
+
+**Not built yet:** the table of requests and its states, posted calls, which module runs on which core, and the loop's use of the
+queue. The pool of frames in `memory/` is shared, so it needs a lock or a pool for each core.
+
+**Unlike NEos:** an entry is a number and not a pointer. The reader is proven to need no lock against a writer; the image takes it
+all the same, as NEos does.
 
 ## On ARM
 

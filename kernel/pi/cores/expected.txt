@@ -1,0 +1,7 @@
+
+Booted at EL1
+One core: 512 fit and the next is refused, 512 come out in order, then nothing
+Cores that run: 4
+Core 1 puts and core 2 takes, without a lock: 100000 taken, 0 out of order
+Cores 0, 1 and 3 put under the lock and core 2 takes: 300000 taken, 0 out of order
+PASS

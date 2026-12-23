@@ -1,0 +1,87 @@
+//! The queue of calls that waits for a core.
+//!
+//! As in NEos, each core has one: a ring of 512 entries and two counters that only ever go up, `head` where the next entry is taken
+//! and `tail` where the next is put. A counter is 32 bits wide and wraps, and its place in the ring is its last 9 bits. An entry is
+//! a number: which waiting call it is.
+//!
+//! Nothing here touches shared memory by itself. The caller loads the two counters, passes them in, and stores what comes back. So
+//! `put`, the writer's step, changes one entry and gives the new `tail`, and `take`, the reader's step, changes nothing and gives the
+//! new `head`. Each takes the other side's counter as it once saw it, which may be old by the time it is used. The contracts say that
+//! this is safe, for any true value that the other side could have reached since, and `proofs/Lib.antt` proves it for the two sides
+//! taking turns in any order, load by load and store by store (`in_order`).
+//!
+//! NOT COVERED, and left to unproven C and assembly around this crate: that the processor's memory behaves as loads and stores in
+//! one order (the atomic loads and stores, and their barriers); the lock that lets only one core be the writer at a time, as NEos
+//! has several; that the caller passes the counters that it loaded and stores exactly what comes back; and that a core that waits
+//! is woken. Nothing here says that a put or a take ever succeeds, only that what happens is right.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem?, set };
+
+/// The entries in a ring. NEos's `K_QUEUE`.
+pub const SIZE: u32 = 512;
+
+/// What the reader got.
+#[derive(Clone, Copy)]
+pub enum Taken {
+    /// Nothing waits, as far as the reader saw.
+    Nothing,
+    /// The entry, and the `head` to store.
+    Entry(usize, u32),
+}
+
+/// How many entries wait between the two counters.
+#[total]
+pub fn count(head: u32, tail: u32) -> u32
+    ensures { result ≡ specs.count head tail }
+{
+    tail.wrapping_sub(head)
+}
+
+/// The writer's step. It puts `value` at `tail` if the ring isn't full as far as `head_seen` tells, and gives the `tail` to store.
+/// It changes that one entry and nothing else. `None` is a full ring, and changes nothing.
+#[total]
+pub fn put(ring: &mut [usize], head_seen: u32, tail: u32, value: usize) -> Option<u32>
+    requires { length ring.old ≡ 512 }
+    ensures put {
+        (t : ℕ) → result ≡ Some t →
+            (specs.count head_seen tail < 512) × (t ≡ specs.next tail) × (ring.new ≡ set ring.old (specs.slot tail) value)
+    }
+    ensures full { result ≡ None → (512 ≤ specs.count head_seen tail) × (ring.new ≡ ring.old) }
+    // Whatever the true head is by now, if the reader could have brought it there from `head_seen`: no waiting entry is lost or
+    // changed, and `value` is the last in line.
+    ensures kept {
+        (t head : ℕ) → result ≡ Some t → specs.Sound ring.old head tail → specs.Behind head_seen head tail →
+            specs.Sound ring.new head t × (specs.inside ring.new head t ≡ specs.inside ring.old head tail ++ [ value ])
+    }
+{
+    if tail.wrapping_sub(head_seen) >= SIZE {
+        return None;
+    }
+    ring[(tail % SIZE) as usize] = value;
+    Some(tail.wrapping_add(1))
+}
+
+/// The reader's step. It takes the entry at `head` if one waits as far as `tail_seen` tells, and gives the `head` to store.
+/// It can't change the ring.
+#[total]
+pub fn take(ring: &[usize], head: u32, tail_seen: u32) -> Taken
+    requires { length ring.now ≡ 512 }
+    ensures entry {
+        (v h : ℕ) → result ≡ types.Entry v h →
+            (head ≢ tail_seen) × (h ≡ specs.next head) × (get_elem? ring.now (specs.slot head) ≡ Some v)
+    }
+    ensures nothing { result ≡ types.Nothing → head ≡ tail_seen }
+    // Whatever the true tail is by now, if the writer could have brought it there from `tail_seen`: the entry is the first in line,
+    // and the rest wait as they were.
+    ensures kept {
+        (v h tail : ℕ) → result ≡ types.Entry v h → specs.Sound ring.now head tail → specs.Ahead tail_seen head tail →
+            specs.Sound ring.now h tail × (specs.inside ring.now head tail ≡ v ∷ specs.inside ring.now h tail)
+    }
+{
+    if head == tail_seen {
+        return Taken::Nothing;
+    }
+    Taken::Entry(ring[(head % SIZE) as usize], head.wrapping_add(1))
+}

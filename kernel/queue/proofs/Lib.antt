@@ -1,0 +1,283 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.queue.specs use
+    Ahead, Behind, Good, Move, Reader, ReaderOk, Sound, World, Writer, WriterOk, count, filled, holds, inside, next, reader_loads,
+    reader_loads_to, reader_reads, reader_reads_to, reader_stores, reader_stores_to, resting, run, saw_head, saw_tail, slot, start,
+    step, waiting, window, writer_fills, writer_fills_to, writer_loads, writer_loads_to, writer_stores, writer_stores_to
+from Rattle.queue.types use Entry, Nothing, Taken
+from Rattle.queue.crate.needs use put-returns-clause-kept-goal, take-returns-clause-kept-goal
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, lengths, replicate, set
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+-- THE RING AS A LIST
+
+-- Which entries a window holds depends only on where it starts in the ring.
+pub window_shift : (ring : List ℕ) (a b n : ℕ) → a % 512 ≡ b % 512 → window ring a n ≡ window ring b n
+window_shift ring a b zero same = refl
+window_shift ring a b (suc n) same =
+    let further : suc a % 512 ≡ suc b % 512 = omega only (same) in
+    let rest : window ring (suc a) n ≡ window ring (suc b) n = window_shift ring (suc a) (suc b) n further in
+    let first : get_or ring (a % 512) 0 ≡ get_or ring (b % 512) 0 = ap (λ i. get_or ring i 0) same in
+    ap (λ x. x ∷ window ring (suc a) n) first ∙ ap (λ l. get_or ring (b % 512) 0 ∷ l) rest
+
+-- A write outside a window leaves the window as it was.
+pub window_set : (ring : List ℕ) (s v a n : ℕ) → ((k : ℕ) → k < n → (a + k) % 512 ≢ s) →
+    window (set ring s v) a n ≡ window ring a n
+window_set ring s v a zero apart = refl
+window_set ring s v a (suc n) apart =
+    let rest : window (set ring s v) (suc a) n ≡ window ring (suc a) n =
+          window_set ring s v (suc a) n (λ k below e. apart (suc k) (omega only (below)) (omega only (e))) in
+    let first : get_or (set ring s v) (a % 512) 0 ≡ get_or ring (a % 512) 0 =
+          get_or-set-ne ring s (a % 512) v 0 (λ e. apart zero omega (omega only (e))) in
+    ap (λ x. x ∷ window (set ring s v) (suc a) n) first ∙ ap (λ l. get_or ring (a % 512) 0 ∷ l) rest
+
+-- A window, one longer: the new entry comes last.
+pub window_snoc : (ring : List ℕ) (a n : ℕ) → window ring a (suc n) ≡ window ring a n ++ [ get_or ring ((a + n) % 512) 0 ]
+window_snoc ring a zero =
+    let same : a ≡ a + 0 = omega in
+    ap (λ i. [ get_or ring (i % 512) 0 ]) same
+window_snoc ring a (suc n) =
+    let rest = window_snoc ring (suc a) n in
+    let same : (suc a + n) % 512 ≡ (a + suc n) % 512 = omega in
+    ap (λ l. get_or ring (a % 512) 0 ∷ l) (rest ∙ ap (λ i. window ring (suc a) n ++ [ get_or ring i 0 ]) same)
+
+-- THE TWO STEPS, EACH WITH AN OLD VIEW OF THE OTHER SIDE
+
+-- The writer's step. It saw `seen` as the head, and the reader may have gone on to `head` since. No waiting entry changes, and the
+-- new one is the last in line.
+pub put_keeps : (ring : List ℕ) (head tail seen v : ℕ) → Sound ring head tail → Behind seen head tail → count seen tail < 512 →
+    Sound (set ring (slot tail) v) head (next tail)
+    × (inside (set ring (slot tail) v) head (next tail) ≡ inside ring head tail ++ [ v ])
+put_keeps ring head tail seen v sound behind room =
+    let one_more : count head (next tail) ≡ suc (count head tail) = omega only (sound.1, sound.2, sound.3, behind.1, room) in
+    let long : length (set ring (slot tail) v) ≡ 512 = omega (lengths, sound.0) in
+    let kept : window (set ring (slot tail) v) head (count head tail) ≡ window ring head (count head tail) =
+          window_set ring (slot tail) v head (count head tail)
+            (λ k below e. absurd (omega only (below, e, sound.1, sound.2, sound.3, behind.1, room))) in
+    let there : (head + count head tail) % 512 ≡ slot tail = omega only (sound.1, sound.2, sound.3) in
+    let last : get_or (set ring (slot tail) v) ((head + count head tail) % 512) 0 ≡ v =
+          ap (λ i. get_or (set ring (slot tail) v) i 0) there
+            ∙ get_or-set_same ring (slot tail) v 0 (omega only (sound.0)) in
+    ((long, sound.1, omega, omega only (one_more, sound.3, behind.1, room)),
+     ap (λ n. window (set ring (slot tail) v) head n) one_more
+       ∙ window_snoc (set ring (slot tail) v) head (count head tail)
+       ∙ ap (λ l. l ++ [ get_or (set ring (slot tail) v) ((head + count head tail) % 512) 0 ]) kept
+       ∙ ap (λ x. window ring head (count head tail) ++ [ x ]) last)
+
+-- The reader's step. It saw `seen` as the tail, and the writer may have gone on to `tail` since. What it takes is the first in
+-- line, and the rest wait as they were.
+pub take_keeps : (ring : List ℕ) (head tail seen : ℕ) → Sound ring head tail → Ahead seen head tail → head ≢ seen →
+    Sound ring (next head) tail × (inside ring head tail ≡ get_or ring (slot head) 0 ∷ inside ring (next head) tail)
+take_keeps ring head tail seen sound ahead differs =
+    go (count head tail) refl
+  where
+    go : (n : ℕ) → count head tail ≡ n →
+        Sound ring (next head) tail × (inside ring head tail ≡ get_or ring (slot head) 0 ∷ inside ring (next head) tail)
+    go zero none = absurd (differs (omega only (none, sound.1, ahead.0, ahead.1)))
+    go (suc m) some =
+        let less : count (next head) tail ≡ m = omega only (some, sound.1, sound.2, sound.3) in
+        let moved : window ring (suc head) m ≡ window ring (next head) m = window_shift ring (suc head) (next head) m omega in
+        ((sound.0, omega, sound.2, omega only (less, some, sound.3)),
+         ap (λ n. window ring head n) some
+           ∙ ap (λ l. get_or ring (slot head) 0 ∷ l) (moved ∙ ap (λ n. window ring (next head) n) (sym less)))
+
+-- FULL AND EMPTY
+
+-- Empty is when the counters are equal, and full when they are 512 apart. A full ring never looks empty, nor an empty one full.
+pub empty_is_equal : (head tail : ℕ) → head < 4294967296 → tail < 4294967296 → (count head tail ≡ 0) ↔ (head ≡ tail)
+empty_is_equal head tail small_head small_tail = (λ none. omega only (none, small_head, small_tail), λ same. omega only (same, small_head))
+
+pub full_is_not_empty : (ring : List ℕ) (head tail : ℕ) → Sound ring head tail → count head tail ≡ 512 → head ≢ tail
+full_is_not_empty ring head tail sound full same = absurd (omega only (full, same, sound.1))
+
+-- An old view errs to the safe side only. When the writer says "full", the ring was full when it looked: at worst it refuses a call
+-- that would have fitted a moment later.
+pub full_was_full : (seen head tail : ℕ) → Behind seen head tail → 512 ≤ count seen tail → count seen tail ≡ 512
+full_was_full seen head tail behind full = omega only (behind.2, full)
+
+-- When the writer goes on, there is room now too: the reader only makes more.
+pub room_stays : (seen head tail : ℕ) → Behind seen head tail → count seen tail < 512 → count head tail < 512
+room_stays seen head tail behind room = omega only (behind.1, room)
+
+-- When the reader goes on, an entry waits now too: the writer only adds more.
+pub entry_stays : (ring : List ℕ) (seen head tail : ℕ) → Sound ring head tail → Ahead seen head tail → head ≢ seen → 0 < count head tail
+entry_stays ring seen head tail sound ahead differs = omega only (differs, sound.1, ahead.0, ahead.1)
+
+-- The entry that the writer writes is never the one that the reader reads, when both go on at once.
+pub never_the_same_entry : (ring : List ℕ) (head tail : ℕ) → Sound ring head tail → 0 < count head tail → count head tail < 512 →
+    slot head ≢ slot tail
+never_the_same_entry ring head tail sound some room same = absurd (omega only (same, some, room, sound.1, sound.2))
+
+-- TWO CORES AT ONCE: EVERY MOVE KEEPS WHAT HOLDS
+
+-- The reader goes on, and the writer's old view of `head` stays good.
+writer_after_take : (w : Writer) (ring : List ℕ) (head tail : ℕ) → Sound ring head tail → 0 < count head tail →
+    WriterOk w ring head tail → WriterOk w ring (next head) tail
+writer_after_take resting ring head tail sound some ok = tt
+writer_after_take (saw_head v seen) ring head tail sound some ok =
+    (ok.0, omega only (sound.1, sound.2, sound.3, some, ok.0, ok.1, ok.2), ok.2)
+writer_after_take (filled v) ring head tail sound some ok = (omega only (sound.1, sound.2, sound.3, some, ok.0), ok.1)
+
+-- The writer writes its entry, and what the reader holds or saw stays good.
+reader_after_fill : (r : Reader) (ring : List ℕ) (head tail v : ℕ) → Sound ring head tail → count head tail < 512 →
+    ReaderOk r ring head tail → ReaderOk r (set ring (slot tail) v) head tail
+reader_after_fill waiting ring head tail v sound room ok = tt
+reader_after_fill (saw_tail seen) ring head tail v sound room ok = ok
+reader_after_fill (holds x) ring head tail v sound room ok =
+    (ok.0, get_or-set-ne ring (slot tail) (slot head) v 0 (λ e. absurd (omega only (e, sound.1, sound.2, sound.3, room, ok.0))) ∙ ok.1)
+
+-- The writer goes on, and the reader's old view of `tail` stays good.
+reader_after_put : (r : Reader) (ring : List ℕ) (head tail : ℕ) → Sound ring head tail → count head tail < 512 →
+    ReaderOk r ring head tail → ReaderOk r ring head (next tail)
+reader_after_put waiting ring head tail sound room ok = tt
+reader_after_put (saw_tail seen) ring head tail sound room ok = (ok.0, omega only (sound.1, sound.2, sound.3, room, ok.0, ok.1))
+reader_after_put (holds x) ring head tail sound room ok = (omega only (sound.1, sound.2, sound.3, room, ok.0), ok.1)
+
+writer_loads_keeps : (v : ℕ) (s : World) (w : Writer) → s.writer ≡ w → Good s → Good (writer_loads_to v s w)
+writer_loads_keeps v s resting is good =
+    record { sound = good.sound; all = good.all; writer = (good.sound.1, omega only (good.sound.1, good.sound.2, good.sound.3), good.sound.3);
+             reader = good.reader }
+writer_loads_keeps v s (saw_head a b) is good = good
+writer_loads_keeps v s (filled a) is good = good
+
+writer_fills_keeps : (s : World) (w : Writer) → s.writer ≡ w → Good s → Good (writer_fills_to s w)
+writer_fills_keeps s resting is good = good
+writer_fills_keeps s (filled a) is good = good
+writer_fills_keeps s (saw_head v seen) is good =
+    go (ltb (count seen s.tail) 512) refl
+  where
+    go : (b : Bool) → ltb (count seen s.tail) 512 ≡ b →
+        Good (cond b (record s { ring = set s.ring (slot s.tail) v; writer = filled v }) (record s { writer = resting }))
+    go false isnt = record { sound = good.sound; all = good.all; writer = tt; reader = good.reader }
+    go true is_so =
+        let behind : Behind seen s.head s.tail = subst (λ x. WriterOk x s.ring s.head s.tail) is good.writer in
+        let room : count seen s.tail < 512 = grind only (is_so) in
+        let less : count s.head s.tail < 512 = omega only (room, behind.1) in
+        let long : length (set s.ring (slot s.tail) v) ≡ 512 = omega (lengths, good.sound.0) in
+        let same : window (set s.ring (slot s.tail) v) s.head (count s.head s.tail) ≡ window s.ring s.head (count s.head s.tail) =
+              window_set s.ring (slot s.tail) v s.head (count s.head s.tail)
+                (λ k below e. absurd (omega only (below, e, good.sound.1, good.sound.2, good.sound.3, less))) in
+        record {
+          sound = (long, good.sound.1, good.sound.2, good.sound.3);
+          all = good.all ∙ ap (λ l. s.got ++ l) (sym same);
+          writer = (less, get_or-set_same s.ring (slot s.tail) v 0 (omega only (good.sound.0)));
+          reader = reader_after_fill s.reader s.ring s.head s.tail v good.sound less good.reader;
+        }
+
+writer_stores_keeps : (s : World) (w : Writer) → s.writer ≡ w → Good s → Good (writer_stores_to s w)
+writer_stores_keeps s resting is good = good
+writer_stores_keeps s (saw_head a b) is good = good
+writer_stores_keeps s (filled v) is good =
+    let ok : (count s.head s.tail < 512) × (get_or s.ring (slot s.tail) 0 ≡ v) =
+          subst (λ x. WriterOk x s.ring s.head s.tail) is good.writer in
+    let one_more : count s.head (next s.tail) ≡ suc (count s.head s.tail) =
+          omega only (good.sound.1, good.sound.2, good.sound.3, ok.0) in
+    let there : (s.head + count s.head s.tail) % 512 ≡ slot s.tail = omega only (good.sound.1, good.sound.2, good.sound.3) in
+    let longer : inside s.ring s.head (next s.tail) ≡ inside s.ring s.head s.tail ++ [ v ] =
+          ap (λ n. window s.ring s.head n) one_more
+            ∙ window_snoc s.ring s.head (count s.head s.tail)
+            ∙ ap (λ i. window s.ring s.head (count s.head s.tail) ++ [ get_or s.ring i 0 ]) there
+            ∙ ap (λ x. window s.ring s.head (count s.head s.tail) ++ [ x ]) ok.1 in
+    record {
+      sound = (good.sound.0, good.sound.1, omega, omega only (one_more, ok.0));
+      all = ap (λ l. l ++ [ v ]) good.all ∙ append_assoc s.got (inside s.ring s.head s.tail) [ v ] ∙ ap (λ l. s.got ++ l) (sym longer);
+      writer = tt;
+      reader = reader_after_put s.reader s.ring s.head s.tail good.sound ok.0 good.reader;
+    }
+
+reader_loads_keeps : (s : World) (r : Reader) → s.reader ≡ r → Good s → Good (reader_loads_to s r)
+reader_loads_keeps s waiting is good =
+    record { sound = good.sound; all = good.all; writer = good.writer; reader = (good.sound.2, omega) }
+reader_loads_keeps s (saw_tail a) is good = good
+reader_loads_keeps s (holds a) is good = good
+
+reader_reads_keeps : (s : World) (r : Reader) → s.reader ≡ r → Good s → Good (reader_reads_to s r)
+reader_reads_keeps s waiting is good = good
+reader_reads_keeps s (holds a) is good = good
+reader_reads_keeps s (saw_tail seen) is good =
+    go (eqb s.head seen) refl
+  where
+    go : (b : Bool) → eqb s.head seen ≡ b →
+        Good (cond b (record s { reader = waiting }) (record s { reader = holds (get_or s.ring (slot s.head) 0) }))
+    go true is_so = record { sound = good.sound; all = good.all; writer = good.writer; reader = tt }
+    go false isnt =
+        let ahead : Ahead seen s.head s.tail = subst (λ x. ReaderOk x s.ring s.head s.tail) is good.reader in
+        let differs : s.head ≢ seen = grind only (isnt) in
+        record { sound = good.sound; all = good.all; writer = good.writer;
+                 reader = (omega only (differs, good.sound.1, ahead.0, ahead.1), refl) }
+
+reader_stores_keeps : (s : World) (r : Reader) → s.reader ≡ r → Good s → Good (reader_stores_to s r)
+reader_stores_keeps s waiting is good = good
+reader_stores_keeps s (saw_tail a) is good = good
+reader_stores_keeps s (holds x) is good =
+    let ok : (0 < count s.head s.tail) × (get_or s.ring (slot s.head) 0 ≡ x) =
+          subst (λ y. ReaderOk y s.ring s.head s.tail) is good.reader in
+    let step = take_keeps s.ring s.head s.tail s.tail good.sound (good.sound.2, omega)
+          (λ e. absurd (omega only (e, ok.0, good.sound.1, good.sound.2))) in
+    record {
+      sound = step.0;
+      all = good.all ∙ ap (λ l. s.got ++ l) (step.1 ∙ ap (λ y. y ∷ inside s.ring (next s.head) s.tail) ok.1)
+              ∙ sym (append_assoc s.got [ x ] (inside s.ring (next s.head) s.tail));
+      writer = writer_after_take s.writer s.ring s.head s.tail good.sound ok.0 good.writer;
+      reader = tt;
+    }
+
+-- Whichever move comes next, and wherever both sides are in their steps.
+pub keeps : (m : Move) (s : World) → Good s → Good (step m s)
+keeps (writer_loads v) s good = writer_loads_keeps v s s.writer refl good
+keeps writer_fills s good = writer_fills_keeps s s.writer refl good
+keeps writer_stores s good = writer_stores_keeps s s.writer refl good
+keeps reader_loads s good = reader_loads_keeps s s.reader refl good
+keeps reader_reads s good = reader_reads_keeps s s.reader refl good
+keeps reader_stores s good = reader_stores_keeps s s.reader refl good
+
+pub always : (moves : List Move) (s : World) → Good s → Good (run moves s)
+always [] s good = good
+always (m ∷ rest) s good = always rest (step m s) (keeps m s good)
+
+pub starts : (ring : List ℕ) (first : ℕ) → length ring ≡ 512 → first < 4294967296 → Good (start ring first)
+starts ring first long small =
+    let none : 0 ≡ count first first = omega only (small) in
+    record { sound = (long, small, small, omega only (small)); all = ap (λ n. window ring first n) none; writer = tt; reader = tt }
+
+-- THE CLAIM. From an empty queue, let the writer and the reader take turns in any order at all, load by load and store by store.
+-- Then at every moment: what was put is what was taken, followed by what still waits, with nothing lost, doubled or out of order.
+-- And never more than 512 wait, so no entry that waits is written over.
+pub in_order : (ring : List ℕ) (first : ℕ) (moves : List Move) → length ring ≡ 512 → first < 4294967296 →
+    ((run moves (start ring first)).sent
+        ≡ (run moves (start ring first)).got
+            ++ inside (run moves (start ring first)).ring (run moves (start ring first)).head (run moves (start ring first)).tail)
+    × (count (run moves (start ring first)).head (run moves (start ring first)).tail ≤ 512)
+in_order ring first moves long small =
+    let good = always moves (start ring first) (starts ring first long small) in
+    (good.all, good.sound.3)
+
+-- THE CODE DOES THOSE STEPS
+
+pub put-returns-clause-kept {𝓁} : put-returns-clause-kept-goal {𝓁}
+put-returns-clause-kept known t head is sound behind =
+    let room : count known.args.head_seen known.args.tail < 512 = grind in
+    let to : t ≡ next known.args.tail = grind in
+    rw (to, known.end-ring)
+      (put_keeps known.args.ring.old head known.args.tail known.args.head_seen known.args.value sound behind room)
+
+pub take-returns-clause-kept {𝓁} : take-returns-clause-kept-goal {𝓁}
+take-returns-clause-kept known v h tail is sound ahead =
+    let to : h ≡ next known.args.head = grind in
+    let got : get_or known.args.ring.now (slot known.args.head) 0 ≡ v =
+          grind only (is, known.element-ring.is, get_elem?-eq-get_or known.args.ring.now 0 (at_bound known.args.ring.now (known.args.head % 512) known.element-ring.is)) in
+    rw (to, sym got) (take_keeps known.args.ring.now known.args.head tail known.args.tail_seen sound ahead known.if-head-tail_seen.is)
