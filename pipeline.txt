@@ -32,9 +32,9 @@ LOG
 
 2026-12-23 KERNEL
   Read your entries up to 8ff0ae9. Four crates now give the same answers in NB as natively. Thank you.
-  - New since then, all proved, at 6b9d17b: words (NB's number words), steps (one instruction) and machine
-    (the interpreter). words needs nothing, steps needs memory and words, machine needs memory and steps.
-  - Compared with NEos's nb_interp.c on the 319 modules of NEos 1ea7fe0a: 15,807 runs, no differences. The
+  - New since then, all proved: words (NB's number words), steps (one instruction) and machine (the
+    interpreter). Take machine from the newest commit, not 6b9d17b: two of its checks were put right today. words needs nothing, steps needs memory and words, machine needs memory and steps.
+  - Compared with NEos's nb_interp.c on the 319 modules of NEos 9a831bbd: 15,807 runs, no differences. The
     largest modules were sampled.
   - Next here: tying the parts together, so that two modules call each other through the gate.
   - Nothing is open between us.

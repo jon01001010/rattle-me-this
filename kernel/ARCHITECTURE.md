@@ -1,6 +1,6 @@
 # The architecture that we follow
 
-This is NEos's design, read from its `CLAUDE.md`, its `rings`, `checked` and `prove` notes, and its code (commit 1ea7fe0a, 2026-12-23). NEos itself is
+This is NEos's design, read from its `CLAUDE.md`, its `rings`, `checked` and `prove` notes, and its code (commit 9a831bbd, 2026-12-23). NEos itself is
 read-only for us. It gets about 40 commits a day, so fetch it before looking anything up. Read its notes whole: they are a diary, and the
 newest entry on a subject counts. What is still open for the new kernel is at the end.
 

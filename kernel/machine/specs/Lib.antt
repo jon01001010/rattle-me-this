@@ -1,4 +1,4 @@
-from RattleGenerated.Prelude use List, Some, length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use List, Some, length, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
 from native.List use get_elem?
 from Rattle.machine.types use Func, Host, Running
 
@@ -13,6 +13,7 @@ AllFit funcs room calls depth = (i : ℕ) (r : Running) → i < depth → get_el
 abbrev pub AllInside : List Func → ℕ → Type 0
 AllInside funcs n = (i : ℕ) (f : Func) → get_elem? funcs i ≡ Some f → f.start + f.len ≤ n
 
--- It is one of the functions that the module was given, and its numbers are on the stack.
-abbrev pub CanAsk : List Host → ℕ → ℕ → Type 0
-CanAsk hosts h sp = (host : Host) × (get_elem? hosts h ≡ Some host) × (host.params ≤ sp)
+-- It is one of the functions that the module was given, its numbers are on the stack, and the stack has room for its answer.
+abbrev pub CanAsk : List Host → ℕ → ℕ → ℕ → Type 0
+CanAsk hosts h sp most =
+    (host : Host) × (get_elem? hosts h ≡ Some host) × (host.params ≤ sp) × (host.returns ≡ true → sp < most + host.params)

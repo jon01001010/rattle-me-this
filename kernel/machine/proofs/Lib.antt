@@ -39,18 +39,18 @@ saved funcs room room' calls d d' r r' long all some at_r same most i q below at
 
 pub enter-in_bounds-funcs-2 {𝓁} : enter-in_bounds-funcs-2-goal {𝓁}
 enter-in_bounds-funcs-2 known = known_func known.args.funcs.now (length known.args.locals.old) known.element-calls.value
-    (known.requires.2 (known.args.depth.old - 1) known.element-calls.value (omega only (known.if-depth-eq0.is)) known.element-calls.is)
+    (known.requires.2 (known.args.depth.old - 1) known.element-calls.value (omega only (known.if-depth-eq0-2.is)) known.element-calls.is)
 
 pub enter-returns-clause-fit {𝓁} : enter-returns-clause-fit-goal {𝓁}
 enter-returns-clause-fit known =
-    let new : Running = record { func = known.args.which; at = 0; base = known.args.sp.old - known.element-funcs.value.params; first = known.if-depth-eq0.first; areas = 0; offset = 0; } in
-    let has : known.if-depth-eq0.first ≤ length known.args.locals.old = elim known.if-depth-eq0.branch [
+    let new : Running = record { func = known.args.which; at = 0; base = known.args.sp.old - known.element-funcs.value.params; first = known.if-depth-eq0-2.first; areas = 0; offset = 0; } in
+    let has : known.if-depth-eq0-2.first ≤ length known.args.locals.old = elim known.if-depth-eq0-2.branch [
         inl way ↦ omega only (way.first-is)
-      | inr way ↦ let old = known.requires.2 (known.args.depth.old - 1) way.element-calls.value (omega only (way.if-depth-eq0.is)) way.element-calls.is in
+      | inr way ↦ let old = known.requires.2 (known.args.depth.old - 1) way.element-calls.value (omega only (way.if-depth-eq0-2.is)) way.element-calls.is in
             let one : old.0 ≡ way.element-funcs-2.value = grind only (old.1, way.element-funcs-2.is) in
             omega only (way.first-is, way.first.is, old.2, ap (λ x. x.params) one, ap (λ x. x.locals) one)
       ] in
-    let fits : known.if-depth-eq0.first + known.element-funcs.value.params + known.element-funcs.value.locals ≤ length known.args.locals.old
+    let fits : known.if-depth-eq0-2.first + known.element-funcs.value.params + known.element-funcs.value.locals ≤ length known.args.locals.old
         = omega only (has, known.room.is, known.len-3.ensures.value, known.if-params-room.is, known.if-locals-room.is) in
     let all = put known.args.funcs.now (length known.args.locals.old) known.args.calls.old known.args.depth.old (known.args.depth.old + 1) new
         known.requires.2 (known.element-funcs.value, known.element-funcs.is, fits, omega only) (omega only) in

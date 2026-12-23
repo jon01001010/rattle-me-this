@@ -1,0 +1,48 @@
+// cas9: 1
+// name: edges
+// format: nb
+// decoder: kernel
+// memory: 1
+// extern i32 host_time_ms()
+
+// Two cases that random runs hardly reach. `full` asks outside with a stack that is exactly full, and `fits` with room for one more.
+// In `short`, a call takes two numbers while its caller has only one of its own. The checker refuses that, and the interpreters must too.
+func deep
+  param n
+  get n
+  if
+    push 0  push 0  push 0  push 0
+    get n  push 1  sub  call deep
+    drop  drop  drop  drop
+  else
+    push 0  push 0  push 0  push 0
+    call host_time_ms
+    drop  drop  drop  drop  drop
+  end
+end
+
+export func edges_full
+  push 0  push 0  push 0  push 0  push 0  push 0  push 0  push 0
+  push 253  call deep
+  drop  drop  drop  drop  drop  drop  drop  drop
+end
+
+export func edges_fits
+  push 0  push 0  push 0  push 0  push 0  push 0  push 0
+  push 253  call deep
+  drop  drop  drop  drop  drop  drop  drop
+end
+
+func two -> i32
+  param a
+  param b
+  get a  get b  add
+end
+
+func one -> i32
+  push 1  call two
+end
+
+export func edges_short -> i32
+  push 7  call one  add
+end

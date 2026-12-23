@@ -10,6 +10,7 @@ use memory::{grow, Frame};
 use steps::{load, op_of, pop, push, reals, store, turn, values, Area, Op, Trap, Turn, NEST};
 
 ghost { from Rattle.memory.specs use Apart, Sound };
+ghost { from native.List use get_elem? };
 
 /// A function of the module: where its bytecode is in the module's, and what it takes and gives.
 #[derive(Clone, Copy)]
@@ -28,7 +29,7 @@ pub enum Exit {
     Stopped(Trap),
     /// The steps are used up. The kernel stops the module, or gives it more.
     Paused,
-    /// It asks for this function outside. Its numbers are on the stack.
+    /// It asks for this function outside. Its numbers are on the stack, and there is room for the answer.
     Out(usize),
 }
 
@@ -101,7 +102,8 @@ pub fn link(code: &[u8], ends: &mut [u32], elses: &mut [u32]) -> bool
     top >= none
 }
 
-/// Begins a function: takes its numbers from the stack into its locals, and sets the other locals to 0.
+/// Begins a function: takes its numbers from the stack into its locals, and sets the other locals to 0. The numbers have to be the
+/// caller's own.
 #[total]
 pub fn enter(
     which: usize, funcs: &[Func], calls: &mut [Running], depth: &mut usize, stack: &[u32], sp: &mut usize, locals: &mut [u32],
@@ -111,16 +113,21 @@ pub fn enter(
             × specs.AllFit funcs.now (length locals.old) calls.old depth.old
     }
     ensures fit { specs.AllFit funcs.now (length locals.new) calls.new depth.new }
+    ensures own { (r : _) → result ≡ None → 0 < depth.old → get_elem? calls.old (depth.old - 1) ≡ Some r → r.base ≤ sp.new }
     ensures bounds { (sp.new ≤ sp.old) × (depth.new ≤ length calls.new) × (depth.new ≤ depth.old + 1) }
     ensures long { (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old) }
 {
-    if *depth >= calls.len() {
-        return Some(Trap::TooDeep);
-    }
     if which >= funcs.len() {
         return Some(Trap::BadFunction);
     }
     let func = funcs[which];
+    let under = if *depth == 0 { 0 } else { calls[*depth - 1].base };
+    if *sp < under || *sp - under < func.params {
+        return Some(Trap::Underflow);
+    }
+    if *depth >= calls.len() {
+        return Some(Trap::TooDeep);
+    }
     let first = if *depth == 0 { 0 } else {
         let last = calls[*depth - 1];
         last.first + funcs[last.func].params + funcs[last.func].locals
@@ -128,9 +135,6 @@ pub fn enter(
     let room = locals.len() - first;
     if func.params > room || func.locals > room - func.params {
         return Some(Trap::OutOfMemory);
-    }
-    if *sp < func.params {
-        return Some(Trap::Underflow);
     }
     if !func.is_linked {
         return Some(Trap::Malformed);
@@ -168,7 +172,7 @@ pub fn step(
         (length stack.new ≡ length stack.old) × (length locals.new ≡ length locals.old) × (length globals.new ≡ length globals.old)
             × (length areas.new ≡ length areas.old) × (length map.new ≡ length map.old) × (length frames.new ≡ length frames.old)
     }
-    ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new }
+    ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
 {
     let at = func.start + here.at;
     let op = match op_of(code[at]) {
@@ -229,6 +233,9 @@ pub fn step(
             if *sp < here.base || *sp - here.base < hosts[which].params {
                 return Next::Stop(Trap::Underflow);
             }
+            if hosts[which].returns && *sp - hosts[which].params >= stack.len() {
+                return Next::Stop(Trap::Overflow);
+            }
             return Next::Out(which);
         }
         Op::If | Op::Branch => {
@@ -284,7 +291,7 @@ pub fn run(
             × (length areas.new ≡ length areas.old) × (length calls.new ≡ length calls.old) × (length map.new ≡ length map.old)
             × (length frames.new ≡ length frames.old)
     }
-    ensures out { (h : ℕ) → result ≡ types.Exit.Out h → specs.CanAsk hosts.now h sp.new }
+    ensures out { (h : ℕ) → result ≡ types.Exit.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
     ensures steps { left.new ≤ left.old }
 {
     while *depth > 0 {

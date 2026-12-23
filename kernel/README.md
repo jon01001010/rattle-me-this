@@ -188,10 +188,13 @@ the steps together. The bytecode can be anything, also broken or hostile: no pro
 **Compared with NEos's own interpreter:**
 
 - Each of the 41 number words, from NB text, on 6,304 pairs of values: the same (`reference/words.c`, `words.rt`).
-- NEos's 315 modules, with made-up answers to their calls out (`reference/modules.c`, `modules.rt`): 19,503 runs, each from the start, of
-  up to 20,000 steps. All functions of 310 modules, and a sample of those of the five largest. The same end, answer, number of steps,
-  memory and globals in each.
-- The same with bytes of the bytecode changed at random: 4,242 runs, the same, down to the kind of error.
+- NEos's 319 modules, with made-up answers to their calls out (`reference/modules.c`, `modules.rt`): 15,807 runs, each from the start, of
+  up to 20,000 steps. All functions of 305 modules, and a sample of those of the 14 largest. The same end, answer, number of steps,
+  memory and globals in each. The interpreter is NEos's of 2026-12-23 (9a831bbd), as its shipped kernel (exo, four cores) has it.
+- The same with bytes of the bytecode changed at random: 2,877 runs, the same, down to the kind of error.
+- `reference/edges.nb` has two cases that such runs hardly reach: asking outside with a full stack, and a call with too few numbers. NEos's
+  prover found both in its interpreter on 2026-12-23. Ours took the numbers of the caller's caller too, and didn't check for room before
+  it asked. Both are now in the contracts. Neither let a module reach another's memory.
 
 ## Order of work
 
