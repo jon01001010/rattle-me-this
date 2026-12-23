@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) NB's interpreter (`words/`, `steps/`, `machine/`) and the routing of a call (`route/`) are proven (2026-12-23, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) NB's interpreter (`words/`, `steps/`, `machine/`) the routing of a call (`route/`) and one call from request to answer (`call/`) are proven (2026-12-23, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -53,7 +53,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, `words`, in 27, `steps`, in 25, `machine`, in 20, and `route`, in 31.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, `words`, in 27, `steps`, in 25, `machine`, in 20, `route`, in 31, and `call`, in 17.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
@@ -213,8 +213,10 @@ where the call goes, in NEos's order: lookup, state, number of numbers, clamp, d
 
 **Not proven, and not written:**
 
-- The loop that takes `Exit::Out` from `machine/`, calls `send`, copies with `bridge/`, runs the provider and calls `finish`. Until it
-  exists, "no other way to reach a function" holds for `route/` only: nothing else in it opens a call.
+- The loop around it. `call/` has the two ends of one call, proven: `ask` takes `Exit::Out` to `send` and nowhere else, and a caller
+  that its clamp refused finds -1 and goes on, as in NEos; `answer` closes the call and leaves the result on the caller's stack. The
+  loop that runs the provider between the two (`whole/`) is being written. Until it is proven, "no other way to reach a function"
+  holds for `route/` and `call/` only.
 - Who sets `is_person` for `trust`. In NEos that is the mark kept in `host_sys.c`.
 - A second core. NEos sends a call to the provider's core through a queue.
 
