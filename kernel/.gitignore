@@ -1,3 +1,5 @@
 bazel-*
 MODULE.bazel.lock
 __pycache__/
+# Copies with a planted fault, which the faults.py scripts make and remove.
+/*_broken/
