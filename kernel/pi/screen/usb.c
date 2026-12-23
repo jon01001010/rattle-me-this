@@ -77,9 +77,9 @@ static void grant_of(size_t who, struct grant* g) {
     kept = *g; kept_who = who; kept_seq = dirty_seq; kept_any = 1;
 }
 
-static uint64_t refused;
+static uint64_t hw_refused;
 static void refuse(size_t who, const char* what, uint32_t v) {
-    if (refused++ >= 8) return;
+    if (hw_refused++ >= 8) return;
     say("[hw] "); say_bytes((const uint8_t*)mods[who].name, mods[who].name_len); say(": "); say(what); say(" 0x");
     for (int shift = 28; shift >= 0; shift -= 4) put("0123456789abcdef"[v >> shift & 15]);
     say(" refused\n");
@@ -539,7 +539,7 @@ void usb_report(void) {
         say("\n");
     }
     say("  registers: "); say_number(hw_reads); say(" reads, "); say_number(hw_writes); say(" writes, "); say_number(hw_waits); say(" waits of ");
-    say_number(hw_waited_us / 1000); say(" ms in all, "); say_number(hw_moves); say(" copies to and from the transfer area, "); say_number(refused);
+    say_number(hw_waited_us / 1000); say(" ms in all, "); say_number(hw_moves); say(" copies to and from the transfer area, "); say_number(hw_refused);
     say(" refused\n");
     say("  keyboard: state "); say_signed(g_k.state); say(", "); say_signed(g_k.ok); say(" reports, "); say_signed(g_k.err); say(" errors, ");
     say_number(usb_keys); say(" keys; mouse: state "); say_signed(g_m.state); say(", "); say_signed(g_m.ok); say(" reports, "); say_signed(g_m.err); say(" errors\n");

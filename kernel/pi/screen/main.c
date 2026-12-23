@@ -59,13 +59,12 @@ static void call_line(const uint8_t* at, const uint8_t* end) {
  * each module's name (it hands out the shared footer defaults), then the module's own init runs: the one its header names
  * (`// init:`, and an empty one means none), else its `init`, else its only function without numbers whose name ends in `_init`. */
 static void init_all(void) {
-    extern uint64_t offers_n;
     long reg = function_named(name_id((const uint8_t*)"register_module", 15, 0));
     uint64_t start = milliseconds(), steps = steps_taken;
     size_t ran = 0;
     for (size_t who = 1; who < mods_n; who++) {
         const struct module* m = &mods[who];
-        char name[64], pick[64];
+        char name[64];
         size_t len = m->name_len < 63 ? m->name_len : 63;
         memcpy(name, m->name, len); name[len] = 0;
         if (reg >= 0 && functions[reg].f0 != 0) {
@@ -74,25 +73,17 @@ static void init_all(void) {
             struct ran r = run_function(0, functions[reg].f0, numbers[reg], args, 1, texts);
             if (r.how != RAN_DONE) { say("init: register_module did not finish for "); say(name); say("\n"); }
         }
-        long f = -1;
-        int named = header_get(m, "init", pick, sizeof pick);
-        if (named > 0) f = function_named(name_id((const uint8_t*)pick, (size_t)named, 0));
-        else if (named < 0) {
-            int found = 0;
-            for (size_t i = 0; i < offers_n; i++) {
-                if (functions[i].f0 != who || shapes[i].f0 != 0) continue;
-                size_t l;
-                const char* n = name_text(functions[i].f1, &l);
-                if (l == 4 && memcmp(n, "init", 4) == 0) { f = (long)i; found = 1; break; }
-                if (l > 5 && memcmp(n + l - 5, "_init", 5) == 0) { f = (long)i; found++; }
-            }
-            if (found != 1) f = -1;
-        }
-        if (f < 0 || functions[f].f0 != who || shapes[f].f0 != 0) continue;
+        long f = init_function(who);
+        if (f < 0) continue;
         size_t l;
         const char* n = name_text(functions[f].f1, &l);
+        uint64_t before = milliseconds(), taken = steps_taken;
         struct ran r = run_function(0, who, numbers[f], NULL, 0, NULL);
         ran++;
+        if (milliseconds() - before >= 500) {
+            say("init: "); say_bytes((const uint8_t*)n, l); say(" took "); say_number(milliseconds() - before); say(" ms, ");
+            say_number(steps_taken - taken); say(" steps\n");
+        }
         if (r.how != RAN_DONE) {
             say("init: "); say_bytes((const uint8_t*)n, l); say(" did not finish: ");
             say(ran_text(&r)); say("\n");

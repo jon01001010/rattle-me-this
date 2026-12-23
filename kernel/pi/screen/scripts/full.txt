@@ -1,5 +1,5 @@
 # Every module of NEos that this folder carries, in the order that NEos's exo kernel loads them. Written by order.py: do not
-# change it by hand. The image reads ramload's footer itself (`disk: 1`), and lets wait what NEos lets wait: see README.md.
+# change it by hand. NEos lets many of these wait until they are first called. This image starts them all: see README.md.
 module modules/storage.nb
 module modules/draw.nb
 module modules/png.nb

@@ -22,7 +22,7 @@
 #define MAPS 262144               /* granules of address space, all modules together: 1 GB */
 #define FRAMES 32768              /* granules of memory that can be held: 128 MB */
 #define SERVICES 4096
-#define LEVELS 10                 /* a call by name from a native service (host_call) runs one level up; so does the start of a module that waited */
+#define LEVELS 6                  /* a call by name from a native service (host_call) runs one level up */
 #define STACK 16384
 #define CALLS 1024
 #define LOCALS 65536
@@ -48,24 +48,11 @@ struct module {
     built_Built built;
     size_t externs_at, bfuncs_at, sites_at, pieces_at;
     uint32_t name_id;
-    /* How it starts, as NEos's shell decides it (load.c, main.c). */
-    uint8_t first;                /* one of the modules that start before the others: its init runs before any other */
-    uint8_t waits;                /* not started: its data is put in place and its init runs at the first call into it */
-    uint8_t no_code;              /* it has no function that can be called: nothing of it ever runs */
-    uint8_t woke;                 /* it waited, and a call woke it */
-    int init_how;                 /* INIT_NONE, INIT_WAITS, or how its init ended (RAN_*) */
-    int init_detail;
-    uint64_t init_steps, init_ms;
-    uint32_t woke_by;             /* the module whose call woke it */
-    /* What the glue counts of it, for host_kstat and the table at the end. */
-    uint64_t calls_in, calls_out, draws, faults, born_ms;
-    uint32_t reach[MODS / 32], reach_n;
+    uint64_t born_ms;
 };
-enum { INIT_NONE = -1, INIT_WAITS = -2 };
 struct refused { const char* path; const char* name; size_t name_len; const char* why; };
 extern struct refused refused[MODS];
 extern size_t refused_n;
-extern int park_mode;             /* 1: ramload's footer says `disk: 1`, so modules wait as NEos lets them wait */
 
 /* A function of the native module. */
 struct call { int level; size_t caller; const uint32_t* args; size_t n; };
@@ -87,10 +74,6 @@ long module_named(const char* name, size_t len);
 void say_function(size_t who, size_t func);                           /* the name of a module's function, by its number */
 long init_function(size_t who);                                       /* the function NEos would call to start it, or -1 */
 void place_data(size_t who);                                          /* puts its pieces of data into its memory */
-void module_wake(size_t who, int level, size_t by);                   /* starts a module that waited (main.c) */
-void count_call(size_t from, size_t to);
-extern uint64_t code_n, funcs_n, hosts_n, offers_n, kinds_n, maps_n, globals_n, frames_held;
-extern uint32_t service_by[SERVICES][MODS];                           /* how often each module called each native function */
 extern gate_Function functions[OFFERS];
 extern route_Shape shapes[OFFERS];
 extern uint64_t numbers[OFFERS];

@@ -65,7 +65,7 @@ def main():
     rest.sort(key=lambda n: (0 if mods[n][1].get("category") in OPENED else 1, mods[n][3], short(mods[n][0])))
     for name in rest: take(name, "pass 2")
     print("# Every module of NEos that this folder carries, in the order that NEos's exo kernel loads them. Written by order.py: do not")
-    print("# change it by hand. The image reads ramload's footer itself (`disk: 1`), and lets wait what NEos lets wait: see README.md.")
+    print("# change it by hand. NEos lets many of these wait until they are first called. This image starts them all: see README.md.")
     for name in order: print("module modules/" + mods[name][0])
     print("init")
     print("loop")

@@ -55,7 +55,6 @@ static uint32_t at_local[NAMES], at_host[NAMES], at_extern[NAMES];
 
 struct refused refused[MODS];
 size_t refused_n;
-int park_mode;
 
 /* A module that cannot be loaded is left out, and said: the others load. What it had taken of the pools is given back by the
  * caller. (Running out of a pool that all modules share stops the image instead: `refuse`.) */
@@ -187,7 +186,6 @@ static void load_one(const struct carried* c) {
     if (!name || !name_len) { leave_out(c, m, "no // name: line at its top"); return; }
     if (module_named((const char*)name, name_len) >= 0) { leave_out(c, m, "a module of that name is loaded already"); return; }
     m->name_id = name_id(name, name_len, 1);
-    m->init_how = INIT_NONE;
     m->born_ms = milliseconds();
     m->footer = m->text_len;
     for (size_t at = 0; at + 9 <= m->text_len; at++)
@@ -254,7 +252,7 @@ static void load_one(const struct carried* c) {
     mods_n++;
 }
 
-/* Puts a module's pieces of data into its memory: at the load, or, for a module that waits, when it is woken. */
+/* Puts a module's pieces of data into its memory. */
 void place_data(size_t who) {
     const struct module* m = &mods[who];
     const whole_Program* p = &progs[who];
@@ -287,47 +285,6 @@ long init_function(size_t who) {
     }
     if (f < 0 || functions[f].f0 != who || shapes[f].f0 != 0) return -1;
     return f;
-}
-
-static int listed(const char* list, const struct module* m) {
-    for (const char* at = list; *at; ) {
-        while (*at == ' ') at++;
-        const char* word = at;
-        while (*at && *at != ' ') at++;
-        if ((size_t)(at - word) == m->name_len && memcmp(word, m->name, m->name_len) == 0) return 1;
-    }
-    return 0;
-}
-
-/* Which modules wait for their first call, as NEos decides it (shell/shell_host.c: card_park_mode, app_lazy_at_load, and the
- * end of shell_load_nb_source). Only when the module `ramload` is carried and its footer says `disk: 1`: without it NEos keeps
- * every module loaded, and so does this. The modules that ramload's footer names in `first` and `loader`, and `storage`, which
- * the exo kernel reads before all others, never wait. */
-static void decide_waits(void) {
-    static char first[160], loader[160];
-    char v[32];
-    long ram = module_named("ramload", 7);
-    if (ram < 0 || footer_get(&mods[ram], "disk", v, sizeof v) < 1 || v[0] != '1') return;
-    park_mode = 1;
-    if (footer_get(&mods[ram], "first", first, sizeof first) < 0) first[0] = 0;
-    if (footer_get(&mods[ram], "loader", loader, sizeof loader) < 0) memcpy(loader, "i64 f64 checker", 16);
-    for (size_t who = 1; who < mods_n; who++) {
-        struct module* m = &mods[who];
-        int exports = 0;
-        for (size_t i = 0; i < offers_n; i++) if (functions[i].f0 == who) exports++;
-        m->first = (uint8_t)(listed(first, m) || listed(loader, m) || (m->name_len == 7 && memcmp(m->name, "storage", 7) == 0));
-        m->no_code = (uint8_t)(exports == 0);
-        if (m->first) continue;
-        if (m->no_code) { m->waits = 1; continue; }
-        int open = footer_get(m, "open", v, sizeof v) > 0 && v[0] != '0' && v[0] != ' ';
-        if (footer_get(m, "open", v, sizeof v) > 0) { open = 0; for (const char* d = v; *d >= '0' && *d <= '9'; d++) if (*d != '0') open = 1; }
-        if (open) continue;
-        if (header_get(m, "unload", v, sizeof v) >= 2 && memcmp(v, "no", 2) == 0) continue;
-        if (header_get(m, "category", v, sizeof v) < 0) continue;
-        if (strcmp(v, "service") == 0) continue;
-        if (init_function(who) >= 0 && (strcmp(v, "system") == 0 || strcmp(v, "device") == 0 || strcmp(v, "input") == 0)) continue;
-        m->waits = 1;
-    }
 }
 
 /* Turns the names in a module's calls into numbers, and makes its list of functions to ask for outside. */
@@ -403,8 +360,7 @@ void load_all(void) {
     mods_n = 1;
     for (uint64_t i = 0; i < carried_count; i++) load_one(&carried[i]);
     for (size_t who = 1; who < mods_n; who++) link_one(who);
-    decide_waits();
-    for (size_t who = 1; who < mods_n; who++) if (!mods[who].waits) place_data(who);
+    for (size_t who = 1; who < mods_n; who++) place_data(who);
     for (size_t who = 1; who < mods_n; who++) {
         struct module* m = &mods[who];
         say("module "); say_number(who); say(" "); say_bytes((const uint8_t*)m->name, m->name_len);
@@ -412,7 +368,6 @@ void load_all(void) {
         say_number(m->built.f6); say(" calls, "); say_number(progs[who].f5); say(" names asked, "); say_number(m->built.f7);
         say(" globals, "); say_number(m->built.f9); say(" pieces of data, "); say_number(pages[who]); say(" pages, bridge ");
         say_number(bridges[who].f0); say(" to "); say_number(bridges[who].f1);
-        if (m->no_code) say(", no code"); else if (m->waits) say(", waits"); else if (m->first) say(", first");
         say("\n");
     }
     size_t real = 0, stub_host = 0, stub_absent = 0;
@@ -420,13 +375,8 @@ void load_all(void) {
     say("loaded "); say_number(mods_n - 1); say(" modules: "); say_number(code_n); say(" bytes, "); say_number(funcs_n); say(" functions, ");
     say_number(offers_n - services_n); say(" offered by name. native: "); say_number(real); say(" real, "); say_number(stub_host);
     say(" host stubs, "); say_number(stub_absent); say(" stubs for functions of modules that are not carried\n");
-    if (park_mode) {
-        size_t waiting = 0, empty = 0;
-        for (size_t who = 1; who < mods_n; who++) { if (mods[who].no_code) empty++; else if (mods[who].waits) waiting++; }
-        say("ramload says disk: 1: "); say_number(waiting); say(" modules wait for their first call, "); say_number(empty);
-        say(" have no code; pools used: "); say_number(sites_n); say(" calls, "); say_number(pieces_n); say(" pieces, "); say_number(externs_n);
-        say(" extern lines, "); say_number(hosts_n); say(" names asked, "); say_number(globals_n); say(" globals, "); say_number(names_n);
-        say(" names, "); say_number(kinds_n); say(" numbers of offered functions, "); say_number(maps_n); say(" granules of addresses\n");
-    }
+    say("pools used: "); say_number(sites_n); say(" calls, "); say_number(pieces_n); say(" pieces, "); say_number(externs_n);
+    say(" extern lines, "); say_number(hosts_n); say(" names asked, "); say_number(globals_n); say(" globals, "); say_number(names_n);
+    say(" names, "); say_number(kinds_n); say(" numbers of offered functions, "); say_number(maps_n); say(" granules of addresses\n");
     if (refused_n) { say("not loaded: "); say_number(refused_n); say(" modules\n"); }
 }
