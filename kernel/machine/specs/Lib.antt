@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use List, Some, length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+from Rattle.machine.types use Func, Host, Running
+
+-- A function that has begun is one of the module's, its locals have room, and at most 32 of its blocks are open.
+abbrev pub Fits : List Func → ℕ → Running → Type 0
+Fits funcs room r = (f : Func) × (get_elem? funcs r.func ≡ Some f) × (r.first + f.params + f.locals ≤ room) × (r.areas ≤ 32)
+
+abbrev pub AllFit : List Func → ℕ → List Running → ℕ → Type 0
+AllFit funcs room calls depth = (i : ℕ) (r : Running) → i < depth → get_elem? calls i ≡ Some r → Fits funcs room r
+
+-- The bytecode of each function is in the module's.
+abbrev pub AllInside : List Func → ℕ → Type 0
+AllInside funcs n = (i : ℕ) (f : Func) → get_elem? funcs i ≡ Some f → f.start + f.len ≤ n
+
+-- It is one of the functions that the module was given, and its numbers are on the stack.
+abbrev pub CanAsk : List Host → ℕ → ℕ → Type 0
+CanAsk hosts h sp = (host : Host) × (get_elem? hosts h ≡ Some host) × (host.params ≤ sp)

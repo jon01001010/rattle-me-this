@@ -1,0 +1,129 @@
+// The questions of modules.c, to the proven machine: it reads the programs that modules.c wrote. The two have to print the same.
+use machine::{enter, link, run, Exit, Func, Host, Running};
+use memory::{release, write, Frame};
+use steps::{Area, Trap};
+
+const STEPS: usize = 20000;
+const POOL: usize = 2048;
+
+#[derive(Drop)]
+struct Tape { bytes: Vec<u8>, at: usize }
+impl Tape {
+    fn byte(&mut self) -> u8 { let b = self.bytes[self.at]; self.at += 1; b }
+    fn word(&mut self) -> u32 {
+        let a = self.byte() as u32; let b = self.byte() as u32; let c = self.byte() as u32; let d = self.byte() as u32;
+        a + b * 256 + c * 65536 + d * 16777216
+    }
+}
+
+fn why(trap: Trap) -> &'static str {
+    match trap {
+        Trap::Underflow => "Underflow", Trap::Overflow => "Overflow", Trap::BadLocal => "BadLocal", Trap::BadGlobal => "BadGlobal",
+        Trap::ByZero => "ByZero", Trap::TooLarge => "TooLarge", Trap::OutOfBounds => "OutOfBounds", Trap::OutOfMemory => "OutOfMemory",
+        Trap::TooNested => "TooNested", Trap::StrayElse => "StrayElse", Trap::BadLabel => "BadLabel", Trap::Unknown => "Unknown",
+        Trap::Truncated => "Truncated", Trap::TooLong => "TooLong", Trap::TooDeep => "TooDeep", Trap::BadFunction => "BadFunction",
+        Trap::NoResult => "NoResult", Trap::Malformed => "Malformed",
+    }
+}
+
+fn main() {
+    let path = std::env::args().nth(1).unwrap();
+    let mut tape = Tape { bytes: std::fs::read(path).unwrap(), at: 0 };
+    let mut frames = vec![Frame::Free; POOL];
+    let mut bytes = vec![0u8; POOL * 4096];
+    let mut stack = vec![0u32; 1024];
+    let mut locals = vec![0u32; 65536];
+    let mut areas = vec![Area { again: false, start: 0, end: 0 }; 256 * 32];
+    let mut calls = vec![Running { func: 0, at: 0, base: 0, first: 0, areas: 0, offset: 0 }; 256];
+    let every = tape.word() as usize;
+    let mut module = 0;
+    while tape.word() == 1 {
+        let first_pages = tape.word() as usize;
+        let mut first_globals = Vec::new();
+        for _ in 0..tape.word() { first_globals.push(tape.word()); }
+        let mut data = Vec::new();
+        for _ in 0..tape.word() {
+            let to = tape.word() as usize;
+            let mut part = Vec::new();
+            for _ in 0..tape.word() { part.push(tape.byte()); }
+            data.push((to, part));
+        }
+        let mut hosts = Vec::new();
+        for _ in 0..tape.word() {
+            let params = tape.word() as usize;
+            hosts.push(Host { params, returns: tape.word() == 1 });
+        }
+        let mut code: Vec<u8> = Vec::new();
+        let mut ends: Vec<u32> = Vec::new();
+        let mut elses: Vec<u32> = Vec::new();
+        let mut funcs = Vec::new();
+        for _ in 0..tape.word() {
+            let params = tape.word() as usize;
+            let own = tape.word() as usize;
+            let returns = tape.word() == 1;
+            let len = tape.word() as usize;
+            let start = code.len();
+            for _ in 0..len { code.push(tape.byte()); ends.push(0); elses.push(0); }
+            let is_linked = link(&code[start..start + len], &mut ends[start..start + len], &mut elses[start..start + len]);
+            funcs.push(Func { start, len, params, locals: own, returns, is_linked });
+        }
+        for f in (0..funcs.len()).step_by(every) {
+            for set in 0..3u32 {
+                let mut pages = first_pages;
+                let mut map: Vec<Option<usize>> = vec![None; 16384];
+                for (to, part) in &data { write(7, pages, &mut map, &mut frames, &mut bytes, *to, part); }
+                let mut globals = first_globals.clone();
+                let params = funcs[f].params;
+                let mut sp = 0usize;
+                for j in 0..params as u32 {
+                    stack[sp] = if set == 0 { 0 } else if set == 1 { j + 1 } else {
+                        (4096 * (j + 1) + j * 7).wrapping_sub(if j == 2 { 70000 } else { 0 })
+                    };
+                    sp += 1;
+                }
+                let mut depth = 0usize;
+                let mut left = STEPS;
+                let mut asked = 0u32;
+                let mut how = "Done";
+                let mut value = 0u32;
+                if let Some(trap) = enter(f, &funcs, &mut calls, &mut depth, &stack, &mut sp, &mut locals) { how = why(trap); } else {
+                    loop {
+                        match run(&code, &ends, &elses, &funcs, &hosts, 7, &mut pages, &mut map, &mut frames, &mut bytes, &mut calls,
+                            &mut depth, &mut stack, &mut sp, &mut locals, &mut globals, &mut areas, &mut left)
+                        {
+                            Exit::Done(answer) => { if let Some(v) = answer { value = v; } break; }
+                            Exit::Stopped(trap) => { how = why(trap); break; }
+                            Exit::Paused => { how = "Paused"; break; }
+                            Exit::Out(h) => {
+                                let n = hosts[h].params;
+                                let mut s = (h as u32).wrapping_mul(7919).wrapping_add(asked);
+                                asked += 1;
+                                for k in 0..n { s = s.wrapping_mul(31).wrapping_add(stack[sp - n + k]); }
+                                sp -= n;
+                                if hosts[h].returns { stack[sp] = if s % 5 == 0 { 0 } else { s % 1000 }; sp += 1; }
+                            }
+                        }
+                    }
+                }
+                let mut sum = 0u32;
+                for g in 0..pages * 16 {
+                    if let Some(frame) = map[g] {
+                        for i in 0..4096usize {
+                            let b = bytes[frame * 4096 + i];
+                            if b != 0 {
+                                sum = sum.wrapping_add(((g * 4096 + i) as u32).wrapping_mul(2654435761).wrapping_add(1).wrapping_mul(b as u32));
+                            }
+                        }
+                    }
+                }
+                let mut all = 0u32;
+                for v in &globals { all = all.wrapping_mul(31).wrapping_add(*v); }
+                // NEos counts the step that it doesn't take, too.
+                let steps = STEPS - left + if how == "Paused" { 1 } else { 0 };
+                println!("{} {} {} {} {} {} {} {} {}", module, f, set, how, value, steps, sum, all, pages);
+                release(7, &mut map, &mut frames);
+            }
+        }
+        module += 1;
+    }
+}

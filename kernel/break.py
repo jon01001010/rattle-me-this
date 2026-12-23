@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Breaks the proven crates on purpose, in a copy, and checks that the prover refuses each broken one.
 
-    break.py gate|clamp|registry|bridge|memory|words [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
+    break.py gate|clamp|registry|bridge|memory|words|steps|machine [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
 
 It uses the quick check (`gate.dev`). Prove the crate itself first, as by `bazel build //gate`.
 """
@@ -140,6 +140,59 @@ FAULTS = {"gate": [
     ("shr lets zeros in", "if a < HALF { a >> (b % 32) } else { !(!a >> (b % 32)) }", "a >> (b % 32)"),
     ("a division by 0 gives 0", "Word::DivU => {\n            if b == 0 {\n                return Answer::ByZero;", "Word::DivU => {\n            if b == 0 {\n                return Answer::Is(0);"),
     ("eqz the other way", "truth(a == 0)", "truth(a != 0)"),
+    ("fsub adds", "(x - y).to_bits()", "(x + y).to_bits()"),
+    ("fneg leaves 0 alone", "if a < HALF { a + HALF } else { a - HALF }", "if a == 0 { 0 } else if a < HALF { a + HALF } else { a - HALF }"),
+    ("i2f without the sign", "FloatCast::cast(a.cast_signed())", "FloatCast::cast(a)"),
+    ("f2i without the sign", "let whole: i32 = FloatCast::cast(f32::from_bits(a));\n            whole.cast_unsigned()", "FloatCast::cast(f32::from_bits(a))"),
+    ("fmin of a NaN is the other", "Real::FMin => if x.is_nan() { a }", "Real::FMin => if x.is_nan() { b }"),
+    ("fmax is fmin", "else if x > y { a }", "else if x < y { a }"),
+    ("fge is not flt", "Real::FGe => truth(x >= y)", "Real::FGe => truth(!(x < y))"),
+], "steps": [
+    ("nothing changed", None, None),
+    ("load8 is load16", "42 => Op::Load(Width::One)", "42 => Op::Load(Width::Two)"),
+    ("select isn't known", "        59 => Op::Select,\n", ""),
+    ("a push past the end of the stack", "if *sp >= stack.len() {", "if *sp > stack.len() {"),
+    ("a pop from the caller's numbers", "if *sp <= base {\n        return None;", "if *sp == 0 {\n        return None;"),
+    ("a local past the last", "            if arg as usize >= locals.len() {\n                return Some(Trap::BadLocal);\n            }\n            *sp -= 1;", "            if arg as usize > locals.len() {\n                return Some(Trap::BadLocal);\n            }\n            *sp -= 1;"),
+    ("tee takes the number", "locals[arg as usize] = stack[*sp - 1];", "*sp -= 1;\n            locals[arg as usize] = stack[*sp];"),
+    ("drop with nothing there", "Op::Drop => {\n            if has < 1 {", "Op::Drop => {\n            if *sp < 1 {"),
+    ("the two numbers change places", "work(word, stack[*sp - 2], stack[*sp - 1])", "work(word, stack[*sp - 1], stack[*sp - 2])"),
+    ("select the other way", "if stack[*sp - 1] == 0 {", "if stack[*sp - 1] != 0 {"),
+    ("select takes one too few", "            *sp -= 2;\n        }\n        Op::MemSize", "            *sp -= 1;\n        }\n        Op::MemSize"),
+    ("load forgets the offset", "let address = stack[sp - 1].wrapping_add(offset) as usize;", "let address = stack[sp - 1] as usize;"),
+    ("load doesn't look where it ends", "is_inside(pages, address, size(width))", "is_inside(pages, address, 1)"),
+    ("load reads the bytes backwards", "first + second * 256 + third * 65536 + fourth * 16777216", "fourth + third * 256 + second * 65536 + first * 16777216"),
+    ("store takes the value as the address", "let address = stack[*sp].wrapping_add", "let address = stack[*sp + 1].wrapping_add"),
+    ("store8 writes 4 bytes", "&all[..size(width)]", "&all[..4]"),
+    ("a full memory is no trap", "Wrote::NoRoom => Some(Trap::OutOfMemory)", "Wrote::NoRoom => None"),
+    ("a 33rd block", "if *depth >= NEST {", "if *depth > NEST {"),
+    ("if goes into the wrong part", "if matches!(op, Op::If) && !taken {", "if matches!(op, Op::If) && taken {"),
+    ("if without else stays open", "if other == end {", "if other != end {"),
+    ("else goes to its end, not past it", "Turn::To(blocks[*depth].end as usize + 1)\n        }\n        Op::End", "Turn::To(blocks[*depth].end as usize)\n        }\n        Op::End"),
+    ("a label past the last", "if arg as usize >= *depth {", "if arg as usize > *depth {"),
+    ("a jump closes the loop", "*depth = target + 1;", "*depth = target;"),
+    ("a loop is jumped out of", "if block.again {", "if !block.again {"),
+    ("an f32 word takes one too few", "if *sp < 2 || *sp - 2 < base {\n            return Some(Trap::Underflow);\n        }\n        stack[*sp - 2] = work_real", "if *sp <= base {\n            return Some(Trap::Underflow);\n        }\n        stack[*sp - 2] = work_real"),
+    ("branch always jumps", "if matches!(op, Op::Branch) && !taken {", "if matches!(op, Op::Jump) && !taken {"),
+], "machine": [
+    ("nothing changed", None, None),
+    ("reads a number past the function", "if func.len - here.at < 5 {", "if func.len - here.at < 1 {"),
+    ("the last word is past the end", "if now.at >= func.len {", "if now.at > func.len {"),
+    ("one function too many open", "if *depth >= calls.len() {", "if *depth > calls.len() {"),
+    ("any function's number", "    if which >= funcs.len() {\n        return Some(Trap::BadFunction);\n    }\n", ""),
+    ("locals without room", "if func.params > room || func.locals > room - func.params {", "if func.params > room {"),
+    ("takes numbers that aren't there", "    if *sp < func.params {\n        return Some(Trap::Underflow);\n    }\n", ""),
+    ("the callee begins with open blocks", "first, areas: 0, offset: 0", "first, areas: 33, offset: 0"),
+    ("asks for a function it wasn't given", "if which >= hosts.len() {", "if which > hosts.len() {"),
+    ("asks without the numbers", " || *sp - here.base < hosts[which].params", ""),
+    ("the last function's number is off", "*depth -= 1;\n                if", "if"),
+    ("steps aren't counted", "            *left -= 1;\n", ""),
+    ("writes as another module", "store(width, offset, me, *pages", "store(width, offset, me + 1, *pages"),
+    ("a load of another module", "load(width, offset, me, *pages", "load(width, offset, 0, *pages"),
+    ("more pages without asking", "grow(map, pages, more) { old }", "{ *pages += 1; true } { old }"),
+    ("the blocks of all functions in one", "let first = (*depth - 1) * NEST;", "let first = *depth * NEST;"),
+    ("the locals of the next function", "&mut locals[mine..mine + own]", "&mut locals[mine + own..mine + own + own]"),
+    ("another function goes on", "calls[*depth - 1] = now;", "calls[*depth - 1] = Running { func: now.func + 1, ..now };"),
 ]}
 
 crate = sys.argv[1]

@@ -1,0 +1,155 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, cond, eqb, false, inl, inr, length, ltb, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_elem?, set
+from Rattle.memory.specs use byte
+from Rattle.words.specs use answer, code_of, real_code, truth
+from Rattle.words.types use Answer, ByZero, Is, TooLarge, Word
+from Rattle.steps.types use
+    ByZero as StopByZero, TooLarge as StopTooLarge,
+    Op, Nop, Push, Get, Set, Tee, Drop, Dup, GlobalGet, GlobalSet, Work, EqZ, Select, MemSize, MemGrow, Offset, Load, Store, Float,
+    If, Else, End, Block, Loop, Branch, Jump, Call, Return, One, Two, Four, Width,
+    Trap, Underflow, Overflow, BadLocal, BadGlobal, BadLabel, StrayElse, TooNested, Area, Turn, Next, To, Finish, Stop
+
+-- The numbers of the words in the bytecode.
+abbrev pub IsCode : Op → ℕ → Type 0
+IsCode Nop n = n ≡ 0
+IsCode Push n = (n ≡ 1) ⊎ (n ≡ 2)
+IsCode Get n = n ≡ 3
+IsCode Set n = n ≡ 4
+IsCode Tee n = n ≡ 5
+IsCode Drop n = n ≡ 6
+IsCode Dup n = n ≡ 7
+IsCode GlobalGet n = n ≡ 8
+IsCode GlobalSet n = n ≡ 9
+IsCode (Work w) n = code_of w ≡ n
+IsCode (Float w) n = real_code w ≡ n
+IsCode EqZ n = n ≡ 26
+IsCode (Load Four) n = (n ≡ 40) ⊎ (n ≡ 67)
+IsCode (Store Four) n = (n ≡ 41) ⊎ (n ≡ 68)
+IsCode (Load One) n = n ≡ 42
+IsCode (Store One) n = n ≡ 43
+IsCode (Load Two) n = n ≡ 44
+IsCode (Store Two) n = n ≡ 45
+IsCode Offset n = n ≡ 46
+IsCode If n = n ≡ 50
+IsCode Else n = n ≡ 51
+IsCode End n = n ≡ 52
+IsCode Block n = n ≡ 53
+IsCode Loop n = n ≡ 54
+IsCode Branch n = n ≡ 55
+IsCode Jump n = n ≡ 56
+IsCode Call n = n ≡ 57
+IsCode Return n = n ≡ 58
+IsCode Select n = n ≡ 59
+IsCode MemSize n = n ≡ 79
+IsCode MemGrow n = n ≡ 80
+
+-- What a function works on. The stack ends before `sp`.
+pub record Values : Type 0 where
+  pub stack : List ℕ
+  pub sp : ℕ
+  pub locals : List ℕ
+  pub globals : List ℕ
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at l i = elim (get_elem? l i) [ None ↦ 0 | Some v ↦ v ]
+
+abbrev pub pushed : Values → ℕ → Trap ⊎ Values
+pushed v n = cond (ltb v.sp (length v.stack))
+    (inr (record { stack = set v.stack v.sp n; sp = v.sp + 1; locals = v.locals; globals = v.globals; })) (inl Overflow)
+
+-- With at least `n` numbers of its own on the stack.
+abbrev pub needs : ℕ → ℕ → Values → Trap ⊎ Values → Trap ⊎ Values
+needs n base v then = cond (ltb (v.sp - base) n) (inl Underflow) then
+
+abbrev pub worked : Values → Answer → Trap ⊎ Values
+worked v (Is n) = inr (record { stack = set v.stack (v.sp - 2) n; sp = v.sp - 1; locals = v.locals; globals = v.globals; })
+worked v ByZero = inl StopByZero
+worked v TooLarge = inl StopTooLarge
+
+abbrev pub effect : Op → (arg pages base : ℕ) → Values → Trap ⊎ Values
+effect Push arg pages base v = pushed v arg
+effect Get arg pages base v = cond (ltb arg (length v.locals)) (pushed v (at v.locals arg)) (inl BadLocal)
+effect Set arg pages base v = needs 1 base v (cond (ltb arg (length v.locals))
+    (inr (record { stack = v.stack; sp = v.sp - 1; locals = set v.locals arg (at v.stack (v.sp - 1)); globals = v.globals; })) (inl BadLocal))
+effect Tee arg pages base v = needs 1 base v (cond (ltb arg (length v.locals))
+    (inr (record { stack = v.stack; sp = v.sp; locals = set v.locals arg (at v.stack (v.sp - 1)); globals = v.globals; })) (inl BadLocal))
+effect Drop arg pages base v = needs 1 base v (inr (record { stack = v.stack; sp = v.sp - 1; locals = v.locals; globals = v.globals; }))
+effect Dup arg pages base v = needs 1 base v (pushed v (at v.stack (v.sp - 1)))
+effect GlobalGet arg pages base v = cond (ltb arg (length v.globals)) (pushed v (at v.globals arg)) (inl BadGlobal)
+effect GlobalSet arg pages base v = needs 1 base v (cond (ltb arg (length v.globals))
+    (inr (record { stack = v.stack; sp = v.sp - 1; locals = v.locals; globals = set v.globals arg (at v.stack (v.sp - 1)); })) (inl BadGlobal))
+effect (Work w) arg pages base v = needs 2 base v (worked v (answer w (at v.stack (v.sp - 2)) (at v.stack (v.sp - 1))))
+effect EqZ arg pages base v = needs 1 base v
+    (inr (record { stack = set v.stack (v.sp - 1) (truth (eqb (at v.stack (v.sp - 1)) 0)); sp = v.sp; locals = v.locals; globals = v.globals; }))
+-- `c ? a : b`, with `c` on top.
+effect Select arg pages base v = needs 3 base v (inr (record {
+    stack = cond (eqb (at v.stack (v.sp - 1)) 0) (set v.stack (v.sp - 3) (at v.stack (v.sp - 2))) v.stack;
+    sp = v.sp - 2; locals = v.locals; globals = v.globals; }))
+effect MemSize arg pages base v = pushed v pages
+effect _ arg pages base v = inr v
+
+-- LOAD AND STORE
+
+abbrev pub size : Width → ℕ
+size One = 1
+size Two = 2
+size Four = 4
+
+-- The address on the stack, with the offset, going round at 2^32.
+abbrev pub address : List ℕ → ℕ → ℕ → ℕ
+address stack i offset = (at stack i + offset) % 4294967296
+
+abbrev pub byte_at : List (Option ℕ) → List ℕ → ℕ → ℕ
+byte_at map bytes a = elim (byte map bytes a) [ None ↦ 0 | Some v ↦ v ]
+
+-- The lowest byte comes first.
+abbrev pub number : Width → List (Option ℕ) → List ℕ → ℕ → ℕ
+number One map bytes a = byte_at map bytes a
+number Two map bytes a = byte_at map bytes a + byte_at map bytes (a + 1) * 256
+number Four map bytes a = byte_at map bytes a + byte_at map bytes (a + 1) * 256 + byte_at map bytes (a + 2) * 65536 + byte_at map bytes (a + 3) * 16777216
+
+-- BLOCKS AND JUMPS
+
+abbrev pub area : Bool → ℕ → ℕ → Area
+area is_loop from to = record { again = is_loop; start = from; end = to; }
+
+abbrev pub Same : List Area → ℕ → List Area → ℕ → Type 0
+Same blocks depth blocks' depth' = (blocks' ≡ blocks) × (depth' ≡ depth)
+
+-- Opens a block, unless 32 are open.
+abbrev pub Opened : Bool → (at end : ℕ) → List Area → ℕ → Turn → List Area → ℕ → Type 0
+Opened again start end blocks depth turn blocks' depth' =
+    ((32 ≤ depth) × (turn ≡ Stop TooNested) × Same blocks depth blocks' depth')
+        ⊎ ((depth < 32) × (turn ≡ Next) × (blocks' ≡ set blocks depth (area again start end)) × (depth' ≡ depth + 1))
+
+-- To the start of a loop, which stays open, or past the end of another block.
+abbrev pub Jumped : ℕ → List Area → ℕ → Turn → List Area → ℕ → Type 0
+Jumped label blocks depth turn blocks' depth' =
+    ((depth ≤ label) × (turn ≡ Stop BadLabel) × Same blocks depth blocks' depth')
+        ⊎ ((label < depth) × (blocks' ≡ blocks) × (b : Area) × (get_elem? blocks (depth - 1 - label) ≡ Some b)
+            × (((b.again ≡ true) × (turn ≡ To (b.start + 1)) × (depth' ≡ depth - label))
+                ⊎ ((b.again ≡ false) × (turn ≡ To (b.end + 1)) × (depth' ≡ depth - 1 - label))))
+
+abbrev pub Turned : Op → (arg at end other : ℕ) → Bool → List Area → ℕ → Turn → List Area → ℕ → Type 0
+Turned Block arg at end other taken blocks depth turn blocks' depth' = Opened false at end blocks depth turn blocks' depth'
+Turned Loop arg at end other taken blocks depth turn blocks' depth' = Opened true at end blocks depth turn blocks' depth'
+Turned If arg at end other true blocks depth turn blocks' depth' = Opened false at end blocks depth turn blocks' depth'
+-- To what comes after `else`, with the block open. Without an `else` that is after `end`, with the block closed.
+Turned If arg at end other false blocks depth turn blocks' depth' =
+    ((32 ≤ depth) × (turn ≡ Stop TooNested) × Same blocks depth blocks' depth')
+        ⊎ ((depth < 32) × (turn ≡ To (other + 1)) × (blocks' ≡ set blocks depth (area false at end))
+            × (((other ≡ end) × (depth' ≡ depth)) ⊎ ((other ≢ end) × (depth' ≡ depth + 1))))
+-- The end of the first part of an `if`: past its `end`.
+Turned Else arg at end other taken blocks depth turn blocks' depth' =
+    ((depth ≡ 0) × (turn ≡ Stop StrayElse) × Same blocks depth blocks' depth')
+        ⊎ ((b : Area) × (get_elem? blocks (depth - 1) ≡ Some b) × (turn ≡ To (b.end + 1)) × (blocks' ≡ blocks) × (depth' + 1 ≡ depth))
+Turned End arg at end other taken blocks depth turn blocks' depth' =
+    ((depth ≡ 0) × (turn ≡ Finish) × Same blocks depth blocks' depth')
+        ⊎ ((turn ≡ Next) × (blocks' ≡ blocks) × (depth' + 1 ≡ depth))
+Turned Return arg at end other taken blocks depth turn blocks' depth' = (turn ≡ Finish) × Same blocks depth blocks' depth'
+Turned Branch arg at end other false blocks depth turn blocks' depth' = (turn ≡ Next) × Same blocks depth blocks' depth'
+Turned Branch arg at end other true blocks depth turn blocks' depth' = Jumped arg blocks depth turn blocks' depth'
+Turned Jump arg at end other taken blocks depth turn blocks' depth' = Jumped arg blocks depth turn blocks' depth'
+Turned _ arg at end other taken blocks depth turn blocks' depth' = (turn ≡ Next) × Same blocks depth blocks' depth'

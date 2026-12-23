@@ -197,7 +197,7 @@ Do these in order, each with NEos's own rules from [the architecture](ARCHITECTU
 | 1 | ✅ The registry: modules come, go and are trusted | One invariant for the whole state. A busy module isn't removed. Only the person's key or tap moves a fenced one. |
 | 2 | ✅ The bridge, which copies arguments and results | W, L, Z, O, B, F |
 | 3 | ✅ A module's memory | M1 to M5, and that no module can change another's |
-| 4 | NB's interpreter. ✅ Its whole-number words | **Any bytecode at all,** also broken or hostile, touches only its module's memory, and leaves it only through the gate |
+| 4 | ✅ NB's interpreter (`words/`, `steps/`, `machine/`) | **Any bytecode at all,** also broken or hostile, touches only its module's memory, and leaves it only through the gate |
 | 5 | Placement and queues between cores | A queued call runs once, for the caller who made it, and no call is lost |
 
 There is no preemptive scheduler to prove, since NEos is event driven. Nothing here may add a timer or a sweep.

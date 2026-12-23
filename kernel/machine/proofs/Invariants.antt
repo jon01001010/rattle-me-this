@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+from Rattle.machine.crate.given use enter-given, link-given, run-given
+from Rattle.machine.specs use AllFit
+from Rattle.memory.specs use Apart, Sound
+
+abbrev pub link {𝓁} : link-given {𝓁, _}
+link = record {
+  loop-i = λ now. (length now.ends.old ≡ length now.args.ends.old) × (length now.elses.old ≡ length now.args.elses.old) 
+    × (now.i ≤ length now.code.now) × (now.top ≤ length now.code.now) × (now.none ≡ length now.code.now);
+  loop-i-measure = λ now. length now.code - now.i;
+}
+
+abbrev pub enter {𝓁} : enter-given {𝓁, _}
+enter = record {
+  loop-i = λ now. length now.locals.old ≡ length now.args.locals.old;
+  loop-i-2 = λ now. length now.locals.old ≡ length now.args.locals.old;
+}
+
+abbrev pub run {𝓁} : run-given {𝓁, _}
+run = record {
+  loop-depth = λ now. Sound now.me now.pages.old now.map.old now.frames.old now.bytes.old
+    × Apart now.me now.args.frames.old now.args.bytes.old now.frames.old now.bytes.old
+    × (now.sp.old ≤ length now.stack.old) × (now.depth.old ≤ length now.calls.old)
+    × AllFit now.funcs.now (length now.locals.old) now.calls.old now.depth.old
+    × (length now.stack.old ≡ length now.args.stack.old) × (length now.locals.old ≡ length now.args.locals.old)
+    × (length now.globals.old ≡ length now.args.globals.old) × (length now.areas.old ≡ length now.args.areas.old)
+    × (length now.calls.old ≡ length now.args.calls.old) × (length now.map.old ≡ length now.args.map.old)
+    × (length now.frames.old ≡ length now.args.frames.old) × (now.left.old ≤ now.args.left.old);
+  loop-depth-measure = λ now. now.left * 2 + now.depth;
+}

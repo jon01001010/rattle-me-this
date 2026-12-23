@@ -3,6 +3,17 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
 from std.Path use ap, subst, sym, ◌∙◌
 from Prim.Native.Nat use bit_and, bit_or, bit_xor
+from Rattle.core.specs.Numbers.F64 use forget_nan_bits, is_nan
+from Rattle.core.specs.Numbers.F64.Methods use binary32
+from Rattle.core.specs.Numbers.F64.Plain use sqrt
+from RattleIeee.Convert use of_int
+from Rattle.core.specs.Numbers.Bits use to_f32
+from Rattle.core.specs.Numbers.Int use signed, unsigned
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_signed
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float
+from Rattle.words.types use Real, FAdd, FSub, FMul, FDiv, FNeg, FFromInt, FToInt, FAbs, FSqrt, FMin, FMax, FEq, FNe, FLt, FGt, FLe, FGe
 from Rattle.words.types use
     Answer, ByZero, Is, TooLarge, Word, Add, Sub, Mul, Div, Mod, DivU, ModU, Eq, Ne, Lt, Gt, Le, Ge, LtU, GtU, LeU, GeU,
     And, Or, Xor, Shl, Shr, ShrU
@@ -76,3 +87,58 @@ answer Shl a b = Is (a * 2 ^ (b % 32) % 4294967296)
 -- Below 0, ones come in from the left: it divides by 2, 4, 8 .. and rounds down.
 answer Shr a b = Is (cond (is_below a) (4294967295 - (4294967295 - a) / 2 ^ (b % 32)) (a / 2 ^ (b % 32)))
 answer ShrU a b = Is (a / 2 ^ (b % 32))
+
+-- THE WORDS FOR F32
+
+abbrev pub real_code : Real → ℕ
+real_code FAdd = 60
+real_code FSub = 61
+real_code FMul = 62
+real_code FDiv = 63
+real_code FNeg = 64
+real_code FFromInt = 65
+real_code FToInt = 66
+real_code FAbs = 69
+real_code FSqrt = 76
+real_code FMin = 77
+real_code FMax = 78
+real_code FEq = 70
+real_code FNe = 71
+real_code FLt = 72
+real_code FGt = 73
+real_code FLe = 74
+real_code FGe = 75
+
+abbrev pub takes_two : Real → Bool
+takes_two FNeg = false
+takes_two FFromInt = false
+takes_two FToInt = false
+takes_two FAbs = false
+takes_two FSqrt = false
+takes_two _ = true
+
+-- The number with these bits. All NaNs are one here.
+abbrev pub real : ℕ → Float
+real a = forget_nan_bits (to_f32 a)
+
+-- What each word makes of the bits `a` and `b`, by the IEEE's rules, rounded to the nearest `f32`.
+abbrev pub RealAnswer : Real → (a b result : ℕ) → Type 0
+RealAnswer FAdd a b r = real r ≡ add binary32 (real a) (real b)
+RealAnswer FSub a b r = real r ≡ sub binary32 (real a) (real b)
+RealAnswer FMul a b r = real r ≡ mul binary32 (real a) (real b)
+RealAnswer FDiv a b r = real r ≡ div binary32 (real a) (real b)
+RealAnswer FSqrt a b r = real r ≡ sqrt binary32 (real a)
+-- These two only change the highest bit, the sign.
+RealAnswer FNeg a b r = r ≡ cond (ltb a 2147483648) (a + 2147483648) (a - 2147483648)
+RealAnswer FAbs a b r = r ≡ cond (ltb a 2147483648) a (a - 2147483648)
+RealAnswer FFromInt a b r = real r ≡ of_int binary32 (signed 32 a)
+-- Towards 0. A NaN gives 0, and what is too large the largest or the smallest.
+RealAnswer FToInt a b r = r ≡ unsigned 32 (float_as_signed 32 (to_f32 a))
+RealAnswer FMin a b r = r ≡ cond (is_nan (real a)) a (cond (is_nan (real b)) b (cond (lt (real a) (real b)) a b))
+RealAnswer FMax a b r = r ≡ cond (is_nan (real a)) a (cond (is_nan (real b)) b (cond (lt (real b) (real a)) a b))
+RealAnswer FEq a b r = r ≡ truth (eq (real a) (real b))
+RealAnswer FNe a b r = r ≡ truth (not (eq (real a) (real b)))
+RealAnswer FLt a b r = r ≡ truth (lt (real a) (real b))
+RealAnswer FGt a b r = r ≡ truth (lt (real b) (real a))
+RealAnswer FLe a b r = r ≡ truth (le (real a) (real b))
+RealAnswer FGe a b r = r ≡ truth (le (real b) (real a))

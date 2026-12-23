@@ -1,0 +1,338 @@
+//! Runs a module's bytecode, whatever is in it.
+//!
+//! `run` takes one step after another, until the function is done, the module is stopped, the steps it was given are used up, or it
+//! calls out. A call out comes back to the kernel as `Exit::Out`: the machine itself can't call anything outside the module. The
+//! functions that are open are in a list, so that the kernel's own stack stays as it is however deep a module calls.
+
+#![targets("x86_64-linux")]
+
+use memory::{grow, Frame};
+use steps::{load, op_of, pop, push, reals, store, turn, values, Area, Op, Trap, Turn, NEST};
+
+ghost { from Rattle.memory.specs use Apart, Sound };
+
+/// A function of the module: where its bytecode is in the module's, and what it takes and gives.
+#[derive(Clone, Copy)]
+pub struct Func { pub start: usize, pub len: usize, pub params: usize, pub locals: usize, pub returns: bool, pub is_linked: bool }
+
+/// A function outside the module, which it can ask the kernel for.
+#[derive(Clone, Copy)]
+pub struct Host { pub params: usize, pub returns: bool }
+
+/// A function that has begun: where it is, where its numbers on the stack and its locals begin, and how many blocks are open.
+#[derive(Clone, Copy)]
+pub struct Running { pub func: usize, pub at: usize, pub base: usize, pub first: usize, pub areas: usize, pub offset: u32 }
+
+pub enum Exit {
+    Done(Option<u32>),
+    Stopped(Trap),
+    /// The steps are used up. The kernel stops the module, or gives it more.
+    Paused,
+    /// It asks for this function outside. Its numbers are on the stack.
+    Out(usize),
+}
+
+/// What a step asks of `run`.
+pub enum Next { Go, Enter(usize), Leave, Out(usize), Stop(Trap) }
+
+/// Whether the word has 4 bytes with it.
+#[total]
+fn has_arg(op: Op) -> bool {
+    matches!(op, Op::Push | Op::Get | Op::Set | Op::Tee | Op::GlobalGet | Op::GlobalSet | Op::Offset | Op::Branch | Op::Jump | Op::Call)
+}
+
+/// The number that begins at `at`, lowest byte first.
+#[total]
+fn number(code: &[u8], at: usize) -> u32
+    requires { at + 4 ≤ length code.now }
+{
+    code[at] as u32 + code[at + 1] as u32 * 256 + code[at + 2] as u32 * 65536 + code[at + 3] as u32 * 16777216
+}
+
+/// Finds the `end` and the `else` of each block of a function. `false`: they don't match up.
+///
+/// While a block is open, its place in `ends` holds the block around it.
+#[total]
+pub fn link(code: &[u8], ends: &mut [u32], elses: &mut [u32]) -> bool
+    requires { (length code.now ≡ length ends.old) × (length code.now ≡ length elses.old) × (length code.now < 4294967295) }
+    ensures { (length ends.new ≡ length ends.old) × (length elses.new ≡ length elses.old) }
+{
+    let none = code.len();
+    let mut top = none;
+    let mut i = 0usize;
+    while i < code.len() {
+        let mut size = 1usize;
+        match op_of(code[i]) {
+            Some(Op::If | Op::Block | Op::Loop) => {
+                ends[i] = top as u32;
+                elses[i] = none as u32;
+                top = i;
+            }
+            Some(Op::Else) => {
+                if top >= none || code[top] != 50 {
+                    return false;
+                }
+                elses[top] = i as u32;
+            }
+            Some(Op::End) => {
+                if top < none {
+                    let around = ends[top] as usize;
+                    ends[top] = i as u32;
+                    if elses[top] as usize == none {
+                        elses[top] = i as u32;
+                    }
+                    top = if around < none { around } else { none };
+                } else if i + 1 != code.len() {
+                    return false;
+                }
+            }
+            Some(op) => {
+                if has_arg(op) {
+                    size = 5;
+                }
+            }
+            None => {}
+        }
+        if size > code.len() - i {
+            return top >= none;
+        }
+        i += size;
+    }
+    top >= none
+}
+
+/// Begins a function: takes its numbers from the stack into its locals, and sets the other locals to 0.
+#[total]
+pub fn enter(
+    which: usize, funcs: &[Func], calls: &mut [Running], depth: &mut usize, stack: &[u32], sp: &mut usize, locals: &mut [u32],
+) -> Option<Trap>
+    requires {
+        (sp.old ≤ length stack.now) × (depth.old ≤ length calls.old)
+            × specs.AllFit funcs.now (length locals.old) calls.old depth.old
+    }
+    ensures fit { specs.AllFit funcs.now (length locals.new) calls.new depth.new }
+    ensures bounds { (sp.new ≤ sp.old) × (depth.new ≤ length calls.new) × (depth.new ≤ depth.old + 1) }
+    ensures long { (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old) }
+{
+    if *depth >= calls.len() {
+        return Some(Trap::TooDeep);
+    }
+    if which >= funcs.len() {
+        return Some(Trap::BadFunction);
+    }
+    let func = funcs[which];
+    let first = if *depth == 0 { 0 } else {
+        let last = calls[*depth - 1];
+        last.first + funcs[last.func].params + funcs[last.func].locals
+    };
+    let room = locals.len() - first;
+    if func.params > room || func.locals > room - func.params {
+        return Some(Trap::OutOfMemory);
+    }
+    if *sp < func.params {
+        return Some(Trap::Underflow);
+    }
+    if !func.is_linked {
+        return Some(Trap::Malformed);
+    }
+    *sp -= func.params;
+    for i in 0..func.params {
+        locals[first + i] = stack[*sp + i];
+    }
+    for i in func.params..func.params + func.locals {
+        locals[first + i] = 0;
+    }
+    calls[*depth] = Running { func: which, at: 0, base: *sp, first, areas: 0, offset: 0 };
+    *depth += 1;
+    None
+}
+
+/// One step of the function `func`, which is at `here`.
+#[total]
+pub fn step(
+    code: &[u8], ends: &[u32], elses: &[u32], hosts: &[Host], func: Func, here: &mut Running, me: usize, pages: &mut usize,
+    map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], stack: &mut [u32], sp: &mut usize, locals: &mut [u32],
+    globals: &mut [u32], areas: &mut [Area],
+) -> Next
+    requires place {
+        (func.start + func.len ≤ length code.now) × (length code.now ≤ length ends.now) × (length code.now ≤ length elses.now)
+            × (here.old.at < func.len) × (length code.now < 4294967295)
+    }
+    requires room { (sp.old ≤ length stack.old) × (length areas.old ≡ 32) × (here.old.areas ≤ 32) }
+    requires sound { Sound me pages.old map.old frames.old bytes.old }
+    ensures sound { Sound me pages.new map.new frames.new bytes.new }
+    ensures apart { Apart me frames.old bytes.old frames.new bytes.new }
+    ensures bounds { (sp.new ≤ length stack.new) × (here.new.areas ≤ 32) }
+    ensures same { (here.new.func ≡ here.old.func) × (here.new.first ≡ here.old.first) × (here.new.base ≡ here.old.base) }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length locals.new ≡ length locals.old) × (length globals.new ≡ length globals.old)
+            × (length areas.new ≡ length areas.old) × (length map.new ≡ length map.old) × (length frames.new ≡ length frames.old)
+    }
+    ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new }
+{
+    let at = func.start + here.at;
+    let op = match op_of(code[at]) {
+        Some(op) => op,
+        None => return Next::Stop(Trap::Unknown),
+    };
+    let mut arg = 0u32;
+    let mut size = 1usize;
+    if has_arg(op) {
+        if func.len - here.at < 5 {
+            return Next::Stop(Trap::Truncated);
+        }
+        arg = number(code, at + 1);
+        size = 5;
+    }
+    let mut taken = false;
+    match op {
+        Op::Load(width) => {
+            let offset = here.offset;
+            here.offset = 0;
+            if let Some(trap) = load(width, offset, me, *pages, map, frames, bytes, stack, *sp, here.base) {
+                return Next::Stop(trap);
+            }
+        }
+        Op::Store(width) => {
+            let offset = here.offset;
+            here.offset = 0;
+            if let Some(trap) = store(width, offset, me, *pages, map, frames, bytes, stack, sp, here.base) {
+                return Next::Stop(trap);
+            }
+        }
+        Op::Offset => here.offset = arg,
+        Op::Float(word) => {
+            if let Some(trap) = reals(word, stack, sp, here.base) {
+                return Next::Stop(trap);
+            }
+        }
+        Op::MemGrow => {
+            let more = match pop(stack, sp, here.base) {
+                Some(more) => more,
+                None => return Next::Stop(Trap::Underflow),
+            };
+            let old = *pages as u32;
+            let answer = if more == 0 || more < 2147483648 && grow(map, pages, more) { old } else { 4294967295 };
+            if !push(stack, sp, answer) {
+                return Next::Stop(Trap::Overflow);
+            }
+        }
+        Op::Call => {
+            here.at += size;
+            if arg < 2147483648 {
+                return Next::Enter(arg as usize);
+            }
+            let which = (arg - 2147483648) as usize;
+            if which >= hosts.len() {
+                return Next::Stop(Trap::BadFunction);
+            }
+            if *sp < here.base || *sp - here.base < hosts[which].params {
+                return Next::Stop(Trap::Underflow);
+            }
+            return Next::Out(which);
+        }
+        Op::If | Op::Branch => {
+            match pop(stack, sp, here.base) {
+                Some(value) => taken = value != 0,
+                None => return Next::Stop(Trap::Underflow),
+            }
+        }
+        _ => {
+            if let Some(trap) = values(op, arg, *pages, here.base, stack, sp, locals, globals) {
+                return Next::Stop(trap);
+            }
+        }
+    }
+    match turn(op, arg, here.at as u32, ends[at], elses[at], taken, areas, &mut here.areas) {
+        Turn::Next => {
+            here.at += size;
+            Next::Go
+        }
+        Turn::To(to) => {
+            here.at = to;
+            Next::Go
+        }
+        Turn::Finish => Next::Leave,
+        Turn::Stop(trap) => Next::Stop(trap),
+    }
+}
+
+/// Goes on with the module, for at most `left` steps.
+#[total]
+pub fn run(
+    code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host], me: usize, pages: &mut usize,
+    map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], calls: &mut [Running], depth: &mut usize,
+    stack: &mut [u32], sp: &mut usize, locals: &mut [u32], globals: &mut [u32], areas: &mut [Area], left: &mut usize,
+) -> Exit
+    requires program {
+        (length code.now ≤ length ends.now) × (length code.now ≤ length elses.now) × (length code.now < 4294967295)
+            × specs.AllInside funcs.now (length code.now)
+    }
+    requires room {
+        (sp.old ≤ length stack.old) × (depth.old ≤ length calls.old) × (length calls.old * 32 ≤ length areas.old)
+            × specs.AllFit funcs.now (length locals.old) calls.old depth.old
+    }
+    requires sound { Sound me pages.old map.old frames.old bytes.old }
+    ensures sound { Sound me pages.new map.new frames.new bytes.new }
+    ensures apart { Apart me frames.old bytes.old frames.new bytes.new }
+    ensures room {
+        (sp.new ≤ length stack.new) × (depth.new ≤ length calls.new)
+            × specs.AllFit funcs.now (length locals.new) calls.new depth.new
+    }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length locals.new ≡ length locals.old) × (length globals.new ≡ length globals.old)
+            × (length areas.new ≡ length areas.old) × (length calls.new ≡ length calls.old) × (length map.new ≡ length map.old)
+            × (length frames.new ≡ length frames.old)
+    }
+    ensures out { (h : ℕ) → result ≡ types.Exit.Out h → specs.CanAsk hosts.now h sp.new }
+    ensures steps { left.new ≤ left.old }
+{
+    while *depth > 0 {
+        let mut now = calls[*depth - 1];
+        let func = funcs[now.func];
+        let next = if now.at >= func.len { Next::Leave } else {
+            if *left == 0 {
+                return Exit::Paused;
+            }
+            *left -= 1;
+            let own = func.params + func.locals;
+            let mine = now.first;
+            let first = (*depth - 1) * NEST;
+            step(code, ends, elses, hosts, func, &mut now, me, pages, map, frames, bytes, stack, sp,
+                &mut locals[mine..mine + own], globals, &mut areas[first..first + NEST])
+        };
+        calls[*depth - 1] = now;
+        match next {
+            Next::Go => {}
+            Next::Enter(which) => {
+                if let Some(trap) = enter(which, funcs, calls, depth, stack, sp, locals) {
+                    return Exit::Stopped(trap);
+                }
+            }
+            Next::Out(which) => return Exit::Out(which),
+            Next::Stop(trap) => return Exit::Stopped(trap),
+            Next::Leave => {
+                let mut value = None;
+                if func.returns {
+                    value = pop(stack, sp, now.base);
+                    if value.is_none() {
+                        return Exit::Stopped(Trap::NoResult);
+                    }
+                }
+                if *sp > now.base {
+                    *sp = now.base;
+                }
+                *depth -= 1;
+                if *depth == 0 {
+                    return Exit::Done(value);
+                }
+                if let Some(value) = value {
+                    if !push(stack, sp, value) {
+                        return Exit::Stopped(Trap::Overflow);
+                    }
+                }
+            }
+        }
+    }
+    Exit::Done(None)
+}

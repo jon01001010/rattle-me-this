@@ -1,5 +1,5 @@
 // The questions of words.c, to the proven words. The two have to print the same.
-use words::{is_zero, word_of, work, Answer};
+use words::{is_zero, real_of, word_of, work, work_real, Answer};
 
 const EDGES: u32 = 48;
 
@@ -18,28 +18,37 @@ fn edge(i: u32) -> u32 {
         0xAAAAAAAA, 0x12345678, 0x87654321, 0x40000000];
     if (i as usize) < edges.len() { edges[i as usize] } else { i }
 }
+fn edge_f(i: u32) -> u32 {
+    let edges = [0u32, 0x80000000, 0x3F800000, 0xBF800000, 1, 0x80000001, 0x007FFFFF, 0x00800000, 0x7F7FFFFF, 0xFF7FFFFF, 0x7F800000, 0xFF800000,
+        0x7FC00000, 0xFFC00000, 0x7F800001, 0xFFFFFFFF, 0x4F000000, 0xCF000000, 0xCF000001, 0x4EFFFFFF, 0x3F000000, 0x3EFFFFFF, 0x3FC00000,
+        0xBFC00000, 0x40490FDB, 0x4B800000, 0x4B800001, 0x34000000, 0x3DCCCCCD, 0xBDCCCCCD, 0x7FFFFFFF, 0x80800000];
+    if i < 32 { edges[i as usize] } else { i }
+}
 
 fn main() {
     let names = ["add", "sub", "mul", "div", "mod", "div_u", "mod_u", "eq", "ne", "lt", "gt", "le", "ge", "lt_u", "gt_u", "le_u", "ge_u",
-        "and", "or", "xor", "shl", "shr", "shr_u", "eqz"];
-    let codes = [10u8, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24, 25, 27, 28, 29, 36, 30, 31, 32, 33, 34, 35, 26];
-    for w in 0usize..24 {
+        "and", "or", "xor", "shl", "shr", "shr_u", "eqz",
+        "fadd", "fsub", "fmul", "fdiv", "fneg", "i2f", "f2i", "fabs", "feq", "fne", "flt", "fgt", "fle", "fge", "fsqrt", "fmin", "fmax"];
+    let codes = [10u8, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24, 25, 27, 28, 29, 36, 30, 31, 32, 33, 34, 35, 26,
+        60, 61, 62, 63, 64, 65, 66, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78];
+    for w in 0usize..41 {
         let mut seed = 1u64;
         let mut h = 7u64;
         let mut zero = 0u32;
         let mut large = 0u32;
         for c in 0u32..EDGES * EDGES + 4000 {
-            let a = if c < EDGES * EDGES { edge(c / EDGES) } else { any(&mut seed) };
-            let b = if c < EDGES * EDGES { edge(c % EDGES) } else { any(&mut seed) };
+            let a = if c < EDGES * EDGES { if w > 23 { edge_f(c / EDGES) } else { edge(c / EDGES) } } else { any(&mut seed) };
+            let b = if c < EDGES * EDGES { if w > 23 { edge_f(c % EDGES) } else { edge(c % EDGES) } } else { any(&mut seed) };
             let mut stopped = 0u64;
             let mut v = 0u32;
-            if codes[w] == 26 { v = is_zero(a); } else if let Some(word) = word_of(codes[w]) {
+            if let Some(word) = real_of(codes[w]) { v = work_real(word, a, b); } else if codes[w] == 26 { v = is_zero(a); } else if let Some(word) = word_of(codes[w]) {
                 match work(word, a, b) {
                     Answer::Is(x) => { v = x; }
                     Answer::ByZero => { v = 1; stopped = 1; zero += 1; }
                     Answer::TooLarge => { v = 2; stopped = 1; large += 1; }
                 }
             }
+            if w > 23 && w != 28 && w != 31 && w != 30 && v & 0x7FFFFFFF > 0x7F800000 { v = 0x7FC00000; }
             h = (h * 31 + v as u64) % 4294967291;
             h = (h * 31 + stopped) % 4294967291;
         }

@@ -1,0 +1,422 @@
+//! What each word of NB's bytecode does, one step of a function at a time. `machine` strings the steps together.
+//!
+//! - `op_of` reads which word it is.
+//! - `values` does the words that only move and count numbers: on the stack, in locals and in globals.
+//! - `load` and `store` reach the module's memory, through `memory` alone.
+//! - `turn` does blocks, loops and jumps.
+
+#![targets("x86_64-linux")]
+
+use memory::{is_inside, read_byte, write, Frame, Wrote};
+use words::{is_zero, real_of, takes_two, word_of, work, work_real, Answer, Real, Word};
+
+ghost { from native.List use get_elem?, set };
+ghost { from Rattle.memory.specs use Full, Sound, Step, byte };
+ghost { from Rattle.words.specs use RealAnswer, takes_two };
+
+/// The most blocks that are open at once in a function.
+pub const NEST: usize = 32;
+
+#[derive(Clone, Copy)]
+pub enum Width { One, Two, Four }
+
+#[derive(Clone, Copy)]
+pub enum Op {
+    Nop, Push, Get, Set, Tee, Drop, Dup, GlobalGet, GlobalSet,
+    /// One of the number words.
+    Work(Word),
+    /// One of the words for `f32`.
+    Float(Real),
+    EqZ, Select, MemSize, MemGrow,
+    /// The offset of the next load or store. It is never written in NB, only in the bytecode.
+    Offset,
+    Load(Width), Store(Width),
+    If, Else, End, Block, Loop, Branch, Jump, Call, Return,
+}
+
+/// Why a module is stopped.
+#[derive(Clone, Copy)]
+pub enum Trap {
+    Underflow, Overflow, BadLocal, BadGlobal, ByZero, TooLarge, OutOfBounds, OutOfMemory,
+    TooNested, StrayElse, BadLabel, Unknown, Truncated, TooLong, TooDeep, BadFunction, NoResult, Malformed,
+}
+
+/// The word with this number.
+#[total]
+pub fn op_of(code: u8) -> Option<Op>
+    ensures found { (op : types.Op) → result ≡ Some op → specs.IsCode op code }
+    ensures unknown { result ≡ None → (op : types.Op) → ¬ specs.IsCode op code }
+{
+    if let Some(word) = word_of(code) {
+        return Some(Op::Work(word));
+    }
+    if let Some(word) = real_of(code) {
+        return Some(Op::Float(word));
+    }
+    Some(match code {
+        0 => Op::Nop,
+        1 | 2 => Op::Push,
+        3 => Op::Get,
+        4 => Op::Set,
+        5 => Op::Tee,
+        6 => Op::Drop,
+        7 => Op::Dup,
+        8 => Op::GlobalGet,
+        9 => Op::GlobalSet,
+        26 => Op::EqZ,
+        40 | 67 => Op::Load(Width::Four),
+        41 | 68 => Op::Store(Width::Four),
+        42 => Op::Load(Width::One),
+        43 => Op::Store(Width::One),
+        44 => Op::Load(Width::Two),
+        45 => Op::Store(Width::Two),
+        46 => Op::Offset,
+        50 => Op::If,
+        51 => Op::Else,
+        52 => Op::End,
+        53 => Op::Block,
+        54 => Op::Loop,
+        55 => Op::Branch,
+        56 => Op::Jump,
+        57 => Op::Call,
+        58 => Op::Return,
+        59 => Op::Select,
+        79 => Op::MemSize,
+        80 => Op::MemGrow,
+        _ => return None,
+    })
+}
+
+/// Puts a number on the stack.
+#[total]
+pub fn push(stack: &mut [u32], sp: &mut usize, value: u32) -> bool
+    ensures yes { result ≡ true → (sp.old < length stack.old) × (stack.new ≡ set stack.old sp.old value) × (sp.new ≡ sp.old + 1) }
+    ensures no { result ≡ false → (length stack.old ≤ sp.old) × (stack.new ≡ stack.old) × (sp.new ≡ sp.old) }
+{
+    if *sp >= stack.len() {
+        return false;
+    }
+    stack[*sp] = value;
+    *sp += 1;
+    true
+}
+
+/// Takes the top number. `None`: this function has none on the stack.
+#[total]
+pub fn pop(stack: &[u32], sp: &mut usize, base: usize) -> Option<u32>
+    requires { sp.old ≤ length stack.now }
+    ensures some { (v : ℕ) → result ≡ Some v → (base < sp.old) × (sp.new + 1 ≡ sp.old) × (get_elem? stack.now sp.new ≡ Some v) }
+    ensures none { result ≡ None → (sp.old ≤ base) × (sp.new ≡ sp.old) }
+{
+    if *sp <= base {
+        return None;
+    }
+    *sp -= 1;
+    Some(stack[*sp])
+}
+
+/// Does a word that only moves and counts numbers. `None`: done. Another word does nothing here.
+#[total]
+pub fn values(
+    op: Op, arg: u32, pages: usize, base: usize, stack: &mut [u32], sp: &mut usize, locals: &mut [u32], globals: &mut [u32],
+) -> Option<Trap>
+    requires { (sp.old ≤ length stack.old) × (pages ≤ 1024) }
+    ensures goes {
+        result ≡ None → specs.effect op arg pages base (record { stack = stack.old; sp = sp.old; locals = locals.old; globals = globals.old; })
+            ≡ inr (record { stack = stack.new; sp = sp.new; locals = locals.new; globals = globals.new; })
+    }
+    ensures stops {
+        (t : types.Trap) → result ≡ Some t →
+            specs.effect op arg pages base (record { stack = stack.old; sp = sp.old; locals = locals.old; globals = globals.old; }) ≡ inl t
+    }
+    ensures bounds { sp.new ≤ length stack.new }
+{
+    let has = if *sp > base { *sp - base } else { 0 };
+    match op {
+        Op::Push => {
+            if !push(stack, sp, arg) {
+                return Some(Trap::Overflow);
+            }
+        }
+        Op::Get => {
+            if arg as usize >= locals.len() {
+                return Some(Trap::BadLocal);
+            }
+            if !push(stack, sp, locals[arg as usize]) {
+                return Some(Trap::Overflow);
+            }
+        }
+        Op::Set => {
+            if has < 1 {
+                return Some(Trap::Underflow);
+            }
+            if arg as usize >= locals.len() {
+                return Some(Trap::BadLocal);
+            }
+            *sp -= 1;
+            locals[arg as usize] = stack[*sp];
+        }
+        Op::Tee => {
+            if has < 1 {
+                return Some(Trap::Underflow);
+            }
+            if arg as usize >= locals.len() {
+                return Some(Trap::BadLocal);
+            }
+            locals[arg as usize] = stack[*sp - 1];
+        }
+        Op::Drop => {
+            if has < 1 {
+                return Some(Trap::Underflow);
+            }
+            *sp -= 1;
+        }
+        Op::Dup => {
+            if has < 1 {
+                return Some(Trap::Underflow);
+            }
+            let top = stack[*sp - 1];
+            if !push(stack, sp, top) {
+                return Some(Trap::Overflow);
+            }
+        }
+        Op::GlobalGet => {
+            if arg as usize >= globals.len() {
+                return Some(Trap::BadGlobal);
+            }
+            if !push(stack, sp, globals[arg as usize]) {
+                return Some(Trap::Overflow);
+            }
+        }
+        Op::GlobalSet => {
+            if has < 1 {
+                return Some(Trap::Underflow);
+            }
+            if arg as usize >= globals.len() {
+                return Some(Trap::BadGlobal);
+            }
+            *sp -= 1;
+            globals[arg as usize] = stack[*sp];
+        }
+        Op::Work(word) => {
+            if has < 2 {
+                return Some(Trap::Underflow);
+            }
+            match work(word, stack[*sp - 2], stack[*sp - 1]) {
+                Answer::Is(value) => {
+                    stack[*sp - 2] = value;
+                    *sp -= 1;
+                }
+                Answer::ByZero => return Some(Trap::ByZero),
+                Answer::TooLarge => return Some(Trap::TooLarge),
+            }
+        }
+        Op::EqZ => {
+            if has < 1 {
+                return Some(Trap::Underflow);
+            }
+            stack[*sp - 1] = is_zero(stack[*sp - 1]);
+        }
+        Op::Select => {
+            if has < 3 {
+                return Some(Trap::Underflow);
+            }
+            if stack[*sp - 1] == 0 {
+                stack[*sp - 3] = stack[*sp - 2];
+            }
+            *sp -= 2;
+        }
+        Op::MemSize => {
+            if !push(stack, sp, pages as u32) {
+                return Some(Trap::Overflow);
+            }
+        }
+        _ => {}
+    }
+    None
+}
+
+/// Does a word for `f32`.
+#[total]
+pub fn reals(word: Real, stack: &mut [u32], sp: &mut usize, base: usize) -> Option<Trap>
+    requires { sp.old ≤ length stack.old }
+    ensures one {
+        result ≡ None → takes_two word ≡ false → (base < sp.old) × (sp.new ≡ sp.old) × (r : ℕ)
+            × RealAnswer word (specs.at stack.old (sp.old - 1)) 0 r × (stack.new ≡ set stack.old (sp.old - 1) r)
+    }
+    ensures two {
+        result ≡ None → takes_two word ≡ true → (base + 2 ≤ sp.old) × (sp.new + 1 ≡ sp.old) × (r : ℕ)
+            × RealAnswer word (specs.at stack.old (sp.old - 2)) (specs.at stack.old (sp.old - 1)) r × (stack.new ≡ set stack.old (sp.old - 2) r)
+    }
+    ensures stops { (t : types.Trap) → result ≡ Some t → (t ≡ types.Underflow) × (sp.old < base + 2) × (stack.new ≡ stack.old) }
+    ensures bounds { (sp.new ≤ sp.old) × (length stack.new ≡ length stack.old) }
+{
+    if takes_two(word) {
+        if *sp < 2 || *sp - 2 < base {
+            return Some(Trap::Underflow);
+        }
+        stack[*sp - 2] = work_real(word, stack[*sp - 2], stack[*sp - 1]);
+        *sp -= 1;
+    } else {
+        if *sp <= base {
+            return Some(Trap::Underflow);
+        }
+        stack[*sp - 1] = work_real(word, stack[*sp - 1], 0);
+    }
+    None
+}
+
+/// How many bytes a load or store takes.
+#[total]
+fn size(width: Width) -> usize
+    ensures { result ≡ specs.size width }
+{
+    match width {
+        Width::One => 1,
+        Width::Two => 2,
+        Width::Four => 4,
+    }
+}
+
+/// `load`, `load8`, `load16` and `fload`: the address on the stack becomes the number there. Memory that isn't held reads as 0.
+#[total]
+pub fn load(
+    width: Width, offset: u32, me: usize, pages: usize, map: &[Option<usize>], frames: &[Frame], bytes: &[u8],
+    stack: &mut [u32], sp: usize, base: usize,
+) -> Option<Trap>
+    requires { Sound me pages map.now frames.now bytes.now × (sp ≤ length stack.old) }
+    ensures goes {
+        result ≡ None → (base < sp) × (specs.address stack.old (sp - 1) offset + specs.size width ≤ pages * 65536)
+            × (stack.new ≡ set stack.old (sp - 1) (specs.number width map.now bytes.now (specs.address stack.old (sp - 1) offset)))
+    }
+    ensures stops {
+        (t : types.Trap) → result ≡ Some t →
+        ((t ≡ types.Underflow) × (sp ≤ base))
+            ⊎ ((t ≡ types.OutOfBounds) × (pages * 65536 < specs.address stack.old (sp - 1) offset + specs.size width))
+    }
+    ensures long { length stack.new ≡ length stack.old }
+{
+    if sp <= base {
+        return Some(Trap::Underflow);
+    }
+    let address = stack[sp - 1].wrapping_add(offset) as usize;
+    if !is_inside(pages, address, size(width)) {
+        return Some(Trap::OutOfBounds);
+    }
+    let first = read_byte(me, pages, map, frames, bytes, address) as u32;
+    let value = match width {
+        Width::One => first,
+        Width::Two => first + read_byte(me, pages, map, frames, bytes, address + 1) as u32 * 256,
+        Width::Four => {
+            let second = read_byte(me, pages, map, frames, bytes, address + 1) as u32;
+            let third = read_byte(me, pages, map, frames, bytes, address + 2) as u32;
+            let fourth = read_byte(me, pages, map, frames, bytes, address + 3) as u32;
+            first + second * 256 + third * 65536 + fourth * 16777216
+        }
+    };
+    stack[sp - 1] = value;
+    None
+}
+
+/// `store`, `store8`, `store16` and `fstore`: takes the address and the number, and puts the number's low bytes there.
+#[total]
+pub fn store(
+    width: Width, offset: u32, me: usize, pages: usize, map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8],
+    stack: &[u32], sp: &mut usize, base: usize,
+) -> Option<Trap>
+    requires { Sound me pages map.old frames.old bytes.old × (sp.old ≤ length stack.now) }
+    ensures step { Step me pages map.old frames.old bytes.old map.new frames.new bytes.new }
+    ensures goes {
+        result ≡ None → (base + 2 ≤ sp.old) × (sp.new + 2 ≡ sp.old)
+            × (specs.address stack.now sp.new offset + specs.size width ≤ pages * 65536)
+            × ((j : ℕ) → j < specs.size width → byte map.new bytes.new (specs.address stack.now sp.new offset + j)
+                ≡ Some (specs.at stack.now (sp.new + 1) / 256 ^ j % 256))
+            × ((a : ℕ) → (a < specs.address stack.now sp.new offset) ⊎ (specs.address stack.now sp.new offset + specs.size width ≤ a) →
+                byte map.new bytes.new a ≡ byte map.old bytes.old a)
+    }
+    ensures stops {
+        (t : types.Trap) → result ≡ Some t →
+        (((t ≡ types.Underflow) × (sp.old < base + 2)) ⊎ (t ≡ types.OutOfBounds) ⊎ ((t ≡ types.OutOfMemory) × Full frames.new))
+            × ((a : ℕ) → byte map.new bytes.new a ≡ byte map.old bytes.old a)
+    }
+    ensures bounds { sp.new ≤ sp.old }
+{
+    if *sp < 2 || *sp - 2 < base {
+        return Some(Trap::Underflow);
+    }
+    *sp -= 2;
+    let address = stack[*sp].wrapping_add(offset) as usize;
+    let value = stack[*sp + 1];
+    let all = [(value % 256) as u8, (value / 256 % 256) as u8, (value / 65536 % 256) as u8, (value / 16777216) as u8];
+    match write(me, pages, map, frames, bytes, address, &all[..size(width)]) {
+        Wrote::Done => None,
+        Wrote::Outside => Some(Trap::OutOfBounds),
+        Wrote::NoRoom => Some(Trap::OutOfMemory),
+    }
+}
+
+/// A block that is open: where it begins and ends in the function.
+#[derive(Clone, Copy)]
+pub struct Area { pub again: bool, pub start: u32, pub end: u32 }
+
+/// Where the function goes on.
+#[derive(Clone, Copy)]
+pub enum Turn { Next, To(usize), Finish, Stop(Trap) }
+
+/// Does a word that opens or closes a block, or jumps. `end` and `other` are the places of its `end` and `else`, and `taken` says
+/// whether the number that `if` and `branch` took wasn't 0. Another word just goes on.
+#[total]
+pub fn turn(op: Op, arg: u32, at: u32, end: u32, other: u32, taken: bool, blocks: &mut [Area], depth: &mut usize) -> Turn
+    requires { (32 ≤ length blocks.old) × (depth.old ≤ 32) }
+    ensures { specs.Turned op arg at end other taken blocks.old depth.old result blocks.new depth.new }
+    ensures bounds { (length blocks.new ≡ length blocks.old) × (depth.new ≤ 32) }
+{
+    match op {
+        Op::Block | Op::Loop | Op::If => {
+            if *depth >= NEST {
+                return Turn::Stop(Trap::TooNested);
+            }
+            blocks[*depth] = Area { again: matches!(op, Op::Loop), start: at, end };
+            *depth += 1;
+            if matches!(op, Op::If) && !taken {
+                if other == end {
+                    *depth -= 1;
+                }
+                return Turn::To(other as usize + 1);
+            }
+            Turn::Next
+        }
+        Op::Else => {
+            if *depth == 0 {
+                return Turn::Stop(Trap::StrayElse);
+            }
+            *depth -= 1;
+            Turn::To(blocks[*depth].end as usize + 1)
+        }
+        Op::End => {
+            if *depth == 0 {
+                return Turn::Finish;
+            }
+            *depth -= 1;
+            Turn::Next
+        }
+        Op::Return => Turn::Finish,
+        Op::Branch | Op::Jump => {
+            if matches!(op, Op::Branch) && !taken {
+                return Turn::Next;
+            }
+            if arg as usize >= *depth {
+                return Turn::Stop(Trap::BadLabel);
+            }
+            let target = *depth - 1 - arg as usize;
+            let block = blocks[target];
+            if block.again {
+                *depth = target + 1;
+                return Turn::To(block.start as usize + 1);
+            }
+            *depth = target;
+            Turn::To(block.end as usize + 1)
+        }
+        _ => Turn::Next,
+    }
+}

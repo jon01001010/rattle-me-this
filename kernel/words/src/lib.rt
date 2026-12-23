@@ -4,6 +4,9 @@
 
 #![targets("x86_64-linux")]
 
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
 /// The words that take two numbers, `a` and then `b` from the top, and leave one.
 #[derive(Clone, Copy)]
 pub enum Word {
@@ -142,6 +145,80 @@ pub fn work(word: Word, a: u32, b: u32) -> Answer
         Word::Shr => if a < HALF { a >> (b % 32) } else { !(!a >> (b % 32)) },
         Word::ShrU => a >> (b % 32),
     })
+}
+
+/// The words that take one or two `f32`, which are on the stack as their 32 bits. With one, `b` isn't used.
+#[derive(Clone, Copy)]
+pub enum Real { FAdd, FSub, FMul, FDiv, FNeg, FFromInt, FToInt, FAbs, FSqrt, FMin, FMax, FEq, FNe, FLt, FGt, FLe, FGe }
+
+/// The word with this number in the bytecode.
+#[total]
+pub fn real_of(code: u8) -> Option<Real>
+    ensures found { (w : types.Real) → result ≡ Some w → specs.real_code w ≡ code }
+    ensures unknown { result ≡ None → (w : types.Real) → specs.real_code w ≢ code }
+{
+    Some(match code {
+        60 => Real::FAdd,
+        61 => Real::FSub,
+        62 => Real::FMul,
+        63 => Real::FDiv,
+        64 => Real::FNeg,
+        65 => Real::FFromInt,
+        66 => Real::FToInt,
+        69 => Real::FAbs,
+        70 => Real::FEq,
+        71 => Real::FNe,
+        72 => Real::FLt,
+        73 => Real::FGt,
+        74 => Real::FLe,
+        75 => Real::FGe,
+        76 => Real::FSqrt,
+        77 => Real::FMin,
+        78 => Real::FMax,
+        _ => return None,
+    })
+}
+
+/// Whether the word takes two.
+#[total]
+pub fn takes_two(word: Real) -> bool
+    ensures { result ≡ specs.takes_two word }
+{
+    !matches!(word, Real::FNeg | Real::FFromInt | Real::FToInt | Real::FAbs | Real::FSqrt)
+}
+
+/// What the word makes of the bits `a` and `b`. Which NaN it gives, when it gives one, is up to the processor, as in NEos.
+#[total]
+pub fn work_real(word: Real, a: u32, b: u32) -> u32
+    ensures { specs.RealAnswer word a b result }
+{
+    let x = MaybeNan::<f32>::new(f32::from_bits(a));
+    let y = MaybeNan::<f32>::new(f32::from_bits(b));
+    match word {
+        Real::FAdd => (x + y).to_bits(),
+        Real::FSub => (x - y).to_bits(),
+        Real::FMul => (x * y).to_bits(),
+        Real::FDiv => (x / y).to_bits(),
+        Real::FSqrt => x.sqrt().to_bits(),
+        Real::FNeg => if a < HALF { a + HALF } else { a - HALF },
+        Real::FAbs => if a < HALF { a } else { a - HALF },
+        Real::FFromInt => {
+            let near: MaybeNan<f32> = FloatCast::cast(a.cast_signed());
+            near.to_bits()
+        }
+        Real::FToInt => {
+            let whole: i32 = FloatCast::cast(f32::from_bits(a));
+            whole.cast_unsigned()
+        }
+        Real::FMin => if x.is_nan() { a } else if y.is_nan() { b } else if x < y { a } else { b },
+        Real::FMax => if x.is_nan() { a } else if y.is_nan() { b } else if x > y { a } else { b },
+        Real::FEq => truth(x == y),
+        Real::FNe => truth(x != y),
+        Real::FLt => truth(x < y),
+        Real::FGt => truth(x > y),
+        Real::FLe => truth(x <= y),
+        Real::FGe => truth(x >= y),
+    }
 }
 
 /// `eqz`.

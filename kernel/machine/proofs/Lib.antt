@@ -1,0 +1,136 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, inl, inr, length, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set
+from native.List use get_elem?, lengths, set
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.machine.crate.needs use
+    enter-in_bounds-funcs-2-goal, enter-returns-clause-fit-goal, run-in_bounds-funcs-goal, run-enter-requires-goal,
+    run-returns-in-Out-clause-room-goal, run-returns-in-Stop-clause-room-goal, run-returns-then-is_none-clause-room-goal,
+    run-loop-depth-preserved-goal
+from std.Path use ap
+from Rattle.machine.specs use AllFit, Fits
+from Rattle.machine.types use Func, Running
+
+pub ruleset default_tactic = (auto)
+
+-- The place `d` gets `r`, and the ones below stay as they were.
+put : (funcs : List Func) (room : ℕ) (calls : List Running) (d d' : ℕ) (r : Running) →
+    AllFit funcs room calls d → Fits funcs room r → d' ≤ d + 1 → AllFit funcs room (set calls d r) d'
+put funcs room calls d d' r all fits most i q below at_i = elim (at_set calls d i r at_i) [
+    inl p ↦ grind only (p, fits)
+  | inr p ↦ all i q (grind only (p, below, most)) (grind only (p))
+  ]
+
+known_func : (funcs : List Func) (room : ℕ) (r : Running) → Fits funcs room r → r.func < length funcs
+known_func funcs room r fits = at_bound _ _ fits.1
+
+-- The function that is running is put back in its place, still the same function with the same locals.
+saved : (funcs : List Func) (room room' : ℕ) (calls : List Running) (d d' : ℕ) (r r' : Running) → room' ≡ room →
+    AllFit funcs room calls d → 0 < d → get_elem? calls (d - 1) ≡ Some r →
+    (r'.func ≡ r.func) × (r'.first ≡ r.first) × (r'.areas ≤ 32) → d' ≤ d → AllFit funcs room' (set calls (d - 1) r') d'
+saved funcs room room' calls d d' r r' long all some at_r same most i q below at_i =
+    let old = all (d - 1) r (omega only (some)) at_r in
+    elim (at_set calls (d - 1) i r' at_i) [
+        inl p ↦ (old.0, grind only (p, old.1, same.0), omega only (ap (λ x. x.first) p.1, old.2, same.1, long), omega only (ap (λ x. x.areas) p.1, same.2))
+      | inr p ↦ let its = all i q (omega only (below, most)) p.1 in (its.0, its.1, omega only (its.2, long), its.3)
+      ]
+
+pub enter-in_bounds-funcs-2 {𝓁} : enter-in_bounds-funcs-2-goal {𝓁}
+enter-in_bounds-funcs-2 known = known_func known.args.funcs.now (length known.args.locals.old) known.element-calls.value
+    (known.requires.2 (known.args.depth.old - 1) known.element-calls.value (omega only (known.if-depth-eq0.is)) known.element-calls.is)
+
+pub enter-returns-clause-fit {𝓁} : enter-returns-clause-fit-goal {𝓁}
+enter-returns-clause-fit known =
+    let new : Running = record { func = known.args.which; at = 0; base = known.args.sp.old - known.element-funcs.value.params; first = known.if-depth-eq0.first; areas = 0; offset = 0; } in
+    let has : known.if-depth-eq0.first ≤ length known.args.locals.old = elim known.if-depth-eq0.branch [
+        inl way ↦ omega only (way.first-is)
+      | inr way ↦ let old = known.requires.2 (known.args.depth.old - 1) way.element-calls.value (omega only (way.if-depth-eq0.is)) way.element-calls.is in
+            let one : old.0 ≡ way.element-funcs-2.value = grind only (old.1, way.element-funcs-2.is) in
+            omega only (way.first-is, way.first.is, old.2, ap (λ x. x.params) one, ap (λ x. x.locals) one)
+      ] in
+    let fits : known.if-depth-eq0.first + known.element-funcs.value.params + known.element-funcs.value.locals ≤ length known.args.locals.old
+        = omega only (has, known.room.is, known.len-3.ensures.value, known.if-params-room.is, known.if-locals-room.is) in
+    let all = put known.args.funcs.now (length known.args.locals.old) known.args.calls.old known.args.depth.old (known.args.depth.old + 1) new
+        known.requires.2 (known.element-funcs.value, known.element-funcs.is, fits, omega only) (omega only) in
+    λ i q below at_i. let its = all i q (omega only (below, known.end-depth)) (grind only (at_i, known.end-calls, known.end-sp)) in
+        (its.0, its.1, omega only (its.2, ap (λ l. length l) known.end-locals, known.loop-i-2.invariant), its.3)
+
+pub run-in_bounds-funcs {𝓁} : run-in_bounds-funcs-goal {𝓁}
+run-in_bounds-funcs known = known_func known.args.funcs.now (length known.loop-depth.locals) known.element-calls.value
+    (known.loop-depth.invariant.4 (known.loop-depth.depth - 1) known.element-calls.value (omega only (known.loop-depth-test.is)) known.element-calls.is)
+
+pub run-returns-in-Out-clause-room {𝓁} : run-returns-in-Out-clause-room-goal {𝓁}
+run-returns-in-Out-clause-room known =
+    let fit = known.loop-depth.invariant.4 (known.loop-depth.depth - 1) known.element-calls.value (omega only (known.loop-depth-test.is)) known.element-calls.is in
+    let same : (known.if-at-len.now.func ≡ known.element-calls.value.func) × (known.if-at-len.now.first ≡ known.element-calls.value.first)
+            × (known.if-at-len.now.areas ≤ 32) = elim known.if-at-len.branch [
+        inl way ↦ (grind only (way.now-is), grind only (way.now-is), grind only (way.now-is, fit.3))
+      | inr way ↦ (grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.bounds))
+      ] in
+    let all = saved known.args.funcs.now (length known.loop-depth.locals) (length known.args.locals.new) known.loop-depth.calls known.loop-depth.depth
+        known.loop-depth.depth known.element-calls.value known.if-at-len.now
+        (grind only (known.if-at-len.locals-keeps_length, known.end-locals)) known.loop-depth.invariant.4 (omega only (known.loop-depth-test.is)) known.element-calls.is same (omega only) in
+    (grind, grind, λ i q below at_i. all i q (omega only (below, known.end-depth)) (grind only (at_i, known.end-calls)))
+
+pub run-returns-in-Stop-clause-room {𝓁} : run-returns-in-Stop-clause-room-goal {𝓁}
+run-returns-in-Stop-clause-room known =
+    let fit = known.loop-depth.invariant.4 (known.loop-depth.depth - 1) known.element-calls.value (omega only (known.loop-depth-test.is)) known.element-calls.is in
+    let same : (known.if-at-len.now.func ≡ known.element-calls.value.func) × (known.if-at-len.now.first ≡ known.element-calls.value.first)
+            × (known.if-at-len.now.areas ≤ 32) = elim known.if-at-len.branch [
+        inl way ↦ (grind only (way.now-is), grind only (way.now-is), grind only (way.now-is, fit.3))
+      | inr way ↦ (grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.bounds))
+      ] in
+    let all = saved known.args.funcs.now (length known.loop-depth.locals) (length known.args.locals.new) known.loop-depth.calls known.loop-depth.depth
+        known.loop-depth.depth known.element-calls.value known.if-at-len.now
+        (grind only (known.if-at-len.locals-keeps_length, known.end-locals)) known.loop-depth.invariant.4 (omega only (known.loop-depth-test.is)) known.element-calls.is same (omega only) in
+    (grind, grind, λ i q below at_i. all i q (omega only (below, known.end-depth)) (grind only (at_i, known.end-calls)))
+
+pub run-returns-then-is_none-clause-room {𝓁} : run-returns-then-is_none-clause-room-goal {𝓁}
+run-returns-then-is_none-clause-room known =
+    let fit = known.loop-depth.invariant.4 (known.loop-depth.depth - 1) known.element-calls.value (omega only (known.loop-depth-test.is)) known.element-calls.is in
+    let same : (known.if-at-len.now.func ≡ known.element-calls.value.func) × (known.if-at-len.now.first ≡ known.element-calls.value.first)
+            × (known.if-at-len.now.areas ≤ 32) = elim known.if-at-len.branch [
+        inl way ↦ (grind only (way.now-is), grind only (way.now-is), grind only (way.now-is, fit.3))
+      | inr way ↦ (grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.bounds))
+      ] in
+    let all = saved known.args.funcs.now (length known.loop-depth.locals) (length known.args.locals.new) known.loop-depth.calls known.loop-depth.depth
+        known.loop-depth.depth known.element-calls.value known.if-at-len.now
+        (grind only (known.if-at-len.locals-keeps_length, known.end-locals)) known.loop-depth.invariant.4 (omega only (known.loop-depth-test.is)) known.element-calls.is same (omega only) in
+    (grind, grind, λ i q below at_i. all i q (omega only (below, known.end-depth)) (grind only (at_i, known.end-calls)))
+
+pub run-enter-requires {𝓁} : run-enter-requires-goal {𝓁}
+run-enter-requires known =
+    let fit = known.loop-depth.invariant.4 (known.loop-depth.depth - 1) known.element-calls.value (omega only (known.loop-depth-test.is)) known.element-calls.is in
+    let same : (known.if-at-len.now.func ≡ known.element-calls.value.func) × (known.if-at-len.now.first ≡ known.element-calls.value.first)
+            × (known.if-at-len.now.areas ≤ 32) = elim known.if-at-len.branch [
+        inl way ↦ (grind only (way.now-is), grind only (way.now-is), grind only (way.now-is, fit.3))
+      | inr way ↦ (grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.bounds))
+      ] in
+    let all = saved known.args.funcs.now (length known.loop-depth.locals) (length known.if-at-len.locals) known.loop-depth.calls known.loop-depth.depth
+        known.loop-depth.depth known.element-calls.value known.if-at-len.now
+        known.if-at-len.locals-keeps_length known.loop-depth.invariant.4 (omega only (known.loop-depth-test.is)) known.element-calls.is same (omega only) in
+    (grind, grind (lengths), all)
+
+pub run-loop-depth-preserved {𝓁} : run-loop-depth-preserved-goal {𝓁}
+run-loop-depth-preserved known =
+    let fit = known.loop-depth.invariant.4 (known.loop-depth.depth - 1) known.element-calls.value (omega only (known.loop-depth-test.is)) known.element-calls.is in
+    let same : (known.if-at-len.now.func ≡ known.element-calls.value.func) × (known.if-at-len.now.first ≡ known.element-calls.value.first)
+            × (known.if-at-len.now.areas ≤ 32) = elim known.if-at-len.branch [
+        inl way ↦ (grind only (way.now-is), grind only (way.now-is), grind only (way.now-is, fit.3))
+      | inr way ↦ (grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.same), grind only (way.now-is, way.step-next.ensures.bounds))
+      ] in
+    let all = saved known.args.funcs.now (length known.loop-depth.locals) (length known.if-at-len.locals) known.loop-depth.calls known.loop-depth.depth
+        known.loop-depth.depth known.element-calls.value known.if-at-len.now
+        known.if-at-len.locals-keeps_length known.loop-depth.invariant.4 (omega only (known.loop-depth-test.is)) known.element-calls.is same (omega only) in
+    let fine : AllFit known.args.funcs.now (length known.match-next.locals) known.match-next.calls known.match-next.depth = elim known.match-next.branch [
+        inl way ↦ λ i q below at_i. let its = all i q (omega only (below, way.depth-is)) (grind only (at_i, way.calls-is)) in
+            (its.0, its.1, omega only (its.2, ap (λ l. length l) way.locals-is), its.3)
+      | inr (inl way) ↦ λ i q below at_i. let its = way.enter.ensures.fit i q (omega only (below, way.depth-is)) (grind only (at_i, way.calls-is)) in
+            (its.0, its.1, omega only (its.2, ap (λ l. length l) way.locals-is), its.3)
+      | inr (inr way) ↦ λ i q below at_i. let its = all i q (omega only (below, way.depth-is)) (grind only (at_i, way.calls-is)) in
+            (its.0, its.1, omega only (its.2, ap (λ l. length l) way.locals-is), its.3)
+      ] in
+    let old = known.loop-depth.invariant in
+    (grind, grind, grind, grind (lengths), fine, grind, grind, grind, grind, grind (lengths), grind, grind, grind)

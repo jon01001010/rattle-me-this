@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`) a module's memory (`memory/`) and NB's whole-number words (`words/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) and NB's interpreter (`words/`, `steps/`, `machine/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -15,8 +15,7 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 | The bridge that copies text and buffers between modules | **Proven** |
 | Queues between cores | To be proven, later |
 | Each module's memory, apart from all others | **Proven** |
-| NB's whole-number words | **Proven** |
-| The rest of NB's interpreter: whatever bytecode it gets, a module reaches memory only through that | To be proven, next |
+| NB's interpreter: whatever bytecode it gets, a module reaches memory only through that | **Proven** |
 | NB's parser and bytecode maker | To be written |
 | NB's checker | Stays the module `checker.nb`. No proof relies on it. |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
@@ -47,7 +46,6 @@ The first three and `accept` and `fence` are contracts in `gate/src/lib.rt`. The
 - That `accept` runs only for the person's own key or tap. As in NEos, that is checked outside the gate. What is proven is that a fenced
   module can't call it, since it can't call anything. Code that the person has accepted is trusted.
 - That every call goes through `find`, and only to a module that is ready.
-- That a module reaches memory only through `memory/`. That is the interpreter's part.
 
 NEos's gate also has shares between domains, and an exception for a module's own functions. This one needs neither: nothing is shared, and
 a module's calls to itself don't go through the gate.
@@ -55,7 +53,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, and `words`, in 20.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, `words`, in 27, `steps`, in 25, and `machine`, in 17.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
@@ -162,24 +160,43 @@ NEos's C (`reference/memories.c` and `memories.rt`).
 
 **What is still missing:**
 
-- Whoever calls these functions has to pass the module's own number, map and pages. That will be the interpreter's part.
+- Whoever calls these functions has to pass the module's own number, map and pages. The interpreter passes on what the kernel gives it.
 - Looking for a free frame goes through all of them, and each byte is looked up by itself. Speed comes later.
 - NEos also gives modules outside the system 1,024 pages together. Here they are fenced, and run nothing.
 
-## NB's number words
+## NB's interpreter
 
-`words/` has the 23 words that make one whole number of two, such as `add`, `div` and `shr_u`, and `eqz`. `specs.answer` says what each
-means. It was written from NB's dictionary, not from the C code.
+It is in three crates. `words/` has the words that make a number of numbers, `steps/` what every other word does, and `machine/` strings
+the steps together. The bytecode can be anything, also broken or hostile: no proof relies on a checker.
 
-- `work` gives exactly that answer, for all values of 32 bits. `word_of` knows exactly these words by their numbers.
-- As in NEos, a division by 0 stops the module, and so does the smallest number divided by -1. `mod` by -1 gives 0. Shifts count modulo 32.
-- NEos's own interpreter, running NB text, gives the same answers to 6,304 pairs of values for each word (`reference/words.c`, `words.rt`).
-- The words for `f32`, such as `fadd`, aren't here yet.
+| In words | Where it is proven |
+|---|---|
+| Whatever the bytecode, no other module's memory changes, and none gets anything | `machine/`, `run`: `apart` |
+| Its own memory stays as it should be, and it never reads or writes outside of its stack, locals, globals and blocks | `run`: `sound`, `room`, `long`, and the bounds that the prover asks of each access |
+| It calls out only for a function that it was given, with that function's numbers on the stack. The machine can't make the call itself: it gives it to the kernel, as `Exit::Out` | `run`: `out` |
+| It ends: `run` takes at most the steps that it is given | `run`: `steps`, and it is total |
+| Each word does what NB's dictionary says: 23 for two whole numbers, 17 for `f32`, and `eqz` | `words/`: `specs.answer`, `specs.RealAnswer` |
+| So do the stack, locals, globals, `select`, `load` and `store` in all sizes, blocks, loops and jumps | `steps/`: `specs.effect`, `load`, `store`, `specs.Turned` |
+
+**Not proven:**
+
+- That `machine/` as a whole gives the right answer, as opposed to a safe one: that it picks the right step each time, passes the right
+  numbers to a function, and that `link` finds the right `end` and `else`. The comparison below tests that.
+- That the kernel handles `Exit::Out` through the gate. That code isn't written yet.
+- Which NaN a word for `f32` gives. As in NEos, that is up to the processor.
+
+**Compared with NEos's own interpreter:**
+
+- Each of the 41 number words, from NB text, on 6,304 pairs of values: the same (`reference/words.c`, `words.rt`).
+- NEos's 315 modules, with made-up answers to their calls out (`reference/modules.c`, `modules.rt`): 19,503 runs, each from the start, of
+  up to 20,000 steps. All functions of 310 modules, and a sample of those of the five largest. The same end, answer, number of steps,
+  memory and globals in each.
+- The same with bytes of the bytecode changed at random: 4,242 runs, the same, down to the kind of error.
 
 ## Order of work
 
 1. The call gate and domains.
-2. The registry ✅, the bridge ✅, a module's memory ✅, NB's number words ✅, NB's interpreter and the queues, still without hardware.
+2. The registry ✅, the bridge ✅, a module's memory ✅, NB's interpreter ✅, and the queues, still without hardware.
 3. A thin layer for the Pi that boots and calls the proven core.
 
 [The architecture](ARCHITECTURE.md) is what we follow, and [the plan](PLAN.md) has the steps, commands and checks.
