@@ -1,0 +1,175 @@
+// cas9: 1
+// name: ensures
+// version: 0
+// category: stub
+// description: a function says what it promises (requires, ensures) in its own text, and a checker tries it and says where a promise breaks
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| Ensures: what a function promises, checked (the person, 2026-12-22:
+//| "Ensures module proposal, checker for functions, ensures like the
+//| rattle language"). A PROPOSAL: nothing built. ON HOLD (the person,
+//| 2026-12-22: "still need to go over it before we make"): not to be
+//| started by the to-do turn until the person says go.
+//|
+//| THE IDEA. In Rattle a function carries its contract: what must be
+//| true when it is called (requires) and what it promises is true when
+//| it returns (ensures), and the compiler holds it to that. NEos's
+//| functions say what they do only in a comment. So: the promise is
+//| written as lines of the function's own text, and a module checks it.
+//| Always inspectable: the promise is read where the function is read.
+//|
+//| HOW A FUNCTION SAYS IT. Comment lines right above the function, in
+//| the module's .nb (so NB itself does not change):
+//|     // requires: n >= 0 and n < 512
+//|     // ensures: result >= -1 and result < n
+//|     // pure
+//|     export func table_find -> i32
+//|       param n
+//| The words: the parameters by name, `result` (what it returns), whole
+//| numbers, + - * / %, < <= > >= == !=, and or not, ( ). Worked out by
+//| exprcalc.nb (it is there; compares and and/or added if it lacks
+//| them). `pure`: the function changes nothing (no block, footer, card
+//| or screen), so it may be tried freely. Several lines: all must hold.
+//|
+//| WHO CHECKS. ensures.nb, a system tool (park: 1), modules only:
+//|   ensures_check(module) -> the promises that broke (0: all held),
+//|       -1 no such module
+//|   ensures_line(i, out, max) -> a line of what it found
+//| It reads the module's text (host_mod_text), finds every function
+//| with promise lines, and for each PURE one makes trial calls
+//| (host_call): for every parameter the edges its `requires` allows (the
+//| least, the most, 0, 1, -1, the ends each compare names) and some
+//| in between (footer `tries`, 64 a function), leaving out values that
+//| break `requires`; after each call it works `ensures` out with the
+//| values and the answer. A promise that breaks: the function, the
+//| values, the answer, the line. A trap in a trial call is a break too
+//| ("stopped: ..."), which also finds missing bounds checks (atticfix
+//| found those by hand).
+//|   A function that is not pure is not tried by itself (a trial call
+//| could write a file); its lines are still read and shown. Later, step
+//| 3, it is watched instead.
+//|   A fenced module's code never runs: it is checked only once trusted;
+//| its promises are text and can be shown before the yes.
+//|
+//| WHERE IT SHOWS.
+//|   - The window: a row a module with promises, `held 12 / broke 1`,
+//|     a tap the lines. [ Check all ] goes through the modules in steps
+//|     (a background job with progress.nb's bar).
+//|   - The terminal and the agent: `call ensures_check "table"`.
+//|   - INDEX.md and the SDK: tools/index.py prints a function's requires
+//|     and ensures beside its parameters, so whoever builds from the
+//|     index sees the contract.
+//|   - make check: tools/check_ensures.py runs the same trial calls off
+//|     the device (the test runner's interpreter) and fails on a break.
+//|   - The IDE: an Opcode program's `fn` may carry the same lines; RUN
+//|     checks them first and says which broke.
+//|
+//| STEPS, each small:
+//| 1 The lines and the reader: ensures.nb finds and lists them;
+//|   index.py prints them. Written first for a few libraries whose
+//|   rules are plain: table, list, field, i64, exprcalc, grid.
+//| 2 Trial calls for pure functions, the window, check_ensures.py in
+//|   make check.
+//| 3 WATCHED (later, and only if wanted): promises checked on real
+//|   calls. That needs the kernel to tell a listener about calls to
+//|   chosen functions: a general mechanism, off unless a module is
+//|   being watched, and a clamp (how many calls a second are looked
+//|   at). Not before 1 and 2 show the lines are worth it.
+//| 4 Proved, not tried (far): for small pure functions the promise
+//|   handed to CBMC with the function's C (the pipeline's translated
+//|   modules carry their C), as tests/cbmc does for the kernel's gate.
+//|
+//| WHAT IT IS NOT. Not a type system and not the loader's checker
+//| (checker.nb says a module is well formed; this says a function does
+//| what it says). Trying is not proving: held means "held for every
+//| value tried".
+//|
+//| TO DECIDE (the person): the words (`requires` / `ensures` as in
+//| Rattle, or plain `needs` / `gives`); whether a break found in make
+//| check stops a zip; whether step 3 is ever wanted.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: HOLD Ensures: a function's promises checked (the person reads it first)

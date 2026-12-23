@@ -1,0 +1,1134 @@
+// cas9: 1
+// name: export
+// version: 1
+// category: system
+// description: a module out as one file someone else can use: written to the card's EXPORT folder, nothing of this device in it
+// format: nb
+// decoder: kernel
+// memory: 3
+// init:
+// tick: export_tick
+// public: export_put export_bundle export_count export_tick
+// host:
+// extern i32 host_card_list(i32, i32, i32, i32)
+// extern i32 host_card_read(i32, i32, i32, i32, i32)
+// extern i32 host_card_append(i32, i32, i32, i32)
+// extern i32 host_card_delete(i32, i32)
+// extern i32 host_mod_text(i32, i32, i32, i32)
+// extern i32 host_cas9_get(i32, i32, i32, i32)
+// extern i32 host_cas10_str(i32, i32, i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern i32 desktop_open(str)
+// extern i32 host_kmod_count()
+// extern i32 host_kmod_name(i32, i32, i32)
+//
+// EXPORT (2026-12-22, the to-do forgeexport step 2): one module out as
+// one file someone else can use. ONE PLACE PER BEHAVIOUR: a module leaves
+// the device through export_put and nowhere else.
+//
+//   export_put(name) -> the file's size in bytes, -2 no such module, -3
+//       the card could not take it (no half file is left)
+//   export_count() -> how many files are in EXPORT
+//
+// HOW: the module's whole file as it is now (host_mod_text: its code, its
+// blocks, its footer) is written to the card's EXPORT folder a piece at a
+// time, a line at a time through these rules, so nothing of this device
+// goes with it:
+//   - in the footer, the keys this footer's `reset` names get its value
+//     (KEY=VALUE words: the window's place, focus, scroll, full screen:
+//     the other device places it afresh)
+//   - the keys `secret_keys` names are written empty (wifi's saved key)
+//   - a working block (its name starts with ~) and the blocks
+//     `secret_blocks` names (the Claude key) are written empty: their
+//     `// data` and `// end` lines kept, nothing between
+//   - the `// changed:` line is left out (what the person here changed)
+// The code, the other blocks (a document's text, a picture, a program's
+// source) and the rest of the footer go as they are: readable text, the
+// module the same everywhere else.
+//
+// THE FILE: NAME's first six letters or digits (others _), in capitals,
+// then a digit, .NB (EXPORT/NOTES0.NB). The same module exported again
+// replaces its last export; another module with the same six letters
+// takes the next digit (ten at most).
+//
+// A BUNDLE (2026-12-22, the to-do forgeexport): several modules as one
+// file, an app with its helpers or a folder's members:
+//   export_bundle(name, list) -> the file's size, -2 no module in it, -3
+//       the card could not take it
+// list: module names with blanks between; a word that is a group (a
+// folder's name) brings every module whose footer says `group: WORD`;
+// an empty list is the group `name`. At most 32 modules, each once. The
+// file, EXPORT/NAME0.NB (six letters, a digit), is readable text: a line
+// `// bundle: NAME`, then for each module a line `// part: MODULE BYTES`
+// and BYTES of the module, written by the same rules as export_put (so
+// each part is counted first, then written). wrap.nb splits it when it
+// comes in (another NEos's DROP folder): each module asked about on its
+// own, fenced, its rights shown when it is trusted.
+//
+// WAYS IN: a module's icon dropped on this icon or this window (the
+// desktop gives it to this footer's `drop`), `call export_put "NAME"` in
+// the terminal or by the agent. Take the card out and copy the file; put
+// it in another NEos's DROP folder or a card's MODULES folder.
+//
+// THE WINDOW: how many files EXPORT holds, what happened last, a line
+// each (module, size, file). Read from the folder when it paints; parked
+// between uses (park: 1).
+//
+// State: VALID the rows read  NROW how many  SKIP in a block left out
+// INFOOT past the footer's first line  MID the next piece starts inside
+// a line  BAD the card refused  OUTN bytes waiting in OUT
+// A row (80 bytes): the file's name, its size (at 16), the module's name
+// (at 24)
+
+const VALID 0
+const NROW 4
+const SKIP 8
+const INFOOT 12
+const MID 16
+const BAD 20
+const OUTN 24
+const NAME 64
+const FILEB 160
+const TF 176
+const LINE 192
+const LBL 256
+const MSG 384
+const BNAME 512
+const RST 640
+const SKEY 768
+const SBLK 896
+const ROWS 1024
+const ROW_SZ 80
+const ROW_MAX 64
+const R_SIZE 16
+const R_NAME 24
+const COUNT 28
+const CNT 32
+const NAMES 81920
+const NAME_SZ 64
+const NAMES_MAX 32
+const BUN 83968
+const KM 84032
+const GRP 84096
+const WORD 84160
+const CMPB 84224
+const OUT 8192
+const OUT_MAX 32768
+const BUF 49152
+const BUF_MAX 32768
+
+string SELF "export"
+string BLOCK "~list"
+string DIR "EXPORT"
+string H_NAME "// name: "
+string H_BUNDLE "// bundle: "
+string H_PART "// part: "
+string NB_EXT ".NB"
+string K_GROUP "group"
+string T_MODS " modules as EXPORT/"
+string T_BNONE "no module for the bundle: "
+string T_BUN " (bundle)"
+string P_DATA "// data "
+string P_END "// end "
+string P_FOOT "// cas10:"
+string P_CHG "// changed:"
+string K_NAMEK "name"
+string K_RESET "reset"
+string K_SKEY "secret_keys"
+string K_SBLK "secret_blocks"
+string K_HEAD "heading"
+string K_NONE "none_text"
+string D_HEAD "In the card's EXPORT folder:"
+string D_NONE "Nothing exported yet. Drop an icon here."
+string T_KB " KB  "
+string T_DONE "exported: "
+string T_AS " as EXPORT/"
+string T_CARD "the card could not take it: "
+string T_NONE "no such module: "
+
+func scpy -> i32
+  param dst
+  param src
+  local n
+  local c
+  block loop
+    get src  get n  add  load8  set c
+    get dst  get n  add  get c  store8
+    get c  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+func seq -> i32
+  param a
+  param b
+  local i
+  local c
+  block loop
+    get a  get i  add  load8  set c
+    get c  get b  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get c  eqz
+    if
+      push 1  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+func mcpy
+  param dst
+  param src
+  param n
+  local i
+  block loop
+    get i  get n  ge  branch 1
+    get dst  get i  add  get src  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// the number v as digits at p; the address after them
+func putn -> i32
+  param p
+  param v
+  local d
+  push 1  set d
+  block loop
+    get v  get d  div  push 10  lt  branch 1
+    get d  push 10  mul  set d
+    jump 0
+  end end
+  block loop
+    get p  get v  get d  div  push 10  mod  push 48  add  store8
+    get p  push 1  add  set p
+    get d  push 10  lt  branch 1
+    get d  push 10  div  set d
+    jump 0
+  end end
+  get p
+end
+
+// MSG = a then b
+func say
+  param a
+  param b
+  local n
+  push MSG  get a  call scpy  set n
+  push MSG  get n  add  get b  call scpy  drop
+end
+
+// footer text key k (or the default d) at p; the address after it
+func put_key -> i32
+  param p
+  param k
+  param d
+  local n
+  push LBL  push 0  store8
+  push SELF  get k  push LBL  push 60  call host_cas10_str  set n
+  get n  push 1  lt
+  if
+    get p  get d  call scpy  get p  add  return
+  end
+  get p  push LBL  call scpy  get p  add
+end
+
+// the value of the header line that starts with key in the text at BUF
+// (ended by a 0), at most max - 1 letters at dst, blanks at its end left
+// out; its length (0: no such line)
+func hdr -> i32
+  param key
+  param dst
+  param max
+  local p
+  local i
+  local c
+  local n
+  push BUF  set p
+  block loop
+    get p  load8  eqz
+    if
+      get dst  push 0  store8
+      push 0  return
+    end
+    push 0  set i
+    block loop
+      get key  get i  add  load8  set c
+      get c  eqz  branch 1
+      get p  get i  add  load8  get c  ne  branch 1
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get key  get i  add  load8  eqz  branch 1
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get p  get i  add  set p
+  block loop
+    get n  get max  push 1  sub  ge  branch 1
+    get p  get n  add  load8  set c
+    get c  push 32  lt  branch 1
+    get dst  get n  add  get c  store8
+    get n  push 1  add  set n
+    jump 0
+  end end
+  block loop
+    get n  push 1  lt  branch 1
+    get dst  get n  add  push 1  sub  load8  push 32  ne  branch 1
+    get n  push 1  sub  set n
+    jump 0
+  end end
+  get dst  get n  add  push 0  store8
+  get n
+end
+
+
+// 1 if the text at p starts with the string s
+func starts -> i32
+  param p
+  param n
+  param s
+  local i
+  local c
+  block loop
+    get s  get i  add  load8  set c
+    get c  eqz
+    if
+      push 1  return
+    end
+    get i  get n  ge
+    if
+      push 0  return
+    end
+    get p  get i  add  load8  get c  ne
+    if
+      push 0  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+// a blank, a line end or the end of a text
+func stop -> i32
+  param c
+  get c  push 33  lt
+end
+
+// in the words of list (KEY or KEY=VALUE, blanks between) the word whose
+// KEY is the n bytes at k: the address of its value (after =, or where
+// the word ends), else 0
+func word_of -> i32
+  param list
+  param k
+  param n
+  local p
+  local i
+  get list  set p
+  block loop
+    block loop
+      get p  load8  push 32  ne  branch 1
+      get p  push 1  add  set p
+      jump 0
+    end end
+    get p  load8  eqz
+    if
+      push 0  return
+    end
+    push 0  set i
+    block loop
+      get i  get n  ge  branch 1
+      get p  get i  add  load8  get k  get i  add  load8  ne  branch 1
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get i  get n  eq
+    if
+      get p  get n  add  load8  push 61  eq
+      if
+        get p  get n  add  push 1  add  return
+      end
+      get p  get n  add  load8  call stop
+      if
+        get p  get n  add  return
+      end
+    end
+    block loop
+      get p  load8  call stop  branch 1
+      get p  push 1  add  set p
+      jump 0
+    end end
+    jump 0
+  end end
+  push 0
+end
+
+// what waits in OUT onto the card
+func flush
+  push OUTN  load
+  if
+    push DIR  push FILEB  push OUT  push OUTN  load  call host_card_append  push OUTN  load  ne
+    if
+      push BAD  push 1  store
+    end
+  end
+  push OUTN  push 0  store
+end
+
+// n bytes at p to the file
+func out
+  param p
+  param n
+  push COUNT  load
+  if
+    push CNT  push CNT  load  get n  add  store
+    return
+  end
+  push OUTN  load  get n  add  push OUT_MAX  gt
+  if
+    call flush
+  end
+  get n  push OUT_MAX  gt
+  if
+    push DIR  push FILEB  get p  get n  call host_card_append  get n  ne
+    if
+      push BAD  push 1  store
+    end
+    return
+  end
+  push OUT  push OUTN  load  add  get p  get n  call mcpy
+  push OUTN  push OUTN  load  get n  add  store
+end
+
+// the text s to the file
+func outs
+  param s
+  local n
+  block loop
+    get s  get n  add  load8  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get s  get n  call out
+end
+
+// a value of a list (ended by a blank or 0) to the file
+func outv
+  param v
+  local n
+  block loop
+    get v  get n  add  load8  call stop  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get v  get n  call out
+end
+
+// one line of the module's file (n bytes at p, its line end with it)
+func line
+  param p
+  param n
+  local k
+  local kn
+  local v
+  local i
+  push MID  load
+  if
+    push MID  push 0  store
+    get p  get n  call out  return
+  end
+  push SKIP  load
+  if
+    get p  get n  push P_END  call starts
+    if
+      get p  push 7  add  set k
+      block loop
+        push BNAME  get i  add  load8  eqz  branch 1
+        get k  get i  add  load8  push BNAME  get i  add  load8  ne  branch 1
+        get i  push 1  add  set i
+        jump 0
+      end end
+      push BNAME  get i  add  load8  eqz  get k  get i  add  load8  call stop  and
+      if
+        push SKIP  push 0  store
+        get p  get n  call out
+      end
+    end
+    return
+  end
+  get p  get n  push P_DATA  call starts
+  if
+    get p  get n  call out
+    // the block's name
+    get p  push 8  add  set k
+    block loop
+      get kn  push 60  ge  branch 1
+      get kn  get n  push 8  sub  ge  branch 1
+      get k  get kn  add  load8  call stop  branch 1
+      get kn  push 1  add  set kn
+      jump 0
+    end end
+    get kn  eqz
+    if
+      return
+    end
+    get k  load8  push 126  eq
+    push SBLK  get k  get kn  call word_of  or
+    if
+      push BNAME  get k  get kn  call mcpy
+      push BNAME  get kn  add  push 0  store8
+      push SKIP  push 1  store
+    end
+    return
+  end
+  get p  get n  push P_FOOT  call starts
+  if
+    push INFOOT  push 1  store
+    get p  get n  call out  return
+  end
+  push INFOOT  load
+  if
+    get p  get n  push P_CHG  call starts
+    if
+      return
+    end
+    // "// KEY: value"
+    get p  get n  push P_END  call starts  eqz
+    get n  push 4  gt  and
+    get p  load8  push 47  eq  and
+    get p  push 1  add  load8  push 47  eq  and
+    get p  push 2  add  load8  push 32  eq  and
+    if
+      get p  push 3  add  set k
+      block loop
+        get kn  get n  push 3  sub  ge  branch 1
+        get k  get kn  add  load8  push 58  eq  branch 1
+        get k  get kn  add  load8  call stop  branch 1
+        get kn  push 1  add  set kn
+        jump 0
+      end end
+      get kn  get n  push 3  sub  lt  get k  get kn  add  load8  push 58  eq  and  get kn  push 0  gt  and
+      if
+        push RST  get k  get kn  call word_of  set v
+        get v  eqz
+        if
+          push SKEY  get k  get kn  call word_of  set v
+          get v
+          if
+            // a secret: written empty
+            push LBL  set v
+            push LBL  push 0  store8
+          end
+        end
+        get v
+        if
+          get p  get kn  push 4  add  call out
+          push LBL  push 32  store8
+          push LBL  push 1  call out
+          get v  call outv
+          push LBL  push 10  store8
+          push LBL  push 1  call out
+          return
+        end
+      end
+    end
+  end
+  get p  get n  call out
+end
+
+// FILEB: the file want (a module's or a bundle's name, its header line
+// key) is exported as, ending ext (0), or -1 none free
+func file_for -> i32
+  param ext
+  param key
+  param want
+  local i
+  local c
+  local d
+  local k
+  block loop
+    get i  push 6  ge  branch 1
+    get want  get i  add  load8  set c
+    get c  eqz  branch 1
+    get c  push 97  ge  get c  push 122  le  and
+    if
+      get c  push 32  sub  set c
+    else
+      get c  push 48  ge  get c  push 57  le  and  get c  push 65  ge  get c  push 90  le  and  or  eqz
+      if
+        push 95  set c
+      end
+    end
+    push FILEB  get i  add  get c  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  block loop
+    get d  push 9  gt
+    if
+      push -1  return
+    end
+    push FILEB  get i  add  get d  push 48  add  store8
+    push FILEB  get i  add  push 1  add  get ext  call scpy  drop
+    push DIR  push FILEB  push 0  push BUF  push 1000  call host_card_read  set k
+    get k  push 0  lt
+    if
+      push 0  return
+    end
+    push BUF  get k  add  push 0  store8
+    get key  push CMPB  push 64  call hdr  drop
+    // a bundle's file and a module's are told apart by the first line
+    push CMPB  get want  call seq
+    push BUF  get k  push H_BUNDLE  call starts  get key  push H_BUNDLE  eq  eq  and
+    if
+      // this module's (or bundle's) last export: replaced
+      push DIR  push FILEB  call host_card_delete  drop
+      push 0  return
+    end
+    get d  push 1  add  set d
+    jump 0
+  end end
+  push -1
+end
+
+// a footer list of this module into dst (empty if none)
+func list_into
+  param k
+  param dst
+  get dst  push 0  store8
+  push SELF  get k  get dst  push 120  call host_cas10_str  drop
+end
+
+// the footer's lists the rules use
+func lists
+  push K_RESET  push RST  call list_into
+  push K_SKEY  push SKEY  call list_into
+  push K_SBLK  push SBLK  call list_into
+end
+
+// the module NAME's whole text through the rules to the file (or only
+// counted, COUNT): the bytes read (0: nothing, the card or no text)
+func stream -> i32
+  local off
+  local k
+  local have
+  local p
+  local e
+  local fin
+  push SKIP  push 0  store
+  push INFOOT  push 0  store
+  push MID  push 0  store
+  block loop
+    push NAME  get off  push BUF  get have  add  push BUF_MAX  call host_mod_text  set k
+    get k  push 0  lt
+    if
+      push BAD  push 1  store
+      push 0  set k
+    end
+    get off  get k  add  set off
+    get have  get k  add  set have
+    // every whole line
+    push BUF  set p
+    block loop
+      get p  set e
+      block loop
+        get e  push BUF  get have  add  ge  branch 1
+        get e  load8  push 10  eq  branch 1
+        get e  push 1  add  set e
+        jump 0
+      end end
+      get e  push BUF  get have  add  ge  branch 1
+      get p  get e  get p  sub  push 1  add  call line
+      get e  push 1  add  set p
+      jump 0
+    end end
+    push BUF  get have  add  get p  sub  set have
+    get k  eqz
+    if
+      // the end: a last line with no line end
+      get have
+      if
+        get p  get have  call line
+      end
+      push 0  set have
+      push 1  set fin
+    end
+    get fin  branch 1
+    get have  push BUF_MAX  ge
+    if
+      // a line longer than a piece: as it is
+      get p  get have  call out
+      push MID  push 1  store
+      push 0  set have
+    else
+      push BUF  get p  get have  call mcpy
+    end
+    push BAD  load  branch 1
+    jump 0
+  end end
+  get off
+end
+
+// the file written: its size (from the folder's list), or -3 (the card
+// refused: the half file removed, the window says so)
+func finish -> i32
+  param what
+  local tot
+  local k
+  call flush
+  push DIR  push FILEB  push 0  push BUF  push 1  call host_card_read  push 0  lt
+  if
+    push BAD  push 1  store
+  end
+  push BAD  load
+  if
+    push DIR  push FILEB  call host_card_delete  drop
+    push T_CARD  get what  call say
+    push SELF  call desktop_open  drop
+    push -3  return
+  end
+  call gather  drop
+  block loop
+    get k  push NROW  load  ge  branch 1
+    get k  call row_at  push FILEB  call seq
+    if
+      get k  call row_at  push R_SIZE  add  load  set tot
+    end
+    get k  push 1  add  set k
+    jump 0
+  end end
+  get tot
+end
+
+// A module out to the card's EXPORT folder, without what is this
+// device's
+export func export_put -> i32
+  param name
+  local k
+  local tot
+  get name  load8  eqz
+  if
+    push -2  return
+  end
+  push NAME  get name  call scpy  push 63  gt
+  if
+    push -2  return
+  end
+  push VALID  push 0  store
+  push NAME  push K_NAMEK  push LINE  push 60  call host_cas9_get  push 0  lt
+  if
+    push T_NONE  push NAME  call say
+    push -2  return
+  end
+  push NB_EXT  push H_NAME  push NAME  call file_for  push 0  lt
+  if
+    push T_CARD  push NAME  call say
+    push -3  return
+  end
+  call lists
+  push BAD  push 0  store
+  push OUTN  push 0  store
+  push COUNT  push 0  store
+  call stream  push OUTN  load  add  eqz
+  if
+    push BAD  push 1  store
+  end
+  push NAME  call finish  set tot
+  get tot  push 0  lt
+  if
+    get tot  return
+  end
+  push MSG  push T_DONE  call scpy  set k
+  push MSG  get k  add  push NAME  call scpy  get k  add  set k
+  push MSG  get k  add  push T_AS  call scpy  get k  add  set k
+  push MSG  get k  add  push FILEB  call scpy  drop
+  push SELF  call desktop_open  drop
+  get tot
+end
+
+// the module m on the bundle's list, once (32 at most): 1 put, 0 not
+func add_name -> i32
+  param m
+  local i
+  local n
+  push NROW  load  set n
+  block loop
+    get i  get n  ge  branch 1
+    push NAMES  get i  push NAME_SZ  mul  add  get m  call seq
+    if
+      push 0  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get n  push NAMES_MAX  ge
+  if
+    push 0  return
+  end
+  get m  call slen  push NAME_SZ  push 1  sub  ge
+  if
+    push 0  return
+  end
+  push NAMES  get n  push NAME_SZ  mul  add  get m  call scpy  drop
+  push NROW  get n  push 1  add  store
+  push 1
+end
+
+func slen -> i32
+  param s
+  local n
+  block loop
+    get s  get n  add  load8  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+// the word WORD: the module of that name, and every module of that group
+func add_word
+  local i
+  local n
+  local k
+  push WORD  push K_NAMEK  push LINE  push 60  call host_cas9_get  push 0  ge
+  if
+    push WORD  call add_name  drop
+  end
+  call host_kmod_count  set n
+  block loop
+    get i  get n  ge  branch 1
+    get i  push KM  push 63  call host_kmod_name  set k
+    get k  push 0  gt  get k  push 63  lt  and
+    if
+      // host_kmod_name writes no 0 after the name
+      push KM  get k  add  push 0  store8
+      push GRP  push 0  store8
+      push KM  push K_GROUP  push GRP  push 60  call host_cas10_str  push 0  gt
+      if
+        push GRP  push WORD  call seq
+        if
+          push KM  call add_name  drop
+        end
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// Several modules out as one file, EXPORT/NAME0.NB: each by the same
+// rules as export_put
+export func export_bundle -> i32
+  param bname
+  param list
+  local p
+  local n
+  local i
+  local k
+  local tot
+  get bname  load8  eqz
+  if
+    push -2  return
+  end
+  push BUN  get bname  call scpy  push 60  gt
+  if
+    push -2  return
+  end
+  push VALID  push 0  store
+  push NROW  push 0  store
+  get list  set p
+  get p  load8  eqz
+  if
+    push BUN  set p
+  end
+  // the words of the list
+  block loop
+    block loop
+      get p  load8  push 32  ne  branch 1
+      get p  push 1  add  set p
+      jump 0
+    end end
+    get p  load8  eqz  branch 1
+    push 0  set n
+    block loop
+      get p  get n  add  load8  call stop  branch 1
+      get n  push 60  lt
+      if
+        push WORD  get n  add  get p  get n  add  load8  store8
+      end
+      get n  push 1  add  set n
+      jump 0
+    end end
+    get n  push 60  lt
+    if
+      push WORD  get n  add  push 0  store8
+      call add_word
+    end
+    get p  get n  add  set p
+    jump 0
+  end end
+  push NROW  load  set n
+  push VALID  push 0  store
+  get n  eqz
+  if
+    push T_BNONE  push BUN  call say
+    push SELF  call desktop_open  drop
+    push -2  return
+  end
+  push NB_EXT  push H_BUNDLE  push BUN  call file_for  push 0  lt
+  if
+    push T_CARD  push BUN  call say
+    push -3  return
+  end
+  call lists
+  push BAD  push 0  store
+  push OUTN  push 0  store
+  push H_BUNDLE  call outs  push BUN  call outs  push LBL  push 10  store8  push LBL  push 1  call out
+  block loop
+    get i  get n  ge  branch 1
+    push NAME  push NAMES  get i  push NAME_SZ  mul  add  call scpy  drop
+    // counted first: the part's length goes before it
+    push COUNT  push 1  store
+    push CNT  push 0  store
+    call stream  drop
+    push COUNT  push 0  store
+    push CNT  load  eqz
+    if
+      push BAD  push 1  store
+    end
+    push BAD  load  branch 1
+    push H_PART  call outs  push NAME  call outs
+    push LBL  push 32  store8
+    push LBL  push 1  add  push CNT  load  call putn  push 10  store8
+    push LBL  push LBL  push 1  add  push CNT  load  call putn  push LBL  sub  push 1  add  call out
+    call stream  drop
+    push BAD  load  branch 1
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push BUN  call finish  set tot
+  get tot  push 0  lt
+  if
+    get tot  return
+  end
+  push MSG  push T_DONE  call scpy  set k
+  push MSG  get k  add  get n  call putn  push MSG  sub  set k
+  push MSG  get k  add  push T_MODS  call scpy  get k  add  set k
+  push MSG  get k  add  push FILEB  call scpy  drop
+  push SELF  call desktop_open  drop
+  get tot
+end
+
+func row_at -> i32
+  param i
+  push ROWS  get i  push ROW_SZ  mul  add
+end
+
+// what is in EXPORT, read from the folder: each file, its size, the
+// module's name from its top
+func gather -> i32
+  local i
+  local n
+  local k
+  local p
+  local c
+  local r
+  local v
+  local j
+  block loop
+    get n  push ROW_MAX  ge  branch 1
+    push DIR  get i  push LINE  push 60  call host_card_list  set k
+    get k  push 0  lt  branch 1
+    get i  push 1  add  set i
+    // "f NAME SIZE"
+    push LINE  load8  push 102  eq
+    if
+      get n  call row_at  set r
+      push 0  set j
+      block loop
+        get j  push 14  ge  branch 1
+        push LINE  push 2  add  get j  add  load8  call stop  branch 1
+        get r  get j  add  push LINE  push 2  add  get j  add  load8  store8
+        get j  push 1  add  set j
+        jump 0
+      end end
+      get r  get j  add  push 0  store8
+      push 0  set v
+      push LINE  push 3  add  get j  add  set p
+      block loop
+        get p  load8  set c
+        get c  push 48  lt  get c  push 57  gt  or  branch 1
+        get v  push 10  mul  get c  push 48  sub  add  set v
+        get p  push 1  add  set p
+        jump 0
+      end end
+      get r  push R_SIZE  add  get v  store
+      push DIR  get r  push 0  push BUF  push 1000  call host_card_read  set k
+      get k  push 0  lt
+      if
+        push 0  set k
+      end
+      push BUF  get k  add  push 0  store8
+      push H_BUNDLE  get r  push R_NAME  add  push 40  call hdr  set k
+      get k
+      if
+        get r  push R_NAME  add  get k  add  push T_BUN  call scpy  drop
+      else
+        push H_NAME  get r  push R_NAME  add  push 50  call hdr  eqz
+        if
+          get r  push R_NAME  add  get r  call scpy  drop
+        end
+      end
+      get n  push 1  add  set n
+    end
+    jump 0
+  end end
+  push NROW  get n  store
+  push VALID  push 1  store
+  get n
+end
+
+export func export_count -> i32
+  call gather
+end
+
+// Called before each paint: the window's lines, written whole
+export func export_tick
+  local n
+  local i
+  local p
+  local r
+  push VALID  load  eqz
+  if
+    call gather  drop
+  end
+  push NROW  load  set n
+  push OUT  set p
+  get n  eqz
+  if
+    get p  push K_NONE  push D_NONE  call put_key  set p
+  else
+    get p  push K_HEAD  push D_HEAD  call put_key  set p
+    get p  push 32  store8
+    get p  push 1  add  get n  call putn  set p
+  end
+  get p  push 10  store8
+  get p  push 1  add  push MSG  call scpy  get p  add  push 1  add  set p
+  block loop
+    get i  get n  ge  branch 1
+    get i  call row_at  set r
+    get p  push 10  store8
+    get p  push 1  add  get r  push R_NAME  add  call scpy  get p  add  push 1  add  set p
+    get p  push 32  store8
+    get p  push 1  add  push 32  store8
+    get p  push 2  add  get r  push R_SIZE  add  load  push 1023  add  push 1024  div  call putn  set p
+    get p  push T_KB  call scpy  get p  add  set p
+    get p  get r  call scpy  get p  add  set p
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push SELF  push BLOCK  push OUT  get p  push OUT  sub  call host_data_write  drop
+  push VALID  push 0  store
+end
+
+// data info
+//| Export
+//|
+//| A module out as one file: drop its icon on this icon or this window,
+//| or type  call export_put "NAME"  in the terminal. The file is put in
+//| the card's EXPORT folder: take the card out and copy it, or put it in
+//| another NEos's DROP or MODULES folder.
+//|
+//| What goes: the module's code, its blocks and its footer as text.
+//| What stays here: its window's place and scroll, the keys and blocks
+//| this module's footer calls secret (a saved wifi key, the Claude key),
+//| its working blocks and the list of what was changed here.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 160                               
+// y: 60                                
+// w: 520                               
+// h: 340                               
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: 1                         
+// icon_place:                          
+// icon_color: 60 110 150               
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map: 0000018003C007E00FF001800180018001800180018000003FFC3FFC00000000
+// icon_map_color: 236 242 250          
+// group:                               
+// view: show ~list                     
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              
+// heading: In the card's EXPORT folder:
+// none_text: Nothing exported yet. Drop an icon here.
+// drop: export_put                     
+// reset: open=0 x=0 y=0 focus=0 scroll_y=0 scroll_x=0 full=0 full_was=
+// secret_keys: saved_key saved_ssid    
+// secret_blocks: key                   

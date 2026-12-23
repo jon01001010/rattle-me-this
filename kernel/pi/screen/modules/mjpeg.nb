@@ -1,0 +1,2377 @@
+// cas9: 1
+// name: mjpeg
+// version: 1
+// category: library
+// description: plays MJPEG video (a .mjpeg stream or an .avi of JPEG pictures): finds each picture in the module's text and has jpeg.nb draw the one due; Space stops and goes on; the decoder of modules whose header says decoder: mjpeg
+// format: nb
+// decoder: kernel
+// memory: 2
+// init: mjpeg__nb_init
+// budget: 2000000000
+// public: mjpeg_paint mjpeg_content_w mjpeg_key mjpeg_forget mjpeg_stat
+// host:
+// extern void host_draw_fill(i32, i32, i32)
+// extern void host_draw_str(i32, i32, i32)
+// extern i32 host_time_ms()
+// extern i32 jpeg_paint_at(str, i32, i32, i32, i32, i32)
+// extern i32 host_data_read_at(i32, i32, i32, i32, i32)
+// extern i32 host_cas10_get(i32, i32, i32)
+// extern void host_cas10_put(i32, i32, i32)
+// extern i32 jpeg_content_w()
+// extern i32 jpeg_stat(i32)
+//
+// TRANSLATED FROM C, not compiled: this is the C below (data block
+// `source`: mjpeg_neos.c) written as NB, function by function.
+// Each function keeps its C name and starts with its C signature and
+// the lines it came from; a comment gives the C line a statement came
+// from. The C's data are the data blocks at the end, one per C symbol,
+// copied into memory at the same addresses by mjpeg__nb_init.
+//   from:       mjpeg_neos.c
+//   clang:      clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -nostdlib -mno-bulk-memory -nostdinc -isystem libc/include -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -Wl,--no-merge-data-segments -Wl,--stack-first -Wl,-z,stack-size=8192 mjpeg_neos.c
+//   public:     mjpeg_neos.c (only the functions of this file are exported; the rest stay inside)
+//   clang is:   Ubuntu clang version 18.1.3 (1ubuntu1)
+//   translator: tools/pipeline/wasm2nb_neos.js 9 (tools/pipeline/c2nb.sh)
+//   translated: 2026-12-22
+//   again:      sh tools/pipeline/c2nb.sh --check THIS.nb (the source must give this text)
+//
+// Memory (as clang laid it out; NB memory is the same addresses):
+//   0 .. 8192  the C stack (grows down from 8192; below 0 NB traps)
+//   8192 .. 16756  the C's data (the blocks below, and zeroed data)
+//   16768 .. 65536  free for a heap (__heap_base .. __heap_end)
+//   65536 .. 131072  the page NEos adds (memory: is clang's pages + 1): a scratch
+//       word at 65536, the loader's buffer at 65552 (4 KB, used only by the init),
+//       the `string` constants and the bridge (callers' strings) in its top 24 KB.
+//   A heap ends at __heap_end; memory.grow adds pages above the added one.
+
+string __nb_self "mjpeg"
+string __nb_b_str "str"
+string __nb_b_str_1 "str_1"
+string __nb_b_str_2 "str_2"
+string __nb_b_str_3 "str_3"
+string __nb_b_str_4 "str_4"
+string __nb_b_str_5 "str_5"
+string __nb_b_str_6 "str_6"
+string __nb_b_str_7 "str_7"
+string __nb_b_str_8 "str_8"
+
+global __stack_pointer i32 8192
+
+// The module's start: the C's data into memory, then C's constructors.
+export func mjpeg__nb_init
+  push __nb_b_str push 8192 push 1 push 0 call __nb_data
+  push __nb_b_str_1 push 8193 push 24 push 0 call __nb_data
+  push __nb_b_str_2 push 8217 push 30 push 0 call __nb_data
+  push __nb_b_str_3 push 8247 push 6 push 0 call __nb_data
+  push __nb_b_str_4 push 8253 push 6 push 0 call __nb_data
+  push __nb_b_str_5 push 8259 push 5 push 0 call __nb_data
+  push __nb_b_str_6 push 8264 push 4 push 0 call __nb_data
+  push __nb_b_str_7 push 8268 push 9 push 0 call __nb_data
+  push __nb_b_str_8 push 8277 push 5 push 0 call __nb_data
+  call __wasm_call_ctors
+end
+
+// (clang's own: __wasm_call_ctors)
+func __wasm_call_ctors
+end
+
+// C: int paint(const char * name, int x, int y, int w, int h)
+//    mjpeg_neos.c lines 297-316
+export func mjpeg_paint -> i32
+  param name_p
+  param x
+  param y
+  param w
+  param h
+  local now
+  local l1
+  local l2
+  // mjpeg_neos.c:297  player *p = want(name ? name : "");
+  get name_p
+  push 8192
+  get name_p
+  select
+  call want
+  tee name_p
+  load 68
+  push 1
+  eq
+  // mjpeg_neos.c:299  if (p->status != 1) {
+  eqz
+  if
+    push 220
+    push 120
+    push 110
+    call host_draw_fill
+    // mjpeg_neos.c:300  host_draw_fill(220, 120, 110);
+    get x
+    push 8
+    add
+    get y
+    push 8
+    add
+    push 8193
+    push 8217
+    get name_p
+    load 68
+    push -1
+    eq
+    select
+    call host_draw_str
+    // mjpeg_neos.c:301  host_draw_str(x + 8, y + 8, p->status == -1 ? "no video in this module"
+    push 32
+    return
+  end
+  // mjpeg_neos.c:305  if (!p->told) {
+  get name_p
+  load 112
+  eqz
+  if
+    get name_p
+    push 1
+    store 112
+    // mjpeg_neos.c:306  p->told = 1;
+    push 0
+    set now
+    // mjpeg_neos.c:307  say_interval(p, p->paused ? 0 : p->delay);
+    get name_p
+    load 108
+    eqz
+    if
+      get name_p
+      load 100
+      set now
+    end
+    get name_p
+    get now
+    call say_interval
+  end
+  // mjpeg_neos.c:309  now = host_time_ms();
+  call host_time_ms
+  set now
+  // mjpeg_neos.c:310  if (!p->paused && now - p->due >= 0) {
+  get name_p
+  load 108
+  eqz
+  if
+    get now
+    get name_p
+    load 104
+    lt
+    branch 0
+    // mjpeg_neos.c:311  step(p);
+    get name_p
+    call step
+    // mjpeg_neos.c:312  p->due += p->delay;
+    get name_p
+    get name_p
+    load 104
+    get name_p
+    load 100
+    tee l1
+    add
+    tee l2
+    store 104
+    // mjpeg_neos.c:313  if (now - p->due >= 0) p->due = now + p->delay; /* late: from now */
+    get now
+    get l2
+    lt
+    branch 0
+    get name_p
+    get l1
+    get now
+    add
+    store 104
+  end
+  // mjpeg_neos.c:315  return jpeg_paint_at(p->name, p->cur, x, y, w, h);
+  get name_p
+  get name_p
+  load 80
+  get x
+  get y
+  get w
+  get h
+  call jpeg_paint_at
+end
+
+// C: player * want(const char * name)
+//    mjpeg_neos.c lines 245-276
+func want -> i32
+  param name
+  local l0
+  local i
+  local l2
+  local l3
+  local p
+  local l5
+  local l6
+  // mjpeg_neos.c:245  {
+  global_get __stack_pointer
+  push 16
+  sub
+  tee l0
+  global_set __stack_pointer
+  push 0
+  set i
+  push 1
+  set l2
+  block
+    block
+      loop
+        get i
+        push 4232
+        mul
+        tee i
+        push 8352
+        add
+        tee l3
+        load
+        eqz
+        // mjpeg_neos.c:250  if (slots[i].used && same(slots[i].name, name)) { p = &slots[i]; break; }
+        eqz
+        if
+          get i
+          push 8288
+          add
+          tee p
+          get name
+          call same
+          branch 2
+        end
+        push 1
+        set i
+        get l2
+        push 1
+        and
+        set p
+        // mjpeg_neos.c:249  for (i = 0; i < SLOTS; i++)
+        push 0
+        set l2
+        get p
+        branch 0
+      end
+      push 0
+      set i
+      push 12520
+      push 8288
+      push 0
+      load 12584
+      push 0
+      load 8352
+      lt
+      tee l3
+      select
+      set p
+      // mjpeg_neos.c:257  for (i = 0; i < 63 && name[i]; i++) p->name[i] = name[i];
+      block
+        loop
+          get name
+          get i
+          add
+          load8
+          tee l2
+          eqz
+          if
+            get i
+            set l2
+            jump 2
+          end
+          get p
+          get i
+          add
+          get l2
+          store8
+          push 63
+          set l2
+          get i
+          push 1
+          add
+          tee i
+          push 63
+          ne
+          branch 0
+        end
+      end
+      // mjpeg_neos.c:258  p->name[i] = 0;
+      get p
+      get l2
+      add
+      push 0
+      store8
+      // mjpeg_neos.c:259  p->used = ++stamp;
+      push 0
+      push 0
+      load 16752
+      push 1
+      add
+      tee i
+      store 16752
+      push 4296
+      push 64
+      get l3
+      select
+      push 8288
+      add
+      get i
+      store
+      push 4344
+      push 112
+      get l3
+      select
+      push 8288
+      add
+      push 0
+      store
+      // mjpeg_neos.c:260  p->frame = p->frames = p->paused = p->told = 0;
+      push 4340
+      push 108
+      get l3
+      select
+      push 8288
+      add
+      push 0
+      store
+      // mjpeg_neos.c:260  p->frame = p->frames = p->paused = p->told = 0;
+      push 4320
+      push 88
+      get l3
+      select
+      push 8288
+      add
+      push 0
+      store
+      // mjpeg_neos.c:260  p->frame = p->frames = p->paused = p->told = 0;
+      push 4316
+      push 84
+      get l3
+      select
+      push 8288
+      add
+      push 0
+      store
+      // mjpeg_neos.c:260  p->frame = p->frames = p->paused = p->told = 0;
+      push 4328
+      push 96
+      get l3
+      select
+      tee i
+      push 8288
+      add
+      push 0
+      store
+      // mjpeg_neos.c:261  p->first = p->cur = p->scan = p->first_next = 0;
+      push 4324
+      push 92
+      get l3
+      select
+      tee l2
+      push 8288
+      add
+      push 0
+      store
+      // mjpeg_neos.c:261  p->first = p->cur = p->scan = p->first_next = 0;
+      push 4312
+      push 80
+      get l3
+      select
+      tee name
+      push 8288
+      add
+      push 0
+      store
+      // mjpeg_neos.c:261  p->first = p->cur = p->scan = p->first_next = 0;
+      push 4308
+      push 76
+      get l3
+      select
+      tee l5
+      push 8288
+      add
+      push 0
+      store
+      // mjpeg_neos.c:262  if (host_data_read_at(p->name, "image", 0, probe, 4) < 0) {
+      get p
+      push 8247
+      push 0
+      get l0
+      push 8
+      add
+      push 4
+      call host_data_read_at
+      push -1
+      gt
+      // mjpeg_neos.c:262  if (host_data_read_at(p->name, "image", 0, probe, 4) < 0) {
+      eqz
+      if
+        push 4300
+        push 68
+        get l3
+        select
+        push 8288
+        add
+        push -1
+        store
+        // mjpeg_neos.c:263  p->status = -1;
+        jump 2
+      end
+      push 4332
+      push 100
+      get l3
+      select
+      tee l6
+      push 8288
+      add
+      get p
+      call how_long
+      store
+      // mjpeg_neos.c:266  p->delay = how_long(p);
+      get p
+      push 0
+      get l0
+      push 12
+      add
+      call find
+      // mjpeg_neos.c:267  if (!find(p, 0, &s)) {
+      eqz
+      if
+        push 4300
+        push 68
+        get l3
+        select
+        push 8288
+        add
+        push -3
+        store
+        // mjpeg_neos.c:268  p->status = -3;
+        jump 2
+      end
+      // mjpeg_neos.c:271  p->first = p->cur = s;
+      get name
+      push 8288
+      add
+      get l0
+      load 12
+      tee name
+      store
+      get l5
+      push 8288
+      add
+      get name
+      store
+      get l2
+      push 8288
+      add
+      get p
+      call here
+      tee l2
+      store
+      // mjpeg_neos.c:271  p->first = p->cur = s;
+      get i
+      push 8288
+      add
+      get l2
+      store
+      // mjpeg_neos.c:272  p->scan = p->first_next = here(p);
+      push 4300
+      push 68
+      get l3
+      select
+      push 8288
+      add
+      push 1
+      store
+      // mjpeg_neos.c:273  p->status = 1;
+      push 4336
+      push 104
+      get l3
+      select
+      push 8288
+      add
+      call host_time_ms
+      get l6
+      push 8288
+      add
+      load
+      add
+      store
+      // mjpeg_neos.c:274  p->due = host_time_ms() + p->delay;
+      jump 1
+    end
+    // mjpeg_neos.c:252  p->used = ++stamp;
+    get l3
+    push 0
+    load 16752
+    push 1
+    add
+    tee i
+    store
+    push 0
+    get i
+    store 16752
+  end
+  // mjpeg_neos.c:276  }
+  get l0
+  push 16
+  add
+  global_set __stack_pointer
+  get p
+end
+
+// C: void say_interval(player * p, int v)
+//    mjpeg_neos.c lines 229-236
+func say_interval
+  param p
+  param v
+  local l0
+  local l1
+  local l2
+  local l3
+  // mjpeg_neos.c:229  {
+  global_get __stack_pointer
+  push 16
+  sub
+  tee l0
+  global_set __stack_pointer
+  // mjpeg_neos.c:232  if (host_cas10_get(p->name, "interval", -1) == v) return;
+  get p
+  push 8268
+  push -1
+  call host_cas10_get
+  get v
+  eq
+  eqz
+  if
+    push 0
+    set l1
+    push 1000
+    set l2
+    // mjpeg_neos.c:233  for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
+    loop
+      block
+        get l2
+        get v
+        le
+        eqz
+        if
+          get l2
+          push 1
+          ne
+          branch 1
+        end
+        get l0
+        push 4
+        add
+        get l1
+        add
+        get v
+        get l2
+        div
+        push 10
+        mod
+        push 48
+        add
+        store8
+        get l1
+        push 1
+        add
+        set l1
+      end
+      get l2
+      push 9
+      gt_u
+      set l3
+      get l2
+      push 10
+      div_u
+      set l2
+      get l3
+      branch 0
+    end
+    // mjpeg_neos.c:234  t[n] = 0;
+    get l0
+    push 4
+    add
+    get l1
+    add
+    push 0
+    store8
+    // mjpeg_neos.c:235  host_cas10_put(p->name, "interval", t);
+    get p
+    push 8268
+    get l0
+    push 4
+    add
+    call host_cas10_put
+  end
+  // mjpeg_neos.c:236  }
+  get l0
+  push 16
+  add
+  global_set __stack_pointer
+end
+
+// C: void step(player * p)
+//    mjpeg_neos.c lines 280-293
+func step
+  param p
+  local l0
+  // mjpeg_neos.c:280  {
+  global_get __stack_pointer
+  push 16
+  sub
+  tee l0
+  global_set __stack_pointer
+  // mjpeg_neos.c:282  if (find(p, p->scan, &s)) {
+  block
+    get p
+    get p
+    load 92
+    get l0
+    push 12
+    add
+    call find
+    eqz
+    eqz
+    if
+      // mjpeg_neos.c:283  p->cur = s;
+      get p
+      get l0
+      load 12
+      store 80
+      // mjpeg_neos.c:284  p->scan = here(p);
+      get p
+      get p
+      call here
+      store 92
+      // mjpeg_neos.c:285  p->frame++;
+      get p
+      get p
+      load 84
+      push 1
+      add
+      store 84
+      jump 1
+    end
+    // mjpeg_neos.c:288  if (!p->frames) p->frames = p->frame + 1;
+    get p
+    load 88
+    eqz
+    if
+      get p
+      get p
+      load 84
+      push 1
+      add
+      store 88
+    end
+    // mjpeg_neos.c:289  if (!host_cas10_get(SELF, "loop", 1)) return;
+    push 8253
+    push 8277
+    push 1
+    call host_cas10_get
+    eqz
+    branch 0
+    get p
+    push 0
+    store 84
+    // mjpeg_neos.c:290  p->cur = p->first;
+    get p
+    get p
+    load 76
+    store 80
+    // mjpeg_neos.c:291  p->scan = p->first_next;
+    get p
+    get p
+    load 96
+    store 92
+  end
+  // mjpeg_neos.c:293  }
+  get l0
+  push 16
+  add
+  global_set __stack_pointer
+end
+
+// C: int same(const char * a, const char * b)
+//    mjpeg_neos.c lines 239-241
+func same -> i32
+  param a
+  param b
+  local l0
+  local l1
+  // mjpeg_neos.c:239  {
+  push 0
+  set l0
+  // mjpeg_neos.c:240  while (*a && *a == *b) { a++; b++; }
+  get a
+  load8
+  tee l1
+  eqz
+  eqz
+  if
+    get a
+    push 1
+    add
+    set a
+    loop
+      get l1
+      push 255
+      and
+      get b
+      load8
+      eq
+      eqz
+      if
+        get l1
+        set l0
+        jump 2
+      end
+      get b
+      push 1
+      add
+      set b
+      get a
+      load8
+      set l1
+      get a
+      push 1
+      add
+      set a
+      get l1
+      branch 0
+    end
+  end
+  get l0
+  push 255
+  and
+  get b
+  load8
+  eq
+end
+
+// C: int how_long(player * p)
+//    mjpeg_neos.c lines 196-225
+func how_long -> i32
+  param p
+  local l0
+  local t
+  local l2
+  local l3
+  local l4
+  local b
+  local w_us
+  // mjpeg_neos.c:196  {
+  global_get __stack_pointer
+  push 32
+  sub
+  tee l0
+  global_set __stack_pointer
+  get p
+  push 0
+  store 72
+  // mjpeg_neos.c:200  t = host_cas10_get(SELF, "tick", 0);
+  push 8253
+  push 8259
+  push 0
+  call host_cas10_get
+  set t
+  get p
+  push 0
+  call seek
+  // mjpeg_neos.c:201  seek(p, 0);
+  push 4096
+  set l2
+  push 0
+  set l3
+  push 0
+  set l4
+  push 0
+  set b
+  block
+    loop
+      get b
+      set w_us
+      get p
+      push 0
+      call rd
+      tee b
+      push 0
+      lt
+      branch 1
+      // mjpeg_neos.c:204  if (b < 0) break;
+      block
+        get w_us
+        push 255
+        and
+        push 105
+        ne
+        // mjpeg_neos.c:206  if (w[0] == 'a' && w[1] == 'v' && w[2] == 'i' && w[3] == 'h') {
+        eqz
+        if
+          get l4
+          push 255
+          and
+          push 118
+          ne
+          branch 0
+          get l3
+          push 255
+          and
+          push 97
+          ne
+          branch 0
+          get b
+          push 255
+          and
+          push 104
+          eq
+          branch 1
+        end
+        get l4
+        set l3
+        get w_us
+        set l4
+        get l2
+        push -1
+        add
+        tee l2
+        eqz
+        branch 2
+        // mjpeg_neos.c:202  for (i = 0; i < 4096; i++) {
+        jump 1
+      end
+    end
+    // mjpeg_neos.c:206  if (w[0] == 'a' && w[1] == 'v' && w[2] == 'i' && w[3] == 'h') {
+    push 0
+    set w_us
+    // mjpeg_neos.c:208  for (k = 0; k < 8; k++) v[k] = rd(p, 0);
+    loop
+      get l0
+      get w_us
+      add
+      get p
+      push 0
+      call rd
+      store
+      get w_us
+      push 4
+      add
+      tee w_us
+      push 32
+      ne
+      branch 0
+    end
+    // mjpeg_neos.c:209  if (v[7] < 0) break;
+    get l0
+    load 28
+    tee w_us
+    push 0
+    lt
+    branch 0
+    // mjpeg_neos.c:210  us = v[4] | v[5] << 8 | v[6] << 16 | v[7] << 24;
+    get l0
+    load 16
+    get w_us
+    push 24
+    shl
+    or
+    get l0
+    load 20
+    push 8
+    shl
+    or
+    get l0
+    load 24
+    push 16
+    shl
+    or
+    tee w_us
+    push 1
+    lt
+    branch 0
+    // mjpeg_neos.c:211  if (us > 0) {
+    get p
+    push 1
+    store 72
+    // mjpeg_neos.c:212  p->avi = 1;
+    get t
+    push 0
+    gt
+    branch 0
+    // mjpeg_neos.c:213  if (t <= 0) t = (us + 500) / 1000;
+    get w_us
+    push 500
+    add
+    push 1000
+    div_u
+    set t
+  end
+  get t
+  push 0
+  gt
+  // mjpeg_neos.c:218  if (t <= 0) {
+  eqz
+  if
+    push 1000
+    push 8253
+    push 8264
+    push 10
+    call host_cas10_get
+    tee w_us
+    push 1
+    get w_us
+    push 1
+    gt
+    select
+    div_u
+    set t
+  end
+  // mjpeg_neos.c:225  return t;
+  get l0
+  push 32
+  add
+  global_set __stack_pointer
+  get t
+  push 20
+  get t
+  push 20
+  gt_u
+  select
+  tee w_us
+  push 2000
+  get w_us
+  push 2000
+  lt_u
+  select
+end
+
+// C: int find(player * p, int from, int * start)
+//    mjpeg_neos.c lines 124-192
+func find -> i32
+  param p
+  param from_b_m
+  param start
+  local l0
+  local l1
+  local b_m
+  local prev_at
+  local len
+  local __case
+  // mjpeg_neos.c:124  {
+  global_get __stack_pointer
+  push 16
+  sub
+  tee l0
+  global_set __stack_pointer
+  push 0
+  set l1
+  get l0
+  push 0
+  store 12
+  // mjpeg_neos.c:126  seek(p, from);
+  get p
+  get from_b_m
+  call seek
+  // mjpeg_neos.c:128  b = rd(p, &at);
+  get p
+  get l0
+  push 12
+  add
+  call rd
+  tee b_m
+  push 0
+  lt
+  // mjpeg_neos.c:129  if (b < 0) return 0;
+  eqz
+  if
+    // mjpeg_neos.c:132  prev_at = at;
+    loop
+      get l0
+      load 12
+      set prev_at
+      push 0
+      set l1
+      // mjpeg_neos.c:128  b = rd(p, &at);
+      get p
+      get l0
+      push 12
+      add
+      call rd
+      tee from_b_m
+      push 0
+      lt
+      branch 1
+      // mjpeg_neos.c:129  if (b < 0) return 0;
+      get b_m
+      push 255
+      ne
+      set l1
+      // mjpeg_neos.c:130  if (prev == 0xFF && b == 0xD8) break;
+      get from_b_m
+      set b_m
+      get l1
+      branch 0
+      get from_b_m
+      set b_m
+      get from_b_m
+      push 216
+      ne
+      branch 0
+    end
+    loop
+      get start
+      get prev_at
+      store
+      push -1
+      set from_b_m
+      loop
+        get from_b_m
+        push -1
+        gt
+        // mjpeg_neos.c:137  if (m < 0) {
+        eqz
+        if
+          loop
+            push 0
+            set l1
+            // mjpeg_neos.c:138  b = rd(p, &at);
+            get p
+            get l0
+            push 12
+            add
+            call rd
+            tee from_b_m
+            push 0
+            lt
+            branch 4
+            // mjpeg_neos.c:139  if (b < 0) return 0; /* cut short: no whole picture */
+            get from_b_m
+            push 255
+            ne
+            branch 0
+          end
+          // mjpeg_neos.c:141  prev_at = at;
+          get l0
+          load 12
+          set prev_at
+          loop
+            get p
+            push 0
+            call rd
+            tee from_b_m
+            push 255
+            eq
+            branch 0
+          end
+          // mjpeg_neos.c:142  do m = rd(p, 0); while (m == 0xFF);
+          push 0
+          set l1
+          get from_b_m
+          push 0
+          lt
+          branch 3
+        end
+        // mjpeg_neos.c:143  if (m < 0) return 0;
+        get from_b_m
+        set b_m
+        push 1
+        set l1
+        push -1
+        set from_b_m
+        get b_m
+        push 1
+        eq
+        branch 0
+        // mjpeg_neos.c:145  if (m == 0xD9) return 1;
+        block
+          get b_m
+          push -216
+          add
+          set __case
+          // switch over `__case`: 2 cases, 3 targets
+          get __case
+          push 1
+          lt_u
+          if    // cases below 1
+            jump 3
+          end
+          get __case
+          push 2
+          lt_u
+          if    // cases below 2
+            jump 4
+          end
+          jump 0
+        end
+        push -1
+        set from_b_m
+        get b_m
+        push 2147483640
+        and
+        push 208
+        eq
+        branch 0
+        // mjpeg_neos.c:151  if (m == 0x01 || (m >= 0xD0 && m <= 0xD7)) {
+        push 0
+        set l1
+        get p
+        push 0
+        call rd
+        set from_b_m
+        // mjpeg_neos.c:155  b = rd(p, 0);
+        get p
+        push 0
+        call rd
+        set len
+        // mjpeg_neos.c:156  len = rd(p, 0);
+        get from_b_m
+        push 0
+        lt
+        branch 2
+        // mjpeg_neos.c:157  if (b < 0 || len < 0) return 0;
+        get len
+        push 0
+        lt
+        branch 2
+        get len
+        get from_b_m
+        push 8
+        shl
+        or
+        tee from_b_m
+        push 2
+        lt
+        // mjpeg_neos.c:159  if (len < 2) { /* damaged: look for the next start */
+        eqz
+        if
+          get from_b_m
+          push 2
+          eq
+          // mjpeg_neos.c:172  for (i = 2; i < len; i++) if (rd(p, 0) < 0) return 0;
+          eqz
+          if
+            get from_b_m
+            push -2
+            add
+            set from_b_m
+            loop
+              push 0
+              set l1
+              get p
+              push 0
+              call rd
+              push 0
+              lt
+              branch 5
+              get from_b_m
+              push -1
+              add
+              tee from_b_m
+              branch 0
+            end
+          end
+          push -1
+          set from_b_m
+          get b_m
+          push 218
+          ne
+          branch 1
+          // mjpeg_neos.c:173  if (m != 0xDA) {
+          push 0
+          set l1
+          // mjpeg_neos.c:181  b = rd(p, &at);
+          get p
+          get l0
+          push 12
+          add
+          call rd
+          tee from_b_m
+          push 0
+          lt
+          branch 3
+          // mjpeg_neos.c:182  if (b < 0) return 0;
+          loop
+            get from_b_m
+            push 255
+            ne
+            // mjpeg_neos.c:183  if (b != 0xFF) continue;
+            eqz
+            if
+              // mjpeg_neos.c:184  prev_at = at;
+              get l0
+              load 12
+              set prev_at
+              loop
+                get p
+                push 0
+                call rd
+                tee from_b_m
+                push 255
+                eq
+                branch 0
+              end
+              // mjpeg_neos.c:185  do b = rd(p, 0); while (b == 0xFF);
+              push 0
+              set l1
+              get from_b_m
+              push 0
+              lt
+              branch 5
+              // mjpeg_neos.c:187  if (b == 0 || (b >= 0xD0 && b <= 0xD7)) continue;
+              get from_b_m
+              eqz
+              branch 0
+              get from_b_m
+              push 2147483640
+              and
+              push 208
+              ne
+              branch 3
+            end
+            push 0
+            set l1
+            // mjpeg_neos.c:181  b = rd(p, &at);
+            get p
+            get l0
+            push 12
+            add
+            call rd
+            tee from_b_m
+            push 0
+            ge
+            branch 0
+            // mjpeg_neos.c:182  if (b < 0) return 0;
+            jump 4
+          end
+        end
+      end
+      push 0
+      set l1
+      // mjpeg_neos.c:163  b = rd(p, &at);
+      get p
+      get l0
+      push 12
+      add
+      call rd
+      tee b_m
+      push 0
+      lt
+      branch 1
+      // mjpeg_neos.c:167  prev_at = at;
+      loop
+        get l0
+        load 12
+        set prev_at
+        push 0
+        set l1
+        // mjpeg_neos.c:163  b = rd(p, &at);
+        get p
+        get l0
+        push 12
+        add
+        call rd
+        tee from_b_m
+        push 0
+        lt
+        branch 2
+        // mjpeg_neos.c:164  if (b < 0) return 0;
+        get b_m
+        push 255
+        ne
+        set l1
+        // mjpeg_neos.c:165  if (prev == 0xFF && b == 0xD8) break;
+        get from_b_m
+        set b_m
+        get l1
+        branch 0
+        get from_b_m
+        set b_m
+        get from_b_m
+        push 216
+        eq
+        branch 1
+        jump 0
+      end
+    end
+  end
+  // mjpeg_neos.c:192  }
+  get l0
+  push 16
+  add
+  global_set __stack_pointer
+  get l1
+end
+
+// C: int here(player * p)
+//    mjpeg_neos.c lines 119
+func here -> i32
+  param p
+  // mjpeg_neos.c:119  static int here(player *p) { return p->toff + p->tpos; }
+  get p
+  load 124
+  get p
+  load 116
+  add
+end
+
+// C: int content_w(void)
+//    mjpeg_neos.c lines 318
+export func mjpeg_content_w -> i32
+  // mjpeg_neos.c:318  int content_w(void) { return jpeg_content_w(); }
+  call jpeg_content_w
+end
+
+// C: int key(const char * name, int k)
+//    mjpeg_neos.c lines 322-331
+export func mjpeg_key -> i32
+  param name
+  param k_p
+  local l0
+  // mjpeg_neos.c:322  {
+  push 0
+  set l0
+  get k_p
+  push 32
+  ne
+  // mjpeg_neos.c:324  if (k != ' ') return 0;
+  eqz
+  if
+    // mjpeg_neos.c:325  p = want(name ? name : "");
+    get name
+    push 8192
+    get name
+    select
+    call want
+    tee k_p
+    load 68
+    push 1
+    ne
+    branch 0
+    // mjpeg_neos.c:327  p->paused = !p->paused;
+    get k_p
+    get k_p
+    load 108
+    eqz
+    store 108
+    // mjpeg_neos.c:328  p->due = host_time_ms() + p->delay;
+    get k_p
+    call host_time_ms
+    get k_p
+    load 100
+    tee l0
+    add
+    store 104
+    get k_p
+    push 0
+    get l0
+    get k_p
+    load 108
+    select
+    call say_interval
+    // mjpeg_neos.c:329  say_interval(p, p->paused ? 0 : p->delay);
+    push 1
+    set l0
+  end
+  // mjpeg_neos.c:331  }
+  get l0
+end
+
+// C: void forget(void)
+//    mjpeg_neos.c lines 334-337
+export func mjpeg_forget
+  // mjpeg_neos.c:334  {
+  push 0
+  push 0
+  store 12584
+  // mjpeg_neos.c:336  for (i = 0; i < SLOTS; i++) slots[i].used = 0;
+  push 0
+  push 0
+  store 8352
+end
+
+// C: int stat(int i)
+//    mjpeg_neos.c lines 340-357
+export func mjpeg_stat -> i32
+  param i
+  local l0
+  local l1
+  local l2
+  local l3
+  local __case
+  // mjpeg_neos.c:340  {
+  push 0
+  set l0
+  push 1
+  set l1
+  push 0
+  set l2
+  loop
+    get l0
+    push 4232
+    mul
+    tee l0
+    push 8352
+    add
+    load
+    tee l3
+    eqz
+    // mjpeg_neos.c:344  if (slots[k].used && (!p || slots[k].used > p->used)) p = &slots[k];
+    eqz
+    if
+      get l2
+      eqz
+      eqz
+      if
+        get l3
+        get l2
+        load 64
+        le
+        branch 1
+      end
+      get l0
+      push 8288
+      add
+      set l2
+    end
+    push 1
+    set l0
+    get l1
+    push 1
+    and
+    set l3
+    // mjpeg_neos.c:343  for (k = 0; k < SLOTS; k++)
+    push 0
+    set l1
+    get l3
+    branch 0
+  end
+  push 0
+  set l0
+  // mjpeg_neos.c:345  if (!p) return 0;
+  get l2
+  eqz
+  eqz
+  if
+    // mjpeg_neos.c:346  switch (i) {
+    block
+      block
+        block
+          block
+            block
+              block
+                block
+                  block
+                    get i
+                    set __case
+                    // switch over `__case`: 8 cases, 9 targets
+                    get __case
+                    push 4
+                    lt_u
+                    if    // cases below 4
+                      get __case
+                      push 2
+                      lt_u
+                      if    // cases below 2
+                        get __case
+                        push 1
+                        lt_u
+                        if    // cases below 1
+                          jump 3
+                        end
+                        jump 3
+                      end
+                      get __case
+                      push 3
+                      lt_u
+                      if    // cases below 3
+                        jump 4
+                      end
+                      jump 4
+                    end
+                    get __case
+                    push 6
+                    lt_u
+                    if    // cases below 6
+                      get __case
+                      push 5
+                      lt_u
+                      if    // cases below 5
+                        jump 6
+                      end
+                      jump 6
+                    end
+                    get __case
+                    push 7
+                    lt_u
+                    if    // cases below 7
+                      jump 7
+                    end
+                    get __case
+                    push 8
+                    lt_u
+                    if    // cases below 8
+                      jump 8
+                    end
+                    jump 8
+                  end
+                  // mjpeg_neos.c:347  case 0: return p->status;
+                  get l2
+                  load 68
+                  push 1
+                  if    // (always: a return the checker can follow)
+                    return
+                  end
+                  // (never runs: keeps the checker's count of the stack)
+                  drop
+                end
+                // mjpeg_neos.c:348  case 1: return p->frame;
+                get l2
+                load 84
+                push 1
+                if    // (always: a return the checker can follow)
+                  return
+                end
+                // (never runs: keeps the checker's count of the stack)
+                drop
+              end
+              // mjpeg_neos.c:349  case 2: return p->frames;
+              get l2
+              load 88
+              push 1
+              if    // (always: a return the checker can follow)
+                return
+              end
+              // (never runs: keeps the checker's count of the stack)
+              drop
+            end
+            // mjpeg_neos.c:350  case 3: return p->delay;
+            get l2
+            load 100
+            push 1
+            if    // (always: a return the checker can follow)
+              return
+            end
+            // (never runs: keeps the checker's count of the stack)
+            drop
+          end
+          // mjpeg_neos.c:351  case 4: return p->paused;
+          get l2
+          load 108
+          push 1
+          if    // (always: a return the checker can follow)
+            return
+          end
+          // (never runs: keeps the checker's count of the stack)
+          drop
+        end
+        // mjpeg_neos.c:357  }
+        push 0
+        call jpeg_stat
+        push 1
+        if    // (always: a return the checker can follow)
+          return
+        end
+        // (never runs: keeps the checker's count of the stack)
+        drop
+      end
+      // mjpeg_neos.c:357  }
+      push 6
+      call jpeg_stat
+      push 1
+      if    // (always: a return the checker can follow)
+        return
+      end
+      // (never runs: keeps the checker's count of the stack)
+      drop
+    end
+    // mjpeg_neos.c:354  case 7: return p->avi;
+    get l2
+    load 72
+    set l0
+  end
+  // mjpeg_neos.c:357  }
+  get l0
+end
+
+// C: void seek(player * p, int off)
+//    mjpeg_neos.c lines 82-87
+func seek
+  param p
+  param off
+  local __a
+  local __ylo
+  local __yhi
+  // mjpeg_neos.c:82  {
+  get p
+  push -1
+  store 128
+  // mjpeg_neos.c:86  p->half = -1;
+  get p
+  push 0  push 0    // 0 (64-bit)
+  set __yhi  set __ylo  tee __a  get __ylo  store 120  get __a  get __yhi  store 124    // a 64-bit store: low word, high word
+  // mjpeg_neos.c:83  p->toff = off;
+  get p
+  get off
+  store 116
+end
+
+// C: int rd(player * p, int * at)
+//    mjpeg_neos.c lines 92-117
+func rd -> i32
+  param p
+  param at
+  local l0
+  local l1
+  local l2
+  local v
+  local v_2
+  local l5
+  // mjpeg_neos.c:92  {
+  get p
+  push 136
+  add
+  set l0
+  // mjpeg_neos.c:95  if (p->tpos >= p->tlen) {
+  get p
+  load 120
+  set l1
+  get p
+  load 124
+  set l2
+  block
+    loop
+      block
+        get l2
+        get l1
+        ge
+        eqz
+        if
+          get l2
+          set v
+          jump 1
+        end
+        get p
+        push 0
+        store 124
+        // mjpeg_neos.c:96  p->toff += p->tlen;
+        get p
+        get p
+        load 116
+        get l1
+        add
+        tee v
+        store 116
+        get p
+        get p
+        push 8247
+        get v
+        get l0
+        push 4096
+        call host_data_read_at
+        tee l1
+        store 120
+        // mjpeg_neos.c:98  p->tlen = host_data_read_at(p->name, "image", p->toff, p->text, TEXT);
+        get l1
+        push 1
+        lt
+        branch 2
+        // mjpeg_neos.c:104  v = hexv((unsigned char)p->text[p->tpos]);
+        get p
+        load 124
+        set v
+      end
+      get p
+      get v
+      add
+      push 136
+      add
+      load8
+      set v_2
+      get p
+      get v
+      push 1
+      add
+      tee l2
+      store 124
+      // mjpeg_neos.c:104  v = hexv((unsigned char)p->text[p->tpos]);
+      get v_2
+      call hexv
+      tee v_2
+      push 0
+      lt
+      branch 0
+      // mjpeg_neos.c:107  if (p->half < 0) {
+      get p
+      load 128
+      tee l5
+      push -1
+      gt
+      eqz
+      if
+        // mjpeg_neos.c:108  p->half = v;
+        get p
+        get v_2
+        store 128
+        // mjpeg_neos.c:109  p->half_at = p->toff + p->tpos - 1;
+        get p
+        get p
+        load 116
+        get v
+        add
+        store 132
+        jump 1
+      end
+    end
+    // mjpeg_neos.c:107  if (p->half < 0) {
+    get p
+    push -1
+    store 128
+    // mjpeg_neos.c:113  p->half = -1;
+    get l5
+    push 4
+    shl
+    get v_2
+    or
+    set v
+    // mjpeg_neos.c:114  if (at) *at = p->half_at;
+    get at
+    eqz
+    eqz
+    if
+      get at
+      get p
+      load 132
+      store
+    end
+    // mjpeg_neos.c:117  }
+    get v
+    push 1
+    if    // (always: a return the checker can follow)
+      return
+    end
+    // (never runs: keeps the checker's count of the stack)
+    drop
+  end
+  get p
+  push 0
+  store 120
+  // mjpeg_neos.c:100  p->tlen = 0;
+  push -1
+end
+
+// C: int hexv(int c)
+//    mjpeg_neos.c lines 74-79
+func hexv -> i32
+  param c
+  local l0
+  // mjpeg_neos.c:74  {
+  get c
+  push -48
+  add
+  tee l0
+  push 10
+  lt_u
+  // mjpeg_neos.c:75  if (c >= '0' && c <= '9') return c - '0';
+  eqz
+  if
+    get c
+    push -97
+    add
+    push 5
+    gt_u
+    // mjpeg_neos.c:76  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    eqz
+    if
+      get c
+      push -87
+      add
+      return
+    end
+    // mjpeg_neos.c:79  }
+    get c
+    push -55
+    add
+    push -1
+    get c
+    push -65
+    add
+    push 6
+    lt_u
+    select
+    set l0
+  end
+  // mjpeg_neos.c:79  }
+  get l0
+end
+
+// The module's init calls this for each data block: the block's text is
+// read 4 KB at a time (host_data_read_at) into the spare page and turned
+// into bytes at dst: hex: pairs of hex digits (anything else is passed
+// over); text: each character is its byte, a backslash and two hex
+// digits one byte, line ends are not bytes.
+func __nb_data
+  param blk
+  param dst
+  param n
+  param hex
+  local off
+  local got
+  local i
+  local c
+  local d
+  local v
+  local k
+  block
+    loop
+      get n push 0 le branch 1
+      push __nb_self get blk get off push 65552 push 4096 call host_data_read_at set got
+      get got push 0 le branch 1
+      get off get got add set off
+      push 0 set i
+      block
+        loop
+          get i get got ge branch 1
+          get n push 0 le branch 1
+          push 65552 get i add load8 set c
+          get i push 1 add set i
+          get c call __nb_hexval set d
+          get hex get k or
+          if
+            get d push 0 ge
+            if
+              get v push 4 shl get d or set v
+              get k push 1 add set k
+              get k get hex push 2 mul get hex eqz push 3 mul add eq
+              if
+                get dst get v store8
+                get dst push 1 add set dst
+                get n push 1 sub set n
+                push 0 set k
+                push 0 set v
+              end
+            end
+          else
+            get c push 92 eq
+            if
+              push 1 set k
+              push 0 set v
+            else
+              get c push 10 ne
+              if
+                get dst get c store8
+                get dst push 1 add set dst
+                get n push 1 sub set n
+              end
+            end
+          end
+          jump 0
+        end
+      end
+      get got push 4096 lt branch 1
+      jump 0
+    end
+  end
+end
+
+// a hex digit's value, -1 for anything else
+func __nb_hexval -> i32
+  param c
+  get c push 48 ge get c push 57 le and
+  if
+    get c push 48 sub
+    return
+  end
+  get c push 97 ge get c push 102 le and
+  if
+    get c push 87 sub
+    return
+  end
+  get c push 65 ge get c push 70 le and
+  if
+    get c push 55 sub
+    return
+  end
+  push -1
+end
+
+// str: 1 bytes at 8192 (C: a string constant; segment .rodata..L.str), text: \xx is a byte, line ends are not
+// data str
+//| \00
+// end str
+
+// str_1: 24 bytes at 8193 (C: a string constant; segment .rodata..L.str.1), text: \xx is a byte, line ends are not
+// data str_1
+//| no video in this module\00
+// end str_1
+
+// str_2: 30 bytes at 8217 (C: a string constant; segment .rodata..L.str.2), text: \xx is a byte, line ends are not
+// data str_2
+//| no JPEG picture in this video\00
+// end str_2
+
+// str_3: 6 bytes at 8247 (C: a string constant; segment .rodata..L.str.3), text: \xx is a byte, line ends are not
+// data str_3
+//| image\00
+// end str_3
+
+// str_4: 6 bytes at 8253 (C: a string constant; segment .rodata..L.str.4), text: \xx is a byte, line ends are not
+// data str_4
+//| mjpeg\00
+// end str_4
+
+// str_5: 5 bytes at 8259 (C: a string constant; segment .rodata..L.str.5), text: \xx is a byte, line ends are not
+// data str_5
+//| tick\00
+// end str_5
+
+// str_6: 4 bytes at 8264 (C: a string constant; segment .rodata..L.str.6), text: \xx is a byte, line ends are not
+// data str_6
+//| fps\00
+// end str_6
+
+// str_7: 9 bytes at 8268 (C: a string constant; segment .rodata..L.str.7), text: \xx is a byte, line ends are not
+// data str_7
+//| interval\00
+// end str_7
+
+// str_8: 5 bytes at 8277 (C: a string constant; segment .rodata..L.str.8), text: \xx is a byte, line ends are not
+// data str_8
+//| loop\00
+// end str_8
+
+// The C this module was translated from: mjpeg_neos.c (block source)
+// data source
+//| /* mjpeg_neos.c: mjpeg.nb, video that is one JPEG picture after another
+//|  * (MJPEG: a .mjpeg / .mjpg stream, or an .avi whose pictures are JPEG, as
+//|  * webcams, small cameras and many boards write them). 2026-12-20, the to-do
+//|  * webvideo's step 2: "MJPEG (a picture after a picture: jpeg.nb already
+//|  * decodes them) is the only one in reach".
+//|  *
+//|  * PUT TOGETHER, NOT A DECODER. A video dropped in DROP (or saved by the
+//|  * browser into WEB/) is asked about like any file (wrap.nb) and becomes a
+//|  * module whose block `image` is the file's bytes as hexadecimal text, its
+//|  * header `decoder: mjpeg`. This module only FINDS the pictures in that text,
+//|  * one after another, and has jpeg.nb draw the one due (jpeg_paint_at: the
+//|  * JPEG starting part way into the block). Nothing of the file is held but
+//|  * 4 KB of its text; the next picture is found when it is due, so the first
+//|  * shows at once and a long file costs no more than a short one.
+//|  *
+//|  * FINDING A PICTURE: the start marker (FF D8), then its parts walked by
+//|  * their lengths (so a small picture inside one, an EXIF thumbnail, is passed
+//|  * over), the coded data read to its end marker (FF D9). An AVI's own parts
+//|  * between pictures are passed over as anything that is not a start marker.
+//|  * At the file's end, back to the first picture (footer `loop`, 1; 0: the
+//|  * last one stays).
+//|  *
+//|  * TIME: an AVI says how long a picture lasts (its avih part: microseconds a
+//|  * frame); a plain stream does not: footer `fps` (10). Footer `tick` (ms, 0:
+//|  * as the file or fps say) sets it outright; 20-2000 ms. The module says once
+//|  * how often its window is to be painted (the video module's own footer
+//|  * `interval`, which the desktop follows, as for a moving GIF); a paint
+//|  * shows the next picture when its time has come. A picture that takes
+//|  * longer to decode than it lasts makes the video slower, not jumpy: every
+//|  * picture is shown, none skipped.
+//|  *
+//|  * A KEY: Space stops and goes on (mjpeg_key, the desktop's call for a
+//|  * decoder's window). Stopped, the window is not painted again (interval 0):
+//|  * the quiet machine.
+//|  *
+//|  * Two videos are kept (the least lately used gives way). jpeg.nb keeps one
+//|  * picture: two video windows open at once decode in turn.
+//|  * mjpeg_stat(i): 0 status (1 playing, 0 nothing, -1 no `image` block, -3 no
+//|  * JPEG picture in it), 1 the picture shown (0 the first), 2 pictures in the
+//|  * file (0 until the end was met), 3 ms a picture, 4 stopped, 5 jpeg.nb's
+//|  * status, 6 jpeg.nb's last decode in ms, 7 from an AVI's avih (1) or not. */
+//| #include <neos.h>
+//|
+//| extern int  host_data_read_at(const char *mod, const char *blk, int off, char *out, int max);
+//| extern int  host_cas10_get(const char *mod, const char *key, int def);
+//| extern void host_cas10_put(const char *mod, const char *key, const char *val);
+//| extern int  host_time_ms(void);
+//| extern void host_draw_fill(int r, int g, int b);
+//| extern void host_draw_str(int x, int y, const char *s);
+//| extern int  jpeg_paint_at(const neos_str *name, int at, int x, int y, int w, int h);
+//| extern int  jpeg_content_w(void);
+//| extern int  jpeg_stat(int i);
+//|
+//| #define SELF "mjpeg"
+//| #define SLOTS 2
+//| #define TEXT 4096
+//|
+//| typedef struct player {
+//|     char name[64];
+//|     int used, status, avi;
+//|     int first, cur, frame, frames;
+//|     int scan;                 /* where finding goes on: after the picture shown */
+//|     int first_next;           /* after the first picture */
+//|     int delay, due, paused, told;
+//|     /* the reader: TEXT characters of the block from toff */
+//|     int toff, tlen, tpos, half, half_at;
+//|     char text[TEXT];
+//| } player;
+//|
+//| static player slots[SLOTS];
+//| static int stamp;
+//|
+//| static int hexv(int c)
+//| {
+//|     if (c >= '0' && c <= '9') return c - '0';
+//|     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+//|     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+//|     return -1;
+//| }
+//|
+//| static void seek(player *p, int off)
+//| {
+//|     p->toff = off;
+//|     p->tlen = 0;
+//|     p->tpos = 0;
+//|     p->half = -1;
+//| }
+//|
+//| /* the next byte of the file and, in *at, the text offset of its first digit;
+//|  * -1 at the end */
+//| static int rd(player *p, int *at)
+//| {
+//|     for (;;) {
+//|         int v;
+//|         if (p->tpos >= p->tlen) {
+//|             p->toff += p->tlen;
+//|             p->tpos = 0;
+//|             p->tlen = host_data_read_at(p->name, "image", p->toff, p->text, TEXT);
+//|             if (p->tlen <= 0) {
+//|                 p->tlen = 0;
+//|                 return -1;
+//|             }
+//|         }
+//|         v = hexv((unsigned char)p->text[p->tpos]);
+//|         p->tpos++;
+//|         if (v < 0) continue;
+//|         if (p->half < 0) {
+//|             p->half = v;
+//|             p->half_at = p->toff + p->tpos - 1;
+//|             continue;
+//|         }
+//|         v |= p->half << 4;
+//|         p->half = -1;
+//|         if (at) *at = p->half_at;
+//|         return v;
+//|     }
+//| }
+//|
+//| static int here(player *p) { return p->toff + p->tpos; }
+//|
+//| /* the next picture from text offset `from`: 1 and its start in *start (the
+//|  * reader then just after its end), 0 none left */
+//| static int find(player *p, int from, int *start)
+//| {
+//|     int b, prev = -1, at = 0, prev_at = 0, m, len, i;
+//|     seek(p, from);
+//|     for (;;) {
+//|         b = rd(p, &at);
+//|         if (b < 0) return 0;
+//|         if (prev == 0xFF && b == 0xD8) break;
+//|         prev = b;
+//|         prev_at = at;
+//|     }
+//|     *start = prev_at;
+//|     m = -1;
+//|     for (;;) {
+//|         if (m < 0) {
+//|             b = rd(p, &at);
+//|             if (b < 0) return 0;          /* cut short: no whole picture */
+//|             if (b != 0xFF) continue;      /* not a marker: passed over */
+//|             prev_at = at;
+//|             do m = rd(p, 0); while (m == 0xFF);
+//|             if (m < 0) return 0;
+//|         }
+//|         if (m == 0xD9) return 1;
+//|         if (m == 0xD8) {                  /* a picture begun again: that one */
+//|             *start = prev_at;
+//|             m = -1;
+//|             continue;
+//|         }
+//|         if (m == 0x01 || (m >= 0xD0 && m <= 0xD7)) {
+//|             m = -1;
+//|             continue;
+//|         }
+//|         b = rd(p, 0);
+//|         len = rd(p, 0);
+//|         if (b < 0 || len < 0) return 0;
+//|         len |= b << 8;
+//|         if (len < 2) {                    /* damaged: look for the next start */
+//|             m = -1;
+//|             prev = -1;
+//|             for (;;) {
+//|                 b = rd(p, &at);
+//|                 if (b < 0) return 0;
+//|                 if (prev == 0xFF && b == 0xD8) break;
+//|                 prev = b;
+//|                 prev_at = at;
+//|             }
+//|             *start = prev_at;
+//|             continue;
+//|         }
+//|         for (i = 2; i < len; i++) if (rd(p, 0) < 0) return 0;
+//|         if (m != 0xDA) {
+//|             m = -1;
+//|             continue;
+//|         }
+//|         /* the coded data, to the next marker that is not a stuffed byte or
+//|          * a restart */
+//|         m = -1;
+//|         for (;;) {
+//|             b = rd(p, &at);
+//|             if (b < 0) return 0;
+//|             if (b != 0xFF) continue;
+//|             prev_at = at;
+//|             do b = rd(p, 0); while (b == 0xFF);
+//|             if (b < 0) return 0;
+//|             if (b == 0 || (b >= 0xD0 && b <= 0xD7)) continue;
+//|             m = b;
+//|             break;
+//|         }
+//|     }
+//| }
+//|
+//| /* how long a picture lasts: an AVI's avih, else the footer */
+//| static int how_long(player *p)
+//| {
+//|     unsigned char w[4] = {0, 0, 0, 0};
+//|     int i, b, us, t, fps;
+//|     p->avi = 0;
+//|     t = host_cas10_get(SELF, "tick", 0);
+//|     seek(p, 0);
+//|     for (i = 0; i < 4096; i++) {
+//|         b = rd(p, 0);
+//|         if (b < 0) break;
+//|         w[0] = w[1]; w[1] = w[2]; w[2] = w[3]; w[3] = (unsigned char)b;
+//|         if (w[0] == 'a' && w[1] == 'v' && w[2] == 'i' && w[3] == 'h') {
+//|             int k, v[8];
+//|             for (k = 0; k < 8; k++) v[k] = rd(p, 0);
+//|             if (v[7] < 0) break;
+//|             us = v[4] | v[5] << 8 | v[6] << 16 | v[7] << 24;
+//|             if (us > 0) {
+//|                 p->avi = 1;
+//|                 if (t <= 0) t = (us + 500) / 1000;
+//|             }
+//|             break;
+//|         }
+//|     }
+//|     if (t <= 0) {
+//|         fps = host_cas10_get(SELF, "fps", 10);
+//|         if (fps < 1) fps = 1;
+//|         t = 1000 / fps;
+//|     }
+//|     if (t < 20) t = 20;
+//|     if (t > 2000) t = 2000;
+//|     return t;
+//| }
+//|
+//| static void say_interval(player *p, int v)
+//| {
+//|     char t[12];
+//|     int n = 0, d;
+//|     if (host_cas10_get(p->name, "interval", -1) == v) return;
+//|     for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
+//|     t[n] = 0;
+//|     host_cas10_put(p->name, "interval", t);
+//| }
+//|
+//| static int same(const char *a, const char *b)
+//| {
+//|     while (*a && *a == *b) { a++; b++; }
+//|     return *a == *b;
+//| }
+//|
+//| static player *want(const char *name)
+//| {
+//|     player *p = 0;
+//|     int i, s;
+//|     char probe[4];
+//|     for (i = 0; i < SLOTS; i++)
+//|         if (slots[i].used && same(slots[i].name, name)) { p = &slots[i]; break; }
+//|     if (p) {
+//|         p->used = ++stamp;
+//|         return p;
+//|     }
+//|     p = &slots[0];
+//|     for (i = 1; i < SLOTS; i++) if (slots[i].used < p->used) p = &slots[i];
+//|     for (i = 0; i < 63 && name[i]; i++) p->name[i] = name[i];
+//|     p->name[i] = 0;
+//|     p->used = ++stamp;
+//|     p->frame = p->frames = p->paused = p->told = 0;
+//|     p->first = p->cur = p->scan = p->first_next = 0;
+//|     if (host_data_read_at(p->name, "image", 0, probe, 4) < 0) {
+//|         p->status = -1;
+//|         return p;
+//|     }
+//|     p->delay = how_long(p);
+//|     if (!find(p, 0, &s)) {
+//|         p->status = -3;
+//|         return p;
+//|     }
+//|     p->first = p->cur = s;
+//|     p->scan = p->first_next = here(p);
+//|     p->status = 1;
+//|     p->due = host_time_ms() + p->delay;
+//|     return p;
+//| }
+//|
+//| /* the next picture is shown */
+//| static void step(player *p)
+//| {
+//|     int s;
+//|     if (find(p, p->scan, &s)) {
+//|         p->cur = s;
+//|         p->scan = here(p);
+//|         p->frame++;
+//|         return;
+//|     }
+//|     if (!p->frames) p->frames = p->frame + 1;
+//|     if (!host_cas10_get(SELF, "loop", 1)) return;
+//|     p->cur = p->first;
+//|     p->scan = p->first_next;
+//|     p->frame = 0;
+//| }
+//|
+//| int paint(const char *name, int x, int y, int w, int h)
+//| {
+//|     player *p = want(name ? name : "");
+//|     int now;
+//|     if (p->status != 1) {
+//|         host_draw_fill(220, 120, 110);
+//|         host_draw_str(x + 8, y + 8, p->status == -1 ? "no video in this module"
+//|                                                    : "no JPEG picture in this video");
+//|         return 32;
+//|     }
+//|     if (!p->told) {
+//|         p->told = 1;
+//|         say_interval(p, p->paused ? 0 : p->delay);
+//|     }
+//|     now = host_time_ms();
+//|     if (!p->paused && now - p->due >= 0) {
+//|         step(p);
+//|         p->due += p->delay;
+//|         if (now - p->due >= 0) p->due = now + p->delay;   /* late: from now */
+//|     }
+//|     return jpeg_paint_at(p->name, p->cur, x, y, w, h);
+//| }
+//|
+//| int content_w(void) { return jpeg_content_w(); }
+//|
+//| /* Space stops and goes on; 1 if the key was used */
+//| int key(const char *name, int k)
+//| {
+//|     player *p;
+//|     if (k != ' ') return 0;
+//|     p = want(name ? name : "");
+//|     if (p->status != 1) return 0;
+//|     p->paused = !p->paused;
+//|     p->due = host_time_ms() + p->delay;
+//|     say_interval(p, p->paused ? 0 : p->delay);
+//|     return 1;
+//| }
+//|
+//| void forget(void)
+//| {
+//|     int i;
+//|     for (i = 0; i < SLOTS; i++) slots[i].used = 0;
+//| }
+//|
+//| int stat(int i)
+//| {
+//|     player *p = 0;
+//|     int k;
+//|     for (k = 0; k < SLOTS; k++)
+//|         if (slots[k].used && (!p || slots[k].used > p->used)) p = &slots[k];
+//|     if (!p) return 0;
+//|     switch (i) {
+//|     case 0: return p->status;
+//|     case 1: return p->frame;
+//|     case 2: return p->frames;
+//|     case 3: return p->delay;
+//|     case 4: return p->paused;
+//|     case 5: return jpeg_stat(0);
+//|     case 6: return jpeg_stat(6);
+//|     case 7: return p->avi;
+//|     }
+//|     return 0;
+//| }
+// end source
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data: str str_1 str_2 str_3 str_4 str_5 str_6 str_7 str_8 source
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              
+// fps: 10                              
+// loop: 1                              
+// tick: 0                              

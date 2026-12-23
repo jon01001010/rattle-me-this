@@ -1,0 +1,7543 @@
+// cas9: 1
+// name: bmp
+// version: 1
+// category: library
+// description: decodes and draws BMP pictures a piece of the file at a time (stb_image's pieces, translated); the decoder of modules whose header says decoder: bmp
+// format: nb
+// decoder: kernel
+// memory: 3
+// init: bmp__nb_init
+// budget: 2000000000
+// public: bmp_paint bmp_rows bmp_content_w bmp_forget bmp_stat
+// host:
+// extern void host_draw_fill(i32, i32, i32)
+// extern void host_draw_str(i32, i32, i32)
+// extern i32 host_time_ms()
+// extern void host_draw_pixels(i32, i32, i32, i32, i32, i32)
+// extern i32 host_cas10_get(i32, i32, i32)
+// extern void host_cas10_put(i32, i32, i32)
+// extern i32 host_data_read_at(i32, i32, i32, i32, i32)
+//
+// TRANSLATED FROM C, not compiled: this is the C below (data blocks
+// `source`: bmp_neos.c, `source2`: pic_core.h, `libc`: the C library pieces it uses, 11 files) written as NB, function by function.
+// Each function keeps its C name and starts with its C signature and
+// the lines it came from; a comment gives the C line a statement came
+// from. The C's data are the data blocks at the end, one per C symbol,
+// copied into memory at the same addresses by bmp__nb_init.
+//   from:       bmp_neos.c pic_core.h
+//   clang:      clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -nostdlib -mno-bulk-memory -nostdinc -isystem libc/include -DNDEBUG -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -Wl,--no-merge-data-segments -Wl,--stack-first -Wl,-z,stack-size=65536 bmp_neos.c
+//   public:     pic_core.h (only the functions of this file are exported; the rest stay inside)
+//   C library:  11 files (block libc), from tools/pipeline/libc: musl 1.2.5 (MIT,
+//               libc/COPYRIGHT.musl), picolibc 1.8.9's malloc (BSD, the licence in each
+//               file), NEos's glue (libc/src/neos); headers from libc/include,
+//               not carried; built with: clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -mno-bulk-memory -std=c99 -fno-strict-aliasing -D_XOPEN_SOURCE=700 -nostdinc -Ilibc/arch/neos -Ilibc/src/include -Ilibc/src/internal -isystem libc/include -w
+//   clang is:   Ubuntu clang version 18.1.3 (1ubuntu1)
+//   translator: tools/pipeline/wasm2nb_neos.js 9 (tools/pipeline/c2nb.sh)
+//   translated: 2026-12-22
+//   again:      sh tools/pipeline/c2nb.sh --check THIS.nb (the source must give this text)
+//
+// Memory (as clang laid it out; NB memory is the same addresses):
+//   0 .. 65536  the C stack (grows down from 65536; below 0 NB traps)
+//   65536 .. 84696  the C's data (the blocks below, and zeroed data)
+//   84704 .. 131072  free for a heap (__heap_base .. __heap_end)
+//   131072 .. 196608  the page NEos adds (memory: is clang's pages + 1): a scratch
+//       word at 131072, the loader's buffer at 131088 (4 KB, used only by the init),
+//       the `string` constants and the bridge (callers' strings) in its top 24 KB.
+//   A heap ends at __heap_end; memory.grow adds pages above the added one.
+//
+// 64-bit numbers (C's long long, int64_t; tools/pipeline/NEOS-STATUS.md part 3):
+//   - each is two NB values, the low half first, then the high half: two
+//     values on the stack, two locals or globals (x_lo, x_hi), two
+//     parameters;
+//   - a function whose result is 64-bit returns the LOW half and leaves
+//     the HIGH half in the global __hi
+//     (the caller reads it right after the call);
+//   - written inline: constants (push lo  push hi), moving them (locals,
+//     globals, loads and stores as two words, select), widening (sign:
+//     dup push 31 shr; unsigned: push 0) and narrowing (drop the high
+//     half), == 0, and, or, xor;
+//   - everything that computes (+ - * / %, shifts, rotations, compares,
+//     counting bits) calls i64.nb through the kernel, a 64-bit result's
+//     high half then from i64_hi(). Division by 0 does not trap (i64.nb
+//     gives 0); in C it is undefined anyway.
+//
+// The C library (tools/pipeline/NEOS-STATUS.md part 6, tools/pipeline/libc/README):
+//   - its pieces this C uses are translated into this module (block libc),
+//     private: string.h, ctype.h, stdlib.h, stdio.h, malloc, frexp ... as used;
+//   - malloc (picolibc's nano-malloc) takes memory from __heap_base to
+//     __heap_end first, then from memory.grow's pages, which lie above the
+//     page NEos adds (never handed out: the bridge is there);
+//
+// Each exported function (but one this C calls itself) starts by setting
+// the C stack pointer to its top (65536): every call out of this module goes to the kernel's services or
+// the pipeline's libraries, none of which call back, so no call into it is
+// running then; a call that trapped (NEos's 256-deep calls, the budget)
+// leaves nothing on the C stack for the next one.
+
+string __nb_self "bmp"
+string __nb_b_str "str"
+string __nb_b_str_3 "str_3"
+string __nb_b_str_5 "str_5"
+string __nb_b_str_6 "str_6"
+string __nb_b_str_7 "str_7"
+string __nb_b_str_8 "str_8"
+string __nb_b_shiftsig "shiftsig"
+string __nb_b_shifts_2 "shifts_2"
+string __nb_b_str_11 "str_11"
+
+global __stack_pointer i32 65536
+
+// The module's start: the C's data into memory, then C's constructors.
+export func bmp__nb_init
+  push __nb_b_str push 65536 push 31 push 0 call __nb_data
+  push __nb_b_str_3 push 65567 push 44 push 0 call __nb_data
+  push __nb_b_str_5 push 65611 push 38 push 0 call __nb_data
+  push __nb_b_str_6 push 65649 push 24 push 0 call __nb_data
+  push __nb_b_str_7 push 65673 push 27 push 0 call __nb_data
+  push __nb_b_str_8 push 65700 push 26 push 0 call __nb_data
+  push __nb_b_shiftsig push 65728 push 36 push 1 call __nb_data
+  push __nb_b_shifts_2 push 65776 push 36 push 1 call __nb_data
+  push __nb_b_str_11 push 65812 push 14 push 0 call __nb_data
+  call __wasm_call_ctors
+end
+
+// (clang's own: __wasm_call_ctors)
+func __wasm_call_ctors
+end
+
+// C: int paint(const char * name, int x, int y, int w, int h)
+//    pic_core.h lines 279-308
+export func bmp_paint -> i32
+  param name_p
+  param x
+  param y
+  param w
+  param h
+  local now_k
+  local due
+  local l2
+  local l3
+  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
+  // pic_core.h:279  pic *p = pic_want(name ? name : "", "image", w, h);
+  get name_p
+  push 65536
+  get name_p
+  select
+  push 65537
+  get w
+  get h
+  call pic_want
+  tee name_p
+  load 96
+  tee now_k
+  push 1
+  eq
+  // pic_core.h:282  if (p->status != 1) {
+  eqz
+  if
+    push 220
+    push 120
+    push 110
+    call host_draw_fill
+    // pic_core.h:289  host_draw_fill(220, 120, 110);
+    get x
+    push 8
+    add
+    get y
+    push 8
+    add
+    push 65673
+    push 65649
+    push 65611
+    push 65593
+    push 65567
+    push 65543
+    get now_k
+    push -1
+    eq
+    select
+    get now_k
+    push -3
+    eq
+    select
+    get now_k
+    push -5
+    eq
+    select
+    get now_k
+    push -6
+    eq
+    select
+    get now_k
+    push -8
+    eq
+    select
+    call host_draw_str
+    // pic_core.h:291  shown_w = 0;
+    push 0
+    push 0
+    store 65828
+    push 32
+    return
+  end
+  // pic_core.h:294  if (p->moving) {
+  get name_p
+  load 164
+  eqz
+  eqz
+  if
+    // pic_core.h:295  now = host_time_ms();
+    call host_time_ms
+    tee now_k
+    get name_p
+    load 172
+    tee due
+    sub
+    tee l2
+    push -10
+    lt
+    // pic_core.h:297  if (now - due >= -10) {
+    eqz
+    if
+      // pic_core.h:298  if (pic_frame(p) != 1) p->moving = 0;
+      get name_p
+      call pic_frame
+      push 1
+      eq
+      eqz
+      if
+        get name_p
+        push 0
+        store 164
+      end
+      // pic_core.h:299  p->due = (now - due < p->delay ? due : now) + p->delay;
+      get name_p
+      get due
+      get now_k
+      get l2
+      get name_p
+      load 168
+      tee l3
+      lt
+      select
+      get l3
+      add
+      store 172
+    end
+    // pic_core.h:301  pic_tell(p);
+    get name_p
+    call pic_tell
+  end
+  // pic_core.h:305  host_draw_pixels(p->out, p->ow, p->oh, x, y, 1);
+  get name_p
+  load 124
+  get name_p
+  load 116
+  tee now_k
+  get name_p
+  load 120
+  tee due
+  get w
+  get now_k
+  sub
+  tee now_k
+  push 1
+  shr_u
+  push 0
+  get now_k
+  push 0
+  gt
+  select
+  get x
+  add
+  get h
+  get due
+  sub
+  tee now_k
+  push 1
+  shr_u
+  push 0
+  get now_k
+  push 0
+  gt
+  select
+  get y
+  add
+  push 1
+  call host_draw_pixels
+  // pic_core.h:306  shown_w = p->ow;
+  push 0
+  get name_p
+  load 116
+  store 65828
+  // pic_core.h:307  return p->oh;
+  get name_p
+  load 120
+end
+
+// C: pic * pic_want(const char * name, const char * blk, int w, int h)
+//    pic_core.h lines 232-258
+func pic_want -> i32
+  param name
+  param blk
+  param w
+  param h
+  local l0
+  local l1
+  local p
+  // pic_core.h:232  {
+  push 0
+  set l0
+  block
+    block
+      block
+        loop
+          get l0
+          push 65936
+          add
+          load
+          tee l1
+          eqz
+          // pic_core.h:237  if (q->status && !strcmp(q->name, name) && !strcmp(q->blk, blk)) { p = q; break; }
+          eqz
+          if
+            get l0
+            push 65840
+            add
+            get name
+            call strcmp
+            branch 0
+            get l0
+            push 65904
+            add
+            get blk
+            call strcmp
+            eqz
+            branch 2
+          end
+          get l0
+          push 4316
+          add
+          tee l0
+          push 17264
+          ne
+          branch 0
+        end
+        // pic_core.h:235  for (i = 0; i < PIC_SLOTS; i++) {
+        push 65840
+        set p
+        push 0
+        set l0
+        loop
+          get l0
+          push 70156
+          add
+          get p
+          get l0
+          push 70256
+          add
+          load
+          get p
+          load 100
+          lt
+          select
+          set p
+          // pic_core.h:243  for (i = 1; i < PIC_SLOTS; i++) if (slots[i].used < p->used) p = &slots[i];
+          get l0
+          push 4316
+          add
+          tee l0
+          push 12948
+          ne
+          branch 0
+          jump 2
+        end
+      end
+      // pic_core.h:240  if (p->status != 1 || pick_scale(p, w, h) == p->scale) { p->used = ++stamp; last = p; r...
+      get l0
+      push 65840
+      add
+      set p
+      get l1
+      push 1
+      ne
+      eqz
+      if
+        get p
+        get w
+        get h
+        call pick_scale
+        get l0
+        push 65952
+        add
+        load
+        ne
+        branch 1
+      end
+      get l0
+      push 65940
+      add
+      push 0
+      load 83112
+      push 1
+      add
+      tee l0
+      store
+      push 0
+      get l0
+      store 83112
+      jump 1
+    end
+    // pic_core.h:245  pic_drop(p);
+    get p
+    call pic_drop
+    get p
+    get name
+    push 64
+    call copy_name
+    // pic_core.h:246  copy_name(p->name, name, sizeof p->name);
+    get p
+    push 64
+    add
+    get blk
+    push 32
+    call copy_name
+    // pic_core.h:248  p->used = ++stamp;
+    get p
+    push 0
+    load 83112
+    push 1
+    add
+    tee l0
+    store 100
+    push 0
+    get l0
+    store 83112
+    // pic_core.h:249  p->status = pic_open(p, w, h);
+    get p
+    get p
+    get w
+    get h
+    call pic_open
+    tee l0
+    store 96
+    get l0
+    push 1
+    eq
+    branch 0
+    // pic_core.h:252  free(p->out); p->out = 0;
+    get p
+    load 124
+    call free
+    get p
+    push 0
+    store 124
+    // pic_core.h:253  free(p->acc); p->acc = 0;
+    get p
+    load 128
+    call free
+    get p
+    push 0
+    store 164
+    // pic_core.h:254  p->moving = 0;
+    get p
+    push 0
+    store 128
+  end
+  // pic_core.h:253  free(p->acc); p->acc = 0;
+  push 0
+  get p
+  store 83104
+  // pic_core.h:258  }
+  get p
+end
+
+// C: int pic_frame(pic * p)
+//    pic_core.h lines 144-170
+func pic_frame -> i32
+  param p
+  local s
+  local r
+  local y
+  local l3
+  local n_k
+  local a
+  local o
+  local ch
+  local x
+  local n
+  local l10
+  local l11
+  // pic_core.h:144  int r, x, y, k, n, cw, ch, s = p->scale;
+  block
+    get p
+    load 112
+    tee s
+    push 1
+    gt
+    // pic_core.h:147  if (s > 1) memset(p->acc, 0, (unsigned)p->ow * p->oh * 10);
+    eqz
+    if
+      // pic_core.h:148  r = fmt_frame(p);
+      get p
+      call fmt_frame
+      set r
+      jump 1
+    end
+    push 0
+    set y
+    // pic_core.h:147  if (s > 1) memset(p->acc, 0, (unsigned)p->ow * p->oh * 10);
+    get p
+    load 128
+    push 0
+    get p
+    load 116
+    get p
+    load 120
+    mul
+    push 10
+    mul
+    call memset
+    drop
+    // pic_core.h:148  r = fmt_frame(p);
+    get p
+    call fmt_frame
+    set r
+    // pic_core.h:151  for (y = 0; y < p->oh; y++) {
+    get p
+    load 120
+    tee l3
+    push 1
+    lt
+    branch 0
+    // pic_core.h:153  for (x = 0; x < p->ow; x++) {
+    get p
+    load 116
+    set n_k
+    // pic_core.h:150  a = p->acc; o = p->out;
+    get p
+    load 128
+    set a
+    get p
+    load 124
+    set o
+    loop
+      get n_k
+      push 1
+      lt
+      // pic_core.h:153  for (x = 0; x < p->ow; x++) {
+      eqz
+      if
+        get p
+        load 108
+        get y
+        get s
+        mul
+        sub
+        tee l3
+        get s
+        get l3
+        get s
+        lt
+        select
+        set ch
+        push 0
+        set x
+        // pic_core.h:154  if (a[4]) {
+        loop
+          get a
+          load16 8
+          eqz
+          eqz
+          if
+            // pic_core.h:155  cw = p->sw - x * s; if (cw > s) cw = s;
+            get p
+            load 104
+            get x
+            get s
+            mul
+            sub
+            tee n_k
+            get s
+            get n_k
+            get s
+            lt
+            select
+            get ch
+            mul
+            tee n
+            push 2
+            div
+            set l10
+            // pic_core.h:156  n = cw * ch;
+            push 0
+            set n_k
+            get a
+            set l3
+            // pic_core.h:158  o[k] = (unsigned char)((a[k] + (n - a[4]) * o[k] + n / 2) / n);
+            loop
+              get o
+              get n_k
+              add
+              tee l11
+              get l10
+              get l3
+              load16
+              add
+              get n
+              get a
+              load16 8
+              sub
+              get l11
+              load8
+              mul
+              add
+              get n
+              div
+              store8
+              get l3
+              push 2
+              add
+              set l3
+              // pic_core.h:157  for (k = 0; k < 4; k++)
+              get n_k
+              push 1
+              add
+              tee n_k
+              push 4
+              ne
+              branch 0
+            end
+            // pic_core.h:153  for (x = 0; x < p->ow; x++) {
+            get p
+            load 116
+            set n_k
+          end
+          get o
+          push 4
+          add
+          set o
+          // pic_core.h:160  a += 5; o += 4;
+          get a
+          push 10
+          add
+          set a
+          get x
+          push 1
+          add
+          tee x
+          get n_k
+          lt
+          branch 0
+        end
+        // pic_core.h:151  for (y = 0; y < p->oh; y++) {
+        get p
+        load 120
+        set l3
+      end
+      get y
+      push 1
+      add
+      tee y
+      get l3
+      lt
+      branch 0
+    end
+  end
+  // pic_core.h:164  if (p->opaque) {
+  get p
+  load 160
+  eqz
+  eqz
+  if
+    // pic_core.h:166  for (n = p->ow * p->oh; n > 0; n--) { o[3] = 255; o += 4; }
+    get p
+    load 120
+    get p
+    load 116
+    mul
+    tee n_k
+    push 1
+    lt
+    eqz
+    if
+      get n_k
+      push 1
+      add
+      set l3
+      // pic_core.h:165  o = p->out;
+      get p
+      load 124
+      push 3
+      add
+      set n_k
+      // pic_core.h:166  for (n = p->ow * p->oh; n > 0; n--) { o[3] = 255; o += 4; }
+      loop
+        get n_k
+        push 255
+        store8
+        get n_k
+        push 4
+        add
+        set n_k
+        get l3
+        push -1
+        add
+        tee l3
+        push 1
+        gt_u
+        branch 0
+      end
+    end
+    get p
+    push 0
+    store 160
+  end
+  // pic_core.h:169  p->frame++;
+  get p
+  get p
+  load 156
+  push 1
+  add
+  store 156
+  // pic_core.h:170  return r;
+  get r
+end
+
+// C: void pic_tell(pic * p)
+//    pic_core.h lines 262-275
+func pic_tell
+  param p
+  local l0
+  local v
+  local v_2
+  local l3
+  local l4
+  // pic_core.h:262  {
+  global_get __stack_pointer
+  push 16
+  sub
+  tee l0
+  global_set __stack_pointer
+  // pic_core.h:265  if (p->told) return;
+  get p
+  load 176
+  eqz
+  if
+    get p
+    push 1
+    store 176
+    // pic_core.h:267  v = host_cas10_get(PIC_MOD, "tick", 0);
+    push 65700
+    push 65812
+    push 0
+    call host_cas10_get
+    tee v
+    push 0
+    gt
+    // pic_core.h:268  if (v <= 0) v = p->tick0;
+    eqz
+    if
+      get p
+      load 180
+      set v
+    end
+    // pic_core.h:271  if (host_cas10_get(p->name, "interval", 0) == v) return;
+    get p
+    push 65817
+    push 0
+    call host_cas10_get
+    get v
+    push 20
+    get v
+    push 20
+    gt
+    select
+    tee v
+    push 2000
+    get v
+    push 2000
+    lt_u
+    select
+    tee v_2
+    eq
+    branch 0
+    // pic_core.h:271  if (host_cas10_get(p->name, "interval", 0) == v) return;
+    push 0
+    set l3
+    push 1000
+    set v
+    // pic_core.h:272  for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
+    loop
+      block
+        get v_2
+        get v
+        ge_u
+        eqz
+        if
+          get v
+          push 1
+          ne
+          branch 1
+        end
+        get l0
+        push 4
+        add
+        get l3
+        add
+        get v_2
+        get v
+        div_u
+        push 10
+        mod_u
+        push 48
+        or
+        store8
+        get l3
+        push 1
+        add
+        set l3
+      end
+      get v
+      push 9
+      gt_u
+      set l4
+      get v
+      push 10
+      div_u
+      set v
+      get l4
+      branch 0
+    end
+    // pic_core.h:273  t[n] = 0;
+    get l0
+    push 4
+    add
+    get l3
+    add
+    push 0
+    store8
+    // pic_core.h:274  host_cas10_put(p->name, "interval", t);
+    get p
+    push 65817
+    get l0
+    push 4
+    add
+    call host_cas10_put
+  end
+  // pic_core.h:275  }
+  get l0
+  push 16
+  add
+  global_set __stack_pointer
+end
+
+// C: int pick_scale(pic * p, int w, int h)
+//    pic_core.h lines 176-188
+func pick_scale -> i32
+  param p
+  param w
+  param h
+  local most
+  local a
+  local s
+  local b
+  local b_2
+  // pic_core.h:176  int s, a, b, most = host_cas10_get(PIC_MOD, "max_pixels", 307200);
+  push 65700
+  push 65704
+  push 307200
+  call host_cas10_get
+  set most
+  get p
+  load 104
+  set a
+  push 0
+  set s
+  // pic_core.h:178  a = (p->sw + s - 1) / s;
+  loop
+    block
+      block
+        block
+          block
+            get a
+            get s
+            add
+            get s
+            push 1
+            add
+            tee b
+            div
+            get w
+            gt
+            // pic_core.h:180  if ((a <= w && b <= h) || s == 16) break;
+            eqz
+            if
+              // pic_core.h:179  b = (p->sh + s - 1) / s;
+              get s
+              get p
+              load 108
+              add
+              get b
+              div
+              set b_2
+              get s
+              push 15
+              eq
+              branch 1
+              // pic_core.h:180  if ((a <= w && b <= h) || s == 16) break;
+              get b_2
+              get h
+              le
+              branch 1
+              jump 4
+            end
+            get s
+            push 15
+            ne
+            branch 3
+            push 16
+            set s
+            jump 1
+          end
+          push 0
+          set b
+          get s
+          push 1
+          add
+          tee s
+          push 16
+          gt_u
+          branch 1
+        end
+        // pic_core.h:182  for (; s <= 16; s++) {
+        get a
+        push -1
+        add
+        set w
+        get p
+        load 108
+        push -1
+        add
+        set b_2
+        // pic_core.h:184  b = (p->sh + s - 1) / s;
+        loop
+          get b_2
+          get s
+          add
+          get s
+          div
+          set b
+          // pic_core.h:183  a = (p->sw + s - 1) / s;
+          get w
+          get s
+          add
+          get s
+          div
+          tee a
+          push 1024
+          gt
+          // pic_core.h:185  if (a <= 1024 && b <= 4096 && a * b <= most) return s;
+          eqz
+          if
+            get b
+            push 4096
+            gt
+            branch 0
+            get b
+            get a
+            mul
+            get most
+            gt
+            branch 0
+            get s
+            return
+          end
+          // pic_core.h:188  }
+          get s
+          push 1
+          add
+          tee s
+          push 17
+          ne
+          branch 0
+        end
+        // pic_core.h:182  for (; s <= 16; s++) {
+        push 0
+        set b
+      end
+      // pic_core.h:188  }
+      get b
+      push 1
+      if    // (always: a return the checker can follow)
+        return
+      end
+      // (never runs: keeps the checker's count of the stack)
+      drop
+    end
+    get b
+    set s
+    push 1
+    branch 0    // (always: a jump the checker can follow)
+    // (never runs: keeps the checker's count of the stack)
+    push 0
+  end
+end
+
+// C: void pic_drop(pic * p)
+//    pic_core.h lines 193-197
+func pic_drop
+  param p
+  // pic_core.h:193  free(p->out);
+  get p
+  load 124
+  call free
+  // pic_core.h:194  free(p->acc);
+  get p
+  load 128
+  call free
+  // pic_core.h:195  if (last == p) last = 0;
+  push 0
+  load 83104
+  get p
+  ne
+  eqz
+  if
+    push 0
+    push 0
+    store 83104
+  end
+  get p
+  push 0
+  push 4316
+  call memset
+  drop
+end
+
+// C: void copy_name(char * d, const char * s, int max)
+//    pic_core.h lines 59-63
+func copy_name
+  param d
+  param s
+  param max
+  local i
+  local l1
+  local l2
+  // pic_core.h:59  {
+  push 0
+  set i
+  // pic_core.h:61  while (s && s[i] && i < max - 1) { d[i] = s[i]; i++; }
+  get s
+  eqz
+  eqz
+  if
+    push 0
+    set i
+    get s
+    load8
+    tee l1
+    eqz
+    branch 0
+    push 0
+    set i
+    get max
+    push 2
+    lt
+    branch 0
+    get max
+    push -1
+    add
+    set l2
+    get s
+    push 1
+    add
+    set max
+    push 0
+    set s
+    loop
+      get d
+      get s
+      add
+      get l1
+      store8
+      get s
+      push 1
+      add
+      set i
+      get max
+      get s
+      add
+      load8
+      tee l1
+      eqz
+      branch 1
+      get i
+      set s
+      get i
+      get l2
+      lt
+      branch 0
+    end
+  end
+  // pic_core.h:62  d[i] = 0;
+  get d
+  get i
+  add
+  push 0
+  store8
+end
+
+// C: int pic_open(pic * p, int w, int h)
+//    pic_core.h lines 201-228
+func pic_open -> i32
+  param p
+  param w
+  param h_s
+  local s_r
+  local t0
+  local l2
+  // pic_core.h:202  if (!hv_made) { for (s = 0; s < 256; s++) hv[s] = (signed char)hexval(s); hv_made = 1; }
+  push 0
+  set s_r
+  // pic_core.h:201  int t0 = host_time_ms(), s, r;
+  call host_time_ms
+  set t0
+  // pic_core.h:202  if (!hv_made) { for (s = 0; s < 256; s++) hv[s] = (signed char)hexval(s); hv_made = 1; }
+  push 0
+  load8 83116
+  eqz
+  if
+    loop
+      get s_r
+      push 83120
+      add
+      get s_r
+      call hexval
+      store8
+      get s_r
+      push 1
+      add
+      tee s_r
+      push 256
+      ne
+      branch 0
+    end
+    push 0
+    push 1
+    store8 83116
+  end
+  // pic_core.h:203  decodes++;
+  push 0
+  push 0
+  load 83108
+  push 1
+  add
+  store 83108
+  // pic_core.h:204  rd_seek(p, 0);
+  get p
+  call rd_seek
+  // pic_core.h:205  if (!rd_fill(p)) return -1;
+  get p
+  call rd_fill
+  eqz
+  if
+    push -1
+    return
+  end
+  // pic_core.h:206  r = fmt_open(p);
+  get p
+  call fmt_open
+  tee s_r
+  push 1
+  ne
+  // pic_core.h:207  if (r != 1) return r;
+  eqz
+  if
+    push -6
+    set s_r
+    // pic_core.h:208  if (p->sw < 1 || p->sh < 1 || p->sw > 32767 || p->sh > 32767
+    get p
+    load 104
+    tee l2
+    push 1
+    lt
+    branch 0
+    get l2
+    push 32767
+    gt_u
+    branch 0
+    get p
+    load 108
+    push -32768
+    add
+    push -32767
+    lt_u
+    branch 0
+    // pic_core.h:209  || p->sw > host_cas10_get(PIC_MOD, "max_source", 40000000) / p->sh) return -6;
+    get l2
+    push 65700
+    push 65715
+    push 40000000
+    call host_cas10_get
+    get p
+    load 108
+    div
+    gt
+    branch 0
+    // pic_core.h:210  s = pick_scale(p, w, h);
+    get p
+    get w
+    get h_s
+    call pick_scale
+    tee h_s
+    eqz
+    branch 0
+    // pic_core.h:212  p->scale = s;
+    get p
+    get h_s
+    store 112
+    get p
+    get h_s
+    push -1
+    add
+    tee s_r
+    get p
+    load 104
+    add
+    get h_s
+    div
+    tee w
+    store 116
+    // pic_core.h:214  p->oh = (p->sh + s - 1) / s;
+    get p
+    get s_r
+    get p
+    load 108
+    add
+    get h_s
+    div
+    tee s_r
+    store 120
+    // pic_core.h:215  p->out = calloc((unsigned)p->ow * p->oh, 4);
+    get p
+    get s_r
+    get w
+    mul
+    tee l2
+    push 4
+    call calloc
+    tee w
+    store 124
+    push -8
+    set s_r
+    // pic_core.h:216  if (!p->out) return -8;
+    get w
+    eqz
+    branch 0
+    get h_s
+    push 2
+    lt
+    // pic_core.h:217  if (s > 1) {
+    eqz
+    if
+      get p
+      get l2
+      push 10
+      mul
+      call malloc
+      tee h_s
+      store 128
+      // pic_core.h:219  if (!p->acc) return -8;
+      get h_s
+      eqz
+      branch 1
+    end
+    // pic_core.h:221  r = pic_frame(p);
+    get p
+    call pic_frame
+    tee s_r
+    push 1
+    eq
+    // pic_core.h:222  if (r != 1) return r < 0 ? r : -7;
+    eqz
+    if
+      get s_r
+      push -7
+      get s_r
+      push 0
+      lt
+      select
+      return
+    end
+    // pic_core.h:223  if (!p->moving) { free(p->acc); p->acc = 0; }
+    get p
+    load 164
+    eqz
+    if
+      get p
+      load 128
+      call free
+      get p
+      push 0
+      store 128
+    end
+    // pic_core.h:224  p->tick0 = p->delay;
+    get p
+    get p
+    load 168
+    store 180
+    // pic_core.h:225  p->ms = host_time_ms() - t0;
+    get p
+    call host_time_ms
+    tee s_r
+    get t0
+    sub
+    store 152
+    // pic_core.h:226  p->due = t0 + p->ms + p->delay;
+    get p
+    get s_r
+    get p
+    load 168
+    add
+    store 172
+    push 1
+    set s_r
+  end
+  // pic_core.h:228  }
+  get s_r
+end
+
+// C: int fmt_frame(pic * p)
+//    bmp_neos.c lines 108-199
+func fmt_frame -> i32
+  param p
+  local c
+  local ma_v
+  local mb_pad
+  local mg_j
+  local mr
+  local all_a_v2
+  local bpp
+  local h
+  local w
+  local psize_y_bit
+  local width
+  local i_y
+  local rcount
+  local l13
+  local l14
+  local rshift
+  local gshift
+  local bshift
+  local ashift
+  local gcount
+  local bcount
+  local acount
+  local pad
+  local j
+  local l24
+  local __case
+  // bmp_neos.c:108  {
+  global_get __stack_pointer
+  push 16
+  sub
+  tee c
+  global_set __stack_pointer
+  // bmp_neos.c:111  unsigned z, all_a = (unsigned)p->all_a, mr = p->mr, mg = p->mg, mb = p->mb, ma = p->ma;
+  get p
+  load 216
+  set ma_v
+  get p
+  load 212
+  set mb_pad
+  get p
+  load 208
+  set mg_j
+  get p
+  load 204
+  set mr
+  get p
+  load 200
+  set all_a_v2
+  // bmp_neos.c:109  int w = p->sw, h = p->sh, bpp = p->bpp, psize = 0, i, j, y, v, v2, bit, width, pad, eas...
+  get p
+  load 184
+  set bpp
+  get p
+  load 108
+  set h
+  get p
+  load 104
+  set w
+  get p
+  push 0
+  store 164
+  // bmp_neos.c:114  if (p->hsz == 12) { if (bpp < 24) psize = (p->offset - p->bytes) / 3; }
+  block
+    block
+      block
+        block
+          block
+            get p
+            load 188
+            push 12
+            ne
+            eqz
+            if
+              get bpp
+              push 24
+              lt
+              branch 1
+              jump 3
+            end
+            get bpp
+            push 15
+            gt
+            branch 2
+            // bmp_neos.c:115  else { if (bpp < 16) psize = (p->offset - p->bytes) >> 2; }
+            get p
+            load 192
+            get p
+            load 148
+            sub
+            push 2
+            shr
+            set psize_y_bit
+            jump 1
+          end
+          // bmp_neos.c:114  if (p->hsz == 12) { if (bpp < 24) psize = (p->offset - p->bytes) / 3; }
+          get p
+          load 192
+          get p
+          load 148
+          sub
+          tee width
+          push 3
+          div
+          set psize_y_bit
+          get bpp
+          push 15
+          gt
+          branch 2
+        end
+        // bmp_neos.c:117  if (bpp < 16) {
+        push -7
+        set i_y
+        get psize_y_bit
+        push -257
+        add
+        push -256
+        lt_u
+        branch 2
+        // bmp_neos.c:118  if (psize <= 0 || psize > 256) return -7;
+        push 83376
+        set width
+        get psize_y_bit
+        set all_a_v2
+        loop
+          get width
+          push 2
+          add
+          get p
+          call get8
+          store8
+          // bmp_neos.c:120  bpal[i][2] = (unsigned char)get8(p);
+          get width
+          push 1
+          add
+          get p
+          call get8
+          store8
+          // bmp_neos.c:122  bpal[i][0] = (unsigned char)get8(p);
+          get width
+          get p
+          call get8
+          store8
+          // bmp_neos.c:123  if (p->hsz != 12) get8(p);
+          get p
+          load 188
+          push 12
+          eq
+          eqz
+          if
+            get p
+            call get8
+            drop
+          end
+          get width
+          push 3
+          add
+          push 255
+          store8
+          // bmp_neos.c:124  bpal[i][3] = 255;
+          get width
+          push 4
+          add
+          set width
+          // bmp_neos.c:119  for (i = 0; i < psize; i++) {
+          get all_a_v2
+          push -1
+          add
+          tee all_a_v2
+          branch 0
+        end
+        get psize_y_bit
+        push 255
+        gt_u
+        // bmp_neos.c:126  for (; i < 256; i++) { bpal[i][0] = bpal[i][1] = bpal[i][2] = 0; bpal[i][3] = 255; }
+        eqz
+        if
+          get psize_y_bit
+          push -256
+          add
+          set all_a_v2
+          get psize_y_bit
+          push 2
+          shl
+          push 83376
+          add
+          set width
+          loop
+            get width
+            push -16777216
+            store
+            get width
+            push 4
+            add
+            set width
+            get all_a_v2
+            push 1
+            add
+            tee all_a_v2
+            branch 0
+          end
+        end
+        // bmp_neos.c:127  rd_skip(p, p->offset - p->bytes);
+        get p
+        get p
+        load 192
+        get p
+        load 148
+        sub
+        call rd_skip
+        block
+          get bpp
+          push 1
+          ne
+          // bmp_neos.c:128  if (bpp == 1) width = (w + 7) >> 3;
+          eqz
+          if
+            get w
+            push 7
+            add
+            push 3
+            shr
+            set width
+            jump 1
+          end
+          get w
+          set width
+          block
+            get bpp
+            push -4
+            add
+            set __case
+            // switch over `__case`: 5 cases, 4 targets
+            get __case
+            push 4
+            lt_u
+            if    // cases below 4
+              get __case
+              push 1
+              lt_u
+              if    // cases below 1
+                jump 2
+              end
+              jump 5
+            end
+            get __case
+            push 5
+            lt_u
+            if    // cases below 5
+              jump 2
+            end
+            jump 4
+          end
+          // bmp_neos.c:129  else if (bpp == 4) width = (w + 1) >> 1;
+          get w
+          push 1
+          add
+          push 1
+          shr
+          set width
+        end
+        push 1
+        set i_y
+        get h
+        push 1
+        lt
+        branch 2
+        // bmp_neos.c:133  for (j = 0; j < h; j++) {
+        push 0
+        get width
+        sub
+        push 3
+        and
+        set mb_pad
+        get bpp
+        push 1
+        eq
+        set rcount
+        get bpp
+        push 8
+        ne
+        set mr
+        push 0
+        set mg_j
+        loop
+          get h
+          get mg_j
+          push -1
+          xor
+          add
+          get mg_j
+          get p
+          load 196
+          select
+          set i_y
+          // bmp_neos.c:135  if (bpp == 1) {
+          block
+            get rcount
+            eqz
+            if
+              get w
+              push 1
+              lt
+              branch 1
+              // bmp_neos.c:142  for (i = 0; i < w; i += 2) {
+              push 0
+              set width
+              // bmp_neos.c:143  v = get8(p); v2 = 0;
+              loop
+                get p
+                get width
+                get i_y
+                get p
+                call get8
+                tee all_a_v2
+                push 4
+                shr
+                get all_a_v2
+                get bpp
+                push 4
+                eq
+                tee psize_y_bit
+                select
+                push 2
+                shl
+                push 83376
+                add
+                call pic_put
+                // bmp_neos.c:145  pic_put(p, i, y, bpal[v]);
+                get width
+                push 1
+                add
+                tee width
+                get w
+                eq
+                branch 2
+                // bmp_neos.c:146  if (i + 1 == w) break;
+                block
+                  get mr
+                  eqz
+                  eqz
+                  if
+                    get all_a_v2
+                    push 15
+                    and
+                    push 0
+                    get psize_y_bit
+                    select
+                    set all_a_v2
+                    jump 1
+                  end
+                  // bmp_neos.c:147  v = (bpp == 8) ? get8(p) : v2;
+                  get p
+                  call get8
+                  set all_a_v2
+                end
+                get p
+                get width
+                get i_y
+                get all_a_v2
+                push 2
+                shl
+                push 83376
+                add
+                call pic_put
+                // bmp_neos.c:148  pic_put(p, i + 1, y, bpal[v]);
+                get width
+                push 1
+                add
+                tee width
+                get w
+                lt
+                branch 0
+                // bmp_neos.c:142  for (i = 0; i < w; i += 2) {
+                jump 2
+              end
+            end
+            // bmp_neos.c:136  bit = 7; v = get8(p);
+            get p
+            call get8
+            set ma_v
+            get w
+            push 1
+            lt
+            branch 0
+            // bmp_neos.c:137  for (i = 0; i < w; i++) {
+            push 7
+            set all_a_v2
+            push 0
+            set width
+            // bmp_neos.c:138  pic_put(p, i, y, bpal[(v >> bit) & 1]);
+            loop
+              get p
+              get width
+              get i_y
+              get ma_v
+              get all_a_v2
+              shr_u
+              push 1
+              and
+              push 2
+              shl
+              push 83376
+              add
+              call pic_put
+              get width
+              push 1
+              add
+              set width
+              get all_a_v2
+              push -1
+              add
+              set psize_y_bit
+              // bmp_neos.c:139  if (--bit < 0 && i + 1 < w) { bit = 7; v = get8(p); }
+              block
+                get all_a_v2
+                push 0
+                le
+                eqz
+                if
+                  get psize_y_bit
+                  set all_a_v2
+                  jump 1
+                end
+                get psize_y_bit
+                set all_a_v2
+                get width
+                get w
+                ge
+                branch 0
+                push 7
+                set all_a_v2
+                get p
+                call get8
+                set ma_v
+              end
+              // bmp_neos.c:137  for (i = 0; i < w; i++) {
+              get w
+              get width
+              ne
+              branch 0
+            end
+          end
+          // bmp_neos.c:151  rd_skip(p, pad);
+          get p
+          get mb_pad
+          call rd_skip
+          push 1
+          set i_y
+          // bmp_neos.c:152  if (p->eof) break;
+          get p
+          load 144
+          branch 3
+          get mg_j
+          push 1
+          add
+          tee mg_j
+          get h
+          ne
+          branch 0
+          jump 3
+        end
+      end
+      get c
+      push 255
+      store8 15
+      // bmp_neos.c:156  rd_skip(p, p->offset - p->bytes);
+      get p
+      load 192
+      get p
+      load 148
+      sub
+      set width
+    end
+    get p
+    get width
+    call rd_skip
+    push 0
+    set l13
+    push 0
+    set l14
+    push 0
+    set rshift
+    push 0
+    set gshift
+    push 0
+    set bshift
+    push 0
+    set ashift
+    push 0
+    set rcount
+    push 0
+    set gcount
+    push 0
+    set bcount
+    push 0
+    set acount
+    get bpp
+    push 24
+    eq
+    tee width
+    // bmp_neos.c:157  if (bpp == 24) width = 3 * w;
+    eqz
+    if
+      push -7
+      set i_y
+      block
+        block
+          get bpp
+          push -16
+          add
+          set __case
+          // switch over `__case`: 17 cases, 4 targets
+          get __case
+          push 16
+          lt_u
+          if    // cases below 16
+            get __case
+            push 1
+            lt_u
+            if    // cases below 1
+              jump 3
+            end
+            jump 4
+          end
+          get __case
+          push 17
+          lt_u
+          if    // cases below 17
+            jump 1
+          end
+          jump 3
+        end
+        // bmp_neos.c:162  else if (bpp == 32) { if (mb == 0xff && mg == 0xff00 && mr == 0x00ff0000 && ma == 0xff0...
+        get mb_pad
+        push 255
+        ne
+        branch 0
+        // bmp_neos.c:164  if (!easy) {
+        get mg_j
+        push 65280
+        ne
+        branch 0
+        get mr
+        push 16711680
+        ne
+        branch 0
+        get ma_v
+        push -16777216
+        ne
+        branch 0
+        push 0
+        set l14
+        push 1
+        set l13
+        push 0
+        set rshift
+        push 0
+        set gshift
+        push 0
+        set bshift
+        push 0
+        set ashift
+        push 0
+        set rcount
+        push 0
+        set gcount
+        push 0
+        set bcount
+        push 0
+        set acount
+        jump 1
+      end
+      // bmp_neos.c:165  if (!mr || !mg || !mb) return -7;
+      get mr
+      eqz
+      branch 1
+      get mg_j
+      eqz
+      branch 1
+      get mb_pad
+      eqz
+      branch 1
+      push -7
+      set i_y
+      // bmp_neos.c:166  rshift = high_bit(mr) - 7; rcount = bitcount(mr);
+      get mr
+      call high_bit
+      set psize_y_bit
+      get mr
+      call bitcount
+      set rcount
+      // bmp_neos.c:167  gshift = high_bit(mg) - 7; gcount = bitcount(mg);
+      get mg_j
+      call high_bit
+      set l13
+      get mg_j
+      call bitcount
+      set gcount
+      // bmp_neos.c:168  bshift = high_bit(mb) - 7; bcount = bitcount(mb);
+      get mb_pad
+      call high_bit
+      set bshift
+      get mb_pad
+      call bitcount
+      set bcount
+      // bmp_neos.c:169  ashift = high_bit(ma) - 7; acount = bitcount(ma);
+      get ma_v
+      call high_bit
+      set ashift
+      get ma_v
+      call bitcount
+      set acount
+      get rcount
+      push 8
+      gt_u
+      branch 1
+      // bmp_neos.c:170  if (rcount > 8 || gcount > 8 || bcount > 8 || acount > 8) return -7;
+      get gcount
+      push 8
+      gt_u
+      branch 1
+      get bcount
+      push 8
+      gt_u
+      branch 1
+      get acount
+      push 8
+      gt_u
+      branch 1
+      get psize_y_bit
+      push -7
+      add
+      set rshift
+      get l13
+      push -7
+      add
+      set gshift
+      get bshift
+      push -7
+      add
+      set bshift
+      get ashift
+      push -7
+      add
+      set ashift
+      push 1
+      set l14
+      push 0
+      set l13
+    end
+    get h
+    push 1
+    lt
+    // bmp_neos.c:172  for (j = 0; j < h; j++) {
+    eqz
+    if
+      get w
+      get w
+      push 1
+      shl
+      push 16
+      get bpp
+      push 16
+      eq
+      select
+      get width
+      select
+      push 3
+      and
+      set pad
+      push 0
+      set j
+      get w
+      push 1
+      lt
+      set l24
+      get bpp
+      push 16
+      ne
+      set bpp
+      loop
+        get h
+        get j
+        push -1
+        xor
+        add
+        get j
+        get p
+        load 196
+        select
+        set psize_y_bit
+        // bmp_neos.c:174  if (easy) {
+        block
+          get l14
+          eqz
+          if
+            // bmp_neos.c:175  for (i = 0; i < w; i++) {
+            get l24
+            branch 1
+            push 0
+            set i_y
+            // bmp_neos.c:176  c[2] = (unsigned char)get8(p);
+            loop
+              get c
+              get p
+              call get8
+              store8 14
+              // bmp_neos.c:177  c[1] = (unsigned char)get8(p);
+              get c
+              get p
+              call get8
+              store8 13
+              // bmp_neos.c:178  c[0] = (unsigned char)get8(p);
+              get c
+              get p
+              call get8
+              store8 12
+              push 255
+              set width
+              get l13
+              eqz
+              eqz
+              if
+                // bmp_neos.c:179  c[3] = (unsigned char)(easy == 2 ? get8(p) : 255);
+                get p
+                call get8
+                set width
+              end
+              get c
+              get width
+              store8 15
+              // bmp_neos.c:181  pic_put(p, i, y, c);
+              get p
+              get i_y
+              get psize_y_bit
+              get c
+              push 12
+              add
+              call pic_put
+              get width
+              push 255
+              and
+              get all_a_v2
+              or
+              set all_a_v2
+              // bmp_neos.c:180  all_a |= c[3];
+              get w
+              get i_y
+              push 1
+              add
+              tee i_y
+              ne
+              branch 0
+              // bmp_neos.c:175  for (i = 0; i < w; i++) {
+              jump 2
+            end
+          end
+          // bmp_neos.c:184  for (i = 0; i < w; i++) {
+          get l24
+          branch 0
+          push 0
+          set i_y
+          // bmp_neos.c:185  z = (bpp == 16) ? (unsigned)get16(p) : (unsigned)get32(p);
+          loop
+            block
+              get bpp
+              eqz
+              if
+                get p
+                call get16
+                set width
+                jump 1
+              end
+              get p
+              call get32
+              set width
+            end
+            // bmp_neos.c:186  c[0] = (unsigned char)shiftsigned(z & mr, rshift, rcount);
+            get c
+            get width
+            get mr
+            and
+            get rshift
+            get rcount
+            call shiftsigned
+            store8 12
+            // bmp_neos.c:187  c[1] = (unsigned char)shiftsigned(z & mg, gshift, gcount);
+            get c
+            get width
+            get mg_j
+            and
+            get gshift
+            get gcount
+            call shiftsigned
+            store8 13
+            // bmp_neos.c:188  c[2] = (unsigned char)shiftsigned(z & mb, bshift, bcount);
+            get c
+            get width
+            get mb_pad
+            and
+            get bshift
+            get bcount
+            call shiftsigned
+            store8 14
+            // bmp_neos.c:189  c[3] = (unsigned char)(ma ? shiftsigned(z & ma, ashift, acount) : 255);
+            block
+              get ma_v
+              eqz
+              if
+                push 255
+                set width
+                jump 1
+              end
+              get width
+              get ma_v
+              and
+              get ashift
+              get acount
+              call shiftsigned
+              set width
+            end
+            get c
+            get width
+            store8 15
+            // bmp_neos.c:191  pic_put(p, i, y, c);
+            get p
+            get i_y
+            get psize_y_bit
+            get c
+            push 12
+            add
+            call pic_put
+            get width
+            push 255
+            and
+            get all_a_v2
+            or
+            set all_a_v2
+            // bmp_neos.c:190  all_a |= c[3];
+            get w
+            get i_y
+            push 1
+            add
+            tee i_y
+            ne
+            branch 0
+          end
+        end
+        // bmp_neos.c:194  rd_skip(p, pad);
+        get p
+        get pad
+        call rd_skip
+        // bmp_neos.c:195  if (p->eof) break;
+        get p
+        load 144
+        branch 1
+        get j
+        push 1
+        add
+        tee j
+        get h
+        ne
+        branch 0
+      end
+    end
+    push 1
+    set i_y
+    // bmp_neos.c:197  if (all_a == 0) p->opaque = 1;
+    get all_a_v2
+    branch 0
+    push 1
+    set i_y
+    get p
+    push 1
+    store 160
+  end
+  // bmp_neos.c:199  }
+  get c
+  push 16
+  add
+  global_set __stack_pointer
+  get i_y
+end
+
+// C: int rows(const char * name, const char * blk, int w, int h, int y, char * out, int max)
+//    pic_core.h lines 315-327
+export func bmp_rows -> i32
+  param p
+  param blk
+  param w
+  param h
+  param y
+  param out_
+  param max
+  local name_n
+  local l1
+  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
+  // pic_core.h:315  if (!blk || !*blk) blk = "image";
+  block
+    get blk
+    eqz
+    eqz
+    if
+      get blk
+      load8
+      branch 1
+    end
+    push 65537
+    set blk
+  end
+  get p
+  push 65536
+  get p
+  select
+  set name_n
+  push -1
+  set l1
+  block
+    get y
+    push -1
+    gt
+    // pic_core.h:316  if (y < 0)
+    eqz
+    if
+      push 0
+      set p
+      loop
+        get p
+        push 65936
+        add
+        load
+        eqz
+        // pic_core.h:318  if (slots[i].status && !strcmp(slots[i].name, name) && !strcmp(slots[i].blk, blk)) pic_...
+        eqz
+        if
+          get p
+          push 65840
+          add
+          tee y
+          get name_n
+          call strcmp
+          branch 0
+          get p
+          push 65904
+          add
+          get blk
+          call strcmp
+          branch 0
+          get y
+          call pic_drop
+        end
+        get p
+        push 4316
+        add
+        tee p
+        push 17264
+        ne
+        branch 0
+      end
+      // pic_core.h:319  p = pic_want(name, blk, w, h);
+      get name_n
+      get blk
+      get w
+      get h
+      call pic_want
+      tee p
+      load 96
+      push 1
+      ne
+      branch 1
+      // pic_core.h:321  if (y < 0) return p->ow * 65536 + p->oh;
+      get p
+      load 116
+      push 16
+      shl
+      get p
+      load 120
+      add
+      return
+    end
+    // pic_core.h:319  p = pic_want(name, blk, w, h);
+    get name_n
+    get blk
+    get w
+    get h
+    call pic_want
+    tee p
+    load 96
+    push 1
+    ne
+    branch 0
+    // pic_core.h:322  if (y >= p->oh) return -1;
+    get p
+    load 120
+    get y
+    le
+    branch 0
+    get max
+    push -4
+    and
+    get p
+    load 116
+    tee l1
+    push 2
+    shl
+    tee name_n
+    get name_n
+    get max
+    gt
+    select
+    tee name_n
+    push 1
+    lt
+    branch 0
+    // pic_core.h:325  if (n > 0) memcpy(out, p->out + (unsigned)y * p->ow * 4, n);
+    get out_
+    get p
+    load 124
+    get y
+    get l1
+    mul
+    push 2
+    shl
+    add
+    get name_n
+    call memcpy
+    drop
+    // pic_core.h:326  return p->ow;
+    get p
+    load 116
+    set l1
+  end
+  // pic_core.h:327  }
+  get l1
+end
+
+// C: int content_w(void)
+//    pic_core.h lines 329
+export func bmp_content_w -> i32
+  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
+  // pic_core.h:329  int content_w(void) { return shown_w; }
+  push 0
+  load 65828
+end
+
+// C: void forget(void)
+//    pic_core.h lines 332-336
+export func bmp_forget
+  local l0
+  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
+  // pic_core.h:332  {
+  push 0
+  set l0
+  loop
+    get l0
+    push 65840
+    add
+    call pic_drop
+    // pic_core.h:334  for (i = 0; i < PIC_SLOTS; i++) pic_drop(&slots[i]);
+    get l0
+    push 4316
+    add
+    tee l0
+    push 17264
+    ne
+    branch 0
+  end
+  // pic_core.h:335  shown_w = 0;
+  push 0
+  push 0
+  store 65828
+end
+
+// C: int stat(int i)
+//    pic_core.h lines 340-358
+export func bmp_stat -> i32
+  param i
+  local l0
+  local p
+  local __case
+  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
+  // pic_core.h:340  {
+  push 83108
+  set l0
+  block
+    get i
+    push 7
+    eq
+    // pic_core.h:342  if (i == 7) return decodes;
+    eqz
+    if
+      push 0
+      set l0
+      push 0
+      load 83104
+      tee p
+      eqz
+      branch 1
+      // pic_core.h:344  switch (i) {
+      block
+        block
+          block
+            block
+              block
+                block
+                  block
+                    block
+                      block
+                        block
+                          block
+                            get i
+                            set __case
+                            // switch over `__case`: 12 cases, 13 targets
+                            get __case
+                            push 6
+                            lt_u
+                            if    // cases below 6
+                              get __case
+                              push 3
+                              lt_u
+                              if    // cases below 3
+                                get __case
+                                push 1
+                                lt_u
+                                if    // cases below 1
+                                  jump 3
+                                end
+                                get __case
+                                push 2
+                                lt_u
+                                if    // cases below 2
+                                  jump 4
+                                end
+                                jump 4
+                              end
+                              get __case
+                              push 4
+                              lt_u
+                              if    // cases below 4
+                                jump 5
+                              end
+                              get __case
+                              push 5
+                              lt_u
+                              if    // cases below 5
+                                jump 6
+                              end
+                              jump 6
+                            end
+                            get __case
+                            push 9
+                            lt_u
+                            if    // cases below 9
+                              get __case
+                              push 7
+                              lt_u
+                              if    // cases below 7
+                                jump 8
+                              end
+                              get __case
+                              push 8
+                              lt_u
+                              if    // cases below 8
+                                jump 14
+                              end
+                              jump 8
+                            end
+                            get __case
+                            push 11
+                            lt_u
+                            if    // cases below 11
+                              get __case
+                              push 10
+                              lt_u
+                              if    // cases below 10
+                                jump 10
+                              end
+                              jump 10
+                            end
+                            get __case
+                            push 12
+                            lt_u
+                            if    // cases below 12
+                              jump 11
+                            end
+                            jump 12
+                          end
+                          get p
+                          push 96
+                          add
+                          set l0
+                          // pic_core.h:345  case 0: return p->status;
+                          jump 10
+                        end
+                        get p
+                        push 104
+                        add
+                        set l0
+                        // pic_core.h:346  case 1: return p->sw;
+                        jump 9
+                      end
+                      get p
+                      push 108
+                      add
+                      set l0
+                      // pic_core.h:347  case 2: return p->sh;
+                      jump 8
+                    end
+                    get p
+                    push 112
+                    add
+                    set l0
+                    // pic_core.h:348  case 3: return p->scale;
+                    jump 7
+                  end
+                  get p
+                  push 116
+                  add
+                  set l0
+                  // pic_core.h:349  case 4: return p->ow;
+                  jump 6
+                end
+                get p
+                push 120
+                add
+                set l0
+                // pic_core.h:350  case 5: return p->oh;
+                jump 5
+              end
+              get p
+              push 152
+              add
+              set l0
+              // pic_core.h:351  case 6: return p->ms;
+              jump 4
+            end
+            get p
+            push 148
+            add
+            set l0
+            // pic_core.h:352  case 8: return p->bytes;
+            jump 3
+          end
+          get p
+          push 156
+          add
+          set l0
+          // pic_core.h:353  case 9: return p->frame;
+          jump 2
+        end
+        get p
+        push 164
+        add
+        set l0
+        // pic_core.h:354  case 10: return p->moving;
+        jump 1
+      end
+      get p
+      push 168
+      add
+      set l0
+    end
+    // pic_core.h:355  case 11: return p->delay;
+    get l0
+    load
+    set l0
+  end
+  // pic_core.h:358  }
+  get l0
+end
+
+// C: int hexval(int c)
+//    pic_core.h lines 66-71
+func hexval -> i32
+  param c
+  local l0
+  // pic_core.h:66  {
+  get c
+  push -48
+  add
+  tee l0
+  push 10
+  lt_u
+  // pic_core.h:67  if (c >= '0' && c <= '9') return c - '0';
+  eqz
+  if
+    get c
+    push 32
+    or
+    tee c
+    push -87
+    add
+    push -1
+    get c
+    push -97
+    add
+    push 6
+    lt_u
+    select
+    set l0
+  end
+  // pic_core.h:71  }
+  get l0
+end
+
+// C: void rd_seek(pic * p, int pos)
+//    pic_core.h lines 123
+func rd_seek
+  param p
+  local __a
+  local __ylo
+  local __yhi
+  // pic_core.h:123  static void rd_seek(pic *p, int pos) { p->off = pos; p->n = 0; p->i = 0; p->eof = 0; }
+  get p
+  push 0  push 0    // 0 (64-bit)
+  set __yhi  set __ylo  tee __a  get __ylo  store 132  get __a  get __yhi  store 136    // a 64-bit store: low word, high word
+  get p
+  push 140
+  add
+  push 0  push 0    // 0 (64-bit)
+  set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
+end
+
+// C: int rd_fill(pic * p)
+//    pic_core.h lines 78-85
+func rd_fill -> i32
+  param p
+  local l0
+  local l1
+  // pic_core.h:78  {
+  push 0
+  set l0
+  // pic_core.h:79  if (p->eof) return 0;
+  get p
+  load 144
+  eqz
+  if
+    // pic_core.h:80  p->off += p->n;
+    get p
+    get p
+    load 132
+    get p
+    load 136
+    add
+    tee l0
+    store 132
+    get p
+    get p
+    push 64
+    add
+    get l0
+    get p
+    push 220
+    add
+    push 4096
+    call host_data_read_at
+    set l1
+    // pic_core.h:81  p->n = host_data_read_at(p->name, p->blk, p->off, p->buf, sizeof p->buf);
+    get p
+    push 0
+    store 140
+    // pic_core.h:81  p->n = host_data_read_at(p->name, p->blk, p->off, p->buf, sizeof p->buf);
+    get p
+    get l1
+    store 136
+    push 1
+    set l0
+    get l1
+    push 0
+    gt
+    branch 0
+    // pic_core.h:83  if (p->n <= 0) { p->n = 0; p->eof = 1; return 0; }
+    get p
+    push 1
+    store 144
+    get p
+    push 0
+    store 136
+    push 0
+    set l0
+  end
+  // pic_core.h:85  }
+  get l0
+end
+
+// C: int fmt_open(pic * p)
+//    bmp_neos.c lines 59-105
+func fmt_open -> i32
+  param p
+  local l0
+  local hsz
+  local compress
+  local __a
+  local __ylo
+  local __yhi
+  local __case
+  // bmp_neos.c:59  {
+  push -3
+  set l0
+  // bmp_neos.c:61  if (get8(p) != 'B' || get8(p) != 'M') return -3;
+  get p
+  call get8
+  push 66
+  ne
+  eqz
+  if
+    get p
+    call get8
+    push 77
+    ne
+    branch 0
+    // bmp_neos.c:62  get32(p); get16(p); get16(p);
+    get p
+    call get32
+    drop
+    get p
+    call get16
+    drop
+    get p
+    call get16
+    drop
+    // bmp_neos.c:63  p->offset = get32(p);
+    get p
+    get p
+    call get32
+    store 192
+    // bmp_neos.c:64  p->hsz = hsz = get32(p);
+    get p
+    call get32
+    set hsz
+    get p
+    push 0  push 0    // 0 (64-bit)
+    set __yhi  set __ylo  tee __a  get __ylo  store 204  get __a  get __yhi  store 208    // a 64-bit store: low word, high word
+    // bmp_neos.c:64  p->hsz = hsz = get32(p);
+    get p
+    get hsz
+    store 188
+    get p
+    push 212
+    add
+    push 0  push 0    // 0 (64-bit)
+    set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
+    // bmp_neos.c:65  p->mr = p->mg = p->mb = p->ma = 0;
+    get p
+    push 255
+    store 200
+    // bmp_neos.c:67  if (p->offset < 0) return -7;
+    get p
+    load 192
+    push 0
+    ge
+    eqz
+    if
+      push -7
+      return
+    end
+    // bmp_neos.c:105  }
+    block
+      block
+        block
+          get hsz
+          push -40
+          add
+          set __case
+          // switch over `__case`: 17 cases, 4 targets
+          get __case
+          push 16
+          lt_u
+          if    // cases below 16
+            get __case
+            push 1
+            lt_u
+            if    // cases below 1
+              jump 3
+            end
+            jump 4
+          end
+          get __case
+          push 17
+          lt_u
+          if    // cases below 17
+            jump 2
+          end
+          jump 0
+        end
+        // bmp_neos.c:68  if (hsz != 12 && hsz != 40 && hsz != 56 && hsz != 108 && hsz != 124) return -3;
+        block
+          get hsz
+          push -108
+          add
+          set __case
+          // switch over `__case`: 17 cases, 4 targets
+          get __case
+          push 16
+          lt_u
+          if    // cases below 16
+            get __case
+            push 1
+            lt_u
+            if    // cases below 1
+              jump 3
+            end
+            jump 4
+          end
+          get __case
+          push 17
+          lt_u
+          if    // cases below 17
+            jump 2
+          end
+          jump 0
+        end
+        get hsz
+        push 12
+        ne
+        branch 2
+        // bmp_neos.c:69  if (hsz == 12) { p->sw = get16(p); p->sh = get16(p); }
+        get p
+        get p
+        call get16
+        store 104
+        get p
+        call get16
+        set l0
+        jump 1
+      end
+      // bmp_neos.c:70  else { p->sw = get32(p); p->sh = get32(p); }
+      get p
+      get p
+      call get32
+      store 104
+      get p
+      call get32
+      set l0
+    end
+    get p
+    get l0
+    store 108
+    // bmp_neos.c:71  if (get16(p) != 1) return -7;
+    get p
+    call get16
+    push 1
+    eq
+    eqz
+    if
+      push -7
+      return
+    end
+    // bmp_neos.c:72  p->bpp = get16(p);
+    get p
+    get p
+    call get16
+    store 184
+    get hsz
+    push 12
+    eq
+    // bmp_neos.c:73  if (hsz != 12) {
+    eqz
+    if
+      push -5
+      set l0
+      // bmp_neos.c:74  compress = get32(p);
+      get p
+      call get32
+      tee compress
+      push 3
+      gt
+      branch 1
+      // bmp_neos.c:75  if (compress == 1 || compress == 2) return -5;
+      get compress
+      push -1
+      add
+      push 2
+      lt_u
+      branch 1
+      get compress
+      push 3
+      ne
+      // bmp_neos.c:77  if (compress == 3 && p->bpp != 16 && p->bpp != 32) return -7;
+      eqz
+      if
+        push -7
+        set l0
+        get p
+        load 184
+        push -16
+        add
+        set __case
+        // switch over `__case`: 17 cases, 4 targets
+        get __case
+        push 16
+        lt_u
+        if    // cases below 16
+          get __case
+          push 1
+          lt_u
+          if    // cases below 1
+            jump 2
+          end
+          jump 3
+        end
+        get __case
+        push 17
+        lt_u
+        if    // cases below 17
+          jump 1
+        end
+        jump 2
+      end
+      push 5
+      set l0
+      // bmp_neos.c:78  for (i = 0; i < 5; i++) get32(p);
+      loop
+        get p
+        call get32
+        drop
+        get l0
+        push -1
+        add
+        tee l0
+        branch 0
+      end
+      block
+        block
+          block
+            get hsz
+            push -40
+            add
+            set __case
+            // switch over `__case`: 17 cases, 4 targets
+            get __case
+            push 16
+            lt_u
+            if    // cases below 16
+              get __case
+              push 1
+              lt_u
+              if    // cases below 1
+                jump 3
+              end
+              jump 3
+            end
+            get __case
+            push 17
+            lt_u
+            if    // cases below 17
+              jump 1
+            end
+            jump 2
+          end
+          // bmp_neos.c:79  if (hsz == 40 || hsz == 56) {
+          push 4
+          set l0
+          // bmp_neos.c:80  if (hsz == 56) for (i = 0; i < 4; i++) get32(p);
+          loop
+            get p
+            call get32
+            drop
+            get l0
+            push -1
+            add
+            tee l0
+            branch 0
+          end
+        end
+        // bmp_neos.c:81  if (p->bpp == 16 || p->bpp == 32) {
+        block
+          get p
+          load 184
+          push -16
+          add
+          set __case
+          // switch over `__case`: 17 cases, 4 targets
+          get __case
+          push 16
+          lt_u
+          if    // cases below 16
+            get __case
+            push 1
+            lt_u
+            if    // cases below 1
+              jump 2
+            end
+            jump 3
+          end
+          get __case
+          push 17
+          lt_u
+          if    // cases below 17
+            jump 1
+          end
+          jump 2
+        end
+        // bmp_neos.c:82  if (compress == 0) mask_defaults(p, compress);
+        get compress
+        eqz
+        if
+          get p
+          push 0
+          call mask_defaults
+          jump 2
+        end
+        get compress
+        push 3
+        eq
+        // bmp_neos.c:83  else if (compress == 3) {
+        eqz
+        if
+          push -7
+          return
+        end
+        // bmp_neos.c:84  p->mr = (unsigned)get32(p);
+        get p
+        get p
+        call get32
+        store 204
+        // bmp_neos.c:85  p->mg = (unsigned)get32(p);
+        get p
+        get p
+        call get32
+        store 208
+        // bmp_neos.c:86  p->mb = (unsigned)get32(p);
+        get p
+        get p
+        call get32
+        tee hsz
+        store 212
+        // bmp_neos.c:87  if (p->mr == p->mg && p->mg == p->mb) return -7;
+        get p
+        load 204
+        get p
+        load 208
+        tee compress
+        ne
+        branch 1
+        push -7
+        set l0
+        get compress
+        get hsz
+        ne
+        branch 1
+        jump 2
+      end
+      // bmp_neos.c:91  p->mr = (unsigned)get32(p);
+      get p
+      get p
+      call get32
+      store 204
+      // bmp_neos.c:92  p->mg = (unsigned)get32(p);
+      get p
+      get p
+      call get32
+      store 208
+      // bmp_neos.c:93  p->mb = (unsigned)get32(p);
+      get p
+      get p
+      call get32
+      store 212
+      // bmp_neos.c:94  p->ma = (unsigned)get32(p);
+      get p
+      get p
+      call get32
+      store 216
+      get compress
+      push 3
+      eq
+      // bmp_neos.c:95  if (compress != 3) mask_defaults(p, compress);
+      eqz
+      if
+        get p
+        get compress
+        call mask_defaults
+      end
+      // bmp_neos.c:96  get32(p);
+      get p
+      call get32
+      drop
+      push 12
+      set l0
+      // bmp_neos.c:97  for (i = 0; i < 12; i++) get32(p);
+      loop
+        get p
+        call get32
+        drop
+        get l0
+        push -1
+        add
+        tee l0
+        branch 0
+      end
+      get hsz
+      push 124
+      ne
+      branch 0
+      // bmp_neos.c:98  if (hsz == 124) for (i = 0; i < 4; i++) get32(p);
+      push 4
+      set l0
+      loop
+        get p
+        call get32
+        drop
+        get l0
+        push -1
+        add
+        tee l0
+        branch 0
+      end
+    end
+    // bmp_neos.c:101  p->flip = p->sh > 0;
+    get p
+    get p
+    load 108
+    tee l0
+    push 0
+    gt
+    store 196
+    get l0
+    push -1
+    gt
+    // bmp_neos.c:102  if (p->sh < 0) p->sh = -p->sh;
+    eqz
+    if
+      get p
+      push 0
+      get l0
+      sub
+      store 108
+    end
+    push -7
+    push 1
+    get p
+    load 144
+    select
+    set l0
+  end
+  // bmp_neos.c:105  }
+  get l0
+end
+
+// C: int get8(pic * p)
+//    pic_core.h lines 101-112
+func get8 -> i32
+  param p
+  local l0
+  local a_b
+  local a_b_2
+  // pic_core.h:101  if (p->i + 1 < p->n) {
+  block
+    block
+      get p
+      load 140
+      tee l0
+      push 1
+      add
+      tee a_b
+      get p
+      load 136
+      ge
+      eqz
+      if
+        get p
+        push 220
+        add
+        tee a_b_2
+        get a_b
+        add
+        load8
+        push 83120
+        add
+        load8
+        push 24
+        shl
+        push 24
+        shr
+        tee a_b
+        get a_b_2
+        get l0
+        add
+        load8
+        push 83120
+        add
+        load8
+        push 24
+        shl
+        push 24
+        shr
+        tee a_b_2
+        or
+        push 0
+        lt
+        branch 0
+        // pic_core.h:104  if ((a | b) >= 0) { p->i += 2; p->bytes++; return a * 16 + b; }
+        get p
+        get l0
+        push 2
+        add
+        store 140
+        get p
+        get p
+        load 148
+        push 1
+        add
+        store 148
+        get a_b_2
+        push 4
+        shl
+        set a_b_2
+        jump 1
+      end
+      push 0
+      set l0
+      // pic_core.h:106  a = rd_digit(p);
+      get p
+      call rd_digit
+      tee a_b
+      push 0
+      lt
+      branch 1
+      // pic_core.h:107  if (a < 0) return 0;
+      push 0
+      set l0
+      // pic_core.h:108  b = rd_digit(p);
+      get p
+      call rd_digit
+      tee a_b_2
+      push 0
+      lt
+      branch 1
+      // pic_core.h:110  p->bytes++;
+      get p
+      get p
+      load 148
+      push 1
+      add
+      store 148
+      get a_b
+      push 4
+      shl
+      set a_b
+    end
+    // pic_core.h:111  return a * 16 + b;
+    get a_b_2
+    get a_b
+    add
+    set l0
+  end
+  // pic_core.h:112  }
+  get l0
+end
+
+// C: int get32(pic * p)
+//    pic_core.h lines 115
+func get32 -> i32
+  param p
+  // pic_core.h:115  static int get32(pic *p) { int a = get16(p); return (int)((unsigned)a | ((unsigned)get1...
+  get p
+  call get16
+  get p
+  call get16
+  push 16
+  shl
+  or
+end
+
+// C: int get16(pic * p)
+//    pic_core.h lines 114
+func get16 -> i32
+  param p
+  // pic_core.h:114  static int get16(pic *p) { int a = get8(p); return a | (get8(p) << 8); }
+  get p
+  call get8
+  get p
+  call get8
+  push 8
+  shl
+  or
+end
+
+// C: void mask_defaults(pic * p, int compress)
+//    bmp_neos.c lines 50-56
+func mask_defaults
+  param p
+  param compress
+  local __case
+  local __a
+  local __ylo
+  local __yhi
+  // bmp_neos.c:50  if (compress == 3) return;
+  get compress
+  eqz
+  if
+    // bmp_neos.c:52  if (p->bpp == 16) { p->mr = 31u << 10; p->mg = 31u << 5; p->mb = 31u; }
+    block
+      block
+        block
+          get p
+          load 184
+          push -16
+          add
+          set __case
+          // switch over `__case`: 17 cases, 4 targets
+          get __case
+          push 16
+          lt_u
+          if    // cases below 16
+            get __case
+            push 1
+            lt_u
+            if    // cases below 1
+              jump 2
+            end
+            jump 3
+          end
+          get __case
+          push 17
+          lt_u
+          if    // cases below 17
+            jump 2
+          end
+          jump 2
+        end
+        get p
+        push 31
+        store 212
+        get p
+        push 31744  push 992    // 4260607589376 (64-bit)
+        set __yhi  set __ylo  tee __a  get __ylo  store 204  get __a  get __yhi  store 208    // a 64-bit store: low word, high word
+        // bmp_neos.c:56  }
+        return
+      end
+      get p
+      push -16777216
+      store 216
+      // bmp_neos.c:53  else if (p->bpp == 32) { p->mr = 0xffu << 16; p->mg = 0xffu << 8; p->mb = 0xffu; p->ma ...
+      get p
+      push 65280  push 255    // 1095216725760 (64-bit)
+      set __yhi  set __ylo  tee __a  get __ylo  store 208  get __a  get __yhi  store 212    // a 64-bit store: low word, high word
+      get p
+      push 0  push 16711680    // 71776119061217280 (64-bit)
+      set __yhi  set __ylo  tee __a  get __ylo  store 200  get __a  get __yhi  store 204    // a 64-bit store: low word, high word
+      // bmp_neos.c:56  }
+      return
+    end
+    get p
+    push 204
+    add
+    tee p
+    push 0  push 0    // 0 (64-bit)
+    set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
+    // bmp_neos.c:54  else p->mr = p->mg = p->mb = p->ma = 0;
+    get p
+    push 8
+    add
+    push 0  push 0    // 0 (64-bit)
+    set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
+  end
+end
+
+// C: int rd_digit(pic * p)
+//    pic_core.h lines 91-95
+func rd_digit -> i32
+  param p
+  local l0
+  local v
+  local l2
+  // pic_core.h:91  if (p->i >= p->n && !rd_fill(p)) return -1;
+  get p
+  load 140
+  set l0
+  loop
+    get l0
+    get p
+    load 136
+    lt
+    eqz
+    if
+      get p
+      call rd_fill
+      eqz
+      if
+        push -1
+        return
+      end
+      // pic_core.h:92  v = hexval((unsigned char)p->buf[p->i++]);
+      get p
+      load 140
+      set l0
+    end
+    get p
+    get l0
+    push 1
+    add
+    tee v
+    store 140
+    get p
+    get l0
+    add
+    set l2
+    get v
+    set l0
+    get l2
+    push 220
+    add
+    load8
+    call hexval
+    tee v
+    push 0
+    lt
+    branch 0
+  end
+  // pic_core.h:95  }
+  get v
+end
+
+// C: void rd_skip(pic * p, int n)
+//    pic_core.h lines 118-120
+func rd_skip
+  param p
+  param n
+  // pic_core.h:118  {
+  get n
+  push 1
+  lt
+  // pic_core.h:119  while (n-- > 0 && !p->eof) get8(p);
+  eqz
+  if
+    get n
+    push 1
+    add
+    set n
+    loop
+      get p
+      load 144
+      branch 1
+      get p
+      call get8
+      drop
+      get n
+      push -1
+      add
+      tee n
+      push 1
+      gt
+      branch 0
+    end
+  end
+end
+
+// C: void pic_put(pic * p, int x, int y, const unsigned char * c)
+//    pic_core.h lines 130-138
+func pic_put
+  param p_o_a
+  param x
+  param y
+  param c
+  local l0
+  // pic_core.h:130  if ((unsigned)x >= (unsigned)p->sw || (unsigned)y >= (unsigned)p->sh) return;
+  get p_o_a
+  load 104
+  get x
+  le_u
+  eqz
+  if
+    get p_o_a
+    load 108
+    get y
+    le_u
+    branch 0
+    // pic_core.h:131  if (p->scale == 1) {
+    get p_o_a
+    load 112
+    tee l0
+    push 1
+    ne
+    eqz
+    if
+      // pic_core.h:132  o = p->out + ((unsigned)y * p->ow + x) * 4;
+      get p_o_a
+      load 124
+      get p_o_a
+      load 116
+      get y
+      mul
+      get x
+      add
+      push 2
+      shl
+      add
+      tee p_o_a
+      get c
+      load8
+      store8
+      // pic_core.h:133  o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; o[3] = c[3];
+      get p_o_a
+      get c
+      load8 1
+      store8 1
+      get p_o_a
+      get c
+      load8 2
+      store8 2
+      get p_o_a
+      get c
+      load8 3
+      store8 3
+      // pic_core.h:138  }
+      return
+    end
+    // pic_core.h:136  a = p->acc + ((unsigned)(y / p->scale) * p->ow + x / p->scale) * 5;
+    get p_o_a
+    load 128
+    get p_o_a
+    load 116
+    get y
+    get l0
+    div
+    mul
+    get x
+    get l0
+    div
+    add
+    push 10
+    mul
+    add
+    tee p_o_a
+    get p_o_a
+    load16
+    get c
+    load8
+    add
+    store16
+    // pic_core.h:137  a[0] += c[0]; a[1] += c[1]; a[2] += c[2]; a[3] += c[3]; a[4]++;
+    get p_o_a
+    get p_o_a
+    load16 2
+    get c
+    load8 1
+    add
+    store16 2
+    get p_o_a
+    get p_o_a
+    load16 4
+    get c
+    load8 2
+    add
+    store16 4
+    get c
+    load8 3
+    set x
+    get p_o_a
+    get p_o_a
+    load16 8
+    push 1
+    add
+    store16 8
+    get p_o_a
+    get x
+    get p_o_a
+    load16 6
+    add
+    store16 6
+  end
+end
+
+// C: int high_bit(unsigned int z)
+//    bmp_neos.c lines 19-26
+func high_bit -> i32
+  param z
+  local l0
+  local n
+  // bmp_neos.c:19  if (z == 0) return -1;
+  get z
+  eqz
+  if
+    push -1
+    return
+  end
+  // bmp_neos.c:26  }
+  get z
+  push 65535
+  gt_u
+  tee l0
+  push 4
+  shl
+  tee n
+  push 8
+  or
+  get n
+  get z
+  push 16
+  shr_u
+  get z
+  get l0
+  select
+  tee z
+  push 255
+  gt_u
+  tee l0
+  select
+  tee n
+  push 4
+  or
+  get n
+  get z
+  push 8
+  shr_u
+  get z
+  get l0
+  select
+  tee z
+  push 15
+  gt_u
+  tee l0
+  select
+  tee n
+  push 2
+  or
+  get n
+  get z
+  push 4
+  shr_u
+  get z
+  get l0
+  select
+  tee z
+  push 3
+  gt_u
+  tee l0
+  select
+  get z
+  push 2
+  shr_u
+  get z
+  get l0
+  select
+  push 1
+  gt_u
+  add
+end
+
+// C: int bitcount(unsigned int a)
+//    bmp_neos.c lines 29-35
+func bitcount -> i32
+  param a
+  // bmp_neos.c:29  {
+  get a
+  push 1
+  shr_u
+  push 1431655765
+  and
+  get a
+  push 1431655765
+  and
+  add
+  tee a
+  push 2
+  shr_u
+  push 858993459
+  and
+  get a
+  push 858993459
+  and
+  add
+  tee a
+  push 4
+  shr_u
+  get a
+  add
+  push 252645135
+  and
+  tee a
+  push 8
+  shr_u
+  get a
+  add
+  tee a
+  push 16
+  shr_u
+  get a
+  add
+  push 63
+  and
+end
+
+// C: int shiftsigned(unsigned int v, int shift, int bits)
+//    bmp_neos.c lines 40-45
+func shiftsigned -> i32
+  param v
+  param shift
+  param bits
+  local l0
+  // bmp_neos.c:40  {
+  get bits
+  push 2
+  shl
+  tee l0
+  push 65728
+  add
+  load
+  get v
+  push 0
+  get shift
+  sub
+  shl
+  get v
+  get shift
+  shr_u
+  get shift
+  push 0
+  lt
+  select
+  push 8
+  get bits
+  sub
+  shr_u
+  mul
+  get l0
+  push 65776
+  add
+  load
+  shr
+end
+
+// C: void * calloc(size_t n, size_t elem)
+//    nano-calloc.c lines 39-48
+func calloc -> i32
+  param n
+  param elem
+  local l0
+  // nano-calloc.c:39  {
+  global_get __stack_pointer
+  push 16
+  sub
+  tee l0
+  global_set __stack_pointer
+  // nano-calloc.c:42  if (mul_overflow (n, elem, &bytes))
+  block
+    get n
+    get elem
+    get l0
+    push 12
+    add
+    call mul_overflow_size_t
+    eqz
+    eqz
+    if
+      // nano-calloc.c:44  errno = ENOMEM;
+      call __errno_location
+      push 12
+      store
+      push 0
+      set elem
+      jump 1
+    end
+    // nano-calloc.c:47  return malloc(bytes);
+    get l0
+    load 12
+    call malloc
+    set elem
+  end
+  // nano-calloc.c:48  }
+  get l0
+  push 16
+  add
+  global_set __stack_pointer
+  get elem
+end
+
+// C: int mul_overflow_size_t(size_t a, size_t b, size_t * res)
+//    mul_overflow.h lines 14-37
+func mul_overflow_size_t -> i32
+  param a
+  param b
+  param res
+  local __sa
+  local __sb
+  local __sc
+  local __sd
+  local __m0
+  local __m1
+  local __m2
+  local __m3
+  local __m4
+  local __m5
+  // mul_overflow.h:14  if (res)
+  get res
+  eqz
+  eqz
+  if
+    // mul_overflow.h:15  *res = a * b;
+    get res
+    get b
+    get a
+    mul
+    store
+  end
+  push 0
+  set res
+  // mul_overflow.h:18  if (a == 0 || b == 0)
+  get a
+  eqz
+  eqz
+  if
+    get b
+    eqz
+    branch 0
+    // mul_overflow.h:31  if ( (a > SIZE_MAX / b) || (b > SIZE_MAX / a)) {
+    get b
+    push 0    // an unsigned 32-bit value widened to 64 bits
+    get a
+    push 0    // an unsigned 32-bit value widened to 64 bits
+    drop  set __sc  drop  tee __sa  get __sc  mul  get __sa  push 65535
+    and  set __m0  get __sa  push 16  shr_u  set __m1  get __sc  push 65535
+    and  set __m2  get __sc  push 16  shr_u  set __m3  get __m0  get __m3
+    mul  set __m4  get __m1  get __m2  mul  set __m5  get __m1  get __m3
+    mul  get __m4  push 16  shr_u  add  get __m5  push 16  shr_u
+    add  get __m0  get __m2  mul  push 16  shr_u  get __m4  push 65535
+    and  add  get __m5  push 65535  and  add  push 16  shr_u
+    add    // a * b, two 32-bit values to 64 bits (inline)
+    // (the count 32, written into the shift below)
+    set __sb  drop  get __sb  push 0    // a shr_u by 32 (64-bit, inline)
+    drop    // (32-bit) of a 64-bit value: its low half
+    push 0
+    ne
+    set res
+  end
+  // mul_overflow.h:37  }
+  get res
+end
+
+// C: void free(void * free_p)
+//    nano-free.c lines 46-120
+func free
+  param free_p
+  local r
+  local r_2
+  local l2
+  // nano-free.c:46  if (free_p == NULL) return;
+  get free_p
+  eqz
+  eqz
+  if
+    // nano-free.c:63  if (!__malloc_bins_off && _size(p_to_free) < MALLOC_BIN_MAX)
+    get free_p
+    push 0
+    store
+    // nano-free.c:63  if (!__malloc_bins_off && _size(p_to_free) < MALLOC_BIN_MAX)
+    push 0
+    load 84676
+    eqz
+    if
+      get free_p
+      call _size
+      tee r
+      push 511
+      gt_u
+      branch 0
+      // nano-free.c:66  p_to_free->next = __malloc_bins[b];
+      get free_p
+      push 84416
+      get r
+      push 1
+      shr_u
+      push 2147483644
+      and
+      add
+      tee r
+      load
+      store
+      // nano-free.c:67  __malloc_bins[b] = p_to_free;
+      get r
+      get free_p
+      store
+      // nano-free.c:120  }
+      return
+    end
+    push 84672
+    set r_2
+    // nano-free.c:71  for (p = &__malloc_free_list; (r = *p) != NULL; p = &r->next)
+    block
+      block
+        loop
+          get r_2
+          load
+          tee r
+          eqz
+          branch 1
+          // nano-free.c:74  if (p_to_free <= r) {
+          get r
+          get free_p
+          lt_u
+          eqz
+          if
+            // nano-free.c:77  if (p_to_free == r)
+            get r
+            get free_p
+            ne
+            branch 2
+            // nano-free.c:79  errno = ENOMEM;
+            call __errno_location
+            push 12
+            store
+            // nano-free.c:120  }
+            return
+          end
+          get r
+          set r_2
+          // nano-free.c:87  if (chunk_after(r) == p_to_free)
+          get r
+          call chunk_after
+          get free_p
+          ne
+          branch 0
+        end
+        // nano-free.c:89  *_size_ref(r) += _size(p_to_free);
+        get free_p
+        call _size
+        set free_p
+        get r
+        call _size_ref
+        tee r_2
+        get free_p
+        get r_2
+        load
+        add
+        store
+        // nano-free.c:91  r = r->next;
+        get r
+        load
+        set r_2
+        get r
+        set free_p
+        jump 1
+      end
+      // nano-free.c:97  p_to_free->next = r;
+      get free_p
+      get r
+      store
+      // nano-free.c:98  *p = p_to_free;
+      get r_2
+      get free_p
+      store
+      get r
+      set r_2
+    end
+    // nano-free.c:103  if (chunk_after(p_to_free) == r)
+    get free_p
+    call chunk_after
+    get r_2
+    ne
+    branch 0
+    // nano-free.c:111  *_size_ref(p_to_free) += _size(r);
+    get r_2
+    call _size
+    set r
+    get free_p
+    call _size_ref
+    tee l2
+    get r
+    get l2
+    load
+    add
+    store
+    // nano-free.c:115  p_to_free->next = r->next;
+    get free_p
+    get r_2
+    load
+    store
+  end
+end
+
+// C: size_t _size(chunk_t * chunk)
+//    nano-malloc.h lines 126
+func _size -> i32
+  param chunk
+  // nano-malloc.h:126  return *_size_ref(chunk);
+  get chunk
+  call _size_ref
+  load
+end
+
+// C: chunk_t * chunk_after(chunk_t * c)
+//    nano-malloc.h lines 211
+func chunk_after -> i32
+  param c
+  // nano-malloc.h:211  return (chunk_t *) ((char *) c + _size(c));
+  get c
+  get c
+  call _size
+  add
+end
+
+// C: size_t * _size_ref(chunk_t * chunk)
+//    nano-malloc.h lines 120-121
+func _size_ref -> i32
+  param chunk
+  // nano-malloc.h:120  {
+  get chunk
+  push -4
+  add
+end
+
+// C: void cfree(void * ptr)
+//    nano-free.c lines 131-132
+func cfree
+  param ptr
+  // nano-free.c:131  free(ptr);
+  get ptr
+  call free
+end
+
+// C: _Bool __malloc_grow_chunk(chunk_t * c, size_t new_size)
+//    nano-malloc.c lines 123-146
+func __malloc_grow_chunk -> i32
+  param c
+  param new_size_heap
+  local chunk_e
+  local add_size
+  // nano-malloc.c:123  char *chunk_e = chunk_end(c);
+  get c
+  call chunk_end
+  tee chunk_e
+  push 0
+  load 84400
+  ne
+  // nano-malloc.c:125  if (chunk_e != __malloc_sbrk_top)
+  eqz
+  if
+    // nano-malloc.c:127  size_t add_size = MAX(MALLOC_MINSIZE, new_size - _size(c));
+    get new_size_heap
+    get c
+    call _size_2
+    sub
+    tee new_size_heap
+    push 8
+    get new_size_heap
+    push 8
+    gt_u
+    select
+    tee add_size
+    call __malloc_sbrk_aligned
+    tee new_size_heap
+    get chunk_e
+    ne
+    // nano-malloc.c:133  if (heap == chunk_e)
+    eqz
+    if
+      // nano-malloc.c:136  *_size_ref(c) += add_size;
+      get c
+      call _size_ref_2
+      tee c
+      get c
+      load
+      get add_size
+      add
+      store
+      push 1
+      return
+    end
+    // nano-malloc.c:146  }
+    get new_size_heap
+    push -1
+    eq
+    branch 0
+    // nano-malloc.c:140  if (heap != (char *) -1)
+    get new_size_heap
+    push 4
+    add
+    get add_size
+    call make_free_chunk
+  end
+  // nano-malloc.c:143  make_free_chunk((chunk_t *) (heap + MALLOC_HEAD), add_size);
+  push 0
+end
+
+// C: void * chunk_end(chunk_t * c)
+//    nano-malloc.h lines 203-204
+func chunk_end -> i32
+  param c_s
+  // nano-malloc.h:203  size_t *s = _size_ref(c);
+  get c_s
+  call _size_ref_2
+  tee c_s
+  get c_s
+  load
+  add
+end
+
+// C: size_t _size(chunk_t * chunk)
+//    nano-malloc.h lines 126
+func _size_2 -> i32
+  param chunk
+  // nano-malloc.h:126  return *_size_ref(chunk);
+  get chunk
+  call _size_ref_2
+  load
+end
+
+// C: void * __malloc_sbrk_aligned(size_t s)
+//    nano-malloc.c lines 70-118
+func __malloc_sbrk_aligned -> i32
+  param s_d_align_p
+  local l0
+  local p_adjust
+  local l2
+  // nano-malloc.c:70  {
+  push -1
+  set l0
+  get s_d_align_p
+  push 0
+  lt
+  // nano-malloc.c:83  if (d < 0)
+  eqz
+  if
+    // nano-malloc.c:86  p = sbrk(d);
+    get s_d_align_p
+    call sbrk
+    tee p_adjust
+    push -1
+    eq
+    branch 0
+    // nano-malloc.c:92  __malloc_sbrk_top = p + s;
+    push 0
+    get p_adjust
+    get s_d_align_p
+    add
+    tee l2
+    store 84400
+    get p_adjust
+    push 19
+    add
+    push -16
+    and
+    push -4
+    add
+    tee s_d_align_p
+    get p_adjust
+    eq
+    // nano-malloc.c:100  if (align_p != p)
+    eqz
+    if
+      // nano-malloc.c:108  intptr_t adjust = align_p - p;
+      get s_d_align_p
+      get p_adjust
+      sub
+      tee p_adjust
+      call sbrk
+      get l2
+      ne
+      branch 1
+      // nano-malloc.c:112  __malloc_sbrk_top = extra + adjust;
+      push 0
+      get l2
+      get p_adjust
+      add
+      store 84400
+    end
+    push 0
+    load 84680
+    // nano-malloc.c:114  if (__malloc_sbrk_start == NULL)
+    eqz
+    if
+      // nano-malloc.c:115  __malloc_sbrk_start = align_p;
+      push 0
+      get s_d_align_p
+      store 84680
+    end
+    get s_d_align_p
+    set l0
+  end
+  // nano-malloc.c:118  }
+  get l0
+end
+
+// C: size_t * _size_ref(chunk_t * chunk)
+//    nano-malloc.h lines 120-121
+func _size_ref_2 -> i32
+  param chunk
+  // nano-malloc.h:120  {
+  get chunk
+  push -4
+  add
+end
+
+// C: void make_free_chunk(chunk_t * c, size_t size)
+//    nano-malloc.h lines 244-246
+func make_free_chunk
+  param c
+  param size
+  // nano-malloc.h:244  _set_size(c, size);
+  get c
+  get size
+  call _set_size
+  // nano-malloc.h:245  __malloc_free(chunk_to_ptr(c));
+  get c
+  call free
+end
+
+// C: void _set_size(chunk_t * chunk, size_t size)
+//    nano-malloc.h lines 131-132
+func _set_size
+  param chunk
+  param size
+  // nano-malloc.h:131  *_size_ref(chunk) = size;
+  get chunk
+  call _size_ref_2
+  get size
+  store
+end
+
+// C: void * malloc(size_t s)
+//    nano-malloc.c lines 155-243
+func malloc -> i32
+  param s_r_blob
+  local alloc_size
+  local r_rem
+  local l2
+  local s
+  // nano-malloc.c:155  {
+  get s_r_blob
+  push -36
+  lt_u
+  // nano-malloc.c:160  if (s > MALLOC_MAXSIZE)
+  eqz
+  if
+    // nano-malloc.c:162  errno = ENOMEM;
+    call __errno_location
+    push 12
+    store
+    push 0
+    return
+  end
+  // nano-malloc.c:166  alloc_size = chunk_size(s);
+  block
+    get s_r_blob
+    call chunk_size
+    tee alloc_size
+    push 512
+    ge_u
+    // nano-malloc.c:171  if (alloc_size < MALLOC_BIN_MAX && (r = __malloc_bins[alloc_size >> MALLOC_BIN_SHIFT]) ...
+    eqz
+    if
+      get alloc_size
+      push 1
+      shr_u
+      push 2147483644
+      and
+      push 84416
+      add
+      tee r_rem
+      load
+      tee s_r_blob
+      eqz
+      branch 0
+      // nano-malloc.c:173  __malloc_bins[alloc_size >> MALLOC_BIN_SHIFT] = r->next;
+      get r_rem
+      get s_r_blob
+      load
+      store
+      jump 1
+    end
+    // nano-malloc.c:178  for (p = &__malloc_free_list; (r = *p) != NULL; p = &r->next)
+    block
+      block
+        loop
+          push 0
+          load 84672
+          tee r_rem
+          eqz
+          eqz
+          if
+            push 84672
+            set l2
+            loop
+              get r_rem
+              tee s_r_blob
+              call _size_2
+              tee r_rem
+              get alloc_size
+              lt_u
+              // nano-malloc.c:180  if (_size(r) >= alloc_size)
+              eqz
+              if
+                // nano-malloc.c:182  size_t rem = _size(r) - alloc_size;
+                get r_rem
+                get alloc_size
+                sub
+                tee r_rem
+                push 8
+                lt_u
+                // nano-malloc.c:184  if (rem >= MALLOC_MINSIZE)
+                eqz
+                if
+                  // nano-malloc.c:190  chunk_t *s = (chunk_t *)((char *)r + alloc_size);
+                  get s_r_blob
+                  get alloc_size
+                  add
+                  tee s
+                  get r_rem
+                  call _set_size
+                  // nano-malloc.c:192  s->next = r->next;
+                  get s
+                  get s_r_blob
+                  load
+                  store
+                  // nano-malloc.c:193  *p = s;
+                  get l2
+                  get s
+                  store
+                  jump 6
+                end
+                // nano-malloc.c:202  *p = r->next;
+                get l2
+                get s_r_blob
+                load
+                store
+                jump 6
+              end
+              // nano-malloc.c:206  if (!r->next && __malloc_grow_chunk(r, alloc_size))
+              get s_r_blob
+              load
+              tee r_rem
+              eqz
+              if
+                get s_r_blob
+                get alloc_size
+                call __malloc_grow_chunk
+                set s
+                get s_r_blob
+                load
+                set r_rem
+                get s
+                eqz
+                branch 0
+                // nano-malloc.c:211  *p = r->next;
+                get l2
+                get r_rem
+                store
+                jump 6
+              end
+              get s_r_blob
+              set l2
+              // nano-malloc.c:178  for (p = &__malloc_free_list; (r = *p) != NULL; p = &r->next)
+              get r_rem
+              branch 0
+            end
+          end
+          // nano-malloc.c:219  void *blob = __malloc_sbrk_aligned(alloc_size);
+          get alloc_size
+          call __malloc_sbrk_aligned
+          tee s_r_blob
+          push -1
+          ne
+          branch 1
+          // nano-malloc.c:225  if (__malloc_bins_flush())
+          call __malloc_bins_flush
+          branch 0
+        end
+        // nano-malloc.c:227  errno = ENOMEM;
+        call __errno_location
+        push 12
+        store
+        push 0
+        push 1
+        if    // (always: a return the checker can follow)
+          return
+        end
+        // (never runs: keeps the checker's count of the stack)
+        drop
+      end
+      // nano-malloc.c:231  r = blob_to_chunk(blob);
+      get s_r_blob
+      call blob_to_chunk
+      set s_r_blob
+    end
+    get s_r_blob
+    get alloc_size
+    call _set_size
+  end
+  get s_r_blob
+  push 0
+  get alloc_size
+  push -4
+  add
+  call memset
+end
+
+// C: size_t chunk_size(size_t malloc_size)
+//    nano-malloc.h lines 217-229
+func chunk_size -> i32
+  param malloc_size
+  // nano-malloc.h:217  {
+  get malloc_size
+  push 15
+  add
+  push -16
+  and
+  push 16
+  add
+end
+
+// C: int __malloc_bins_flush(void)
+//    nano-malloc.c lines 44-54
+func __malloc_bins_flush -> i32
+  local l0
+  local i
+  local l2
+  local c
+  // nano-malloc.c:44  __malloc_bins_off = 1;
+  push 0
+  set l0
+  push 0
+  push 1
+  store 84676
+  push 0
+  set i
+  loop
+    get i
+    push 2
+    shl
+    push 84416
+    add
+    tee l2
+    load
+    tee c
+    eqz
+    // nano-malloc.c:47  while ((c = __malloc_bins[i]) != NULL) {
+    eqz
+    if
+      // nano-malloc.c:48  __malloc_bins[i] = c->next;
+      loop
+        get l2
+        get c
+        load
+        store
+        // nano-malloc.c:49  free(chunk_to_ptr(c));
+        get c
+        call free
+        // nano-malloc.c:47  while ((c = __malloc_bins[i]) != NULL) {
+        get l2
+        load
+        tee c
+        branch 0
+      end
+      push 1
+      set l0
+    end
+    get i
+    push 1
+    add
+    tee i
+    push 64
+    ne
+    branch 0
+  end
+  // nano-malloc.c:53  __malloc_bins_off = 0;
+  push 0
+  push 0
+  store 84676
+  // nano-malloc.c:54  return any;
+  get l0
+end
+
+// C: chunk_t * blob_to_chunk(void * blob)
+//    nano-malloc.h lines 188-189
+func blob_to_chunk -> i32
+  param blob
+  // nano-malloc.h:188  {
+  get blob
+  push 4
+  add
+end
+
+// C: int * __errno_location(void)
+//    errno.c lines 9
+func __errno_location -> i32
+  // errno.c:9  return &errno_val;
+  push 84684
+end
+
+// C: void * sbrk(intptr_t n)
+//    sbrk.c lines 22-47
+func sbrk -> i32
+  param n
+  local old_at
+  local l1
+  local l2
+  // sbrk.c:22  if (!cur) {
+  push 0
+  load 84688
+  tee old_at
+  eqz
+  if
+    push 0
+    push 131072
+    store 84692
+    // sbrk.c:23  cur = __heap_base;
+    push 84704
+    set old_at
+    push 0
+    push 84704
+    store 84688
+  end
+  get n
+  push -1
+  gt
+  // sbrk.c:26  if (n < 0) {
+  eqz
+  if
+    // sbrk.c:27  errno = ENOMEM;
+    call __errno_location
+    push 12
+    store
+    push -1
+    return
+  end
+  // sbrk.c:30  if ((uintptr_t)n > (uintptr_t)(end - cur)) {
+  block
+    push 0
+    load 84692
+    get old_at
+    sub
+    get n
+    ge_u
+    eqz
+    if
+      get n
+      push 65535
+      add
+      tee l1
+      push 16
+      shr_u
+      mem_grow
+      tee old_at
+      push 0
+      lt
+      branch 1
+      // sbrk.c:41  if (at != end) cur = at;
+      push 0
+      load 84692
+      set l2
+      push 0
+      get old_at
+      push 16
+      shl
+      tee old_at
+      get l1
+      push -65536
+      and
+      add
+      store 84692
+      // sbrk.c:41  if (at != end) cur = at;
+      push 0
+      load 84688
+      get old_at
+      get l2
+      get old_at
+      eq
+      select
+      set old_at
+    end
+    push 0
+    get old_at
+    get n
+    add
+    store 84688
+    // sbrk.c:47  }
+    get old_at
+    push 1
+    if    // (always: a return the checker can follow)
+      return
+    end
+    // (never runs: keeps the checker's count of the stack)
+    drop
+  end
+  // sbrk.c:35  errno = ENOMEM;
+  call __errno_location
+  push 12
+  store
+  push -1
+end
+
+// C: void * memcpy(restrict  dest, restrict  src, size_t n)
+//    memcpy.c lines 6-124
+func memcpy -> i32
+  param dest_d
+  param src_s
+  param n_w
+  local l0
+  local d
+  local n
+  local l3
+  local d_2
+  local x
+  local __a
+  local __ylo
+  local __yhi
+  local __case
+  // memcpy.c:6  {
+  block
+    get src_s
+    push 3
+    and
+    eqz
+    // memcpy.c:23  for (; (uintptr_t)s % 4 && n; n--) *d++ = *s++;
+    eqz
+    if
+      get n_w
+      eqz
+      branch 0
+      get src_s
+      push 1
+      add
+      set l0
+      get dest_d
+      set d
+      loop
+        get d
+        get src_s
+        load8
+        store8
+        get n_w
+        push -1
+        add
+        set n
+        get d
+        push 1
+        add
+        set d
+        get src_s
+        push 1
+        add
+        set src_s
+        get l0
+        push 3
+        and
+        eqz
+        branch 2
+        get l0
+        push 1
+        add
+        set l0
+        get n_w
+        push 1
+        ne
+        set l3
+        get n
+        set n_w
+        get l3
+        branch 0
+        jump 2
+      end
+    end
+    get n_w
+    set n
+    get dest_d
+    set d
+  end
+  block
+    block
+      get d
+      push 3
+      and
+      tee l0
+      // memcpy.c:25  if ((uintptr_t)d % 4 == 0) {
+      eqz
+      if
+        get n
+        push 16
+        lt_u
+        // memcpy.c:26  for (; n>=16; s+=16, d+=16, n-=16) {
+        eqz
+        if
+          // memcpy.c:27  *(u32 *)(d+0) = *(u32 *)(s+0);
+          loop
+            get d
+            get src_s
+            tee __a  load  get __a  load 4    // a 64-bit load: low word, high word
+            set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
+            // memcpy.c:29  *(u32 *)(d+8) = *(u32 *)(s+8);
+            get d
+            get src_s
+            tee __a  load 8  get __a  load 12    // a 64-bit load: low word, high word
+            set __yhi  set __ylo  tee __a  get __ylo  store 8  get __a  get __yhi  store 12    // a 64-bit store: low word, high word
+            get d
+            push 16
+            add
+            set d
+            // memcpy.c:26  for (; n>=16; s+=16, d+=16, n-=16) {
+            get src_s
+            push 16
+            add
+            set src_s
+            get n
+            push -16
+            add
+            tee n
+            push 15
+            gt_u
+            branch 0
+          end
+        end
+        get n
+        push 8
+        lt_u
+        // memcpy.c:32  if (n&8) {
+        eqz
+        if
+          // memcpy.c:33  *(u32 *)(d+0) = *(u32 *)(s+0);
+          get d
+          get src_s
+          tee __a  load  get __a  load 4    // a 64-bit load: low word, high word
+          set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
+          get src_s
+          push 8
+          add
+          set src_s
+          // memcpy.c:35  d += 8; s += 8;
+          get d
+          push 8
+          add
+          set d
+        end
+        get n
+        push 4
+        and
+        eqz
+        // memcpy.c:37  if (n&4) {
+        eqz
+        if
+          // memcpy.c:38  *(u32 *)(d+0) = *(u32 *)(s+0);
+          get d
+          get src_s
+          load
+          store
+          get src_s
+          push 4
+          add
+          set src_s
+          // memcpy.c:39  d += 4; s += 4;
+          get d
+          push 4
+          add
+          set d
+        end
+        get n
+        push 2
+        and
+        eqz
+        // memcpy.c:41  if (n&2) {
+        eqz
+        if
+          // memcpy.c:42  *d++ = *s++; *d++ = *s++;
+          get d
+          get src_s
+          load16
+          store16
+          get d
+          push 2
+          add
+          set d
+          get src_s
+          push 2
+          add
+          set src_s
+        end
+        get n
+        push 1
+        and
+        branch 1
+        // memcpy.c:44  if (n&1) {
+        jump 2
+      end
+      get n
+      push 32
+      lt_u
+      // memcpy.c:50  if (n >= 32) switch ((uintptr_t)d % 4) {
+      eqz
+      if
+        get src_s
+        load
+        set n_w
+        block
+          block
+            block
+              get l0
+              push -1
+              add
+              set __case
+              // switch over `__case`: 3 cases, 4 targets
+              get __case
+              push 2
+              lt_u
+              if    // cases below 2
+                get __case
+                push 1
+                lt_u
+                if    // cases below 1
+                  jump 2
+                end
+                jump 2
+              end
+              get __case
+              push 3
+              lt_u
+              if    // cases below 3
+                jump 3
+              end
+              jump 0
+            end
+            // memcpy.c:53  *d++ = *s++;
+            get d
+            get n_w
+            store8
+            get d
+            get n_w
+            push 16
+            shr_u
+            store8 2
+            // memcpy.c:55  *d++ = *s++;
+            get d
+            get n_w
+            push 8
+            shr_u
+            store8 1
+            // memcpy.c:54  *d++ = *s++;
+            get n
+            push -3
+            add
+            set n
+            // memcpy.c:56  n -= 3;
+            get d
+            push 3
+            add
+            set d_2
+            // memcpy.c:55  *d++ = *s++;
+            push 0
+            set l0
+            // memcpy.c:58  x = *(u32 *)(s+1);
+            loop
+              get d_2
+              get l0
+              add
+              tee d
+              get src_s
+              get l0
+              add
+              tee l3
+              push 4
+              add
+              load
+              tee x
+              push 8
+              shl
+              get n_w
+              push 24
+              shr_u
+              or
+              store
+              // memcpy.c:59  *(u32 *)(d+0) = (w LS 24) | (x RS 8);
+              get d
+              push 4
+              add
+              get l3
+              push 8
+              add
+              load
+              tee n_w
+              push 8
+              shl
+              get x
+              push 24
+              shr_u
+              or
+              store
+              // memcpy.c:61  *(u32 *)(d+4) = (x LS 24) | (w RS 8);
+              get d
+              push 8
+              add
+              get l3
+              push 12
+              add
+              load
+              tee x
+              push 8
+              shl
+              get n_w
+              push 24
+              shr_u
+              or
+              store
+              // memcpy.c:63  *(u32 *)(d+8) = (w LS 24) | (x RS 8);
+              get d
+              push 12
+              add
+              get l3
+              push 16
+              add
+              load
+              tee n_w
+              push 8
+              shl
+              get x
+              push 24
+              shr_u
+              or
+              store
+              // memcpy.c:65  *(u32 *)(d+12) = (x LS 24) | (w RS 8);
+              get l0
+              push 16
+              add
+              set l0
+              // memcpy.c:57  for (; n>=17; s+=16, d+=16, n-=16) {
+              get n
+              push -16
+              add
+              tee n
+              push 16
+              gt_u
+              branch 0
+            end
+            // memcpy.c:100  if (n&16) {
+            get d_2
+            get l0
+            add
+            set d
+            get src_s
+            get l0
+            add
+            push 3
+            add
+            set src_s
+            jump 2
+          end
+          // memcpy.c:71  *d++ = *s++;
+          get d
+          get n_w
+          store16
+          get n
+          push -2
+          add
+          set n
+          // memcpy.c:72  n -= 2;
+          get d
+          push 2
+          add
+          set d_2
+          // memcpy.c:71  *d++ = *s++;
+          push 0
+          set l0
+          // memcpy.c:74  x = *(u32 *)(s+2);
+          loop
+            get d_2
+            get l0
+            add
+            tee d
+            get src_s
+            get l0
+            add
+            tee l3
+            push 4
+            add
+            load
+            tee x
+            push 16
+            shl
+            get n_w
+            push 16
+            shr_u
+            or
+            store
+            // memcpy.c:75  *(u32 *)(d+0) = (w LS 16) | (x RS 16);
+            get d
+            push 4
+            add
+            get l3
+            push 8
+            add
+            load
+            tee n_w
+            push 16
+            shl
+            get x
+            push 16
+            shr_u
+            or
+            store
+            // memcpy.c:77  *(u32 *)(d+4) = (x LS 16) | (w RS 16);
+            get d
+            push 8
+            add
+            get l3
+            push 12
+            add
+            load
+            tee x
+            push 16
+            shl
+            get n_w
+            push 16
+            shr_u
+            or
+            store
+            // memcpy.c:79  *(u32 *)(d+8) = (w LS 16) | (x RS 16);
+            get d
+            push 12
+            add
+            get l3
+            push 16
+            add
+            load
+            tee n_w
+            push 16
+            shl
+            get x
+            push 16
+            shr_u
+            or
+            store
+            // memcpy.c:81  *(u32 *)(d+12) = (x LS 16) | (w RS 16);
+            get l0
+            push 16
+            add
+            set l0
+            // memcpy.c:73  for (; n>=18; s+=16, d+=16, n-=16) {
+            get n
+            push -16
+            add
+            tee n
+            push 17
+            gt_u
+            branch 0
+          end
+          // memcpy.c:100  if (n&16) {
+          get d_2
+          get l0
+          add
+          set d
+          get src_s
+          get l0
+          add
+          push 2
+          add
+          set src_s
+          jump 1
+        end
+        // memcpy.c:86  *d++ = *s++;
+        get d
+        get n_w
+        store8
+        get n
+        push -1
+        add
+        set n
+        // memcpy.c:87  n -= 1;
+        get d
+        push 1
+        add
+        set d_2
+        // memcpy.c:86  *d++ = *s++;
+        push 0
+        set l0
+        // memcpy.c:89  x = *(u32 *)(s+3);
+        loop
+          get d_2
+          get l0
+          add
+          tee d
+          get src_s
+          get l0
+          add
+          tee l3
+          push 4
+          add
+          load
+          tee x
+          push 24
+          shl
+          get n_w
+          push 8
+          shr_u
+          or
+          store
+          // memcpy.c:90  *(u32 *)(d+0) = (w LS 8) | (x RS 24);
+          get d
+          push 4
+          add
+          get l3
+          push 8
+          add
+          load
+          tee n_w
+          push 24
+          shl
+          get x
+          push 8
+          shr_u
+          or
+          store
+          // memcpy.c:92  *(u32 *)(d+4) = (x LS 8) | (w RS 24);
+          get d
+          push 8
+          add
+          get l3
+          push 12
+          add
+          load
+          tee x
+          push 24
+          shl
+          get n_w
+          push 8
+          shr_u
+          or
+          store
+          // memcpy.c:94  *(u32 *)(d+8) = (w LS 8) | (x RS 24);
+          get d
+          push 12
+          add
+          get l3
+          push 16
+          add
+          load
+          tee n_w
+          push 24
+          shl
+          get x
+          push 8
+          shr_u
+          or
+          store
+          // memcpy.c:96  *(u32 *)(d+12) = (x LS 8) | (w RS 24);
+          get l0
+          push 16
+          add
+          set l0
+          // memcpy.c:88  for (; n>=19; s+=16, d+=16, n-=16) {
+          get n
+          push -16
+          add
+          tee n
+          push 18
+          gt_u
+          branch 0
+        end
+        // memcpy.c:100  if (n&16) {
+        get d_2
+        get l0
+        add
+        set d
+        get src_s
+        get l0
+        add
+        push 1
+        add
+        set src_s
+      end
+      get n
+      push 16
+      lt_u
+      eqz
+      if
+        // memcpy.c:101  *d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+        get d
+        get src_s
+        load8
+        store8
+        get d
+        get src_s
+        load 1
+        store 1
+        // memcpy.c:102  *d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+        get d
+        get src_s
+        tee __a  load 5  get __a  load 9    // a 64-bit load: low word, high word
+        set __yhi  set __ylo  tee __a  get __ylo  store 5  get __a  get __yhi  store 9    // a 64-bit store: low word, high word
+        // memcpy.c:104  *d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+        get d
+        get src_s
+        load16 13
+        store16 13
+        get d
+        get src_s
+        load8 15
+        store8 15
+        get d
+        push 16
+        add
+        set d
+        get src_s
+        push 16
+        add
+        set src_s
+      end
+      get n
+      push 8
+      and
+      eqz
+      // memcpy.c:106  if (n&8) {
+      eqz
+      if
+        // memcpy.c:107  *d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+        get d
+        get src_s
+        tee __a  load  get __a  load 4    // a 64-bit load: low word, high word
+        set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
+        get d
+        push 8
+        add
+        set d
+        // memcpy.c:108  *d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+        get src_s
+        push 8
+        add
+        set src_s
+      end
+      get n
+      push 4
+      and
+      eqz
+      // memcpy.c:110  if (n&4) {
+      eqz
+      if
+        // memcpy.c:111  *d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+        get d
+        get src_s
+        load
+        store
+        get d
+        push 4
+        add
+        set d
+        get src_s
+        push 4
+        add
+        set src_s
+      end
+      get n
+      push 2
+      and
+      eqz
+      // memcpy.c:113  if (n&2) {
+      eqz
+      if
+        // memcpy.c:114  *d++ = *s++; *d++ = *s++;
+        get d
+        get src_s
+        load16
+        store16
+        get d
+        push 2
+        add
+        set d
+        get src_s
+        push 2
+        add
+        set src_s
+      end
+      get n
+      push 1
+      and
+      eqz
+      branch 1
+    end
+    // memcpy.c:116  if (n&1) {
+    get d
+    get src_s
+    load8
+    store8
+  end
+  // memcpy.c:124  }
+  get dest_d
+end
+
+// C: void * memset(void * dest, int c, size_t n)
+//    memset.c lines 13-90
+func memset -> i32
+  param dest_s
+  param c_s_c32
+  param n
+  local s
+  local n_k
+  local k
+  local c64_lo
+  local c64_hi
+  local __sa
+  local __sb
+  local __sc
+  local __sd
+  local __m0
+  local __m1
+  local __m2
+  local __m3
+  local __m4
+  local __m5
+  local __a
+  local __ylo
+  local __yhi
+  // memset.c:13  if (!n) return dest;
+  get n
+  eqz
+  eqz
+  if
+    // memset.c:14  s[0] = c;
+    get dest_s
+    get c_s_c32
+    store8
+    // memset.c:15  s[n-1] = c;
+    get dest_s
+    get n
+    add
+    tee s
+    push -1
+    add
+    get c_s_c32
+    store8
+    get n
+    push 3
+    lt_u
+    branch 0
+    // memset.c:18  s[2] = c;
+    get dest_s
+    get c_s_c32
+    store8 2
+    // memset.c:17  s[1] = c;
+    get dest_s
+    get c_s_c32
+    store8 1
+    get s
+    push -3
+    add
+    get c_s_c32
+    store8
+    // memset.c:20  s[n-3] = c;
+    get s
+    push -2
+    add
+    get c_s_c32
+    store8
+    // memset.c:19  s[n-2] = c;
+    get n
+    push 7
+    lt_u
+    branch 0
+    // memset.c:22  s[3] = c;
+    get dest_s
+    get c_s_c32
+    store8 3
+    get s
+    push -4
+    add
+    get c_s_c32
+    store8
+    // memset.c:23  s[n-4] = c;
+    get n
+    push 9
+    lt_u
+    branch 0
+    // memset.c:24  if (n <= 8) return dest;
+    get dest_s
+    push 0
+    get dest_s
+    sub
+    push 3
+    and
+    tee n_k
+    add
+    tee s
+    get c_s_c32
+    push 255
+    and
+    push 16843009
+    mul
+    tee c_s_c32
+    store
+    // memset.c:33  n -= k;
+    get s
+    get n
+    get n_k
+    sub
+    push -4
+    and
+    tee n_k
+    add
+    tee n
+    push -4
+    add
+    get c_s_c32
+    store
+    // memset.c:49  *(u32 *)(s+n-4) = c32;
+    get n_k
+    push 9
+    lt_u
+    branch 0
+    // memset.c:52  *(u32 *)(s+8) = c32;
+    get s
+    get c_s_c32
+    store 8
+    // memset.c:51  *(u32 *)(s+4) = c32;
+    get s
+    get c_s_c32
+    store 4
+    get n
+    push -8
+    add
+    get c_s_c32
+    store
+    // memset.c:54  *(u32 *)(s+n-8) = c32;
+    get n
+    push -12
+    add
+    get c_s_c32
+    store
+    // memset.c:53  *(u32 *)(s+n-12) = c32;
+    get n_k
+    push 25
+    lt_u
+    branch 0
+    // memset.c:59  *(u32 *)(s+24) = c32;
+    get s
+    get c_s_c32
+    store 24
+    // memset.c:58  *(u32 *)(s+20) = c32;
+    get s
+    get c_s_c32
+    store 20
+    // memset.c:57  *(u32 *)(s+16) = c32;
+    get s
+    get c_s_c32
+    store 16
+    // memset.c:56  *(u32 *)(s+12) = c32;
+    get s
+    get c_s_c32
+    store 12
+    get n
+    push -16
+    add
+    get c_s_c32
+    store
+    // memset.c:63  *(u32 *)(s+n-16) = c32;
+    get n
+    push -20
+    add
+    get c_s_c32
+    store
+    // memset.c:62  *(u32 *)(s+n-20) = c32;
+    get n
+    push -24
+    add
+    get c_s_c32
+    store
+    // memset.c:61  *(u32 *)(s+n-24) = c32;
+    get n
+    push -28
+    add
+    get c_s_c32
+    store
+    // memset.c:60  *(u32 *)(s+n-28) = c32;
+    get n_k
+    get s
+    push 4
+    and
+    push 24
+    or
+    tee k
+    sub
+    tee n
+    push 32
+    lt_u
+    branch 0
+    // memset.c:78  for (; n >= 32; n-=32, s+=32) {
+    get c_s_c32
+    push 0    // an unsigned 32-bit value widened to 64 bits
+    push 1  push 1    // 4294967297 (64-bit)
+    set __sd  set __sc  set __sb  tee __sa  get __sc  mul  get __sa  push 65535
+    and  set __m0  get __sa  push 16  shr_u  set __m1  get __sc  push 65535
+    and  set __m2  get __sc  push 16  shr_u  set __m3  get __m0  get __m3
+    mul  set __m4  get __m1  get __m2  mul  set __m5  get __m1  get __m3
+    mul  get __m4  push 16  shr_u  add  get __m5  push 16  shr_u
+    add  get __m0  get __m2  mul  push 16  shr_u  get __m4  push 65535
+    and  add  get __m5  push 65535  and  add  push 16  shr_u
+    add  get __sa  get __sd  mul  add  get __sb  get __sc  mul
+    add    // a * b (64-bit, inline)
+    set c64_hi  set c64_lo
+    // memset.c:70  s += k;
+    get s
+    get k
+    add
+    set c_s_c32
+    // memset.c:82  *(u64 *)(s+24) = c64;
+    loop
+      get c_s_c32
+      get c64_lo  get c64_hi
+      set __yhi  set __ylo  tee __a  get __ylo  store 24  get __a  get __yhi  store 28    // a 64-bit store: low word, high word
+      // memset.c:81  *(u64 *)(s+16) = c64;
+      get c_s_c32
+      get c64_lo  get c64_hi
+      set __yhi  set __ylo  tee __a  get __ylo  store 16  get __a  get __yhi  store 20    // a 64-bit store: low word, high word
+      // memset.c:80  *(u64 *)(s+8) = c64;
+      get c_s_c32
+      get c64_lo  get c64_hi
+      set __yhi  set __ylo  tee __a  get __ylo  store 8  get __a  get __yhi  store 12    // a 64-bit store: low word, high word
+      // memset.c:79  *(u64 *)(s+0) = c64;
+      get c_s_c32
+      get c64_lo  get c64_hi
+      set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
+      get c_s_c32
+      push 32
+      add
+      set c_s_c32
+      // memset.c:78  for (; n >= 32; n-=32, s+=32) {
+      get n
+      push -32
+      add
+      tee n
+      push 31
+      gt_u
+      branch 0
+    end
+  end
+  // memset.c:90  }
+  get dest_s
+end
+
+// C: int strcmp(const char * l, const char * r)
+//    strcmp.c lines 5-6
+func strcmp -> i32
+  param l
+  param r
+  local l0
+  local l1
+  // strcmp.c:5  for (; *l==*r && *l; l++, r++);
+  get r
+  load8
+  set l0
+  get l
+  load8
+  tee l1
+  eqz
+  eqz
+  if
+    get l1
+    get l0
+    push 255
+    and
+    ne
+    branch 0
+    get l
+    push 1
+    add
+    set l
+    get r
+    push 1
+    add
+    set r
+    loop
+      get r
+      load8
+      set l0
+      get l
+      load8
+      tee l1
+      eqz
+      branch 1
+      get l
+      push 1
+      add
+      set l
+      get r
+      push 1
+      add
+      set r
+      get l1
+      get l0
+      push 255
+      and
+      eq
+      branch 0
+    end
+  end
+  get l1
+  get l0
+  push 255
+  and
+  sub
+end
+
+// The module's init calls this for each data block: the block's text is
+// read 4 KB at a time (host_data_read_at) into the spare page and turned
+// into bytes at dst: hex: pairs of hex digits (anything else is passed
+// over); text: each character is its byte, a backslash and two hex
+// digits one byte, line ends are not bytes.
+func __nb_data
+  param blk
+  param dst
+  param n
+  param hex
+  local off
+  local got
+  local i
+  local c
+  local d
+  local v
+  local k
+  block
+    loop
+      get n push 0 le branch 1
+      push __nb_self get blk get off push 131088 push 4096 call host_data_read_at set got
+      get got push 0 le branch 1
+      get off get got add set off
+      push 0 set i
+      block
+        loop
+          get i get got ge branch 1
+          get n push 0 le branch 1
+          push 131088 get i add load8 set c
+          get i push 1 add set i
+          get c call __nb_hexval set d
+          get hex get k or
+          if
+            get d push 0 ge
+            if
+              get v push 4 shl get d or set v
+              get k push 1 add set k
+              get k get hex push 2 mul get hex eqz push 3 mul add eq
+              if
+                get dst get v store8
+                get dst push 1 add set dst
+                get n push 1 sub set n
+                push 0 set k
+                push 0 set v
+              end
+            end
+          else
+            get c push 92 eq
+            if
+              push 1 set k
+              push 0 set v
+            else
+              get c push 10 ne
+              if
+                get dst get c store8
+                get dst push 1 add set dst
+                get n push 1 sub set n
+              end
+            end
+          end
+          jump 0
+        end
+      end
+      get got push 4096 lt branch 1
+      jump 0
+    end
+  end
+end
+
+// a hex digit's value, -1 for anything else
+func __nb_hexval -> i32
+  param c
+  get c push 48 ge get c push 57 le and
+  if
+    get c push 48 sub
+    return
+  end
+  get c push 97 ge get c push 102 le and
+  if
+    get c push 87 sub
+    return
+  end
+  get c push 65 ge get c push 70 le and
+  if
+    get c push 55 sub
+    return
+  end
+  push -1
+end
+
+// str: 31 bytes at 65536, 3 C symbols together, text: \xx is a byte, line ends are not (the shell keeps 12 blocks a module):
+//   +0 (at 65536): 1 bytes, C: a string constant; segment .rodata..L.str
+//   +1 (at 65537): 6 bytes, C: a string constant; segment .rodata..L.str.1
+//   +7 (at 65543): 24 bytes, C: a string constant; segment .rodata..L.str.2
+// data str
+//| \00
+//| image\00
+//| this picture is damaged\00
+// end str
+
+// str_3: 44 bytes at 65567, 2 C symbols together, text: \xx is a byte, line ends are not (the shell keeps 12 blocks a module):
+//   +0 (at 65567): 26 bytes, C: a string constant; segment .rodata..L.str.3
+//   +26 (at 65593): 18 bytes, C: a string constant; segment .rodata..L.str.4
+// data str_3
+//| no picture in this module\00
+//| not a BMP picture\00
+// end str_3
+
+// str_5: 38 bytes at 65611 (C: a string constant; segment .rodata..L.str.5), text: \xx is a byte, line ends are not
+// data str_5
+//| this kind of picture is not shown yet\00
+// end str_5
+
+// str_6: 24 bytes at 65649 (C: a string constant; segment .rodata..L.str.6), text: \xx is a byte, line ends are not
+// data str_6
+//| this picture is too big\00
+// end str_6
+
+// str_7: 27 bytes at 65673 (C: a string constant; segment .rodata..L.str.7), text: \xx is a byte, line ends are not
+// data str_7
+//| no memory for this picture\00
+// end str_7
+
+// str_8: 26 bytes at 65700, 3 C symbols together, text: \xx is a byte, line ends are not (the shell keeps 12 blocks a module):
+//   +0 (at 65700): 4 bytes, C: a string constant; segment .rodata..L.str.8
+//   +4 (at 65704): 11 bytes, C: a string constant; segment .rodata..L.str.9
+//   +15 (at 65715): 11 bytes, C: a string constant; segment .rodata..L.str.10
+// data str_8
+//| bmp\00
+//| max_pixels\00
+//| max_source\00
+// end str_8
+
+// shiftsig: 36 bytes at 65728 (C: .rodata.shiftsigned.mul_table; segment .rodata.shiftsigned.mul_table), hex
+// data shiftsig
+//| 00000000 ff000000 55000000 49000000 11000000 21000000 41000000 81000000
+//| 01000000
+// end shiftsig
+
+// shifts_2: 36 bytes at 65776 (C: .rodata.shiftsigned.shift_table; segment .rodata.shiftsigned.shift_table), hex
+// data shifts_2
+//| 00000000 00000000 00000000 01000000 00000000 02000000 04000000 06000000
+//| 00000000
+// end shifts_2
+
+// str_11: 14 bytes at 65812, 2 C symbols together, text: \xx is a byte, line ends are not (the shell keeps 12 blocks a module):
+//   +0 (at 65812): 5 bytes, C: a string constant; segment .rodata..L.str.11
+//   +5 (at 65817): 9 bytes, C: a string constant; segment .rodata..L.str.12
+// data str_11
+//| tick\00
+//| interval\00
+// end str_11
+
+// The C this module was translated from: bmp_neos.c (block source)
+// data source
+//| /* bmp_neos.c: bmp.nb, BMP pictures (2026-12-17). The header's reading
+//|  * and the colour masks are stb_image's pieces (v2.28, public domain),
+//|  * put together again so that the file comes a piece at a time and each
+//|  * row goes straight into the small picture shown (pic_core.h): 1, 4, 8,
+//|  * 16, 24 and 32 bits a pixel, a colour table, masks, bottom-up or
+//|  * top-down. Not shown: run-length packed ones (as stb). */
+//| #define PIC_MOD "bmp"
+//| #define PIC_NOT "not a BMP picture"
+//| #define PIC_FMT_STATE \
+//|     int bpp, hsz, offset, flip, all_a; \
+//|     unsigned mr, mg, mb, ma;
+//| #include "pic_core.h"
+//|
+//| static unsigned char bpal[256][4];
+//|
+//| static int high_bit(unsigned z)
+//| {
+//|     int n = 0;
+//|     if (z == 0) return -1;
+//|     if (z >= 0x10000) { n += 16; z >>= 16; }
+//|     if (z >= 0x00100) { n += 8; z >>= 8; }
+//|     if (z >= 0x00010) { n += 4; z >>= 4; }
+//|     if (z >= 0x00004) { n += 2; z >>= 2; }
+//|     if (z >= 0x00002) { n += 1; }
+//|     return n;
+//| }
+//|
+//| static int bitcount(unsigned a)
+//| {
+//|     a = (a & 0x55555555) + ((a >> 1) & 0x55555555);
+//|     a = (a & 0x33333333) + ((a >> 2) & 0x33333333);
+//|     a = (a + (a >> 4)) & 0x0f0f0f0f;
+//|     a = (a + (a >> 8));
+//|     a = (a + (a >> 16));
+//|     return a & 0xff;
+//| }
+//|
+//| /* a field of `bits` bits to 0-255 */
+//| static int shiftsigned(unsigned v, int shift, int bits)
+//| {
+//|     static const unsigned mul_table[9] = { 0, 0xff, 0x55, 0x49, 0x11, 0x21, 0x41, 0x81, 0x01 };
+//|     static const unsigned shift_table[9] = { 0, 0, 0, 1, 0, 2, 4, 6, 0 };
+//|     if (shift < 0) v <<= -shift; else v >>= shift;
+//|     v >>= (8 - bits);
+//|     return (int)(v * mul_table[bits]) >> shift_table[bits];
+//| }
+//|
+//| static void mask_defaults(pic *p, int compress)
+//| {
+//|     if (compress == 3) return;
+//|     if (compress == 0) {
+//|         if (p->bpp == 16) { p->mr = 31u << 10; p->mg = 31u << 5; p->mb = 31u; }
+//|         else if (p->bpp == 32) { p->mr = 0xffu << 16; p->mg = 0xffu << 8; p->mb = 0xffu; p->ma = 0xffu << 24; p->all_a = 0; }
+//|         else p->mr = p->mg = p->mb = p->ma = 0;
+//|     }
+//| }
+//|
+//| static int fmt_open(pic *p)
+//| {
+//|     int compress = 0, i, hsz;
+//|     if (get8(p) != 'B' || get8(p) != 'M') return -3;
+//|     get32(p); get16(p); get16(p);
+//|     p->offset = get32(p);
+//|     p->hsz = hsz = get32(p);
+//|     p->mr = p->mg = p->mb = p->ma = 0;
+//|     p->all_a = 255;
+//|     if (p->offset < 0) return -7;
+//|     if (hsz != 12 && hsz != 40 && hsz != 56 && hsz != 108 && hsz != 124) return -3;
+//|     if (hsz == 12) { p->sw = get16(p); p->sh = get16(p); }
+//|     else { p->sw = get32(p); p->sh = get32(p); }
+//|     if (get16(p) != 1) return -7;
+//|     p->bpp = get16(p);
+//|     if (hsz != 12) {
+//|         compress = get32(p);
+//|         if (compress == 1 || compress == 2) return -5;
+//|         if (compress >= 4) return -5;
+//|         if (compress == 3 && p->bpp != 16 && p->bpp != 32) return -7;
+//|         for (i = 0; i < 5; i++) get32(p);
+//|         if (hsz == 40 || hsz == 56) {
+//|             if (hsz == 56) for (i = 0; i < 4; i++) get32(p);
+//|             if (p->bpp == 16 || p->bpp == 32) {
+//|                 if (compress == 0) mask_defaults(p, compress);
+//|                 else if (compress == 3) {
+//|                     p->mr = (unsigned)get32(p);
+//|                     p->mg = (unsigned)get32(p);
+//|                     p->mb = (unsigned)get32(p);
+//|                     if (p->mr == p->mg && p->mg == p->mb) return -7;
+//|                 } else return -7;
+//|             }
+//|         } else {
+//|             p->mr = (unsigned)get32(p);
+//|             p->mg = (unsigned)get32(p);
+//|             p->mb = (unsigned)get32(p);
+//|             p->ma = (unsigned)get32(p);
+//|             if (compress != 3) mask_defaults(p, compress);
+//|             get32(p);
+//|             for (i = 0; i < 12; i++) get32(p);
+//|             if (hsz == 124) for (i = 0; i < 4; i++) get32(p);
+//|         }
+//|     }
+//|     p->flip = p->sh > 0;
+//|     if (p->sh < 0) p->sh = -p->sh;
+//|     if (p->eof) return -7;
+//|     return 1;
+//| }
+//|
+//| static int fmt_frame(pic *p)
+//| {
+//|     int w = p->sw, h = p->sh, bpp = p->bpp, psize = 0, i, j, y, v, v2, bit, width, pad, easy = 0;
+//|     int rshift = 0, gshift = 0, bshift = 0, ashift = 0, rcount = 0, gcount = 0, bcount = 0, acount = 0;
+//|     unsigned z, all_a = (unsigned)p->all_a, mr = p->mr, mg = p->mg, mb = p->mb, ma = p->ma;
+//|     unsigned char c[4];
+//|     p->moving = 0;
+//|     if (p->hsz == 12) { if (bpp < 24) psize = (p->offset - p->bytes) / 3; }
+//|     else { if (bpp < 16) psize = (p->offset - p->bytes) >> 2; }
+//|     c[3] = 255;
+//|     if (bpp < 16) {
+//|         if (psize <= 0 || psize > 256) return -7;
+//|         for (i = 0; i < psize; i++) {
+//|             bpal[i][2] = (unsigned char)get8(p);
+//|             bpal[i][1] = (unsigned char)get8(p);
+//|             bpal[i][0] = (unsigned char)get8(p);
+//|             if (p->hsz != 12) get8(p);
+//|             bpal[i][3] = 255;
+//|         }
+//|         for (; i < 256; i++) { bpal[i][0] = bpal[i][1] = bpal[i][2] = 0; bpal[i][3] = 255; }
+//|         rd_skip(p, p->offset - p->bytes);
+//|         if (bpp == 1) width = (w + 7) >> 3;
+//|         else if (bpp == 4) width = (w + 1) >> 1;
+//|         else if (bpp == 8) width = w;
+//|         else return -7;
+//|         pad = (-width) & 3;
+//|         for (j = 0; j < h; j++) {
+//|             y = p->flip ? h - 1 - j : j;
+//|             if (bpp == 1) {
+//|                 bit = 7; v = get8(p);
+//|                 for (i = 0; i < w; i++) {
+//|                     pic_put(p, i, y, bpal[(v >> bit) & 1]);
+//|                     if (--bit < 0 && i + 1 < w) { bit = 7; v = get8(p); }
+//|                 }
+//|             } else {
+//|                 for (i = 0; i < w; i += 2) {
+//|                     v = get8(p); v2 = 0;
+//|                     if (bpp == 4) { v2 = v & 15; v >>= 4; }
+//|                     pic_put(p, i, y, bpal[v]);
+//|                     if (i + 1 == w) break;
+//|                     v = (bpp == 8) ? get8(p) : v2;
+//|                     pic_put(p, i + 1, y, bpal[v]);
+//|                 }
+//|             }
+//|             rd_skip(p, pad);
+//|             if (p->eof) break;
+//|         }
+//|         return 1;
+//|     }
+//|     rd_skip(p, p->offset - p->bytes);
+//|     if (bpp == 24) width = 3 * w;
+//|     else if (bpp == 16) width = 2 * w;
+//|     else width = 0;
+//|     pad = (-width) & 3;
+//|     if (bpp == 24) easy = 1;
+//|     else if (bpp == 32) { if (mb == 0xff && mg == 0xff00 && mr == 0x00ff0000 && ma == 0xff000000) easy = 2; }
+//|     else if (bpp != 16) return -7;
+//|     if (!easy) {
+//|         if (!mr || !mg || !mb) return -7;
+//|         rshift = high_bit(mr) - 7; rcount = bitcount(mr);
+//|         gshift = high_bit(mg) - 7; gcount = bitcount(mg);
+//|         bshift = high_bit(mb) - 7; bcount = bitcount(mb);
+//|         ashift = high_bit(ma) - 7; acount = bitcount(ma);
+//|         if (rcount > 8 || gcount > 8 || bcount > 8 || acount > 8) return -7;
+//|     }
+//|     for (j = 0; j < h; j++) {
+//|         y = p->flip ? h - 1 - j : j;
+//|         if (easy) {
+//|             for (i = 0; i < w; i++) {
+//|                 c[2] = (unsigned char)get8(p);
+//|                 c[1] = (unsigned char)get8(p);
+//|                 c[0] = (unsigned char)get8(p);
+//|                 c[3] = (unsigned char)(easy == 2 ? get8(p) : 255);
+//|                 all_a |= c[3];
+//|                 pic_put(p, i, y, c);
+//|             }
+//|         } else {
+//|             for (i = 0; i < w; i++) {
+//|                 z = (bpp == 16) ? (unsigned)get16(p) : (unsigned)get32(p);
+//|                 c[0] = (unsigned char)shiftsigned(z & mr, rshift, rcount);
+//|                 c[1] = (unsigned char)shiftsigned(z & mg, gshift, gcount);
+//|                 c[2] = (unsigned char)shiftsigned(z & mb, bshift, bcount);
+//|                 c[3] = (unsigned char)(ma ? shiftsigned(z & ma, ashift, acount) : 255);
+//|                 all_a |= c[3];
+//|                 pic_put(p, i, y, c);
+//|             }
+//|         }
+//|         rd_skip(p, pad);
+//|         if (p->eof) break;
+//|     }
+//|     if (all_a == 0) p->opaque = 1;
+//|     return 1;
+//| }
+//|
+//| static void fmt_drop(pic *p) { (void)p; }
+// end source
+
+// The C this module was translated from: pic_core.h (block source2)
+// data source2
+//| /* pic_core.h: what gif.nb and bmp.nb share (2026-12-17). A picture is
+//|  * decoded png.nb's way: the file is never held (its hexadecimal text is
+//|  * read 4 KB at a time from the picture module's block) and neither is
+//|  * the picture at its full size: each pixel goes, as it comes, into the
+//|  * small picture that will be shown (a whole shrink 1-16: sums a cell,
+//|  * then the mean). Put together from pieces: the reader, the scale and
+//|  * the calls (paint, rows, content_w, forget, stat) from picture_neos.c;
+//|  * the formats' own pieces from stb_image (gif_neos.c, bmp_neos.c).
+//|  * PIC_SLOTS pictures are kept (the least lately used gives way).
+//|  * A picture that moves (a GIF): paint shows the next one when its time
+//|  * has come, and says once, in the picture module's own footer
+//|  * (`interval`), how often its window is to be painted again.
+//|  *
+//|  * The including file sets PIC_MOD ("gif"), PIC_NOT (the words for "not
+//|  * one of mine"), PIC_FMT_STATE (its own fields of a slot) and gives
+//|  *   fmt_open(p)   the header: p->sw, p->sh; 1, or a status
+//|  *   fmt_frame(p)  the next picture's pixels through pic_put; 1, or < 0;
+//|  *                 sets p->moving and p->delay
+//|  *   fmt_drop(p)   frees what it holds
+//|  * Status: 1 shown, -1 no block, -3 not this format, -5 a kind not
+//|  * shown, -6 too big, -7 damaged, -8 no memory. */
+//| #include <stdlib.h>
+//| #include <string.h>
+//|
+//| extern int  host_data_read_at(const char *mod, const char *blk, int off, char *out, int max);
+//| extern int  host_cas10_get(const char *mod, const char *key, int def);
+//| extern void host_cas10_put(const char *mod, const char *key, const char *val);
+//| extern int  host_time_ms(void);
+//| extern void host_draw_fill(int r, int g, int b);
+//| extern void host_draw_str(int x, int y, const char *s);
+//| extern void host_draw_pixels(const unsigned char *px, int w, int h, int x, int y, int kind);
+//|
+//| #ifndef PIC_SLOTS
+//| #define PIC_SLOTS 4
+//| #endif
+//|
+//| typedef struct pic {
+//|     char name[64], blk[32];
+//|     int status, used;
+//|     int sw, sh, scale, ow, oh;
+//|     unsigned char *out;          /* the picture shown: ow x oh, 4 bytes a pixel */
+//|     unsigned short *acc;         /* a cell's sums and count while a picture comes */
+//|     int off, n, i, eof, bytes;   /* the reader: where buf starts in the text */
+//|     int ms, frame, opaque;
+//|     int moving, delay, due, told, tick0;
+//|     PIC_FMT_STATE
+//|     char buf[4096];
+//| } pic;
+//|
+//| static pic slots[PIC_SLOTS];
+//| static pic *last;
+//| static int stamp, decodes, shown_w;
+//|
+//| static int  fmt_open(pic *p);
+//| static int  fmt_frame(pic *p);
+//| static void fmt_drop(pic *p);
+//|
+//| static void copy_name(char *d, const char *s, int max)
+//| {
+//|     int i = 0;
+//|     while (s && s[i] && i < max - 1) { d[i] = s[i]; i++; }
+//|     d[i] = 0;
+//| }
+//|
+//| static int hexval(int c)
+//| {
+//|     if (c >= '0' && c <= '9') return c - '0';
+//|     c |= 32;
+//|     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+//|     return -1;
+//| }
+//|
+//| static signed char hv[256];      /* hexval of every byte, made at the first use */
+//| static int hv_made;
+//|
+//| /* ── the reader: bytes out of the block's hexadecimal text ── */
+//| static int rd_fill(pic *p)
+//| {
+//|     if (p->eof) return 0;
+//|     p->off += p->n;
+//|     p->n = host_data_read_at(p->name, p->blk, p->off, p->buf, sizeof p->buf);
+//|     p->i = 0;
+//|     if (p->n <= 0) { p->n = 0; p->eof = 1; return 0; }
+//|     return 1;
+//| }
+//|
+//| static int rd_digit(pic *p)
+//| {
+//|     int v;
+//|     for (;;) {
+//|         if (p->i >= p->n && !rd_fill(p)) return -1;
+//|         v = hexval((unsigned char)p->buf[p->i++]);
+//|         if (v >= 0) return v;
+//|     }
+//| }
+//|
+//| /* the next byte; 0 past the end (p->eof says so) */
+//| static int get8(pic *p)
+//| {
+//|     int a, b;
+//|     if (p->i + 1 < p->n) {
+//|         a = hv[(unsigned char)p->buf[p->i]];
+//|         b = hv[(unsigned char)p->buf[p->i + 1]];
+//|         if ((a | b) >= 0) { p->i += 2; p->bytes++; return a * 16 + b; }
+//|     }
+//|     a = rd_digit(p);
+//|     if (a < 0) return 0;
+//|     b = rd_digit(p);
+//|     if (b < 0) return 0;
+//|     p->bytes++;
+//|     return a * 16 + b;
+//| }
+//|
+//| static int get16(pic *p) { int a = get8(p); return a | (get8(p) << 8); }
+//| static int get32(pic *p) { int a = get16(p); return (int)((unsigned)a | ((unsigned)get16(p) << 16)); }
+//|
+//| static void rd_skip(pic *p, int n)
+//| {
+//|     while (n-- > 0 && !p->eof) get8(p);
+//| }
+//|
+//| static int  rd_pos(pic *p) { return p->off + p->i; }
+//| static void rd_seek(pic *p, int pos) { p->off = pos; p->n = 0; p->i = 0; p->eof = 0; }
+//|
+//| /* ── a pixel of the file's picture into the picture shown ── */
+//| static void pic_put(pic *p, int x, int y, const unsigned char *c)
+//| {
+//|     unsigned short *a;
+//|     unsigned char *o;
+//|     if ((unsigned)x >= (unsigned)p->sw || (unsigned)y >= (unsigned)p->sh) return;
+//|     if (p->scale == 1) {
+//|         o = p->out + ((unsigned)y * p->ow + x) * 4;
+//|         o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; o[3] = c[3];
+//|         return;
+//|     }
+//|     a = p->acc + ((unsigned)(y / p->scale) * p->ow + x / p->scale) * 5;
+//|     a[0] += c[0]; a[1] += c[1]; a[2] += c[2]; a[3] += c[3]; a[4]++;
+//| }
+//|
+//| /* the next picture: its pixels, then each cell's mean (a cell only part
+//|  * written keeps the rest of what it showed) */
+//| static int pic_frame(pic *p)
+//| {
+//|     int r, x, y, k, n, cw, ch, s = p->scale;
+//|     unsigned short *a;
+//|     unsigned char *o;
+//|     if (s > 1) memset(p->acc, 0, (unsigned)p->ow * p->oh * 10);
+//|     r = fmt_frame(p);
+//|     if (s > 1) {
+//|         a = p->acc; o = p->out;
+//|         for (y = 0; y < p->oh; y++) {
+//|             ch = p->sh - y * s; if (ch > s) ch = s;
+//|             for (x = 0; x < p->ow; x++) {
+//|                 if (a[4]) {
+//|                     cw = p->sw - x * s; if (cw > s) cw = s;
+//|                     n = cw * ch;
+//|                     for (k = 0; k < 4; k++)
+//|                         o[k] = (unsigned char)((a[k] + (n - a[4]) * o[k] + n / 2) / n);
+//|                 }
+//|                 a += 5; o += 4;
+//|             }
+//|         }
+//|     }
+//|     if (p->opaque) {
+//|         o = p->out;
+//|         for (n = p->ow * p->oh; n > 0; n--) { o[3] = 255; o += 4; }
+//|         p->opaque = 0;
+//|     }
+//|     p->frame++;
+//|     return r;
+//| }
+//|
+//| /* the smallest whole shrink that fits w x h and the limits; 0: none does */
+//| static int pick_scale(pic *p, int w, int h)
+//| {
+//|     int s, a, b, most = host_cas10_get(PIC_MOD, "max_pixels", 307200);
+//|     for (s = 1; s <= 16; s++) {
+//|         a = (p->sw + s - 1) / s;
+//|         b = (p->sh + s - 1) / s;
+//|         if ((a <= w && b <= h) || s == 16) break;
+//|     }
+//|     for (; s <= 16; s++) {
+//|         a = (p->sw + s - 1) / s;
+//|         b = (p->sh + s - 1) / s;
+//|         if (a <= 1024 && b <= 4096 && a * b <= most) return s;
+//|     }
+//|     return 0;
+//| }
+//|
+//| static void pic_drop(pic *p)
+//| {
+//|     fmt_drop(p);
+//|     free(p->out);
+//|     free(p->acc);
+//|     if (last == p) last = 0;
+//|     memset(p, 0, sizeof *p);
+//| }
+//|
+//| static int pic_open(pic *p, int w, int h)
+//| {
+//|     int t0 = host_time_ms(), s, r;
+//|     if (!hv_made) { for (s = 0; s < 256; s++) hv[s] = (signed char)hexval(s); hv_made = 1; }
+//|     decodes++;
+//|     rd_seek(p, 0);
+//|     if (!rd_fill(p)) return -1;
+//|     r = fmt_open(p);
+//|     if (r != 1) return r;
+//|     if (p->sw < 1 || p->sh < 1 || p->sw > 32767 || p->sh > 32767
+//|         || p->sw > host_cas10_get(PIC_MOD, "max_source", 40000000) / p->sh) return -6;
+//|     s = pick_scale(p, w, h);
+//|     if (!s) return -6;
+//|     p->scale = s;
+//|     p->ow = (p->sw + s - 1) / s;
+//|     p->oh = (p->sh + s - 1) / s;
+//|     p->out = calloc((unsigned)p->ow * p->oh, 4);
+//|     if (!p->out) return -8;
+//|     if (s > 1) {
+//|         p->acc = malloc((unsigned)p->ow * p->oh * 10);
+//|         if (!p->acc) return -8;
+//|     }
+//|     r = pic_frame(p);
+//|     if (r != 1) return r < 0 ? r : -7;
+//|     if (!p->moving) { free(p->acc); p->acc = 0; }
+//|     p->tick0 = p->delay;
+//|     p->ms = host_time_ms() - t0;
+//|     p->due = t0 + p->ms + p->delay;
+//|     return 1;
+//| }
+//|
+//| /* the picture of name / blk for w x h: kept, or decoded */
+//| static pic *pic_want(const char *name, const char *blk, int w, int h)
+//| {
+//|     pic *p = 0, *q;
+//|     int i;
+//|     for (i = 0; i < PIC_SLOTS; i++) {
+//|         q = &slots[i];
+//|         if (q->status && !strcmp(q->name, name) && !strcmp(q->blk, blk)) { p = q; break; }
+//|     }
+//|     if (p) {
+//|         if (p->status != 1 || pick_scale(p, w, h) == p->scale) { p->used = ++stamp; last = p; return p; }
+//|     } else {
+//|         p = &slots[0];
+//|         for (i = 1; i < PIC_SLOTS; i++) if (slots[i].used < p->used) p = &slots[i];
+//|     }
+//|     pic_drop(p);
+//|     copy_name(p->name, name, sizeof p->name);
+//|     copy_name(p->blk, blk, sizeof p->blk);
+//|     p->used = ++stamp;
+//|     p->status = pic_open(p, w, h);
+//|     if (p->status != 1) {
+//|         fmt_drop(p);
+//|         free(p->out); p->out = 0;
+//|         free(p->acc); p->acc = 0;
+//|         p->moving = 0;
+//|     }
+//|     last = p;
+//|     return p;
+//| }
+//|
+//| /* a picture that moves says once how often its window is painted again */
+//| static void pic_tell(pic *p)
+//| {
+//|     char t[12];
+//|     int v, n = 0, d;
+//|     if (p->told) return;
+//|     p->told = 1;
+//|     v = host_cas10_get(PIC_MOD, "tick", 0);
+//|     if (v <= 0) v = p->tick0;
+//|     if (v < 20) v = 20;
+//|     if (v > 2000) v = 2000;
+//|     if (host_cas10_get(p->name, "interval", 0) == v) return;
+//|     for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
+//|     t[n] = 0;
+//|     host_cas10_put(p->name, "interval", t);
+//| }
+//|
+//| int paint(const char *name, int x, int y, int w, int h)
+//| {
+//|     pic *p = pic_want(name ? name : "", "image", w, h);
+//|     int k, now, due;
+//|     const char *s;
+//|     if (p->status != 1) {
+//|         s = "this picture is damaged";
+//|         if (p->status == -1) s = "no picture in this module";
+//|         if (p->status == -3) s = PIC_NOT;
+//|         if (p->status == -5) s = "this kind of picture is not shown yet";
+//|         if (p->status == -6) s = "this picture is too big";
+//|         if (p->status == -8) s = "no memory for this picture";
+//|         host_draw_fill(220, 120, 110);
+//|         host_draw_str(x + 8, y + 8, s);
+//|         shown_w = 0;
+//|         return 32;
+//|     }
+//|     if (p->moving) {
+//|         now = host_time_ms();
+//|         due = p->due;
+//|         if (now - due >= -10) {
+//|             if (pic_frame(p) != 1) p->moving = 0;
+//|             p->due = (now - due < p->delay ? due : now) + p->delay;
+//|         }
+//|         pic_tell(p);
+//|     }
+//|     k = w - p->ow; if (k > 0) x += k / 2;
+//|     k = h - p->oh; if (k > 0) y += k / 2;
+//|     host_draw_pixels(p->out, p->ow, p->oh, x, y, 1);
+//|     shown_w = p->ow;
+//|     return p->oh;
+//| }
+//|
+//| int rows(const char *name, const char *blk, int w, int h, int y, char *out, int max)
+//| {
+//|     pic *p;
+//|     int n, i;
+//|     if (!name) name = "";
+//|     if (!blk || !*blk) blk = "image";
+//|     if (y < 0)
+//|         for (i = 0; i < PIC_SLOTS; i++)
+//|             if (slots[i].status && !strcmp(slots[i].name, name) && !strcmp(slots[i].blk, blk)) pic_drop(&slots[i]);
+//|     p = pic_want(name, blk, w, h);
+//|     if (p->status != 1) return -1;
+//|     if (y < 0) return p->ow * 65536 + p->oh;
+//|     if (y >= p->oh) return -1;
+//|     n = p->ow * 4;
+//|     if (n > max) n = max & ~3;
+//|     if (n > 0) memcpy(out, p->out + (unsigned)y * p->ow * 4, n);
+//|     return p->ow;
+//| }
+//|
+//| int content_w(void) { return shown_w; }
+//|
+//| void forget(void)
+//| {
+//|     int i;
+//|     for (i = 0; i < PIC_SLOTS; i++) pic_drop(&slots[i]);
+//|     shown_w = 0;
+//| }
+//|
+//| /* about the picture last asked for */
+//| int stat(int i)
+//| {
+//|     pic *p = last;
+//|     if (i == 7) return decodes;
+//|     if (!p) return 0;
+//|     switch (i) {
+//|     case 0: return p->status;
+//|     case 1: return p->sw;
+//|     case 2: return p->sh;
+//|     case 3: return p->scale;
+//|     case 4: return p->ow;
+//|     case 5: return p->oh;
+//|     case 6: return p->ms;
+//|     case 8: return p->bytes;
+//|     case 9: return p->frame;
+//|     case 10: return p->moving;
+//|     case 11: return p->delay;
+//|     }
+//|     return 0;
+//| }
+// end source2
+
+// The C library pieces this module carries (block libc), 11 files, each starting
+// with a line `==== FILE (where it is from) ====` (c2nb.sh --check takes them
+// out again by those lines):
+// data libc
+//| ==== libc/src/malloc/mul_overflow.h (picolibc 1.8.9, BSD licence above) ====
+//| #if defined(_HAVE_BUILTIN_MUL_OVERFLOW) && !defined(__MSP430__)
+//| // gcc should use the correct one here
+//| #define mul_overflow __builtin_mul_overflow
+//| #else
+//| /**
+//|  * Since __builtin_mul_overflow doesn't seem to exist,
+//|  * use a (slower) software implementation instead.
+//|  * This is only implemented for size_t, so in case mallocr.c's INTERNAL_SIZE_T
+//|  *  is non default, mallocr.c throws an #error.
+//|  */
+//| static int mul_overflow_size_t(size_t a, size_t b, size_t *res)
+//| {
+//|     // always fill the result (gcc doesn't define what happens here)
+//|     if (res)
+//|         *res = a * b;
+//|
+//|     // multiply with 0 can not overflow (and avoid div-by-zero):
+//|     if (a == 0 || b == 0)
+//|         return 0;
+//|
+//| #ifdef __MSP430__
+//|     volatile uint32_t ia = (uint32_t) a;
+//|     volatile uint32_t ib = (uint32_t) b;
+//|
+//|     // check if overflow would happen:
+//|     if ( (ia > SIZE_MAX / ib) || (ib > SIZE_MAX / ia)) {
+//|         return 1;
+//|     }
+//| #else
+//|     // check if overflow would happen:
+//|     if ( (a > SIZE_MAX / b) || (b > SIZE_MAX / a)) {
+//|         return 1;
+//|     }
+//| #endif
+//|
+//|     return 0;
+//| }
+//| #define mul_overflow mul_overflow_size_t
+//| #endif
+//| ==== libc/src/malloc/nano-calloc.c (picolibc 1.8.9, BSD licence above) ====
+//| /*
+//|  * Copyright (c) 2012, 2013 ARM Ltd
+//|  * All rights reserved.
+//|  *
+//|  * Redistribution and use in source and binary forms, with or without
+//|  * modification, are permitted provided that the following conditions
+//|  * are met:
+//|  * 1. Redistributions of source code must retain the above copyright
+//|  *    notice, this list of conditions and the following disclaimer.
+//|  * 2. Redistributions in binary form must reproduce the above copyright
+//|  *    notice, this list of conditions and the following disclaimer in the
+//|  *    documentation and/or other materials provided with the distribution.
+//|  * 3. The name of the company may not be used to endorse or promote
+//|  *    products derived from this software without specific prior written
+//|  *    permission.
+//|  *
+//|  * THIS SOFTWARE IS PROVIDED BY ARM LTD ``AS IS'' AND ANY EXPRESS OR IMPLIED
+//|  * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+//|  * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+//|  * IN NO EVENT SHALL ARM LTD BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+//|  * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+//|  * TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+//|  * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+//|  * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+//|  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+//|  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//|  */
+//|
+//| #include "nano-malloc.h"
+//| #include "mul_overflow.h"
+//|
+//| /*
+//|  * Implement calloc by multiplying sizes (with overflow check) and
+//|  * calling malloc (which already sets to zero)
+//|  */
+//|
+//| void *
+//| calloc(size_t n, size_t elem)
+//| {
+//|     size_t bytes;
+//|
+//|     if (mul_overflow (n, elem, &bytes))
+//|     {
+//|         errno = ENOMEM;
+//|         return NULL;
+//|     }
+//|     return malloc(bytes);
+//| }
+//| ==== libc/src/malloc/nano-free.c (picolibc 1.8.9, BSD licence above) ====
+//| /*
+//|  * Copyright (c) 2012, 2013 ARM Ltd
+//|  * All rights reserved.
+//|  *
+//|  * Redistribution and use in source and binary forms, with or without
+//|  * modification, are permitted provided that the following conditions
+//|  * are met:
+//|  * 1. Redistributions of source code must retain the above copyright
+//|  *    notice, this list of conditions and the following disclaimer.
+//|  * 2. Redistributions in binary form must reproduce the above copyright
+//|  *    notice, this list of conditions and the following disclaimer in the
+//|  *    documentation and/or other materials provided with the distribution.
+//|  * 3. The name of the company may not be used to endorse or promote
+//|  *    products derived from this software without specific prior written
+//|  *    permission.
+//|  *
+//|  * THIS SOFTWARE IS PROVIDED BY ARM LTD ``AS IS'' AND ANY EXPRESS OR IMPLIED
+//|  * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+//|  * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+//|  * IN NO EVENT SHALL ARM LTD BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+//|  * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+//|  * TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+//|  * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+//|  * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+//|  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+//|  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//|  */
+//|
+//| #include "nano-malloc.h"
+//|
+//| /*
+//|  * Algorithm:
+//|  *  Maintain a global free chunk_t single link list, headed by global
+//|  *  variable __malloc_free_list.
+//|  *  When free, insert the to-be-freed chunk_t into free list. The place to
+//|  *  insert should make sure all chunks are sorted by address from low to
+//|  *  high.  Then merge with neighbor chunks if adjacent.
+//|  */
+//|
+//| void
+//| free (void * free_p)
+//| {
+//|     chunk_t     *p_to_free;
+//|     chunk_t     **p, *r;
+//|
+//|     if (free_p == NULL) return;
+//|
+//|     p_to_free = ptr_to_chunk(free_p);
+//|
+//| #ifdef _NANO_MALLOC_CLEAR_FREED
+//|     memset(p_to_free, 0, chunk_usable(p_to_free));
+//| #else
+//|     p_to_free->next = NULL;
+//| #endif
+//|
+//| #if MALLOC_DEBUG
+//|     __malloc_validate_block(p_to_free);
+//| #endif
+//|
+//|     MALLOC_LOCK;
+//|
+//|     /* NEos: a small piece goes on the list of its size (nano-malloc.h) */
+//|     if (!__malloc_bins_off && _size(p_to_free) < MALLOC_BIN_MAX)
+//|     {
+//|         size_t b = _size(p_to_free) >> MALLOC_BIN_SHIFT;
+//|         p_to_free->next = __malloc_bins[b];
+//|         __malloc_bins[b] = p_to_free;
+//|         goto unlock;
+//|     }
+//|
+//|     for (p = &__malloc_free_list; (r = *p) != NULL; p = &r->next)
+//|     {
+//| 	/* Insert in address order */
+//| 	if (p_to_free <= r) {
+//|
+//|             /* Check for double free */
+//|             if (p_to_free == r)
+//|             {
+//|                 errno = ENOMEM;
+//|                 goto unlock;
+//|             }
+//|
+//| 	    break;
+//|         }
+//|
+//| 	/* Merge blocks together */
+//| 	if (chunk_after(r) == p_to_free)
+//| 	{
+//| 	    *_size_ref(r) += _size(p_to_free);
+//| 	    p_to_free = r;
+//| 	    r = r->next;
+//| 	    goto no_insert;
+//| 	}
+//|
+//|     }
+//|
+//|     p_to_free->next = r;
+//|     *p = p_to_free;
+//|
+//| no_insert:
+//|
+//|     /* Merge blocks together */
+//|     if (chunk_after(p_to_free) == r)
+//|     {
+//| #ifdef __GNUCLIKE_PRAGMA_DIAGNOSTIC
+//| #pragma GCC diagnostic push
+//| #pragma GCC diagnostic ignored "-Wpragmas"
+//| #pragma GCC diagnostic ignored "-Wunknown-warning-option"
+//| #pragma GCC diagnostic ignored "-Wanalyzer-null-dereference"
+//| #endif
+//| 	*_size_ref(p_to_free) += _size(r);
+//| #ifdef __GNUCLIKE_PRAGMA_DIAGNOSTIC
+//| #pragma GCC diagnostic pop
+//| #endif
+//| 	p_to_free->next = r->next;
+//|     }
+//|
+//| unlock:
+//|     MALLOC_UNLOCK;
+//| }
+//|
+//| #ifdef _HAVE_ALIAS_ATTRIBUTE
+//| #if defined(__GNUCLIKE_PRAGMA_DIAGNOSTIC) && !defined(__clang__)
+//| #pragma GCC diagnostic ignored "-Wmissing-attributes"
+//| #endif
+//| __strong_reference(free, __malloc_free);
+//| __strong_reference(free, cfree);
+//| #else
+//| void cfree(void * ptr)
+//| {
+//|     free(ptr);
+//| }
+//| #endif
+//| ==== libc/src/malloc/nano-malloc.c (picolibc 1.8.9, BSD licence above) ====
+//| /*
+//|  * Copyright (c) 2012, 2013 ARM Ltd
+//|  * All rights reserved.
+//|  *
+//|  * Redistribution and use in source and binary forms, with or without
+//|  * modification, are permitted provided that the following conditions
+//|  * are met:
+//|  * 1. Redistributions of source code must retain the above copyright
+//|  *    notice, this list of conditions and the following disclaimer.
+//|  * 2. Redistributions in binary form must reproduce the above copyright
+//|  *    notice, this list of conditions and the following disclaimer in the
+//|  *    documentation and/or other materials provided with the distribution.
+//|  * 3. The name of the company may not be used to endorse or promote
+//|  *    products derived from this software without specific prior written
+//|  *    permission.
+//|  *
+//|  * THIS SOFTWARE IS PROVIDED BY ARM LTD ``AS IS'' AND ANY EXPRESS OR IMPLIED
+//|  * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+//|  * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+//|  * IN NO EVENT SHALL ARM LTD BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+//|  * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+//|  * TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+//|  * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+//|  * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+//|  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+//|  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//|  */
+//|
+//| #include "nano-malloc.h"
+//|
+//| /* List list header of free blocks */
+//| chunk_t *__malloc_free_list;
+//|
+//| /* NEos: freed small pieces, a list a size (nano-malloc.h) */
+//| chunk_t *__malloc_bins[MALLOC_BIN_MAX >> MALLOC_BIN_SHIFT];
+//| int __malloc_bins_off;
+//|
+//| /* NEos: every small piece back to the free list, where neighbours join;
+//|  * 1 if there was any */
+//| static int
+//| __malloc_bins_flush(void)
+//| {
+//|     int any = 0;
+//|     __malloc_bins_off = 1;
+//|     for (size_t i = 0; i < MALLOC_BIN_MAX >> MALLOC_BIN_SHIFT; i++) {
+//|         chunk_t *c;
+//|         while ((c = __malloc_bins[i]) != NULL) {
+//|             __malloc_bins[i] = c->next;
+//|             free(chunk_to_ptr(c));
+//|             any = 1;
+//|         }
+//|     }
+//|     __malloc_bins_off = 0;
+//|     return any;
+//| }
+//|
+//| /* Starting point of memory allocated from system */
+//| char * __malloc_sbrk_start;
+//| char * __malloc_sbrk_top;
+//|
+//| /*
+//|  * Algorithm:
+//|  *   Use sbrk() to obtain more memory and ensure the storage is
+//|  *   MALLOC_CHUNK_ALIGN aligned. Optimise for the case that it is
+//|  *   already aligned - only ask for extra padding after we know we
+//|  *   need it
+//|  */
+//| static void *
+//| __malloc_sbrk_aligned(size_t s)
+//| {
+//|     char *p, *align_p;
+//|
+//| #ifdef __APPLE__
+//|     /* Mac OS X 'emulates' sbrk, but the
+//|      * parameter is int, not intptr_t or ptrdiff_t,
+//|      */
+//|     int d = (int) s;
+//|     if (d < 0 || (size_t) d != s)
+//| 	return (void *)-1;
+//| #else
+//|     intptr_t d = (intptr_t)s;
+//|
+//|     if (d < 0)
+//| 	return (void *)-1;
+//| #endif
+//|     p = sbrk(d);
+//|
+//|     /* sbrk returns -1 if fail to allocate */
+//|     if (p == (void *)-1)
+//|         return p;
+//|
+//|     __malloc_sbrk_top = p + s;
+//|
+//|     /* Adjust returned space so that the storage area
+//|      * is MALLOC_CHUNK_ALIGN aligned and the head is
+//|      * MALLOC_HEAD_ALIGN aligned.
+//|      */
+//|     align_p = __align_up(p + MALLOC_HEAD, MALLOC_CHUNK_ALIGN) - MALLOC_HEAD;
+//|
+//|     if (align_p != p)
+//|     {
+//|         /* p is not aligned, ask for a few more bytes so that we have
+//|          * s bytes reserved from align_p. This should only occur for
+//|          * the first sbrk in a chunk of memory as all others should be
+//|          * aligned to the right value as chunk sizes are selected to
+//|          * make them abut in memory
+//| 	 */
+//| 	intptr_t adjust = align_p - p;
+//|         char *extra = sbrk(adjust);
+//|         if (extra != p + s)
+//|             return (void *) -1;
+//| 	__malloc_sbrk_top = extra + adjust;
+//|     }
+//|     if (__malloc_sbrk_start == NULL)
+//| 	__malloc_sbrk_start = align_p;
+//|
+//|     return align_p;
+//| }
+//|
+//| bool
+//| __malloc_grow_chunk(chunk_t *c, size_t new_size)
+//| {
+//|     char *chunk_e = chunk_end(c);
+//|
+//|     if (chunk_e != __malloc_sbrk_top)
+//| 	return false;
+//|     size_t add_size = MAX(MALLOC_MINSIZE, new_size - _size(c));
+//|
+//|     /* Ask for the extra memory needed */
+//|     char *heap = __malloc_sbrk_aligned(add_size);
+//|
+//|     /* Check if we got what we wanted */
+//|     if (heap == chunk_e)
+//|     {
+//| 	/* Set size and return */
+//| 	*_size_ref(c) += add_size;
+//| 	return true;
+//|     }
+//|
+//|     if (heap != (char *) -1)
+//|     {
+//| 	/* sbrk returned unexpected memory, free it */
+//| 	make_free_chunk((chunk_t *) (heap + MALLOC_HEAD), add_size);
+//|     }
+//|     return false;
+//| }
+//|
+//| /** Function malloc
+//|   * Algorithm:
+//|   *   Walk through the free list to find the first match. If fails to find
+//|   *   one, call sbrk to allocate a new chunk_t.
+//|   */
+//| void *
+//| malloc(size_t s)
+//| {
+//|     chunk_t **p, *r;
+//|     char * ptr;
+//|     size_t alloc_size;
+//|
+//|     if (s > MALLOC_MAXSIZE)
+//|     {
+//|         errno = ENOMEM;
+//|         return NULL;
+//|     }
+//|
+//|     alloc_size = chunk_size(s);
+//|
+//|     MALLOC_LOCK;
+//|
+//|     /* NEos: a freed piece of this very size, if one waits */
+//|     if (alloc_size < MALLOC_BIN_MAX && (r = __malloc_bins[alloc_size >> MALLOC_BIN_SHIFT]) != NULL)
+//|     {
+//|         __malloc_bins[alloc_size >> MALLOC_BIN_SHIFT] = r->next;
+//|         goto found;
+//|     }
+//|
+//| again:
+//|     for (p = &__malloc_free_list; (r = *p) != NULL; p = &r->next)
+//|     {
+//|         if (_size(r) >= alloc_size)
+//|         {
+//| 	    size_t rem = _size(r) - alloc_size;
+//|
+//|             if (rem >= MALLOC_MINSIZE)
+//|             {
+//|                 /* Find a chunk_t that much larger than required size, break
+//| 		 * it into two chunks and return the first one
+//| 		 */
+//|
+//| 		chunk_t *s = (chunk_t *)((char *)r + alloc_size);
+//|                 _set_size(s, rem);
+//| 		s->next = r->next;
+//| 		*p = s;
+//|
+//|                 _set_size(r, alloc_size);
+//|             }
+//| 	    else
+//| 	    {
+//| 		/* Find a chunk_t that is exactly the size or slightly bigger
+//| 		 * than requested size, just return this chunk_t
+//| 		 */
+//| 		*p = r->next;
+//| 	    }
+//|             break;
+//|         }
+//| 	if (!r->next && __malloc_grow_chunk(r, alloc_size))
+//| 	{
+//| 	    /* Grow the last chunk in memory to the requested size,
+//| 	     * just return it
+//| 	     */
+//| 	    *p = r->next;
+//| 	    break;
+//| 	}
+//|     }
+//|
+//|     /* Failed to find a appropriate chunk_t. Ask for more memory */
+//|     if (r == NULL)
+//|     {
+//|         void *blob = __malloc_sbrk_aligned(alloc_size);
+//|
+//|         /* sbrk returns -1 if fail to allocate */
+//|         if (blob == (void *)-1)
+//|         {
+//|             /* NEos: the small pieces set aside may be the room */
+//|             if (__malloc_bins_flush())
+//|                 goto again;
+//|             errno = ENOMEM;
+//|             MALLOC_UNLOCK;
+//|             return NULL;
+//|         }
+//|         r = blob_to_chunk(blob);
+//|         _set_size(r, alloc_size);
+//|     }
+//|
+//| found:
+//|     MALLOC_UNLOCK;
+//|
+//|     ptr = chunk_to_ptr(r);
+//|
+//|     memset(ptr, '\0', alloc_size - MALLOC_HEAD);
+//|
+//|     return ptr;
+//| }
+//|
+//| #ifdef _HAVE_ALIAS_ATTRIBUTE
+//| #if defined(__GNUCLIKE_PRAGMA_DIAGNOSTIC) && !defined(__clang__)
+//| #pragma GCC diagnostic ignored "-Wmissing-attributes"
+//| #endif
+//| __strong_reference(malloc, __malloc_malloc);
+//| #endif
+//|
+//| #if MALLOC_DEBUG
+//|
+//| #include <assert.h>
+//|
+//| void
+//| __malloc_validate_block(chunk_t *r)
+//| {
+//|     assert (__align_up(chunk_to_ptr(r), MALLOC_CHUNK_ALIGN) == chunk_to_ptr(r));
+//|     assert (__align_up(r, MALLOC_HEAD_ALIGN) == r);
+//|     assert (_size(r) >= MALLOC_MINSIZE);
+//|     assert (_size(r) < 0x80000000UL);
+//|     assert (__align_up(_size(r), MALLOC_HEAD_ALIGN) == _size(r));
+//| }
+//|
+//| void
+//| __malloc_validate(void)
+//| {
+//|     chunk_t *r;
+//|
+//|     for (r = __malloc_free_list; r; r = r->next) {
+//| 	__malloc_validate_block(r);
+//| 	assert (r->next == NULL || (char *) r + _size(r) <= (char *) r->next);
+//|     }
+//| }
+//|
+//| #endif
+//| ==== libc/src/malloc/nano-malloc.h (picolibc 1.8.9, BSD licence above) ====
+//| /*
+//|  * Copyright (c) 2012, 2013 ARM Ltd
+//|  * All rights reserved.
+//|  *
+//|  * Redistribution and use in source and binary forms, with or without
+//|  * modification, are permitted provided that the following conditions
+//|  * are met:
+//|  * 1. Redistributions of source code must retain the above copyright
+//|  *    notice, this list of conditions and the following disclaimer.
+//|  * 2. Redistributions in binary form must reproduce the above copyright
+//|  *    notice, this list of conditions and the following disclaimer in the
+//|  *    documentation and/or other materials provided with the distribution.
+//|  * 3. The name of the company may not be used to endorse or promote
+//|  *    products derived from this software without specific prior written
+//|  *    permission.
+//|  *
+//|  * THIS SOFTWARE IS PROVIDED BY ARM LTD ``AS IS'' AND ANY EXPRESS OR IMPLIED
+//|  * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+//|  * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+//|  * IN NO EVENT SHALL ARM LTD BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+//|  * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+//|  * TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+//|  * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+//|  * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+//|  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+//|  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//|  */
+//|
+//| /* Implementation of <<malloc>> <<free>> <<calloc>> <<realloc>>
+//|  *
+//|  * Interface documentation refer to malloc.c.
+//|  */
+//|
+//| #define _DEFAULT_SOURCE
+//| #include <stddef.h>
+//| #include <stdio.h>
+//| #include <string.h>
+//| #include <stdbool.h>
+//| #include <errno.h>
+//| #include <malloc.h>
+//| #include <stdlib.h>
+//| #include <unistd.h>
+//| #include <sys/lock.h>
+//| #include <sys/param.h>
+//| #include <stdint.h>
+//|
+//| #if MALLOC_DEBUG
+//| void __malloc_validate(void);
+//| void __malloc_validate_block(chunk_t *r);
+//| #define MALLOC_LOCK do { __LIBC_LOCK(); __malloc_validate(); } while(0)
+//| #define MALLOC_UNLOCK do { __malloc_validate(); __LIBC_UNLOCK(); } while(0)
+//| #else
+//| #define __malloc_validate()
+//| #define __malloc_validate_block(r)
+//| #define MALLOC_LOCK __LIBC_LOCK()
+//| #define MALLOC_UNLOCK __LIBC_UNLOCK()
+//| #endif
+//|
+//| #if __STDC_VERSION__ >= 201112L
+//| typedef max_align_t align_chunk_t;
+//| #else
+//| typedef union {
+//|     void *p;
+//|     double d;
+//|     long long ll;
+//|     size_t s;
+//|     long double ld;
+//| } align_chunk_t;
+//| #endif
+//|
+//| /*          --------------------------------------
+//|  *          | size                               |
+//|  *   chunk->| When allocated: data               |
+//|  *          | When freed: pointer to next free   |
+//|  *          | chunk                              |
+//|  *          --------------------------------------
+//|  *
+//|  * mem_ptr is aligned to MALLOC_CHUNK_ALIGN. That means that the
+//|  * address of 'size' may not be aligned to MALLOC_CHUNK_ALIGN. But it
+//|  * will be aligned to MALLOC_HEAD_ALIGN.
+//|  *
+//|  * size is set so that a chunk starting at chunk+size will be
+//|  * aligned correctly
+//|  *
+//|  * We can't use a single struct containing both size and next as that
+//|  * may insert padding between the size and pointer fields when
+//|  * pointers are larger than size_t.
+//|  */
+//|
+//| typedef struct malloc_head {
+//|     size_t      size;
+//| } head_t;
+//|
+//| typedef struct malloc_chunk {
+//|     struct malloc_chunk *next;
+//| } chunk_t;
+//|
+//| /* Alignment of allocated chunk. Compute the alignment required from a
+//|  * range of types */
+//| #define MALLOC_CHUNK_ALIGN	_Alignof(align_chunk_t)
+//|
+//| /* Alignment of the header. Never larger than MALLOC_CHUNK_ALIGN, but
+//|  * may be smaller on some targets when size_t is smaller than
+//|  * align_chunk_t.
+//|  */
+//| #define MALLOC_HEAD_ALIGN	_Alignof(head_t)
+//|
+//| #define MALLOC_HEAD 		sizeof(head_t)
+//|
+//| /* nominal "page size" */
+//| #define MALLOC_PAGE_ALIGN 	(0x1000)
+//|
+//| /* Minimum allocation size */
+//| #define MALLOC_MINSIZE		__align_up(MALLOC_HEAD + sizeof(chunk_t), MALLOC_HEAD_ALIGN)
+//|
+//| /* Maximum allocation size */
+//| #define MALLOC_MAXSIZE 		(SIZE_MAX - (MALLOC_HEAD + 2*MALLOC_CHUNK_ALIGN))
+//|
+//| static inline size_t *_size_ref(chunk_t *chunk)
+//| {
+//|     return (size_t *) ((char *) chunk - MALLOC_HEAD);
+//| }
+//|
+//| static inline size_t _size(chunk_t *chunk)
+//| {
+//|     return *_size_ref(chunk);
+//| }
+//|
+//| static inline void _set_size(chunk_t *chunk, size_t size)
+//| {
+//|     *_size_ref(chunk) = size;
+//| }
+//|
+//| /* Forward data declarations */
+//| extern chunk_t *__malloc_free_list;
+//|
+//| /* NEos: small pieces by size. The free list is kept in address order and
+//|  * read from its start by every malloc and free; a program that frees many
+//|  * small pieces between ones it keeps (a parser's line buffers) leaves
+//|  * thousands of holes there and each call reads them all (NEos's checker
+//|  * as a module: 300 of 388 million instructions for one 157 KB text). A
+//|  * freed piece under MALLOC_BIN_MAX bytes goes on the list of its own size
+//|  * instead, and a malloc of that size takes it from there: one step each.
+//|  * Such pieces are not joined to their neighbours; when memory runs out
+//|  * they are all handed to the free list (joined there) and malloc tries
+//|  * once more. */
+//| #define MALLOC_BIN_MAX   512
+//| #define MALLOC_BIN_SHIFT 3
+//| extern chunk_t *__malloc_bins[MALLOC_BIN_MAX >> MALLOC_BIN_SHIFT];
+//| extern int __malloc_bins_off;
+//| extern char * __malloc_sbrk_start;
+//| extern char * __malloc_sbrk_top;
+//|
+//| #if MALLOC_DEBUG
+//| #else
+//| #endif
+//|
+//| bool __malloc_grow_chunk(chunk_t *c, size_t new_size);
+//|
+//| /* Work around compiler optimizing away stores to 'size' field before
+//|  * call to free.
+//|  */
+//| #ifdef _HAVE_ALIAS_ATTRIBUTE
+//| void __malloc_free(void *);
+//| void *__malloc_malloc(size_t);
+//| #else
+//| #define __malloc_free(x) free(x)
+//| #define __malloc_malloc(x) malloc(x)
+//| #endif
+//|
+//| /* convert storage pointer to chunk */
+//| static inline chunk_t *
+//| ptr_to_chunk(void * ptr)
+//| {
+//|     return (chunk_t *) ptr;
+//| }
+//|
+//| /* convert chunk to storage pointer */
+//| static inline void *
+//| chunk_to_ptr(chunk_t *c)
+//| {
+//|     return c;
+//| }
+//|
+//| /* Convert address of chunk region to chunk pointer */
+//| static inline chunk_t *
+//| blob_to_chunk(void *blob)
+//| {
+//|     return (chunk_t *) ((char *) blob + MALLOC_HEAD);
+//| }
+//|
+//| /* Convert chunk pointer to address of chunk region */
+//| static inline void *
+//| chunk_to_blob(chunk_t *c)
+//| {
+//|     return (void *) ((char *) c - MALLOC_HEAD);
+//| }
+//|
+//| /* end of chunk -- address of first byte past chunk storage */
+//| static inline void *
+//| chunk_end(chunk_t *c)
+//| {
+//|     size_t *s = _size_ref(c);
+//|     return (char *) s + *s;
+//| }
+//|
+//| /* next chunk in memory -- address of chunk header past this chunk */
+//| static inline chunk_t *
+//| chunk_after(chunk_t *c)
+//| {
+//|     return (chunk_t *) ((char *) c + _size(c));
+//| }
+//|
+//| /* chunk size needed to hold 'malloc_size' bytes */
+//| static inline size_t
+//| chunk_size(size_t malloc_size)
+//| {
+//|     /* Keep all blocks aligned */
+//|     malloc_size = __align_up(malloc_size, MALLOC_CHUNK_ALIGN);
+//|
+//|     /* Add space for header */
+//|     malloc_size += MALLOC_HEAD;
+//|
+//|     /* fill the gap between chunks */
+//|     malloc_size += (MALLOC_CHUNK_ALIGN - MALLOC_HEAD_ALIGN);
+//|
+//|     /* Make sure the requested size is big enough to hold a free chunk */
+//|     malloc_size = MAX(MALLOC_MINSIZE, malloc_size);
+//|     return malloc_size;
+//| }
+//|
+//| /* available storage in chunk */
+//| static inline size_t
+//| chunk_usable(chunk_t *c)
+//| {
+//|     return _size(c) - MALLOC_HEAD;
+//| }
+//|
+//| /* assign 'size' to the specified chunk and return it to the free
+//|  * pool */
+//| static inline void
+//| make_free_chunk(chunk_t *c, size_t size)
+//| {
+//|     _set_size(c, size);
+//|     __malloc_free(chunk_to_ptr(c));
+//| }
+//| ==== libc/src/neos/errno.c (NEos) ====
+//| /* NEos: errno, one for the module (musl keeps it per thread:
+//|  * src/errno/__errno_location.c). */
+//| #include <errno.h>
+//|
+//| static int errno_val;
+//|
+//| int *__errno_location(void)
+//| {
+//| 	return &errno_val;
+//| }
+//|
+//| weak_alias(__errno_location, ___errno_location);
+//| ==== libc/src/neos/sbrk.c (NEos) ====
+//| /* NEos: sbrk, the memory malloc (picolibc's nano-malloc) asks for.
+//|  *
+//|  * A translated module's memory (tools/pipeline/NEOS-STATUS.md, part 2's
+//|  * "Memory"): the C stack from 0, the C's data, then the heap from
+//|  * __heap_base to __heap_end (clang's pages). Above __heap_end lies the
+//|  * page NEos adds: its top holds the bridge (callers' strings) and the
+//|  * `string` constants, and it is never handed out. More memory comes from
+//|  * memory.grow (NB's mem_grow), whose pages lie ABOVE that page. So the
+//|  * heap is two regions: __heap_base .. __heap_end first, then the grown
+//|  * pages, which follow one another. What is left of the first region when
+//|  * the first grow comes stays unused (malloc's free list keeps what it had
+//|  * already taken from it). */
+//| #include <stdint.h>
+//| #include <errno.h>
+//|
+//| extern unsigned char __heap_base[], __heap_end[];
+//|
+//| static unsigned char *cur, *end;
+//|
+//| void *sbrk(intptr_t n)
+//| {
+//| 	if (!cur) {
+//| 		cur = __heap_base;
+//| 		end = __heap_end;
+//| 	}
+//| 	if (n < 0) {
+//| 		errno = ENOMEM;
+//| 		return (void *)-1;
+//| 	}
+//| 	if ((uintptr_t)n > (uintptr_t)(end - cur)) {
+//| 		/* more pages; they start where the memory ended (the old size) */
+//| 		uintptr_t pages = ((uintptr_t)n + 65535) / 65536;
+//| 		intptr_t old = __builtin_wasm_memory_grow(0, pages);
+//| 		if (old < 0) {
+//| 			errno = ENOMEM;
+//| 			return (void *)-1;
+//| 		}
+//| 		unsigned char *at = (unsigned char *)(old * 65536);
+//| 		/* not right after this region (the first grow: the page NEos
+//| 		 * adds lies between): a new region */
+//| 		if (at != end) cur = at;
+//| 		end = at + pages * 65536;
+//| 	}
+//| 	void *p = cur;
+//| 	cur += n;
+//| 	return p;
+//| }
+//| ==== libc/src/string/__strerror.h (musl 1.2.5, MIT licence: libc/COPYRIGHT.musl) ====
+//| /* The first entry is a catch-all for codes not enumerated here.
+//|  * This file is included multiple times to declare and define a structure
+//|  * with these messages, and then to define a lookup table translating
+//|  * error codes to offsets of corresponding fields in the structure. */
+//|
+//| E(0,            "No error information")
+//|
+//| E(EILSEQ,       "Illegal byte sequence")
+//| E(EDOM,         "Domain error")
+//| E(ERANGE,       "Result not representable")
+//|
+//| E(ENOTTY,       "Not a tty")
+//| E(EACCES,       "Permission denied")
+//| E(EPERM,        "Operation not permitted")
+//| E(ENOENT,       "No such file or directory")
+//| E(ESRCH,        "No such process")
+//| E(EEXIST,       "File exists")
+//|
+//| E(EOVERFLOW,    "Value too large for data type")
+//| E(ENOSPC,       "No space left on device")
+//| E(ENOMEM,       "Out of memory")
+//|
+//| E(EBUSY,        "Resource busy")
+//| E(EINTR,        "Interrupted system call")
+//| E(EAGAIN,       "Resource temporarily unavailable")
+//| E(ESPIPE,       "Invalid seek")
+//|
+//| E(EXDEV,        "Cross-device link")
+//| E(EROFS,        "Read-only file system")
+//| E(ENOTEMPTY,    "Directory not empty")
+//|
+//| E(ECONNRESET,   "Connection reset by peer")
+//| E(ETIMEDOUT,    "Operation timed out")
+//| E(ECONNREFUSED, "Connection refused")
+//| E(EHOSTDOWN,    "Host is down")
+//| E(EHOSTUNREACH, "Host is unreachable")
+//| E(EADDRINUSE,   "Address in use")
+//|
+//| E(EPIPE,        "Broken pipe")
+//| E(EIO,          "I/O error")
+//| E(ENXIO,        "No such device or address")
+//| E(ENOTBLK,      "Block device required")
+//| E(ENODEV,       "No such device")
+//| E(ENOTDIR,      "Not a directory")
+//| E(EISDIR,       "Is a directory")
+//| E(ETXTBSY,      "Text file busy")
+//| E(ENOEXEC,      "Exec format error")
+//|
+//| E(EINVAL,       "Invalid argument")
+//|
+//| E(E2BIG,        "Argument list too long")
+//| E(ELOOP,        "Symbolic link loop")
+//| E(ENAMETOOLONG, "Filename too long")
+//| E(ENFILE,       "Too many open files in system")
+//| E(EMFILE,       "No file descriptors available")
+//| E(EBADF,        "Bad file descriptor")
+//| E(ECHILD,       "No child process")
+//| E(EFAULT,       "Bad address")
+//| E(EFBIG,        "File too large")
+//| E(EMLINK,       "Too many links")
+//| E(ENOLCK,       "No locks available")
+//|
+//| E(EDEADLK,      "Resource deadlock would occur")
+//| E(ENOTRECOVERABLE, "State not recoverable")
+//| E(EOWNERDEAD,   "Previous owner died")
+//| E(ECANCELED,    "Operation canceled")
+//| E(ENOSYS,       "Function not implemented")
+//| E(ENOMSG,       "No message of desired type")
+//| E(EIDRM,        "Identifier removed")
+//| E(ENOSTR,       "Device not a stream")
+//| E(ENODATA,      "No data available")
+//| E(ETIME,        "Device timeout")
+//| E(ENOSR,        "Out of streams resources")
+//| E(ENOLINK,      "Link has been severed")
+//| E(EPROTO,       "Protocol error")
+//| E(EBADMSG,      "Bad message")
+//| E(EBADFD,       "File descriptor in bad state")
+//| E(ENOTSOCK,     "Not a socket")
+//| E(EDESTADDRREQ, "Destination address required")
+//| E(EMSGSIZE,     "Message too large")
+//| E(EPROTOTYPE,   "Protocol wrong type for socket")
+//| E(ENOPROTOOPT,  "Protocol not available")
+//| E(EPROTONOSUPPORT,"Protocol not supported")
+//| E(ESOCKTNOSUPPORT,"Socket type not supported")
+//| E(ENOTSUP,      "Not supported")
+//| E(EPFNOSUPPORT, "Protocol family not supported")
+//| E(EAFNOSUPPORT, "Address family not supported by protocol")
+//| E(EADDRNOTAVAIL,"Address not available")
+//| E(ENETDOWN,     "Network is down")
+//| E(ENETUNREACH,  "Network unreachable")
+//| E(ENETRESET,    "Connection reset by network")
+//| E(ECONNABORTED, "Connection aborted")
+//| E(ENOBUFS,      "No buffer space available")
+//| E(EISCONN,      "Socket is connected")
+//| E(ENOTCONN,     "Socket not connected")
+//| E(ESHUTDOWN,    "Cannot send after socket shutdown")
+//| E(EALREADY,     "Operation already in progress")
+//| E(EINPROGRESS,  "Operation in progress")
+//| E(ESTALE,       "Stale file handle")
+//| E(EREMOTEIO,    "Remote I/O error")
+//| E(EDQUOT,       "Quota exceeded")
+//| E(ENOMEDIUM,    "No medium found")
+//| E(EMEDIUMTYPE,  "Wrong medium type")
+//| E(EMULTIHOP,    "Multihop attempted")
+//| E(ENOKEY,       "Required key not available")
+//| E(EKEYEXPIRED,  "Key has expired")
+//| E(EKEYREVOKED,  "Key has been revoked")
+//| E(EKEYREJECTED, "Key was rejected by service")
+//| ==== libc/src/string/memcpy.c (musl 1.2.5, MIT licence: libc/COPYRIGHT.musl) ====
+//| #include <string.h>
+//| #include <stdint.h>
+//| #include <endian.h>
+//|
+//| void *memcpy(void *restrict dest, const void *restrict src, size_t n)
+//| {
+//| 	unsigned char *d = dest;
+//| 	const unsigned char *s = src;
+//|
+//| #ifdef __GNUC__
+//|
+//| #if __BYTE_ORDER == __LITTLE_ENDIAN
+//| #define LS >>
+//| #define RS <<
+//| #else
+//| #define LS <<
+//| #define RS >>
+//| #endif
+//|
+//| 	typedef uint32_t __attribute__((__may_alias__)) u32;
+//| 	uint32_t w, x;
+//|
+//| 	for (; (uintptr_t)s % 4 && n; n--) *d++ = *s++;
+//|
+//| 	if ((uintptr_t)d % 4 == 0) {
+//| 		for (; n>=16; s+=16, d+=16, n-=16) {
+//| 			*(u32 *)(d+0) = *(u32 *)(s+0);
+//| 			*(u32 *)(d+4) = *(u32 *)(s+4);
+//| 			*(u32 *)(d+8) = *(u32 *)(s+8);
+//| 			*(u32 *)(d+12) = *(u32 *)(s+12);
+//| 		}
+//| 		if (n&8) {
+//| 			*(u32 *)(d+0) = *(u32 *)(s+0);
+//| 			*(u32 *)(d+4) = *(u32 *)(s+4);
+//| 			d += 8; s += 8;
+//| 		}
+//| 		if (n&4) {
+//| 			*(u32 *)(d+0) = *(u32 *)(s+0);
+//| 			d += 4; s += 4;
+//| 		}
+//| 		if (n&2) {
+//| 			*d++ = *s++; *d++ = *s++;
+//| 		}
+//| 		if (n&1) {
+//| 			*d = *s;
+//| 		}
+//| 		return dest;
+//| 	}
+//|
+//| 	if (n >= 32) switch ((uintptr_t)d % 4) {
+//| 	case 1:
+//| 		w = *(u32 *)s;
+//| 		*d++ = *s++;
+//| 		*d++ = *s++;
+//| 		*d++ = *s++;
+//| 		n -= 3;
+//| 		for (; n>=17; s+=16, d+=16, n-=16) {
+//| 			x = *(u32 *)(s+1);
+//| 			*(u32 *)(d+0) = (w LS 24) | (x RS 8);
+//| 			w = *(u32 *)(s+5);
+//| 			*(u32 *)(d+4) = (x LS 24) | (w RS 8);
+//| 			x = *(u32 *)(s+9);
+//| 			*(u32 *)(d+8) = (w LS 24) | (x RS 8);
+//| 			w = *(u32 *)(s+13);
+//| 			*(u32 *)(d+12) = (x LS 24) | (w RS 8);
+//| 		}
+//| 		break;
+//| 	case 2:
+//| 		w = *(u32 *)s;
+//| 		*d++ = *s++;
+//| 		*d++ = *s++;
+//| 		n -= 2;
+//| 		for (; n>=18; s+=16, d+=16, n-=16) {
+//| 			x = *(u32 *)(s+2);
+//| 			*(u32 *)(d+0) = (w LS 16) | (x RS 16);
+//| 			w = *(u32 *)(s+6);
+//| 			*(u32 *)(d+4) = (x LS 16) | (w RS 16);
+//| 			x = *(u32 *)(s+10);
+//| 			*(u32 *)(d+8) = (w LS 16) | (x RS 16);
+//| 			w = *(u32 *)(s+14);
+//| 			*(u32 *)(d+12) = (x LS 16) | (w RS 16);
+//| 		}
+//| 		break;
+//| 	case 3:
+//| 		w = *(u32 *)s;
+//| 		*d++ = *s++;
+//| 		n -= 1;
+//| 		for (; n>=19; s+=16, d+=16, n-=16) {
+//| 			x = *(u32 *)(s+3);
+//| 			*(u32 *)(d+0) = (w LS 8) | (x RS 24);
+//| 			w = *(u32 *)(s+7);
+//| 			*(u32 *)(d+4) = (x LS 8) | (w RS 24);
+//| 			x = *(u32 *)(s+11);
+//| 			*(u32 *)(d+8) = (w LS 8) | (x RS 24);
+//| 			w = *(u32 *)(s+15);
+//| 			*(u32 *)(d+12) = (x LS 8) | (w RS 24);
+//| 		}
+//| 		break;
+//| 	}
+//| 	if (n&16) {
+//| 		*d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+//| 		*d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+//| 		*d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+//| 		*d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+//| 	}
+//| 	if (n&8) {
+//| 		*d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+//| 		*d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+//| 	}
+//| 	if (n&4) {
+//| 		*d++ = *s++; *d++ = *s++; *d++ = *s++; *d++ = *s++;
+//| 	}
+//| 	if (n&2) {
+//| 		*d++ = *s++; *d++ = *s++;
+//| 	}
+//| 	if (n&1) {
+//| 		*d = *s;
+//| 	}
+//| 	return dest;
+//| #endif
+//|
+//| 	for (; n; n--) *d++ = *s++;
+//| 	return dest;
+//| }
+//| ==== libc/src/string/memset.c (musl 1.2.5, MIT licence: libc/COPYRIGHT.musl) ====
+//| #include <string.h>
+//| #include <stdint.h>
+//|
+//| void *memset(void *dest, int c, size_t n)
+//| {
+//| 	unsigned char *s = dest;
+//| 	size_t k;
+//|
+//| 	/* Fill head and tail with minimal branching. Each
+//| 	 * conditional ensures that all the subsequently used
+//| 	 * offsets are well-defined and in the dest region. */
+//|
+//| 	if (!n) return dest;
+//| 	s[0] = c;
+//| 	s[n-1] = c;
+//| 	if (n <= 2) return dest;
+//| 	s[1] = c;
+//| 	s[2] = c;
+//| 	s[n-2] = c;
+//| 	s[n-3] = c;
+//| 	if (n <= 6) return dest;
+//| 	s[3] = c;
+//| 	s[n-4] = c;
+//| 	if (n <= 8) return dest;
+//|
+//| 	/* Advance pointer to align it at a 4-byte boundary,
+//| 	 * and truncate n to a multiple of 4. The previous code
+//| 	 * already took care of any head/tail that get cut off
+//| 	 * by the alignment. */
+//|
+//| 	k = -(uintptr_t)s & 3;
+//| 	s += k;
+//| 	n -= k;
+//| 	n &= -4;
+//|
+//| #ifdef __GNUC__
+//| 	typedef uint32_t __attribute__((__may_alias__)) u32;
+//| 	typedef uint64_t __attribute__((__may_alias__)) u64;
+//|
+//| 	u32 c32 = ((u32)-1)/255 * (unsigned char)c;
+//|
+//| 	/* In preparation to copy 32 bytes at a time, aligned on
+//| 	 * an 8-byte bounary, fill head/tail up to 28 bytes each.
+//| 	 * As in the initial byte-based head/tail fill, each
+//| 	 * conditional below ensures that the subsequent offsets
+//| 	 * are valid (e.g. !(n<=24) implies n>=28). */
+//|
+//| 	*(u32 *)(s+0) = c32;
+//| 	*(u32 *)(s+n-4) = c32;
+//| 	if (n <= 8) return dest;
+//| 	*(u32 *)(s+4) = c32;
+//| 	*(u32 *)(s+8) = c32;
+//| 	*(u32 *)(s+n-12) = c32;
+//| 	*(u32 *)(s+n-8) = c32;
+//| 	if (n <= 24) return dest;
+//| 	*(u32 *)(s+12) = c32;
+//| 	*(u32 *)(s+16) = c32;
+//| 	*(u32 *)(s+20) = c32;
+//| 	*(u32 *)(s+24) = c32;
+//| 	*(u32 *)(s+n-28) = c32;
+//| 	*(u32 *)(s+n-24) = c32;
+//| 	*(u32 *)(s+n-20) = c32;
+//| 	*(u32 *)(s+n-16) = c32;
+//|
+//| 	/* Align to a multiple of 8 so we can fill 64 bits at a time,
+//| 	 * and avoid writing the same bytes twice as much as is
+//| 	 * practical without introducing additional branching. */
+//|
+//| 	k = 24 + ((uintptr_t)s & 4);
+//| 	s += k;
+//| 	n -= k;
+//|
+//| 	/* If this loop is reached, 28 tail bytes have already been
+//| 	 * filled, so any remainder when n drops below 32 can be
+//| 	 * safely ignored. */
+//|
+//| 	u64 c64 = c32 | ((u64)c32 << 32);
+//| 	for (; n >= 32; n-=32, s+=32) {
+//| 		*(u64 *)(s+0) = c64;
+//| 		*(u64 *)(s+8) = c64;
+//| 		*(u64 *)(s+16) = c64;
+//| 		*(u64 *)(s+24) = c64;
+//| 	}
+//| #else
+//| 	/* Pure C fallback with no aliasing violations. */
+//| 	for (; n; n--, s++) *s = c;
+//| #endif
+//|
+//| 	return dest;
+//| }
+//| ==== libc/src/string/strcmp.c (musl 1.2.5, MIT licence: libc/COPYRIGHT.musl) ====
+//| #include <string.h>
+//|
+//| int strcmp(const char *l, const char *r)
+//| {
+//| 	for (; *l==*r && *l; l++, r++);
+//| 	return *(unsigned char *)l - *(unsigned char *)r;
+//| }
+// end libc
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data: str str_3 str_5 str_6 str_7 str_8 shiftsig shifts_2 str_11 source source2 libc
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              
+// max_pixels: 307200                   
+// max_source: 40000000                 

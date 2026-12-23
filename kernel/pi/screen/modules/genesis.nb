@@ -1,0 +1,123 @@
+// cas9: 1
+// name: genesis
+// version: 1
+// category: service
+// description: the genesis loader (host_load_genesis: modules new on the card, loaded by name) as a module (kernelout 4)
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public: host_load_genesis
+// host:
+// extern i32 host_card_rescan()
+// extern i32 host_kfn_count(i32)
+//
+// Kernelout step 4 (2026-12-11). On kernel8.img the kernel's own
+// host/host_genesis.c has this name first and this module gets no calls.
+// On kernel8-exo.img that C is gone and this module answers it.
+//
+//   host_load_genesis(name) -> 0 the module NAME is there now, -1 it is
+//       not, -2 no name. Module files new in the card's MODULES since the
+//       boot are loaded and started first (host_card_rescan), as the C
+//       did. The terminal's `load NAME` asks it (its extern line: a str).
+
+const NAME 0
+const NAME_MAX 48
+
+export func host_load_genesis -> i32
+  param name
+  local i
+  local c
+  block loop
+    get i  push NAME_MAX  push 1  sub  ge  branch 1
+    get name  get i  add  load8  set c
+    get c  eqz  branch 1
+    push NAME  get i  add  get c  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push NAME  get i  add  push 0  store8
+  get i  eqz
+  if
+    push -2  return
+  end
+  call host_card_rescan  drop
+  push NAME  call host_kfn_count  push 0  lt
+  if
+    push -1  return
+  end
+  push 0
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          

@@ -1,0 +1,438 @@
+// cas9: 1
+// name: bootlog
+// version: 1
+// category: system
+// description: the boot's steps and their times, and the log kept since the start
+// format: nb
+// decoder: kernel
+// memory: 3
+// init:
+// tick: bootlog_tick
+// click: bootlog_click
+// public: bootlog_tick bootlog_click bootlog_ready
+// host:
+// extern i32 host_log_text(i32, i32, i32)
+// extern i32 host_cas10_str(i32, i32, i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+//
+// THE BOOT TIMELINE (2026-12-21, the to-do bootspeed, item 1). What the
+// system writes to its serial line is kept (the last 64 KB, each line
+// with the milliseconds since the start at which it began: the shell's
+// host_log_text). This window shows it on the screen, where the person
+// can see it without a serial cable: first the boot's steps (lines that
+// begin with a word of the footer's `steps`), each with its time and the
+// time since the step before, and when the boot was ready; [ Whole log ]
+// shows every line kept, [ Look again ] reads it again. Nothing runs
+// until the window opens or a button is tapped. Bytes the font cannot
+// draw are shown as ?. Where nothing is kept (the watch) it says so.
+
+const S_MODE 256
+const S_READY 260
+const STEPS 512
+const STEPS_MAX 250
+const LOG 8192
+const LOG_MAX 65536
+const OUT 73760
+const OUT_MAX 88000
+const PIECE 4096
+
+string SELF "bootlog"
+string BLOCK "~screen"
+string K_STEPS "steps"
+string B_STEPS "[ Look again ]  [ Whole log ]"
+string B_WHOLE "[ Look again ]  [ Steps only ]"
+string M_NONE "Nothing is kept on this device: its log goes only to its serial line."
+string M_READY "Ready at "
+string M_NOTYET "Not ready yet (the boot goes on)."
+string M_KEPT "Lines kept: "
+string M_SINCE " (the log keeps the last 64 KB: the oldest may have gone)"
+string READY "[boot] ready"
+string M_S " s"
+string M_SS " s  "
+string M_PLUS "+"
+
+func scpy -> i32
+  param dst
+  param src
+  local n
+  local c
+  block loop
+    get src  get n  add  load8  set c
+    get c  eqz  branch 1
+    get dst  get n  add  get c  store8
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get dst  get n  add
+end
+
+func putnum -> i32
+  param addr
+  param n
+  local div
+  local started
+  local d
+  push 1000000000  set div
+  block loop
+    get div  eqz  branch 1
+    get n  get div  div_u  push 10  rem_u  set d
+    get d  push 0  ne  get started  or  get div  push 1  eq  or
+    if
+      get addr  get d  push 48  add  store8
+      get addr  push 1  add  set addr
+      push 1  set started
+    end
+    get div  push 10  div_u  set div
+    jump 0
+  end end
+  get addr
+end
+
+func nl -> i32
+  param d
+  get d  push 10  store8
+  get d  push 1  add
+end
+
+// "  12.3" (seconds and tenths, at least four places before the point: three blanks and a digit)
+func puttime -> i32
+  param p
+  param ms
+  local s
+  get ms  push 1000  div_u  set s
+  get s  push 1000  lt_u  if  get p  push 32  store8  get p  push 1  add  set p  end
+  get s  push 100  lt_u  if  get p  push 32  store8  get p  push 1  add  set p  end
+  get s  push 10  lt_u  if  get p  push 32  store8  get p  push 1  add  set p  end
+  get p  get s  call putnum  set p
+  get p  push 46  store8
+  get p  push 1  add  get ms  push 1000  rem_u  push 100  div_u  push 48  add  store8
+  get p  push 2  add
+end
+
+// 1 if the text at t (to its line end) begins with s
+func starts -> i32
+  param t
+  param s
+  local i
+  local c
+  block loop
+    get s  get i  add  load8  set c
+    get c  eqz  if  push 1  return  end
+    get t  get i  add  load8  get c  ne  if  push 0  return  end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+// 1 if the text at t begins with one of the words in STEPS
+func is_step -> i32
+  param t
+  local w
+  local e
+  local c
+  local i
+  local ok
+  push STEPS  set w
+  block loop
+    get w  call skip_blank  set w
+    get w  load8  eqz  branch 1
+    // the word is w .. e
+    get w  set e
+    block loop
+      get e  load8  set c
+      get c  eqz  branch 1
+      get c  push 32  eq  branch 1
+      get e  push 1  add  set e
+      jump 0
+    end end
+    push 1  set ok
+    push 0  set i
+    block loop
+      get w  get i  add  get e  ge_u  branch 1
+      get t  get i  add  load8  get w  get i  add  load8  ne  if  push 0  set ok  end
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get ok  if  push 1  return  end
+    get e  set w
+    jump 0
+  end end
+  push 0
+end
+
+// the log into LOG; its length
+func readlog -> i32
+  local off
+  local r
+  block loop
+    get off  push LOG_MAX  ge_u  branch 1
+    get off  push LOG  get off  add  push PIECE  call host_log_text  set r
+    get r  push 0  le  branch 1
+    get off  get r  add  set off
+    jump 0
+  end end
+  get off
+end
+
+// the line at p: its time in ms (the digits before the first blank)
+func line_ms -> i32
+  param p
+  local v
+  local c
+  block loop
+    get p  load8  set c
+    get c  push 48  lt_u  branch 1
+    get c  push 57  gt_u  branch 1
+    get v  push 10  mul  get c  push 48  sub  add  set v
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get v
+end
+
+// past the time and its blank
+func line_text -> i32
+  param p
+  block loop
+    get p  load8  push 32  eq  if  get p  push 1  add  return  end
+    get p  load8  push 10  eq  if  get p  return  end
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get p
+end
+
+// the text at t to its line end (at most 200 letters), bytes the font cannot draw as ?
+func puttext -> i32
+  param d
+  param t
+  param end_
+  local n
+  local c
+  block loop
+    get t  get end_  ge_u  branch 1
+    get n  push 200  ge_u  branch 1
+    get t  load8  set c
+    get c  push 10  eq  branch 1
+    get c  push 32  lt_u  get c  push 126  gt_u  or  if  push 63  set c  end
+    get d  get c  store8
+    get d  push 1  add  set d
+    get t  push 1  add  set t
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get d
+end
+
+// the start of the line after the one at p (or e)
+func next_line -> i32
+  param p
+  param e
+  block loop
+    get p  get e  ge_u  branch 1
+    get p  load8  push 10  eq  if  get p  push 1  add  return  end
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get e
+end
+
+// past the blanks at w
+func skip_blank -> i32
+  param w
+  block loop
+    get w  load8  push 32  ne  branch 1
+    get w  push 1  add  set w
+    jump 0
+  end end
+  get w
+end
+
+// the ms at which the boot said it was ready, -1 if it has not (or it has gone from the log)
+func find_ready -> i32
+  param len
+  local p
+  local e
+  local t
+  push LOG  set p
+  push LOG  get len  add  set e
+  block loop
+    get p  get e  ge_u  branch 1
+    get p  call line_text  set t
+    get t  push READY  call starts  if  get p  call line_ms  return  end
+    get p  get e  call next_line  set p
+    jump 0
+  end end
+  push -1
+end
+
+// the ms the boot was ready at (-1: not yet, or gone from the log; -2: nothing kept)
+export func bootlog_ready -> i32
+  local n
+  push -1  push 0  push 0  call host_log_text  set n
+  get n  push 0  lt  if  push -2  return  end
+  call readlog  call find_ready
+end
+
+export func bootlog_tick
+  local p
+  local len
+  local q
+  local e
+  local t
+  local ms
+  local prev
+  local lines
+  local step
+  local r
+  push STEPS  push 0  store8
+  push SELF  push K_STEPS  push STEPS  push STEPS_MAX  call host_cas10_str  drop
+  push OUT  set p
+  push S_MODE  load
+  if  get p  push B_WHOLE  call scpy  set p
+  else  get p  push B_STEPS  call scpy  set p
+  end
+  get p  call nl  set p
+  push -1  push 0  push 0  call host_log_text  set r
+  get r  push 0  lt
+  if
+    get p  push M_NONE  call scpy  set p
+    push SELF  push BLOCK  push OUT  get p  push OUT  sub  call host_data_write  drop
+    return
+  end
+  call readlog  set len
+  get len  call find_ready  set r
+  get r  push 0  ge
+  if
+    get p  push M_READY  call scpy  get r  call puttime  push M_S  call scpy  set p
+  else
+    get p  push M_NOTYET  call scpy  set p
+  end
+  get p  call nl  set p
+  // count the lines
+  push LOG  set q
+  push LOG  get len  add  set e
+  block loop
+    get q  get e  ge_u  branch 1
+    get q  load8  push 10  eq  if  get lines  push 1  add  set lines  end
+    get q  push 1  add  set q
+    jump 0
+  end end
+  get p  push M_KEPT  call scpy  get lines  call putnum  set p
+  push -1  push 0  push 0  call host_log_text  push LOG_MAX  push 4096  sub  ge
+  if  get p  push M_SINCE  call scpy  set p  end
+  get p  call nl  call nl  set p
+  // the lines
+  push LOG  set q
+  block loop
+    get q  get e  ge_u  branch 1
+    get p  push OUT  sub  push OUT_MAX  ge_u  branch 1
+    get q  call line_ms  set ms
+    get q  call line_text  set t
+    get t  call is_step  set step
+    push S_MODE  load  get step  or
+    if
+      get p  get ms  call puttime  push M_SS  call scpy  set p
+      push S_MODE  load  eqz
+      if
+        get p  push M_PLUS  call scpy  get ms  get prev  sub  call puttime  set p
+        get p  push 32  store8
+        get p  push 1  add  push 32  store8
+        get p  push 2  add  set p
+      end
+      get p  get t  get e  call puttext  call nl  set p
+    end
+    get step  if  get ms  set prev  end
+    get q  get e  call next_line  set q
+    jump 0
+  end end
+  push SELF  push BLOCK  push OUT  get p  push OUT  sub  call host_data_write  drop
+end
+
+// a tap: (item, line); line 0 holds the two buttons
+export func bootlog_click
+  param item
+  param row
+  get row  eqz
+  if
+    get item  push 1  eq
+    if  push S_MODE  push 1  push S_MODE  load  sub  store  end
+    call bootlog_tick
+  end
+end
+
+// cas10: 1
+// open: 0                              
+// x: 40                                
+// y: 120                               
+// w: 640                               
+// h: 400                               
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show ~screen                   
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              
+// steps: [boot] [modules] [loader] [mem] [index] [disk] [card] [restart]

@@ -1,0 +1,4115 @@
+// cas9: 1
+// name: pane
+// version: 1
+// category: service
+// description: lays out and draws pages written in Pane's page format; the decoder of every module whose header says format: pane
+// format: nb
+// decoder: kernel
+// memory: 4
+// init:
+// public: pane_paint pane_content_w pane_stat pane_click pane_key pane_height pane_link_at pane_launch
+// host:
+// extern i32 host_data_read(i32, i32, i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern i32 host_providers(i32)
+// extern void button_draw(str, i32, i32, i32, i32, i32)
+// extern i32 button_text(str, i32)
+// extern void field_put(out, i32, str, i32, i32)
+// extern i32 field_key(buf, i32, out, i32, i32)
+// extern i32 field_show(buf, i32, out, i32, i32)
+// extern i32 desktop_open(str)
+// extern i32 web_open(str)
+// extern void host_draw_fill(i32, i32, i32)
+// extern void host_draw_rect(i32, i32, i32, i32)
+// extern void host_draw_str(i32, i32, i32)
+// extern void host_draw_text_scale(i32)
+// extern i32 host_call(i32, i32, i32, i32)
+// extern i32 wallpaper_picture(str, i32, i32, i32, i32)
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+// extern i32 host_cas10_get(i32, i32, i32)
+// extern i32 host_time_ms()
+// extern i32 desktop_again()
+// extern i32 js_reset()
+// extern i32 js_clear()
+// extern i32 js_append(str)
+// extern i32 js_eval(str, out, i32)
+// extern i32 js_result(i32, out, i32)
+// extern i32 js_limit(i32)
+// extern i32 js_base(str, i32)
+// extern i32 js_keep(str, i32)
+// extern void host_cas10_set(i32, i32, i32)
+// extern i32 scroller_y(i32)
+// extern i32 scroller_view_w(i32)
+// extern i32 scroller_view_h(i32)
+//
+// A PAGE IS A MODULE. Its Cas9 header says
+//     // format: pane
+//     // decoder: pane
+// it has no code, and its page is the data block `page`, one statement
+// per line, in the page format of the Pane browser (extra-ide/PANE.md),
+// which comes from the UI mode of Tiny:
+//     col / row / box N ... end      containers; end closes one
+//     pad N  gap N                   space inside / between, of the
+//                                    container they are written in
+//     bg R G B  fg R G B  brd R G B  colours; fg is handed to what is
+//                                    written after it
+//     fnt N                          text size: under 24 normal, under
+//                                    40 twice as large, else three times
+//     txt WORDS                      text, wrapped to its width
+//     par WORDS                      the same (marks are shown as written)
+//     lnk WORDS ADDRESS              a link, drawn underlined
+//     btn LABEL [ID]                 a button (ID digits, or # and
+//                                    digits, or @ and a word: btn Go @go
+//                                    has the id go)
+//     div                            a dividing line
+//     img W H NAME [ADDRESS]         a picture W x H (made smaller to fit
+//                                    the width), NAME a picture module
+//                                    drawn by its decoder; the page
+//                                    module's own <page>_pane_img(NAME,
+//                                    x, y, w, h) draws it if it has one;
+//                                    ADDRESS: a tap follows it, as lnk
+//     rem ...                        a comment
+// A row shares its width equally among its children; a box N child has
+// N pixels of it (in a column, N is its height). The text is the 8x16
+// font, so a line of text holds (width - 4) / 8 characters at size 1;
+// longer words are broken.
+//
+// THE CONTROLS (2026-12-21): a line names the control, its id (a word,
+// at most 31 letters) and the rest:
+//     inp ID WORDS                   a text box; WORDS shown while empty
+//     chk ID LABEL                   a tick box: LABEL: yes / no
+//     tog ID LABEL                   a switch: LABEL: on / off
+//     sel ID A|B|C                   a choice: the option chosen, a tap
+//                                    the next
+//     sld ID MIN MAX                 a slider: a tap sets it where it is
+// Their values are kept in the page module's own block `values`, a line
+// each `ID value` (written at each change; read again at each paint),
+// so whatever reads the page reads what the person set. A button
+// (`btn LABEL ID`) pressed writes `button ID`. A text box is typed with
+// field.nb (a tap on it starts; Enter or a tap elsewhere keeps, Esc puts
+// it back). Buttons and the choices are drawn by button.nb (the page
+// module's own btn_* footer keys work there).
+// LINKS ARE FOLLOWED: `lnk WORDS ADDRESS`, a tap: an address starting
+// http:// or https:// goes to the browser (web_open); anything else is
+// the name of a module, opened as the Ctrl-L menu does (desktop_open):
+// another page, or any app. No such module: a line at the window's foot
+// says so until the next tap.
+// TABLES (2026-12-21): grid N ... end lays its children out N to a
+// row (2 if no N), the cells sharing its width, each row as tall as its
+// tallest cell; tbl N ... end is the same with a line round every cell
+// (its brd colour, else its fg). A cell is any one node: a txt, a col.
+// PAGES FROM OUTSIDE (2026-12-21): a file NAME.pane (NAME.PAN on the
+// card) is a page too: dropped in DROP, or an address ending in .pane in
+// the browser (saved into WEB/), it is asked about like any file and
+// made a fenced module (wrap.nb: format and decoder pane, its lines the
+// block page); pane draws it and keeps its controls' values in its own
+// block as for any page. A link that is not http names a module.
+// LISTS, ACCORDIONS, TABS, DIALOGS (2026-12-22): containers closed by
+// `end` like col; the ones with an ID keep their state in the block
+// values as the controls do:
+//     lst ... end                    a list: a mark before each child
+//     acc ID TITLE ... end           an accordion: a button "+ TITLE";
+//                                    a tap opens it ("- TITLE") and its
+//                                    children show; again: closed
+//     tab ID A|B|C ... end           tabs: a button each; only the
+//                                    child of the chosen one shows (its
+//                                    first child for A, ...)
+//     dlg ID TITLE ... end           a dialog: no room while closed; a
+//                                    button whose id is ID (btn LABEL
+//                                    ID: a button's id is digits, so
+//                                    such an ID is too) opens it; open,
+//                                    a line round it, its title and an
+//                                    x that closes it
+// SCRIPTS, A SMALL START (2026-12-22). A page may carry JavaScript, in
+// the page itself (so a page from outside has it too):
+//     script js
+//       ... JavaScript lines ...
+//     end script
+// (several such parts are one script). js.nb (MuJS, ES5) runs it. It
+// sees the page through TWO functions and nothing else, no DOM:
+//     get(id)          the value the page keeps under id: a number when
+//                      it is one (a tick box 0 / 1, a choice's number, a
+//                      slider, a typed 12), else its text; '' if none
+//     set(id, value)   keeps value under id, in the page's own block
+//                      values, as a tap on a control does: so it sets a
+//                      box's text, ticks a box, picks a choice or a tab,
+//                      opens an accordion or a dialog (1) and closes it
+//                      (0), and writes the words of an out line
+//     out ID WORDS     (a page line) text like txt, but what the page
+//                      keeps under ID is shown in place of WORDS
+// WHEN IT RUNS (never by itself, but for a timer it asked for): a button
+// with an id pressed (btn LABEL 3, btn LABEL @go) calls on_3() / on_go()
+// if the script has it, else on('3'); a tick box, switch, choice or
+// slider tapped and a text box kept (Enter, a tap elsewhere) call
+// on_ID() / on('ID') the same way (one event a tap: the newest); so do
+// an accordion opened or closed, a tab chosen and a dialog closed by
+// its x (get(ID) says which; a dialog opened by its button is that
+// button's event); when the page's window is opened: start(). Each run is one
+// js_eval: the values handed in, the script, the call, the changes
+// handed back as lines and written by pane; then js_reset (a fresh
+// interpreter). What every script sees (get, set, the timers) is the
+// same text for every page: js.nb keeps the interpreter with it as its
+// base (js_keep, made at the first run) and each run begins with the
+// base put back (js_base), byte for byte as it was kept, so that text
+// is read once and not at every run. A
+// script keeps nothing between runs but what it set, and nothing of a
+// page is left in js.nb for another page or for whoever asks js.nb
+// next: not in the base (it is kept before any page's values or script
+// are handed over) and not after the run (js_reset). It has no print and no host call: all it
+// can change is its own page's values (a fenced page gains nothing). The run is shown first ("script: working
+// ..." at the window's foot, the desktop asked for one more paint:
+// desktop_again), then done: the first run builds js.nb, which takes
+// seconds. An error is a line at the foot ("script: ..."), until the
+// next tap. No js.nb on the device: the page works without its script,
+// said once a page. Pane's footer: scripts (1; 0: none runs),
+// script_max (16000: a longer script is not run), script_steps (30000:
+// the most steps a run may take, a step one MuJS opcode, about 1300 to
+// 2200 NB instructions; 0: no bound). A script that does not end is
+// ended there by js.nb (js_limit, set before each run): "script: ran too
+// long" at the foot, the page goes on, the next tap runs it again.
+// With no bound (0, or an older js.nb without js_limit) it is ended by
+// js.nb's own budget (the screen waits until then; that paint is lost
+// with it): "script: stopped before its end".
+// TIMERS (2026-12-22). Three more functions for a script:
+//     after(ms, 'NAME')   once, ms from now: the event NAME, as if a
+//                         control with that id was used: on_NAME() if the
+//                         script has it, else on('NAME')
+//     every(ms, 'NAME')   the same again and again, ms apart
+//     stop('NAME')        that timer is no more
+// NAME is letters, digits and _ (31 at most); asking again under a name
+// sets that timer anew. A script keeps nothing between runs, so the asks
+// come back with its changes and pane keeps the timers, in its own
+// memory, for each page it knows (8): they end when the page's window is
+// opened afresh (pane_launch) and with a restart of the device; they are
+// never in the block values. HOW TIME ARRIVES: pane writes the page
+// module's own footer `interval` (the desktop paints an open window
+// again at that period and follows a change of it): the soonest ms
+// asked, at most 1000, at least pane's footer timer_min; 0 again when no
+// timer is left. A paint looks at the clock (host_time_ms) and runs ONE
+// timer that is due, by the same one js_eval as a tap's event; so a
+// timer is late by up to that period, a closed or hidden window's timers
+// do not run (they wait), and a page with no timer is not painted for
+// one: on a page with a script the footer interval is pane's (it is put
+// back to 0 when no timer waits). After a run a repeating timer waits at
+// least timer_min more, so the person's taps get their turn. CLAMPS,
+// pane's footer: timer_min (250 ms: no timer sooner; every is at least
+// 1000), timers (4 a page, the most; a fifth is not kept, said at the
+// foot), script_steps for each run as for any; a page whose timer runs
+// failed (an error, ran too long) 3 times in a row has its timers
+// stopped, said at the foot. A fenced page's timers can do what its
+// script can: change its own values.
+// THE FOOT LINE is drawn at the foot of the part of the window that
+// shows: pane_paint is given the page's corner as scrolled, so the
+// scroller is asked how far (scroller_y of the window's slot, found by
+// its view's size, the page's saved scroll_y and where the foot was
+// last).
+// Still passed over: scl is shown as a box, script ... end script (no
+// js: the Pane browser's own language) and the statement lines (if,
+// set) are skipped; pane_stat(1) counts the lines passed over.
+//
+// When the desktop opens a window for a page it calls
+// pane_paint(name, x, y, w, h) through the kernel. The page is read and
+// laid out again at every paint (pages are small and it reflects an
+// edit at once); it returns how tall the page is, so a window shorter
+// than the page scrolls. Text wraps, so the page is never wider than
+// the window: pane_content_w() is 0.
+
+const S_N 0
+const S_SP 4
+const S_SKIP 8
+const S_UNK 12
+const S_LINES 16
+const S_DMODE 20
+const S_DX 24
+const S_DY 28
+const S_DS 32
+const S_P 36
+const S_E 40
+const S_LEN 44
+const S_H 48
+const S_JS 80
+const S_JP 84
+const S_JOV 88
+const S_PEND 92
+const S_PPASS 96
+const S_PSTART 100
+const S_PIDL 104
+const S_RUNS 108
+const S_JMS 112
+const S_JCOPY 116
+const S_L0 120
+const S_L1 124
+const S_JERR 128
+const S_ACTED 132
+const S_TCH 136
+const LINEB 512
+const LINE_MAX 250
+const STK 1024
+const STK_MAX 64
+const PAGE 4096
+const PAGE_MAX 61440
+const NODES 65536
+const NODE_SZ 88
+const NODE_MAX 1024
+
+// a node: what kind, where it is in the tree, what it says, how it looks
+const N_TYPE 0
+const N_PARENT 4
+const N_FIRST 8
+const N_LAST 12
+const N_NEXT 16
+const N_TXT 20
+const N_TLEN 24
+const N_PAD 28
+const N_GAP 32
+const N_BG 36
+const N_FG 40
+const N_SCALE 44
+const N_SIZE 48
+const N_X 52
+const N_Y 56
+const N_W 60
+const N_H 64
+const N_BRD 68
+const N_COUNT 72
+const N_URL 76
+const N_ULEN 80
+const N_VAL 84
+
+const T_COL 1
+const T_ROW 2
+const T_BOX 3
+const T_TXT 4
+const T_LNK 5
+const T_DIV 6
+const T_BTN 7
+const T_INP 8
+const T_CHK 9
+const T_TOG 10
+const T_SEL 11
+const T_SLD 12
+const T_GRD 13
+const T_TBL 14
+const T_IMG 15
+const T_LST 16
+const T_ACC 17
+const T_TAB 18
+const T_DLG 19
+const T_OUT 20
+
+// the values, the typed field and what a click needs, above the nodes
+const VALS 155648
+const VALS_MAX 4000
+const TMPV 159744
+const FLD 163840
+const FLD_N 288
+const PTAB 218112
+const PT_SZ 240
+const PT_CY 48
+const PT_CYOK 52
+const PT_FAILS 56
+const PT_TMR 64
+const TM_SZ 44
+const TM_N 4
+const TM_DUE 0
+const TM_MS 4
+const TM_KIND 8
+const TM_NAME 12
+const PT_N 8
+const TID 164736
+const NOTE 164800
+const SHOW 164928
+const NUMB 165248
+const TPAGE 165280
+const S_NAME 52
+const S_VLEN 56
+const S_TYP 60
+const S_TIDL 64
+const S_NOTEON 68
+const S_NOTEP 72
+const S_PTN 76
+const FNB 165440
+const PARGS 165600
+// a script's run: the code handed to js.nb, its answer, the event waiting
+const JSB 167936
+const JSB_MAX 40000
+const JOUT 208896
+const JOUT_MAX 8000
+const PNAME 217344
+const PID 217408
+const NOJS 217472
+const INP_BG 1053736
+const HINT_FG 9934766
+const NOTE_BG 4204560
+
+const ROOT_BG 396826
+const ROOT_FG 12312063
+const LINK_FG 5288191
+const BTN_BG 2635605
+const BTN_FG 13426158
+
+string B_PAGE "page"
+string B_WPAGE "~pane"
+string E_NOPAGE "this page has no block called page"
+string W_REM "rem"
+string W_SCRIPT "script"
+string W_END "end"
+string W_COL "col"
+string W_ROW "row"
+string W_BOX "box"
+string W_SCL "scl"
+string W_GRID "grid"
+string W_TBL "tbl"
+string W_LST "lst"
+string W_ACC "acc"
+string W_TAB "tab"
+string W_DLG "dlg"
+string W_PAD "pad"
+string W_GAP "gap"
+string W_BG "bg"
+string W_FG "fg"
+string W_BRD "brd"
+string W_FNT "fnt"
+string W_TXT "txt"
+string W_PAR "par"
+string W_LNK "lnk"
+string W_BTN "btn"
+string W_DIV "div"
+string W_TITLE "title"
+string W_INP "inp"
+string W_CHK "chk"
+string W_TOG "tog"
+string W_SEL "sel"
+string W_SLD "sld"
+string W_IMG "img"
+string F_WPIC "wallpaper_picture"
+string SFX_IMG "_pane_img"
+string B_VALUES "values"
+string W_BUTTON "button"
+string M_YES ": yes"
+string M_NO ": no"
+string M_ON ": on"
+string M_OFF ": off"
+string M_NOMOD "no module called "
+string M_NOWEB "no browser here for "
+string P_HTTP "http://"
+string P_HTTPS "https://"
+string F_WEB "web_open"
+string F_DOPEN "desktop_open"
+string F_FIELD "field_key"
+string F_BTN "button_draw"
+string N_BROWSER "browser"
+string W_ID "id"
+string W_JS "js"
+string W_OUT "out"
+string SELF "pane"
+string K_SMAX "script_max"
+string K_SSTEPS "script_steps"
+string F_JSL "js_limit"
+string K_SCRIPTS "scripts"
+string K_OPEN "open"
+string F_JS "js_eval"
+string F_AGAIN "desktop_again"
+string EMPTY ""
+string M_SCR "script: "
+string M_WORK "script: working ..."
+string M_NOJS "script: no JavaScript here (js.nb); the page works without it"
+string M_LONG "script: too long, not run (pane's script_max)"
+string M_STOP "script: stopped before its end"
+string M_TMANY "script: no more timers for this page (pane's timers)"
+string M_TSTOP "script: its timers are stopped: 3 runs in a row failed"
+string K_INTERVAL "interval"
+string K_TMIN "timer_min"
+string K_TIMERS "timers"
+string K_SCROLLY "scroll_y"
+string F_SCRY "scroller_y"
+string J_B1 "print=function(){};console={log:print};var __w=this,__v={},__c={},__t='';function __in(s){var a=s.split(String.fromCharCode(10)),i;for(i=0;i+1<a.length;i+=2)__v[a[i]]=a[i+1]}"
+string J_B2 "function get(i){var x=__v[String(i)];if(typeof x!='string')return '';return x.trim()!==''&&isFinite(x)?Number(x):x}function set(i,x){i=String(i).split(/[^!-~]/).join('');x=String(x).split(/[^ -~]/).join(' ');if(i){__v[i]=x;__c[i]=x}}"
+string J_B3 "function __k(k,m,n){n=String(n).split(/[^0-9A-Za-z_]/).join('');if(n)__t+=' '+k+' '+(m|0)+' '+n+String.fromCharCode(10)}function after(m,n){__k('a',m,n)}function every(m,n){__k('e',m,n)}function stop(n){__k('s',0,n)}"
+string J_B4 "function __st(){if(typeof start=='function')start()}function __go(n,y){var f=y?__w['on_'+n]:0;if(typeof f=='function')f();else if(typeof on=='function')on(n)}"
+string J_B5 "function __o(){var o=__t,k;for(k in __c)if(typeof __c[k]=='string')o+=k+' '+__c[k]+String.fromCharCode(10);return o};"
+string J_IN1 "__in('"
+string J_IN2 "');"
+string J_START ";__st()"
+string J_ON1 ";__go('"
+string J_ON2 "',1)"
+string J_ON3 "',0)"
+string J_POST ";__o()"
+string F_JSB "js_base"
+string T_PANE "pane"
+
+// ── small helpers ──
+
+// the address of node i
+func nd -> i32
+  param i
+  get i  push NODE_SZ  mul  push NODES  add
+end
+
+// 1 if the word at a (wl bytes) is kw (kl bytes)
+func wis -> i32
+  param a
+  param wl
+  param kw
+  param kl
+  local i
+  get wl  get kl  ne
+  if
+    push 0  return
+  end
+  block loop
+    get i  get wl  ge  branch 1
+    get a  get i  add  load8  get kw  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 1
+end
+
+// 1 for a space or a tab
+func blank -> i32
+  param c
+  get c  push 32  eq  get c  push 9  eq  or
+end
+
+// the next whole number from S_P up to S_E (0 if there is none); S_P moves past it
+func nxt -> i32
+  local p
+  local e
+  local v
+  local neg
+  local c
+  push S_P  load  set p
+  push S_E  load  set e
+  block loop
+    get p  get e  ge  branch 1
+    get p  load8  call blank  eqz  branch 1
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get p  get e  lt
+  if
+    get p  load8  push 45  eq
+    if
+      push 1  set neg
+      get p  push 1  add  set p
+    end
+  end
+  block loop
+    get p  get e  ge  branch 1
+    get p  load8  set c
+    get c  push 48  lt  get c  push 57  gt  or  branch 1
+    get v  push 10  mul  get c  push 48  sub  add  set v
+    get p  push 1  add  set p
+    jump 0
+  end end
+  push S_P  get p  store
+  get neg
+  if
+    push 0  get v  sub  return
+  end
+  get v
+end
+
+// 0..255
+func byte -> i32
+  param v
+  get v  push 0  lt
+  if
+    push 0  return
+  end
+  get v  push 255  gt
+  if
+    push 255  return
+  end
+  get v
+end
+
+// three numbers from a .. b, packed as r<<16 | g<<8 | b
+func rgb -> i32
+  param a
+  param b
+  local r
+  local g
+  push S_P  get a  store
+  push S_E  get b  store
+  call nxt  call byte  set r
+  call nxt  call byte  set g
+  get r  push 65536  mul  get g  push 256  mul  add  call nxt  call byte  add
+end
+
+// set the fill colour from a packed rgb
+func color
+  param c
+  get c  push 65536  div  push 255  and
+  get c  push 256  div  push 255  and
+  get c  push 255  and
+  call host_draw_fill
+end
+
+// ── reading the page into nodes ──
+
+// a new node of type t, a child of the container on top of the stack,
+// with its text colour and size; its index, or -1 when there is no room
+func new_node -> i32
+  param t
+  local i
+  local a
+  local cur
+  local ca
+  push S_N  load  set i
+  get i  push NODE_MAX  ge
+  if
+    push -1  return
+  end
+  push S_N  get i  push 1  add  store
+  get i  call nd  set a
+  push STK  push S_SP  load  push 1  sub  push 4  mul  add  load  set cur
+  get cur  call nd  set ca
+  get a  push N_TYPE  add  get t  store
+  get a  push N_PARENT  add  get cur  store
+  get a  push N_FIRST  add  push -1  store
+  get a  push N_LAST  add  push -1  store
+  get a  push N_NEXT  add  push -1  store
+  get a  push N_TXT  add  push 0  store
+  get a  push N_TLEN  add  push 0  store
+  get a  push N_PAD  add  push 0  store
+  get a  push N_GAP  add  push 0  store
+  get a  push N_BG  add  push -1  store
+  get a  push N_BRD  add  push -1  store
+  get a  push N_SIZE  add  push 0  store
+  get a  push N_COUNT  add  push 0  store
+  get a  push N_URL  add  push 0  store
+  get a  push N_ULEN  add  push 0  store
+  get a  push N_X  add  push 0  store
+  get a  push N_Y  add  push 0  store
+  get a  push N_W  add  push 0  store
+  get a  push N_H  add  push 0  store
+  get a  push N_FG  add  get ca  push N_FG  add  load  store
+  get a  push N_SCALE  add  get ca  push N_SCALE  add  load  store
+  // the last child of its container
+  get ca  push N_FIRST  add  load  push -1  eq
+  if
+    get ca  push N_FIRST  add  get i  store
+  else
+    get ca  push N_LAST  add  load  call nd  push N_NEXT  add  get i  store
+  end
+  get ca  push N_LAST  add  get i  store
+  get ca  push N_COUNT  add  get ca  push N_COUNT  add  load  push 1  add  store
+  get i
+end
+
+// a container of type t; it becomes the one later lines go into
+func open_box
+  param t
+  param r
+  param b
+  local i
+  get t  call new_node  set i
+  get i  push 0  lt
+  if
+    return
+  end
+  get t  push T_BOX  eq
+  if
+    push S_P  get r  store
+    push S_E  get b  store
+    get i  call nd  push N_SIZE  add  call nxt  store
+  end
+  // a grid or a table: N cells to a row (none, or under 1: 2)
+  get t  push T_GRD  eq  get t  push T_TBL  eq  or
+  if
+    push S_P  get r  store
+    push S_E  get b  store
+    get i  call nd  push N_VAL  add  call nxt  push 1  call imax  store
+    get r  get b  eq
+    if
+      get i  call nd  push N_VAL  add  push 2  store
+    end
+  end
+  push S_SP  load  push STK_MAX  lt
+  if
+    push STK  push S_SP  load  push 4  mul  add  get i  store
+    push S_SP  push S_SP  load  push 1  add  store
+  end
+end
+
+// a node of type t whose text is r .. b
+func put_text
+  param t
+  param r
+  param b
+  local i
+  get t  call new_node  set i
+  get i  push 0  lt
+  if
+    return
+  end
+  get i  call nd  push N_TXT  add  get r  store
+  get i  call nd  push N_TLEN  add  get b  get r  sub  store
+end
+
+// a control of type t: its id the first word of r .. b, the rest its
+// words (a label, the options, or MIN MAX)
+func ctl
+  param t
+  param r
+  param b
+  local we
+  local s
+  local i
+  get r  set we
+  block loop
+    get we  get b  ge  branch 1
+    get we  load8  call blank  branch 1
+    get we  push 1  add  set we
+    jump 0
+  end end
+  get we  get r  sub  push 31  gt
+  if
+    get r  push 31  add  set we
+  end
+  get we  set s
+  block loop
+    get s  get b  ge  branch 1
+    get s  load8  call blank  eqz  branch 1
+    get s  push 1  add  set s
+    jump 0
+  end end
+  get t  get s  get b  call put_text
+  push S_N  load  push 1  sub  set i
+  get i  call nd  push N_TYPE  add  load  get t  ne
+  if
+    return
+  end
+  get i  call nd  push N_URL  add  get r  store
+  get i  call nd  push N_ULEN  add  get we  get r  sub  store
+end
+
+// a picture: `img W H NAME [ADDRESS]` (W, H its size in pixels; NAME
+// the picture; ADDRESS where a tap goes, as a link's)
+func put_img
+  param r
+  param b
+  local i
+  local a
+  local w
+  local h
+  local s
+  local e
+  push S_P  get r  store
+  push S_E  get b  store
+  call nxt  set w
+  call nxt  set h
+  get w  push 1  lt  get h  push 1  lt  or
+  if
+    return
+  end
+  push S_P  load  set s
+  block loop
+    get s  get b  ge  branch 1
+    get s  load8  call blank  eqz  branch 1
+    get s  push 1  add  set s
+    jump 0
+  end end
+  get s  set e
+  block loop
+    get e  get b  ge  branch 1
+    get e  load8  call blank  branch 1
+    get e  push 1  add  set e
+    jump 0
+  end end
+  get e  get s  le
+  if
+    return
+  end
+  push T_IMG  get s  get e  call put_text
+  push S_N  load  push 1  sub  set i
+  get i  call nd  set a
+  get a  push N_TYPE  add  load  push T_IMG  ne
+  if
+    return
+  end
+  get a  push N_VAL  add  get w  push 4096  call imin  store
+  get a  push N_COUNT  add  get h  push 4096  call imin  store
+  block loop
+    get e  get b  ge  branch 1
+    get e  load8  call blank  eqz  branch 1
+    get e  push 1  add  set e
+    jump 0
+  end end
+  get e  get b  lt
+  if
+    get a  push N_URL  add  get e  store
+    get a  push N_ULEN  add  get b  get e  sub  store
+  end
+end
+
+// how wide and tall picture node a is drawn in width w (never larger
+// than its own size): S_DX, S_DY
+func img_fit
+  param a
+  param w
+  local iw
+  local ih
+  get a  push N_VAL  add  load  set iw
+  get a  push N_COUNT  add  load  set ih
+  get iw  get w  gt
+  if
+    get ih  get w  mul  get iw  push 1  call imax  div  push 1  call imax  set ih
+    get w  set iw
+  end
+  push S_DX  get iw  store
+  push S_DY  get ih  store
+end
+
+// draw picture node a in its box: the page module's own
+// <page>_pane_img(NAME, x, y, w, h) if it has one (a module that keeps
+// its pictures itself: the browser), else NAME is a picture module,
+// drawn by its own decoder (wallpaper_picture, the one place)
+func draw_img
+  param a
+  local n
+  local k
+  get a  get a  push N_W  add  load  call img_fit
+  push FNB  push S_NAME  load  push 100  call scpy_n  set k
+  push FNB  get k  add  push SFX_IMG  call scpy  drop
+  push SHOW  get a  push N_TXT  add  load  get a  push N_TLEN  add  load  push 255  call imin  call scpy_n  drop
+  push PARGS  push SHOW  store
+  push PARGS  push 4  add  get a  push N_X  add  load  store
+  push PARGS  push 8  add  get a  push N_Y  add  load  store
+  push PARGS  push 12  add  push S_DX  load  store
+  push PARGS  push 16  add  push S_DY  load  store
+  push FNB  call host_providers
+  if
+    push FNB  push PARGS  push 5  push 1  call host_call  drop
+    return
+  end
+  push F_WPIC  call host_providers
+  if
+    push SHOW  get a  push N_X  add  load  get a  push N_Y  add  load  push S_DX  load  push S_DY  load  call wallpaper_picture  set n
+    get n  push 0  gt
+    if
+      return
+    end
+  end
+  // not drawn: its place, outlined
+  push HINT_FG  call color
+  get a  push N_X  add  load  set n
+  get a  push N_Y  add  load  set k
+  get n  get k  push S_DX  load  push 1  call host_draw_rect
+  get n  get k  push S_DY  load  add  push 1  sub  push S_DX  load  push 1  call host_draw_rect
+  get n  get k  push 1  push S_DY  load  call host_draw_rect
+  get n  push S_DX  load  add  push 1  sub  get k  push 1  push S_DY  load  call host_draw_rect
+end
+
+// a container with an id and words (acc ID TITLE, tab ID A|B|C, dlg ID
+// TITLE): the id is the first word of r .. b, the rest its words
+func open_named
+  param t
+  param r
+  param b
+  local we
+  local s
+  local a
+  get r  set we
+  block loop
+    get we  get b  ge  branch 1
+    get we  load8  call blank  branch 1
+    get we  push 1  add  set we
+    jump 0
+  end end
+  get we  get r  sub  push 31  gt
+  if
+    get r  push 31  add  set we
+  end
+  get we  set s
+  block loop
+    get s  get b  ge  branch 1
+    get s  load8  call blank  eqz  branch 1
+    get s  push 1  add  set s
+    jump 0
+  end end
+  push S_N  load  set a
+  get t  get r  get b  call open_box
+  push S_N  load  get a  eq
+  if
+    return
+  end
+  get a  call nd  set a
+  get a  push N_URL  add  get r  store
+  get a  push N_ULEN  add  get we  get r  sub  store
+  get a  push N_TXT  add  get s  store
+  get a  push N_TLEN  add  get b  get s  sub  store
+end
+
+// a list, an accordion, tabs or a dialog
+func is_part -> i32
+  param t
+  get t  push T_LST  ge  get t  push T_DLG  le  and
+end
+
+// node i's value (its id's, in the block values)
+func own_val -> i32
+  param i
+  local a
+  get i  call nd  set a
+  get a  push N_ULEN  add  load  push 1  lt
+  if
+    push 0  return
+  end
+  get a  push N_URL  add  load  get a  push N_ULEN  add  load  call vnum
+end
+
+// the words an out line (node at a) shows: what the page keeps under its
+// id, else its own words: where they are into S_DX, how many into S_DY
+func out_text
+  param a
+  local k
+  get a  push N_URL  add  load  get a  push N_ULEN  add  load  call vfind  set k
+  get k  push 0  ge
+  if
+    push S_DX  get k  store
+    push S_DY  push S_P  load  get k  sub  store
+    return
+  end
+  push S_DX  get a  push N_TXT  add  load  store
+  push S_DY  get a  push N_TLEN  add  load  store
+end
+
+// how tall the head of part i is (its button row and the space under
+// it); 0 for a list
+func part_head -> i32
+  param i
+  local t
+  get i  call nd  push N_TYPE  add  load  set t
+  get t  push T_LST  eq
+  if
+    push 0  return
+  end
+  push 16  get i  call nd  push N_SCALE  add  load  mul  push 16  add
+end
+
+// 1 if part i shows its k-th child: an accordion and a dialog when open,
+// tabs the chosen one (the first if the value is past them), a list all
+func part_shows -> i32
+  param i
+  param k
+  local t
+  local v
+  local n
+  get i  call nd  push N_TYPE  add  load  set t
+  get t  push T_LST  eq
+  if
+    push 1  return
+  end
+  get i  call own_val  set v
+  get t  push T_TAB  eq
+  if
+    get i  call nd  push N_COUNT  add  load  set n
+    get v  push 0  lt  get v  get n  ge  or
+    if
+      push 0  set v
+    end
+    get k  get v  eq  return
+  end
+  get v  push 0  ne
+end
+
+// node i and all under it: no place (hidden, never drawn or hit)
+func hide
+  param i
+  local a
+  local c
+  get i  call nd  set a
+  get a  push N_W  add  push 0  store
+  get a  push N_H  add  push 0  store
+  get a  push N_FIRST  add  load  set c
+  get a  push N_TYPE  add  load  call is_leaf
+  if
+    return
+  end
+  block loop
+    get c  push 0  lt  branch 1
+    get c  call hide
+    get c  call nd  push N_NEXT  add  load  set c
+    jump 0
+  end end
+end
+
+// a node with no children of its own
+func is_leaf -> i32
+  param t
+  get t  push T_TXT  eq  get t  push T_LNK  eq  or  get t  push T_DIV  eq  or  get t  call is_ctl  or  get t  push T_IMG  eq  or  get t  push T_OUT  eq  or
+end
+
+// the last space in r .. b, or -1
+func last_space -> i32
+  param r
+  param b
+  local p
+  get b  set p
+  block loop
+    get p  get r  le  branch 1
+    get p  push 1  sub  load8  call blank
+    if
+      get p  push 1  sub  return
+    end
+    get p  push 1  sub  set p
+    jump 0
+  end end
+  push -1
+end
+
+// 1 if a .. b is all digits (and not empty)
+func digits -> i32
+  param a
+  param b
+  local c
+  get a  get b  ge
+  if
+    push 0  return
+  end
+  block loop
+    get a  get b  ge  branch 1
+    get a  load8  set c
+    get c  push 48  lt  get c  push 57  gt  or
+    if
+      push 0  return
+    end
+    get a  push 1  add  set a
+    jump 0
+  end end
+  push 1
+end
+
+// one line of the page: its first word at a (wl bytes), the rest r .. b
+func line
+  param a
+  param wl
+  param r
+  param b
+  local cur
+  local ca
+  local s
+  local i
+  push S_SKIP  load
+  if
+    // inside a script: only `end script` ends it
+    get a  get wl  push W_END  push W_END_len  call wis
+    if
+      get r  get b  get r  sub  push W_SCRIPT  push W_SCRIPT_len  call wis
+      if
+        push S_SKIP  push 0  store
+      end
+    end
+    // a line of JavaScript: counted, and copied when a run is made up
+    push S_SKIP  load  push 2  eq
+    if
+      push S_JS  push S_JS  load  push S_L1  load  push S_L0  load  sub  add  push 1  add  store
+      push S_JCOPY  load
+      if
+        push S_L0  load  push S_L1  load  push S_L0  load  sub  call jputn
+        push 10  call jput
+      end
+    end
+    return
+  end
+  // script js: JavaScript until end script
+  get a  get wl  push W_SCRIPT  push W_SCRIPT_len  call wis
+  if
+    get r  get b  get r  sub  push W_JS  push W_JS_len  call wis
+    if
+      push S_SKIP  push 2  store
+      push S_JS  push S_JS  load  push 1  add  store
+      return
+    end
+  end
+  get a  get wl  push W_REM  push W_REM_len  call wis
+  if
+    return
+  end
+  get a  get wl  push W_SCRIPT  push W_SCRIPT_len  call wis  get r  get b  eq  and
+  if
+    push S_SKIP  push 1  store
+    return
+  end
+  push STK  push S_SP  load  push 1  sub  push 4  mul  add  load  set cur
+  get cur  call nd  set ca
+  // containers
+  get a  get wl  push W_ROW  push W_ROW_len  call wis
+  if
+    push T_ROW  get r  get b  call open_box  return
+  end
+  get a  get wl  push W_BOX  push W_BOX_len  call wis
+  get a  get wl  push W_SCL  push W_SCL_len  call wis  or
+  if
+    push T_BOX  get r  get b  call open_box  return
+  end
+  get a  get wl  push W_GRID  push W_GRID_len  call wis
+  if
+    push T_GRD  get r  get b  call open_box  return
+  end
+  get a  get wl  push W_TBL  push W_TBL_len  call wis
+  if
+    push T_TBL  get r  get b  call open_box  return
+  end
+  get a  get wl  push W_COL  push W_COL_len  call wis
+  if
+    push T_COL  get r  get b  call open_box  return
+  end
+  get a  get wl  push W_LST  push W_LST_len  call wis
+  if
+    push T_LST  get r  get b  call open_box  return
+  end
+  get a  get wl  push W_ACC  push W_ACC_len  call wis
+  if
+    push T_ACC  get r  get b  call open_named  return
+  end
+  get a  get wl  push W_TAB  push W_TAB_len  call wis
+  if
+    push T_TAB  get r  get b  call open_named  return
+  end
+  get a  get wl  push W_DLG  push W_DLG_len  call wis
+  if
+    push T_DLG  get r  get b  call open_named  return
+  end
+  get a  get wl  push W_END  push W_END_len  call wis
+  if
+    push S_SP  load  push 1  gt
+    if
+      push S_SP  push S_SP  load  push 1  sub  store
+    end
+    return
+  end
+  // properties of the container the line is in
+  push S_P  get r  store
+  push S_E  get b  store
+  get a  get wl  push W_PAD  push W_PAD_len  call wis
+  if
+    get ca  push N_PAD  add  call nxt  push 0  call imax  store  return
+  end
+  get a  get wl  push W_GAP  push W_GAP_len  call wis
+  if
+    get ca  push N_GAP  add  call nxt  push 0  call imax  store  return
+  end
+  get a  get wl  push W_BG  push W_BG_len  call wis
+  if
+    get ca  push N_BG  add  get r  get b  call rgb  store  return
+  end
+  get a  get wl  push W_FG  push W_FG_len  call wis
+  if
+    get ca  push N_FG  add  get r  get b  call rgb  store  return
+  end
+  get a  get wl  push W_BRD  push W_BRD_len  call wis
+  if
+    get ca  push N_BRD  add  get r  get b  call rgb  store  return
+  end
+  get a  get wl  push W_FNT  push W_FNT_len  call wis
+  if
+    call nxt  set s
+    push 1  set i
+    get s  push 24  ge
+    if
+      push 2  set i
+    end
+    get s  push 40  ge
+    if
+      push 3  set i
+    end
+    get ca  push N_SCALE  add  get i  store  return
+  end
+  // what is shown
+  get a  get wl  push W_TXT  push W_TXT_len  call wis
+  get a  get wl  push W_PAR  push W_PAR_len  call wis  or
+  if
+    push T_TXT  get r  get b  call put_text  return
+  end
+  get a  get wl  push W_LNK  push W_LNK_len  call wis
+  if
+    get r  get b  call last_space  set s
+    get s  push 0  lt
+    if
+      push T_LNK  get r  get b  call put_text  return
+    end
+    push T_LNK  get r  get s  call put_text
+    push S_N  load  push 1  sub  call nd  set i
+    get i  push N_URL  add  get s  push 1  add  store
+    get i  push N_ULEN  add  get b  get s  sub  push 1  sub  store
+    return
+  end
+  get a  get wl  push W_BTN  push W_BTN_len  call wis
+  if
+    // a last word of digits (or # and digits) is the button's id, not
+    // its label; so is @ and a word (letters, digits, _): the word
+    get r  get b  call last_space  set s
+    get b  set i
+    push 1  set cur
+    get s  push 0  ge
+    if
+      get s  push 1  add  get b  call digits
+      get s  push 2  add  get b  call digits  get s  push 1  add  load8  push 35  eq  and  or
+      if
+        get s  set b
+      else
+        get s  push 1  add  load8  push 64  eq
+        if
+          get s  push 2  add  get i  get s  sub  push 2  sub  call namey
+          if
+            get s  set b
+            push 2  set cur
+          end
+        end
+      end
+    end
+    push T_BTN  get r  get b  call put_text
+    get b  get i  lt
+    if
+      push S_N  load  push 1  sub  call nd  set ca
+      get ca  push N_URL  add  get b  get cur  add  store
+      get ca  push N_ULEN  add  get i  get b  sub  get cur  sub  store
+    end
+    return
+  end
+  get a  get wl  push W_DIV  push W_DIV_len  call wis
+  if
+    push T_DIV  call new_node  drop  return
+  end
+  get a  get wl  push W_INP  push W_INP_len  call wis
+  if
+    push T_INP  get r  get b  call ctl  return
+  end
+  get a  get wl  push W_CHK  push W_CHK_len  call wis
+  if
+    push T_CHK  get r  get b  call ctl  return
+  end
+  get a  get wl  push W_TOG  push W_TOG_len  call wis
+  if
+    push T_TOG  get r  get b  call ctl  return
+  end
+  get a  get wl  push W_SEL  push W_SEL_len  call wis
+  if
+    push T_SEL  get r  get b  call ctl  return
+  end
+  get a  get wl  push W_SLD  push W_SLD_len  call wis
+  if
+    push T_SLD  get r  get b  call ctl  return
+  end
+  get a  get wl  push W_IMG  push W_IMG_len  call wis
+  if
+    get r  get b  call put_img  return
+  end
+  get a  get wl  push W_OUT  push W_OUT_len  call wis
+  if
+    push T_OUT  get r  get b  call ctl  return
+  end
+  get a  get wl  push W_TITLE  push W_TITLE_len  call wis
+  get a  get wl  push W_ID  push W_ID_len  call wis  or
+  if
+    return
+  end
+  push S_UNK  push S_UNK  load  push 1  add  store
+end
+
+func imax -> i32
+  param a
+  param b
+  get a  get b  gt
+  if
+    get a  return
+  end
+  get b
+end
+
+// read PAGE[0 .. n) into nodes; node 0 is the page itself, a column
+func parse
+  param n
+  local p
+  local e
+  local le
+  local a
+  local b
+  local we
+  local r
+  local c
+  push S_N  push 1  store
+  push S_SKIP  push 0  store
+  push S_UNK  push 0  store
+  push S_JS  push 0  store
+  push 0  call nd  set a
+  get a  push N_TYPE  add  push T_COL  store
+  get a  push N_PARENT  add  push -1  store
+  get a  push N_FIRST  add  push -1  store
+  get a  push N_LAST  add  push -1  store
+  get a  push N_NEXT  add  push -1  store
+  get a  push N_PAD  add  push 0  store
+  get a  push N_GAP  add  push 0  store
+  get a  push N_BG  add  push ROOT_BG  store
+  get a  push N_FG  add  push ROOT_FG  store
+  get a  push N_BRD  add  push -1  store
+  get a  push N_SCALE  add  push 1  store
+  get a  push N_SIZE  add  push 0  store
+  get a  push N_COUNT  add  push 0  store
+  push STK  push 0  store
+  push S_SP  push 1  store
+  push PAGE  set p
+  push PAGE  get n  add  set e
+  block loop
+    get p  get e  ge  branch 1
+    // the line p .. le
+    get p  set le
+    block loop
+      get le  get e  ge  branch 1
+      get le  load8  push 10  eq  branch 1
+      get le  push 1  add  set le
+      jump 0
+    end end
+    // trimmed: a .. b
+    get p  set a
+    block loop
+      get a  get le  ge  branch 1
+      get a  load8  call blank  eqz  branch 1
+      get a  push 1  add  set a
+      jump 0
+    end end
+    get le  set b
+    block loop
+      get b  get a  le  branch 1
+      get b  push 1  sub  load8  set c
+      get c  call blank  get c  push 13  eq  or  eqz  branch 1
+      get b  push 1  sub  set b
+      jump 0
+    end end
+    get a  get b  lt
+    if
+      // the first word a .. we, the rest r .. b
+      get a  set we
+      block loop
+        get we  get b  ge  branch 1
+        get we  load8  call blank  branch 1
+        get we  push 1  add  set we
+        jump 0
+      end end
+      get we  set r
+      block loop
+        get r  get b  ge  branch 1
+        get r  load8  call blank  eqz  branch 1
+        get r  push 1  add  set r
+        jump 0
+      end end
+      push S_L0  get p  store
+      push S_L1  get b  store
+      get a  get we  get a  sub  get r  get b  call line
+    else
+      // an empty line inside a script keeps its place (line numbers)
+      push S_SKIP  load  push 2  eq  push S_JCOPY  load  push 0  ne  and
+      if
+        push 10  call jput
+      end
+    end
+    get le  push 1  add  set p
+    jump 0
+  end end
+end
+
+// ── text in lines ──
+
+// one line of text t .. u: counted, and drawn when S_DMODE says so
+func emit
+  param t
+  param u
+  local n
+  local i
+  local s
+  push S_DMODE  load
+  if
+    get u  get t  sub  set n
+    get n  push LINE_MAX  gt
+    if
+      push LINE_MAX  set n
+    end
+    block loop
+      get i  get n  ge  branch 1
+      push LINEB  get i  add  get t  get i  add  load8  store8
+      get i  push 1  add  set i
+      jump 0
+    end end
+    push LINEB  get n  add  push 0  store8
+    push S_DS  load  set s
+    push S_DX  load  push S_DY  load  push S_LINES  load  push 16  mul  get s  mul  add  push LINEB  call host_draw_str
+    push S_DMODE  load  push 2  eq
+    if
+      // a link: underlined
+      push S_DX  load
+      push S_DY  load  push S_LINES  load  push 16  mul  get s  mul  add  push 15  get s  mul  add
+      get n  push 8  mul  get s  mul  get s  call host_draw_rect
+    end
+  end
+  push S_LINES  push S_LINES  load  push 1  add  store
+end
+
+// the text t .. t+len in lines of at most cols characters, broken
+// between words (a word longer than a line is broken inside); how many
+// lines. Each line is drawn when S_DMODE is not 0.
+func wrap -> i32
+  param t
+  param len
+  param cols
+  local e
+  local i
+  local ls
+  local le
+  local ws
+  local we
+  push S_LINES  push 0  store
+  get cols  push 1  lt
+  if
+    push 1  set cols
+  end
+  get t  get len  add  set e
+  get t  set i
+  block loop
+    get i  get e  ge  branch 1
+    get i  load8  call blank  eqz  branch 1
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get i  set ls
+  get i  set le
+  block loop
+    get i  get e  ge  branch 1
+    // the word ws .. we
+    get i  set ws
+    block loop
+      get i  get e  ge  branch 1
+      get i  load8  call blank  branch 1
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get i  set we
+    get le  get ls  gt
+    if
+      get we  get ls  sub  get cols  le
+      if
+        get we  set le
+      else
+        get ls  get le  call emit
+        get ws  set ls
+        get ws  set le
+      end
+    end
+    get le  get ls  eq
+    if
+      // the line is empty: the word starts it, in pieces if it is too long
+      block loop
+        get we  get ws  sub  get cols  le  branch 1
+        get ws  get ws  get cols  add  call emit
+        get ws  get cols  add  set ws
+        jump 0
+      end end
+      get ws  set ls
+      get we  set le
+    end
+    block loop
+      get i  get e  ge  branch 1
+      get i  load8  call blank  eqz  branch 1
+      get i  push 1  add  set i
+      jump 0
+    end end
+    jump 0
+  end end
+  get le  get ls  gt  push S_LINES  load  eqz  or
+  if
+    get ls  get le  call emit
+  end
+  push S_LINES  load
+end
+
+// how many characters fit in w at text size s
+func cols_for -> i32
+  param w
+  param s
+  get w  push 4  sub  push 8  get s  mul  div  push 1  call imax
+end
+
+// ── layout ──
+
+// the width each child of row i gets out of inner width iw (fixed
+// children take their size; the others share the rest)
+func row_share -> i32
+  param i
+  param iw
+  local c
+  local fixed
+  local flex
+  local n
+  local share
+  get i  call nd  push N_FIRST  add  load  set c
+  block loop
+    get c  push 0  lt  branch 1
+    get c  call nd  push N_SIZE  add  load  push 0  gt
+    if
+      get fixed  get c  call nd  push N_SIZE  add  load  add  set fixed
+    else
+      get flex  push 1  add  set flex
+    end
+    get n  push 1  add  set n
+    get c  call nd  push N_NEXT  add  load  set c
+    jump 0
+  end end
+  get flex  eqz
+  if
+    push 0  return
+  end
+  get iw  get fixed  sub  get i  call nd  push N_GAP  add  load  get n  push 1  sub  push 0  call imax  mul  sub  get flex  div  set share
+  get share  push 1  call imax
+end
+
+// the width of child c in a row whose flexible children get share
+func row_cw -> i32
+  param c
+  param share
+  get c  call nd  push N_SIZE  add  load  push 0  gt
+  if
+    get c  call nd  push N_SIZE  add  load  return
+  end
+  get share
+end
+
+// how tall node i is at width w
+func measure -> i32
+  param i
+  param w
+  local a
+  local t
+  local s
+  local pad
+  local iw
+  local c
+  local h
+  local n
+  local share
+  local ch
+  get i  call nd  set a
+  get a  push N_TYPE  add  load  set t
+  get a  push N_SCALE  add  load  set s
+  get t  push T_TXT  eq  get t  push T_LNK  eq  or
+  if
+    get a  push N_TXT  add  load  get a  push N_TLEN  add  load  get w  get s  call cols_for  call wrap
+    push 16  mul  get s  mul  push 4  add  return
+  end
+  get t  push T_OUT  eq
+  if
+    get a  call out_text
+    push S_DX  load  push S_DY  load  get w  get s  call cols_for  call wrap
+    push 16  mul  get s  mul  push 4  add  return
+  end
+  get t  call is_ctl
+  if
+    push 16  get s  mul  push 12  add  return
+  end
+  get t  push T_DIV  eq
+  if
+    push 9  return
+  end
+  get t  push T_IMG  eq
+  if
+    get a  get w  call img_fit  push S_DY  load  push 4  add  return
+  end
+  get a  push N_PAD  add  load  set pad
+  get w  get pad  push 2  mul  sub  push 1  call imax  set iw
+  get a  push N_FIRST  add  load  set c
+  get t  call is_part
+  if
+    // a closed dialog takes no room
+    get t  push T_DLG  eq  get i  call own_val  eqz  and
+    if
+      push 0  return
+    end
+    get t  push T_LST  eq
+    if
+      get iw  push 14  sub  push 1  call imax  set iw
+    end
+    block loop
+      get c  push 0  lt  branch 1
+      get i  get n  call part_shows
+      if
+        get h  get c  get iw  call col_ch  add  set h
+        get share  push 1  add  set share
+      end
+      get n  push 1  add  set n
+      get c  call nd  push N_NEXT  add  load  set c
+      jump 0
+    end end
+    get h  get a  push N_GAP  add  load  get share  push 1  sub  push 0  call imax  mul  add
+    get i  call part_head  add
+    get pad  push 2  mul  add  return
+  end
+  get t  call is_grid
+  if
+    get i  get iw  call grid_cw  set share
+    block loop
+      get c  push 0  lt  branch 1
+      get c  get a  push N_VAL  add  load  get share  call grid_rh  set ch
+      get h  get ch  add  set h
+      get n  push 1  add  set n
+      get c  get a  push N_VAL  add  load  call grid_skip  set c
+      jump 0
+    end end
+    get h  get a  push N_GAP  add  load  get n  push 1  sub  push 0  call imax  mul  add
+    get pad  push 2  mul  add  return
+  end
+  get t  push T_ROW  eq
+  if
+    get i  get iw  call row_share  set share
+    block loop
+      get c  push 0  lt  branch 1
+      get c  get c  get share  call row_cw  call measure  set ch
+      get ch  get h  gt
+      if
+        get ch  set h
+      end
+      get c  call nd  push N_NEXT  add  load  set c
+      jump 0
+    end end
+    get h  get pad  push 2  mul  add  return
+  end
+  block loop
+    get c  push 0  lt  branch 1
+    get h  get c  get iw  call col_ch  add  set h
+    get n  push 1  add  set n
+    get c  call nd  push N_NEXT  add  load  set c
+    jump 0
+  end end
+  get h  get a  push N_GAP  add  load  get n  push 1  sub  push 0  call imax  mul  add
+  get pad  push 2  mul  add
+end
+
+// how tall child c is in a column of inner width iw: a box with a size
+// has that height
+func col_ch -> i32
+  param c
+  param iw
+  get c  call nd  push N_TYPE  add  load  push T_BOX  eq
+  get c  call nd  push N_SIZE  add  load  push 0  gt  and
+  if
+    get c  call nd  push N_SIZE  add  load  return
+  end
+  get c  get iw  call measure
+end
+
+// put node i at (x, y), w wide and h tall, and its children in it
+func place
+  param i
+  param x
+  param y
+  param w
+  param h
+  local a
+  local t
+  local pad
+  local gap
+  local iw
+  local c
+  local share
+  local cw
+  local ch
+  get i  call nd  set a
+  get a  push N_X  add  get x  store
+  get a  push N_Y  add  get y  store
+  get a  push N_W  add  get w  store
+  get a  push N_H  add  get h  store
+  get a  push N_TYPE  add  load  set t
+  get t  push T_COL  eq  get t  push T_ROW  eq  or  get t  push T_BOX  eq  or  get t  call is_grid  or  get t  call is_part  or  eqz
+  if
+    return
+  end
+  get a  push N_PAD  add  load  set pad
+  get a  push N_GAP  add  load  set gap
+  get w  get pad  push 2  mul  sub  push 1  call imax  set iw
+  get a  push N_FIRST  add  load  set c
+  get x  get pad  add  set x
+  get y  get pad  add  set y
+  get t  call is_grid
+  if
+    get i  get iw  call grid_place
+    return
+  end
+  get t  call is_part
+  if
+    get t  push T_DLG  eq  get i  call own_val  eqz  and
+    if
+      get i  call hide
+      return
+    end
+    get y  get i  call part_head  add  set y
+    get t  push T_LST  eq
+    if
+      get x  push 14  add  set x
+      get iw  push 14  sub  push 1  call imax  set iw
+    end
+    push 0  set share
+    block loop
+      get c  push 0  lt  branch 1
+      get i  get share  call part_shows
+      if
+        get c  get iw  call col_ch  set ch
+        get c  get x  get y  get iw  get ch  call place
+        get y  get ch  add  get gap  add  set y
+      else
+        get c  call hide
+      end
+      get share  push 1  add  set share
+      get c  call nd  push N_NEXT  add  load  set c
+      jump 0
+    end end
+    return
+  end
+  get t  push T_ROW  eq
+  if
+    get i  get iw  call row_share  set share
+    get h  get pad  push 2  mul  sub  push 0  call imax  set ch
+    block loop
+      get c  push 0  lt  branch 1
+      get c  get share  call row_cw  set cw
+      get c  get x  get y  get cw  get ch  call place
+      get x  get cw  add  get gap  add  set x
+      get c  call nd  push N_NEXT  add  load  set c
+      jump 0
+    end end
+    return
+  end
+  block loop
+    get c  push 0  lt  branch 1
+    get c  get iw  call col_ch  set ch
+    get c  get x  get y  get iw  get ch  call place
+    get y  get ch  add  get gap  add  set y
+    get c  call nd  push N_NEXT  add  load  set c
+    jump 0
+  end end
+end
+
+// a control (a button, a box, a tick, a switch, a choice, a slider)
+func is_ctl -> i32
+  param t
+  get t  push T_BTN  ge  get t  push T_SLD  le  and
+end
+
+// a grid or a table
+func is_grid -> i32
+  param t
+  get t  push T_GRD  eq  get t  push T_TBL  eq  or
+end
+
+// the width of a cell of grid i with inner width iw
+func grid_cw -> i32
+  param i
+  param iw
+  local n
+  local g
+  get i  call nd  push N_VAL  add  load  push 1  call imax  set n
+  get i  call nd  push N_GAP  add  load  set g
+  get iw  get g  get n  push 1  sub  mul  sub  get n  div  push 1  call imax
+end
+
+// how tall the row of cells starting at c is (n cells, each cw wide)
+func grid_rh -> i32
+  param c
+  param n
+  param cw
+  local k
+  local h
+  local ch
+  block loop
+    get c  push 0  lt  branch 1
+    get k  get n  ge  branch 1
+    get c  get cw  call col_ch  set ch
+    get ch  get h  gt
+    if
+      get ch  set h
+    end
+    get k  push 1  add  set k
+    get c  call nd  push N_NEXT  add  load  set c
+    jump 0
+  end end
+  get h
+end
+
+// the cell n cells on from c (-1 past the last)
+func grid_skip -> i32
+  param c
+  param n
+  local k
+  block loop
+    get c  push 0  lt  branch 1
+    get k  get n  ge  branch 1
+    get k  push 1  add  set k
+    get c  call nd  push N_NEXT  add  load  set c
+    jump 0
+  end end
+  get c
+end
+
+// put grid i's cells: inner width iw, its inner top left already in
+// its N_X / N_Y plus its pad
+func grid_place
+  param i
+  param iw
+  local a
+  local n
+  local cw
+  local gap
+  local x0
+  local x
+  local y
+  local c
+  local k
+  local rh
+  get i  call nd  set a
+  get a  push N_VAL  add  load  push 1  call imax  set n
+  get a  push N_GAP  add  load  set gap
+  get i  get iw  call grid_cw  set cw
+  get a  push N_X  add  load  get a  push N_PAD  add  load  add  set x0
+  get a  push N_Y  add  load  get a  push N_PAD  add  load  add  set y
+  get a  push N_FIRST  add  load  set c
+  block loop
+    get c  push 0  lt  branch 1
+    get c  get n  get cw  call grid_rh  set rh
+    get x0  set x
+    push 0  set k
+    block loop
+      get c  push 0  lt  branch 1
+      get k  get n  ge  branch 1
+      get c  get x  get y  get cw  get rh  call place
+      get x  get cw  add  get gap  add  set x
+      get k  push 1  add  set k
+      get c  call nd  push N_NEXT  add  load  set c
+      jump 0
+    end end
+    get y  get rh  add  get gap  add  set y
+    jump 0
+  end end
+end
+
+// a table's lines: round every cell, in its brd colour, else its fg
+func tbl_lines
+  param i
+  local a
+  local c
+  local b
+  local x
+  local y
+  local w
+  local h
+  get i  call nd  set a
+  get a  push N_BRD  add  load  set b
+  get b  push 0  lt
+  if
+    get a  push N_FG  add  load  set b
+  end
+  get b  call color
+  get a  push N_FIRST  add  load  set c
+  block loop
+    get c  push 0  lt  branch 1
+    get c  call nd  push N_X  add  load  set x
+    get c  call nd  push N_Y  add  load  set y
+    get c  call nd  push N_W  add  load  set w
+    get c  call nd  push N_H  add  load  set h
+    get x  get y  get w  push 1  call host_draw_rect
+    get x  get y  get h  add  push 1  sub  get w  push 1  call host_draw_rect
+    get x  get y  push 1  get h  call host_draw_rect
+    get x  get w  add  push 1  sub  get y  push 1  get h  call host_draw_rect
+    get c  call nd  push N_NEXT  add  load  set c
+    jump 0
+  end end
+end
+
+// ── drawing ──
+
+// draw node i and what is in it
+func draw
+  param i
+  local a
+  local t
+  local s
+  local x
+  local y
+  local w
+  local h
+  local c
+  local tw
+  get i  call nd  set a
+  get a  push N_TYPE  add  load  set t
+  get a  push N_SCALE  add  load  set s
+  get a  push N_X  add  load  set x
+  get a  push N_Y  add  load  set y
+  get a  push N_W  add  load  set w
+  get a  push N_H  add  load  set h
+  get w  get h  or  eqz  get t  call is_part  and
+  if
+    return
+  end
+  get a  push N_BG  add  load  push 0  ge
+  if
+    get a  push N_BG  add  load  call color
+    get x  get y  get w  get h  call host_draw_rect
+  end
+  get a  push N_BRD  add  load  push 0  ge
+  if
+    get a  push N_BRD  add  load  call color
+    get x  get y  get w  push 1  call host_draw_rect
+    get x  get y  get h  add  push 1  sub  get w  push 1  call host_draw_rect
+    get x  get y  push 1  get h  call host_draw_rect
+    get x  get w  add  push 1  sub  get y  push 1  get h  call host_draw_rect
+  end
+  get t  push T_TXT  eq  get t  push T_LNK  eq  or
+  if
+    get a  push N_FG  add  load  call color
+    push S_DMODE  push 1  store
+    get t  push T_LNK  eq
+    if
+      push LINK_FG  call color
+      push S_DMODE  push 2  store
+    end
+    get s  call host_draw_text_scale
+    push S_DX  get x  push 2  add  store
+    push S_DY  get y  push 2  add  store
+    push S_DS  get s  store
+    get a  push N_TXT  add  load  get a  push N_TLEN  add  load  get w  get s  call cols_for  call wrap  drop
+    push S_DMODE  push 0  store
+    push 1  call host_draw_text_scale
+    return
+  end
+  get t  push T_OUT  eq
+  if
+    get a  call out_text
+    push S_DX  load  set c
+    push S_DY  load  set tw
+    get a  push N_FG  add  load  call color
+    push S_DMODE  push 1  store
+    get s  call host_draw_text_scale
+    push S_DX  get x  push 2  add  store
+    push S_DY  get y  push 2  add  store
+    push S_DS  get s  store
+    get c  get tw  get w  get s  call cols_for  call wrap  drop
+    push S_DMODE  push 0  store
+    push 1  call host_draw_text_scale
+    return
+  end
+  get t  call is_ctl
+  if
+    get i  call draw_ctl
+    return
+  end
+  get t  push T_IMG  eq
+  if
+    get a  call draw_img
+    return
+  end
+  get t  push T_DIV  eq
+  if
+    get a  push N_FG  add  load  call color
+    get x  push 4  add  get y  push 4  add  get w  push 8  sub  push 1  call imax  push 1  call host_draw_rect
+    return
+  end
+  get t  call is_part
+  if
+    get i  call draw_part
+  end
+  get a  push N_FIRST  add  load  set c
+  block loop
+    get c  push 0  lt  branch 1
+    // a child hidden (a closed part, a tab not chosen) has no place
+    get c  call nd  push N_W  add  load  get c  call nd  push N_H  add  load  or
+    if
+      get c  call draw
+    end
+    get c  call nd  push N_NEXT  add  load  set c
+    jump 0
+  end end
+  get t  push T_TBL  eq
+  if
+    get i  call tbl_lines
+  end
+end
+
+func imin -> i32
+  param a
+  param b
+  get a  get b  lt
+  if
+    get a  return
+  end
+  get b
+end
+
+// ── the values (block `values` of the page: `ID value` a line) ──
+
+// copy a 0-ended text into d; its length
+func scpy -> i32
+  param d
+  param s
+  local n
+  block loop
+    get s  get n  add  load8  eqz  branch 1
+    get d  get n  add  get s  get n  add  load8  store8
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get d  get n  add  push 0  store8
+  get n
+end
+
+// 1 if the 0-ended texts a and b are the same
+func seq -> i32
+  param a
+  param b
+  local i
+  block loop
+    get a  get i  add  load8  get b  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get a  get i  add  load8  eqz  branch 1
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 1
+end
+
+// 1 if the 0-ended text a starts with the 0-ended text p
+func starts -> i32
+  param a
+  param p
+  local i
+  block loop
+    get p  get i  add  load8  eqz  branch 1
+    get a  get i  add  load8  get p  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 1
+end
+
+// v as digits at d (a 0 after); how many
+func itoa -> i32
+  param v
+  param d
+  local n
+  local i
+  local c
+  get v  push 0  lt
+  if
+    get d  push 45  store8
+    push 0  get v  sub  get d  push 1  add  call itoa  push 1  add  return
+  end
+  block loop
+    get d  get n  add  get v  push 10  mod  push 48  add  store8
+    get n  push 1  add  set n
+    get v  push 10  div  set v
+    get v  eqz  branch 1
+    jump 0
+  end end
+  // the other way round
+  block loop
+    get i  get n  push 1  sub  get i  sub  ge  branch 1
+    get d  get i  add  load8  set c
+    get d  get i  add  get d  get n  push 1  sub  get i  sub  add  load8  store8
+    get d  get n  push 1  sub  get i  sub  add  get c  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get d  get n  add  push 0  store8
+  get n
+end
+
+// the values of page `name` into VALS
+func vread
+  param name
+  local n
+  get name  push B_VALUES  push VALS  push VALS_MAX  call host_data_read  set n
+  get n  push 0  lt
+  if
+    push 0  set n
+  end
+  get n  push VALS_MAX  call imin  set n
+  push VALS  get n  add  push 0  store8
+  push S_VLEN  get n  store
+end
+
+// where the value of id (idl bytes) starts in VALS, or -1; S_P its end
+func vfind -> i32
+  param id
+  param idl
+  local p
+  local e
+  local le
+  local w
+  push VALS  set p
+  push VALS  push S_VLEN  load  add  set e
+  block loop
+    get p  get e  ge  branch 1
+    get p  set le
+    block loop
+      get le  get e  ge  branch 1
+      get le  load8  push 10  eq  branch 1
+      get le  push 1  add  set le
+      jump 0
+    end end
+    get p  set w
+    block loop
+      get w  get le  ge  branch 1
+      get w  load8  call blank  branch 1
+      get w  push 1  add  set w
+      jump 0
+    end end
+    get p  get w  get p  sub  get id  get idl  call wis
+    if
+      get w  get le  lt
+      if
+        get w  push 1  add  set w
+      end
+      push S_P  get le  store
+      get w  return
+    end
+    get le  push 1  add  set p
+    jump 0
+  end end
+  push -1
+end
+
+// the number id holds (0 when it has none)
+func vnum -> i32
+  param id
+  param idl
+  local v
+  get id  get idl  call vfind  set v
+  get v  push 0  lt
+  if
+    push 0  return
+  end
+  push S_E  push S_P  load  store
+  push S_P  get v  store
+  call nxt
+end
+
+// page `name`'s value of id (idl bytes) set to the text t .. t+tl and
+// the block written back: the other lines as they were, this one last
+func vset
+  param name
+  param id
+  param idl
+  param t
+  param tl
+  local p
+  local e
+  local le
+  local w
+  local o
+  local i
+  get name  call vread
+  push VALS  set p
+  push VALS  push S_VLEN  load  add  set e
+  push TMPV  set o
+  block loop
+    get p  get e  ge  branch 1
+    get p  set le
+    block loop
+      get le  get e  ge  branch 1
+      get le  load8  push 10  eq  branch 1
+      get le  push 1  add  set le
+      jump 0
+    end end
+    get p  set w
+    block loop
+      get w  get le  ge  branch 1
+      get w  load8  call blank  branch 1
+      get w  push 1  add  set w
+      jump 0
+    end end
+    get p  get w  get p  sub  get id  get idl  call wis  eqz  get le  get p  gt  and
+    if
+      get p  set i
+      block loop
+        get i  get le  ge  branch 1
+        get o  get i  load8  store8
+        get o  push 1  add  set o
+        get i  push 1  add  set i
+        jump 0
+      end end
+      get o  push 10  store8
+      get o  push 1  add  set o
+    end
+    get le  push 1  add  set p
+    jump 0
+  end end
+  get tl  push 255  call imin  set tl
+  get o  push TMPV  sub  get idl  add  get tl  add  push 2  add  push VALS_MAX  gt
+  if
+    return
+  end
+  push 0  set i
+  block loop
+    get i  get idl  ge  branch 1
+    get o  get id  get i  add  load8  store8
+    get o  push 1  add  set o
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get o  push 32  store8
+  get o  push 1  add  set o
+  push 0  set i
+  block loop
+    get i  get tl  ge  branch 1
+    get o  get t  get i  add  load8  store8
+    get o  push 1  add  set o
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get o  push 10  store8
+  get o  push 1  add  set o
+  get name  push B_VALUES  push TMPV  get o  push TMPV  sub  call host_data_write  drop
+  get name  call vread
+end
+
+// the same with a number
+func vset_num
+  param name
+  param id
+  param idl
+  param v
+  get v  push NUMB  call itoa  set v
+  get name  get id  get idl  push NUMB  get v  call vset
+end
+
+// ── the controls ──
+
+// one line of text at (x, y): at most n characters of t, size s
+func say_at
+  param x
+  param y
+  param t
+  param n
+  param s
+  local i
+  get n  push LINE_MAX  call imin  set n
+  block loop
+    get i  get n  ge  branch 1
+    get t  get i  add  load8  eqz  branch 1
+    push LINEB  get i  add  get t  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push LINEB  get i  add  push 0  store8
+  get s  call host_draw_text_scale
+  get x  get y  push LINEB  call host_draw_str
+  push 1  call host_draw_text_scale
+end
+
+// option k of the options t .. t+n (A|B|C) copied to SHOW; how many there are
+func option -> i32
+  param t
+  param n
+  param k
+  local i
+  local c
+  local o
+  local m
+  push SHOW  push 0  store8
+  block loop
+    get i  get n  ge  branch 1
+    get t  get i  add  load8  set c
+    get c  push 124  eq
+    if
+      get m  push 1  add  set m
+    else
+      get m  get k  eq  get o  push 200  lt  and
+      if
+        push SHOW  get o  add  get c  store8
+        get o  push 1  add  set o
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push SHOW  get o  add  push 0  store8
+  get m  push 1  add
+end
+
+// node i's words (n at most) copied to SHOW, then the 0-ended text w after them
+func words_then
+  param i
+  param w
+  local a
+  local n
+  local k
+  get i  call nd  set a
+  get a  push N_TLEN  add  load  push 200  call imin  set n
+  block loop
+    get k  get n  ge  branch 1
+    push SHOW  get k  add  get a  push N_TXT  add  load  get k  add  load8  store8
+    get k  push 1  add  set k
+    jump 0
+  end end
+  push SHOW  get k  add  push 0  store8
+  get w
+  if
+    push SHOW  get k  add  get w  call scpy  drop
+  end
+end
+
+// 1 if node i is the text box being typed
+func is_typed -> i32
+  param i
+  local a
+  push S_TYP  load  eqz
+  if
+    push 0  return
+  end
+  push S_NAME  load  push TPAGE  call seq  eqz
+  if
+    push 0  return
+  end
+  get i  call nd  set a
+  get a  push N_URL  add  load  get a  push N_ULEN  add  load  push TID  push S_TIDL  load  call wis
+end
+
+// a button of node i with the label in SHOW (state 1: chosen)
+func btn_box
+  param i
+  param state
+  local a
+  local s
+  local n
+  local cols
+  get i  call nd  set a
+  get a  push N_SCALE  add  load  set s
+  push F_BTN  call host_providers
+  if
+    push S_NAME  load  get a  push N_X  add  load  get a  push N_Y  add  load  get a  push N_W  add  load  get a  push N_H  add  load  get state  call button_draw
+    push S_NAME  load  get state  call button_text  eqz
+    if
+      push BTN_FG  call color
+    end
+  else
+    push BTN_BG  call color
+    get a  push N_X  add  load  get a  push N_Y  add  load  get a  push N_W  add  load  get a  push N_H  add  load  call host_draw_rect
+    push BTN_FG  call color
+  end
+  get a  push N_W  add  load  push 8  sub  get s  call cols_for  set cols
+  push SHOW  call slen  get cols  call imin  set n
+  get a  push N_X  add  load  get a  push N_W  add  load  get n  push 8  mul  get s  mul  sub  push 2  div  push 4  call imax  add
+  get a  push N_Y  add  load  get a  push N_H  add  load  push 16  get s  mul  sub  push 2  div  add
+  push SHOW  get n  get s  call say_at
+end
+
+// the length of a 0-ended text
+func slen -> i32
+  param t
+  local n
+  block loop
+    get t  get n  add  load8  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+// a slider's numbers: MIN into S_DX, MAX into S_DY (MAX above MIN)
+func sld_range
+  param i
+  local a
+  get i  call nd  set a
+  push S_P  get a  push N_TXT  add  load  store
+  push S_E  get a  push N_TXT  add  load  get a  push N_TLEN  add  load  add  store
+  push S_DX  call nxt  store
+  push S_DY  call nxt  store
+  push S_DY  load  push S_DX  load  le
+  if
+    push S_DY  push S_DX  load  push 100  add  store
+  end
+end
+
+// how wide a slider's track is in a w-wide node at size s
+func track_w -> i32
+  param w
+  param s
+  get w  push 56  get s  mul  sub  push 16  call imax
+end
+
+// draw control node i (a button, text box, tick box, switch, choice, slider)
+// a button at (x, y, w, h), size s, the label in SHOW (state 1: chosen)
+func btn_at
+  param x
+  param y
+  param w
+  param h
+  param s
+  param state
+  local n
+  local cols
+  push F_BTN  call host_providers
+  if
+    push S_NAME  load  get x  get y  get w  get h  get state  call button_draw
+    push S_NAME  load  get state  call button_text  eqz
+    if
+      push BTN_FG  call color
+    end
+  else
+    push BTN_BG  call color
+    get x  get y  get w  get h  call host_draw_rect
+    push BTN_FG  call color
+  end
+  get w  push 8  sub  get s  call cols_for  set cols
+  push SHOW  call slen  get cols  call imin  set n
+  get x  get w  get n  push 8  mul  get s  mul  sub  push 2  div  push 4  call imax  add
+  get y  get h  push 16  get s  mul  sub  push 2  div  add
+  push SHOW  get n  get s  call say_at
+end
+
+// the head of part i: an accordion's + / - and title, the tabs, a
+// dialog's line round it, its title and its x; a list's marks
+func draw_part
+  param i
+  local a
+  local t
+  local s
+  local x
+  local y
+  local w
+  local hh
+  local n
+  local k
+  local v
+  local c
+  local cw
+  get i  call nd  set a
+  get a  push N_TYPE  add  load  set t
+  get a  push N_SCALE  add  load  set s
+  get a  push N_X  add  load  get a  push N_PAD  add  load  add  set x
+  get a  push N_Y  add  load  get a  push N_PAD  add  load  add  set y
+  get a  push N_W  add  load  get a  push N_PAD  add  load  push 2  mul  sub  push 1  call imax  set w
+  push 16  get s  mul  push 12  add  set hh
+  get i  call own_val  set v
+  get t  push T_LST  eq
+  if
+    // a mark before each child
+    get a  push N_FG  add  load  call color
+    get a  push N_FIRST  add  load  set c
+    block loop
+      get c  push 0  lt  branch 1
+      get c  call nd  push N_H  add  load
+      if
+        get x  push 3  add  get c  call nd  push N_Y  add  load  push 8  get s  mul  add  push 1  sub  push 5  push 5  call host_draw_rect
+      end
+      get c  call nd  push N_NEXT  add  load  set c
+      jump 0
+    end end
+    return
+  end
+  get t  push T_ACC  eq
+  if
+    get v
+    if
+      push SHOW  push 45  store8
+    else
+      push SHOW  push 43  store8
+    end
+    push SHOW  push 1  add  push 32  store8
+    push SHOW  push 2  add  get a  push N_TXT  add  load  get a  push N_TLEN  add  load  push 200  call imin  call scpy_n  drop
+    get x  get y  get w  get hh  get s  get v  push 0  ne  call btn_at
+    return
+  end
+  get t  push T_TAB  eq
+  if
+    get a  push N_TXT  add  load  get a  push N_TLEN  add  load  push 0  call option  set n
+    get v  push 0  lt  get v  get a  push N_COUNT  add  load  ge  or
+    if
+      push 0  set v
+    end
+    get w  get n  push 1  call imax  div  set cw
+    block loop
+      get k  get n  ge  branch 1
+      get a  push N_TXT  add  load  get a  push N_TLEN  add  load  get k  call option  drop
+      get x  get k  get cw  mul  add  get y  get cw  push 2  sub  push 1  call imax  get hh  get s  get k  get v  eq  call btn_at
+      get k  push 1  add  set k
+      jump 0
+    end end
+    return
+  end
+  // a dialog: a line round it, its title, its x
+  get a  push N_BRD  add  load  push 0  lt
+  if
+    get a  push N_FG  add  load  call color
+    get a  push N_X  add  load  get a  push N_Y  add  load  get a  push N_W  add  load  push 2  call host_draw_rect
+    get a  push N_X  add  load  get a  push N_Y  add  load  get a  push N_H  add  load  add  push 2  sub  get a  push N_W  add  load  push 2  call host_draw_rect
+    get a  push N_X  add  load  get a  push N_Y  add  load  push 2  get a  push N_H  add  load  call host_draw_rect
+    get a  push N_X  add  load  get a  push N_W  add  load  add  push 2  sub  get a  push N_Y  add  load  push 2  get a  push N_H  add  load  call host_draw_rect
+  end
+  get a  push N_FG  add  load  call color
+  get x  push 2  add  get y  get hh  push 16  get s  mul  sub  push 2  div  add
+  get a  push N_TXT  add  load  get a  push N_TLEN  add  load  get w  get hh  sub  push 8  sub  get s  call cols_for  call imin  get s  call say_n
+  push SHOW  push 120  store8
+  push SHOW  push 1  add  push 0  store8
+  get x  get w  add  get hh  sub  get y  get hh  get hh  get s  push 0  call btn_at
+end
+
+// at most n characters of the text t at (x, y), size s
+func say_n
+  param x
+  param y
+  param t
+  param n
+  param s
+  push SHOW  get t  get n  push 200  call imin  call scpy_n  drop
+  get x  get y  push SHOW  get n  get s  call say_at
+end
+
+func draw_ctl
+  param i
+  local a
+  local t
+  local s
+  local x
+  local y
+  local w
+  local h
+  local v
+  local n
+  local tw
+  local k
+  get i  call nd  set a
+  get a  push N_TYPE  add  load  set t
+  get a  push N_SCALE  add  load  set s
+  get a  push N_X  add  load  set x
+  get a  push N_Y  add  load  set y
+  get a  push N_W  add  load  set w
+  get a  push N_H  add  load  set h
+  get a  push N_URL  add  load  get a  push N_ULEN  add  load  call vnum  set v
+  get t  push T_BTN  eq
+  if
+    get i  push 0  call words_then
+    get i  push 0  call btn_box  return
+  end
+  get t  push T_CHK  eq
+  if
+    get v
+    if
+      get i  push M_YES  call words_then
+    else
+      get i  push M_NO  call words_then
+    end
+    get i  get v  push 0  ne  call btn_box  return
+  end
+  get t  push T_TOG  eq
+  if
+    get v
+    if
+      get i  push M_ON  call words_then
+    else
+      get i  push M_OFF  call words_then
+    end
+    get i  get v  push 0  ne  call btn_box  return
+  end
+  get t  push T_SEL  eq
+  if
+    get a  push N_TXT  add  load  get a  push N_TLEN  add  load  get v  call option  drop
+    get i  push 0  call btn_box  return
+  end
+  get t  push T_SLD  eq
+  if
+    get i  call sld_range
+    get v  push S_DX  load  call imax  push S_DY  load  call imin  set v
+    get w  get s  call track_w  set tw
+    push BTN_BG  call color
+    get x  push 4  add  get y  get h  push 2  div  add  push 3  sub  get tw  push 6  call host_draw_rect
+    push LINK_FG  call color
+    get x  push 4  add  get y  get h  push 2  div  add  push 3  sub
+    get tw  get v  push S_DX  load  sub  mul  push S_DY  load  push S_DX  load  sub  div  push 6  call host_draw_rect
+    get a  push N_FG  add  load  call color
+    get v  push NUMB  call itoa  set n
+    get x  get tw  add  push 12  add  get y  get h  push 16  get s  mul  sub  push 2  div  add  push NUMB  get n  get s  call say_at
+    return
+  end
+  // a text box: its value, being typed, or its words greyed while empty
+  push INP_BG  call color
+  get x  get y  get w  get h  call host_draw_rect
+  get a  push N_FG  add  load  call color
+  get x  get y  get w  push 1  call host_draw_rect
+  get x  get y  get h  add  push 1  sub  get w  push 1  call host_draw_rect
+  get x  get y  push 1  get h  call host_draw_rect
+  get x  get w  add  push 1  sub  get y  push 1  get h  call host_draw_rect
+  get w  push 8  sub  get s  call cols_for  set n
+  get y  get h  push 16  get s  mul  sub  push 2  div  add  set y
+  get i  call is_typed
+  push F_FIELD  call host_providers  and
+  if
+    push FLD  push FLD_N  push SHOW  push 300  get n  call field_show  drop
+    // the cursor mark (byte 1): a bar there, the text drawn without it
+    push 0  set k
+    block loop
+      push SHOW  get k  add  load8  eqz  branch 1
+      push SHOW  get k  add  load8  push 1  eq  branch 1
+      get k  push 1  add  set k
+      jump 0
+    end end
+    push SHOW  get k  add  load8  push 1  eq
+    if
+      get x  push 4  add  get k  push 8  mul  get s  mul  add  get y  push 2  push 16  get s  mul  call host_draw_rect
+      push SHOW  get k  add  push SHOW  get k  add  push 1  add  call scpy  drop
+    end
+    get x  push 4  add  get y  push SHOW  get n  get s  call say_at
+    return
+  end
+  get a  push N_URL  add  load  get a  push N_ULEN  add  load  call vfind  set k
+  get k  push 0  ge
+  if
+    push S_P  load  get k  sub  set tw
+  end
+  get k  push 0  ge  get tw  push 0  gt  and
+  if
+    get x  push 4  add  get y  get k  get tw  get n  call imin  get s  call say_at
+    return
+  end
+  push HINT_FG  call color
+  get x  push 4  add  get y  get a  push N_TXT  add  load  get a  push N_TLEN  add  load  get n  call imin  get s  call say_at
+end
+
+// ── what the desktop calls ──
+
+// page `name`'s lines into PAGE: how many bytes (0 or less: no page)
+func page_read -> i32
+  param name
+  local n
+  get name  push B_PAGE  push PAGE  push PAGE_MAX  call host_data_read  set n
+  // no block page: a working block ~pane (a module that shows a page it
+  // made for the moment, the browser's look pane: nothing on the card)
+  get n  push 0  le
+  if
+    get name  push B_WPAGE  push PAGE  push PAGE_MAX  call host_data_read  set n
+  end
+  get n  push 0  le
+  if
+    get n  return
+  end
+  get n  push PAGE_MAX  call imin  set n
+  push S_LEN  get n  store
+  get n
+end
+
+// page `name` read and laid out in the rectangle: how tall it is, or -1
+// when it has no page
+func lay -> i32
+  param name
+  param x
+  param y
+  param w
+  param h
+  local n
+  local ph
+  get name  call page_read  set n
+  get n  push 0  le
+  if
+    push -1  return
+  end
+  get n  call parse
+  get name  call vread
+  push S_NAME  get name  store
+  get w  push 16  call imax  set w
+  push 0  get w  call measure  set ph
+  push 0  get x  get y  get w  get ph  get h  call imax  call place
+  get ph
+end
+
+// where page `name` was last drawn (x y w h kept for its clicks): an
+// entry of PTAB (32 bytes of name, then the four numbers, where its
+// foot was, how many timer runs failed, its timers)
+func ptab_at -> i32
+  param name
+  param make
+  local i
+  local e
+  block loop
+    get i  push S_PTN  load  ge  branch 1
+    push PTAB  get i  push PT_SZ  mul  add  set e
+    get e  get name  call seq
+    if
+      get e  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get make  eqz  get name  call slen  push 31  gt  or
+  if
+    push -1  return
+  end
+  push S_PTN  load  push PT_N  lt
+  if
+    push PTAB  push S_PTN  load  push PT_SZ  mul  add  set e
+    push S_PTN  push S_PTN  load  push 1  add  store
+  else
+    // full: the oldest goes
+    push PTAB  push PTAB  push PT_SZ  add  push PT_N  push 1  sub  push PT_SZ  mul  call mmove
+    push PTAB  push PT_N  push 1  sub  push PT_SZ  mul  add  set e
+  end
+  // a new entry: nothing kept of the page that had the place
+  push 32  set i
+  block loop
+    get i  push PT_SZ  ge  branch 1
+    get e  get i  add  push 0  store
+    get i  push 4  add  set i
+    jump 0
+  end end
+  get e  get name  call scpy  drop
+  get e
+end
+
+// n bytes from s to d (d before s)
+func mmove
+  param d
+  param s
+  param n
+  local i
+  block loop
+    get i  get n  ge  branch 1
+    get d  get i  add  get s  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// draw the page of module `name` in the rectangle; how tall it is
+export func pane_paint -> i32
+  param name
+  param x
+  param y
+  param w
+  param h
+  local ph
+  local e
+  local wn
+  get name  push 1  call ptab_at  set e
+  get e  push 0  ge
+  if
+    get e  push 32  add  get x  store
+    get e  push 36  add  get y  store
+    get e  push 40  add  get w  store
+    get e  push 44  add  get h  store
+  end
+  get name  get x  get y  get w  get h  call lay  set ph
+  get ph  push 0  lt
+  if
+    push 220  push 120  push 110  call host_draw_fill
+    get x  push 8  add  get y  push 8  add  push E_NOPAGE  call host_draw_str
+    push S_H  push 0  store
+    push 0  return
+  end
+  // a script's turn: said first (1), run at the next paint (2: the
+  // page is laid out again, with what it set)
+  push S_PEND  load  push 0  ne  push PNAME  get name  call seq  and
+  if
+    get name  call turn  set wn
+  else
+    // no event waits anywhere: a timer of this page that is due runs
+    push S_PEND  load  eqz  push S_JS  load  push 0  ne  and  get e  push 0  ge  and
+    if
+      get name  get e  call tmr_turn
+      if
+        push 2  set wn
+      end
+    end
+  end
+  get wn  push 2  eq
+  if
+    get name  get x  get y  get w  get h  call lay  set ph
+    get ph  push 0  lt
+    if
+      push 0  return
+    end
+  end
+  push 0  call draw
+  push S_H  get ph  store
+  // a word about the last tap (a link that went nowhere, a script's
+  // error), at its foot
+  push S_NOTEON  load  push S_NOTEP  load  get name  call seq  and
+  if
+    get x  get y  get name  get e  get y  get w  get h  call scroll_now  add  get w  get h  push NOTE  call foot
+  end
+  get wn  push 1  eq
+  if
+    get x  get y  get name  get e  get y  get w  get h  call scroll_now  add  get w  get h  push M_WORK  call foot
+  end
+  get ph
+end
+
+// how far down the window of page `name` is scrolled now. pane_paint is
+// given the page's corner as scrolled (y is the top of what shows less
+// this) and the size of what shows (w, h); the scroller keeps the
+// offset by the window's slot, which pane is not told: it is the slot
+// whose view is this size; of several, the one that puts the top where
+// it was at the last foot line (e: the page's entry), else the one at
+// the page's saved scroll_y. No scroller, no such slot: 0.
+func scroll_now -> i32
+  param name
+  param e
+  param y
+  param w
+  param h
+  local s
+  local oy
+  local k
+  local best
+  local bk
+  local f
+  push F_SCRY  call host_providers  eqz
+  if
+    push 0  return
+  end
+  get name  push K_SCROLLY  push 0  push 0  call host_cas10_num  set f
+  block loop
+    get s  push 16  ge  branch 1
+    get s  call scroller_view_w  get w  eq
+    if
+      get s  call scroller_view_h  get h  eq
+      if
+        get s  call scroller_y  set oy
+        push 1  set k
+        get oy  get f  eq
+        if
+          push 2  set k
+        end
+        get e  push 0  ge
+        if
+          get e  push PT_CYOK  add  load  push 0  ne  get e  push PT_CY  add  load  get y  get oy  add  eq  and
+          if
+            push 3  set k
+          end
+        end
+        get k  get bk  gt
+        if
+          get k  set bk
+          get oy  set best
+        end
+      end
+    end
+    get s  push 1  add  set s
+    jump 0
+  end end
+  get bk  eqz
+  if
+    push 0  return
+  end
+  get e  push 0  ge
+  if
+    get e  push PT_CY  add  get y  get best  add  store
+    get e  push PT_CYOK  add  push 1  store
+  end
+  get best
+end
+
+// ── a page's timers (after, every, stop): kept here, a page's entry ──
+
+// timer i of the page entry e
+func tmr_at -> i32
+  param e
+  param i
+  get e  push PT_TMR  add  get i  push TM_SZ  mul  add
+end
+
+// how many timers the entry holds
+func tmr_count -> i32
+  param e
+  local i
+  local n
+  block loop
+    get i  push TM_N  ge  branch 1
+    get e  get i  call tmr_at  push TM_KIND  add  load  push 0  ne
+    if
+      get n  push 1  add  set n
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get n
+end
+
+// the page's footer `interval` (how often the desktop paints its open
+// window again) follows its timers: the soonest ms asked, at most 1000,
+// at least pane's timer_min; none left: 0. Written only when it differs.
+func tmr_ival
+  param name
+  param e
+  local i
+  local t
+  local want
+  block loop
+    get i  push TM_N  ge  branch 1
+    get e  get i  call tmr_at  set t
+    get t  push TM_KIND  add  load  push 0  ne
+    if
+      get want  eqz  get t  push TM_MS  add  load  get want  lt  or
+      if
+        get t  push TM_MS  add  load  set want
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get want  push 0  gt
+  if
+    get want  push 1000  call imin  call tmr_min  call imax  set want
+  end
+  get name  push K_INTERVAL  push 0  push 0  call host_cas10_num  get want  ne
+  if
+    get name  push K_INTERVAL  get want  call host_cas10_set
+  end
+end
+
+// pane's footer timer_min: no timer sooner than this many ms
+func tmr_min -> i32
+  push SELF  push K_TMIN  push 0  push 250  call host_cas10_num  push 50  call imax  push 60000  call imin
+end
+
+// every timer of the entry gone
+func tmr_none
+  param e
+  local i
+  block loop
+    get i  push TM_N  ge  branch 1
+    get e  get i  call tmr_at  push TM_KIND  add  push 0  store
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get e  push PT_FAILS  add  push 0  store
+end
+
+// a script's ask for page `name`: kind 97 after, 101 every, 115 stop;
+// ms; the timer's name nm (nl bytes)
+func tmr_ask
+  param name
+  param kind
+  param ms
+  param nm
+  param nl
+  local e
+  local i
+  local t
+  local hit
+  local free
+  get nm  get nl  call namey  eqz  get nl  push 31  gt  or
+  if
+    return
+  end
+  get name  push 1  call ptab_at  set e
+  get e  push 0  lt
+  if
+    return
+  end
+  push S_TCH  push 1  store
+  push -1  set hit
+  push -1  set free
+  block loop
+    get i  push TM_N  ge  branch 1
+    get e  get i  call tmr_at  set t
+    get t  push TM_KIND  add  load  eqz
+    if
+      get free  push 0  lt
+      if
+        get t  set free
+      end
+    else
+      get t  push TM_NAME  add  call slen  get nl  eq
+      if
+        get t  push TM_NAME  add  get nl  get nm  get nl  call wis
+        if
+          get t  set hit
+        end
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get kind  push 115  eq
+  if
+    get hit  push 0  ge
+    if
+      get hit  push TM_KIND  add  push 0  store
+    end
+    return
+  end
+  get kind  push 97  ne  get kind  push 101  ne  and
+  if
+    return
+  end
+  get hit  push 0  lt
+  if
+    // a new one: only while the page has fewer than pane's timers
+    get e  call tmr_count  push SELF  push K_TIMERS  push 0  push TM_N  call host_cas10_num  push TM_N  call imin  ge  get free  push 0  lt  or
+    if
+      get name  push M_TMANY  push EMPTY  call note
+      return
+    end
+    get free  set hit
+    get hit  push TM_NAME  add  get nm  get nl  call scpy_n  drop
+  end
+  get ms  call tmr_min  call imax  set ms
+  get kind  push 101  eq
+  if
+    get ms  push 1000  call imax  set ms
+  end
+  get ms  push 86400000  call imin  set ms
+  get hit  push TM_MS  add  get ms  store
+  get hit  push TM_DUE  add  call host_time_ms  get ms  add  store
+  get hit  push TM_KIND  add  push 1  get kind  push 101  eq  add  store
+end
+
+// one line of a script's answer that asks for a timer: ` a MS NAME`,
+// ` e MS NAME`, ` s 0 NAME` (p after its first blank, le its end)
+func tmr_line
+  param name
+  param p
+  param le
+  local kind
+  local ms
+  get le  get p  sub  push 5  lt
+  if
+    return
+  end
+  get p  load8  set kind
+  push S_P  get p  push 1  add  store
+  push S_E  get le  store
+  call nxt  set ms
+  push S_P  load  set p
+  block loop
+    get p  get le  ge  branch 1
+    get p  load8  call blank  eqz  branch 1
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get name  get kind  get ms  get p  get le  get p  sub  call tmr_ask
+end
+
+// at a paint of page `name` (entry e, laid out, with a script): one
+// timer that is due runs. 1 if a script ran (the page is laid out again)
+func tmr_turn -> i32
+  param name
+  param e
+  local i
+  local t
+  local due
+  local now
+  local late
+  local best
+  get e  call tmr_count  eqz
+  if
+    // no timer waits: the window is not painted again by itself
+    get name  push K_INTERVAL  push 0  push 0  call host_cas10_num  push 0  ne
+    if
+      get name  push K_INTERVAL  push 0  call host_cas10_set
+    end
+    push 0  return
+  end
+  push SELF  push K_SCRIPTS  push 0  push 1  call host_cas10_num  eqz  push F_JS  call host_providers  eqz  or
+  if
+    get e  call tmr_none
+    get name  get e  call tmr_ival
+    push 0  return
+  end
+  // the one longest due
+  call host_time_ms  set now
+  push -1  set best
+  push -1  set late
+  block loop
+    get i  push TM_N  ge  branch 1
+    get e  get i  call tmr_at  set t
+    get t  push TM_KIND  add  load  push 0  ne
+    if
+      get now  get t  push TM_DUE  add  load  sub  get late  gt
+      if
+        get now  get t  push TM_DUE  add  load  sub  set late
+        get t  set best
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get best  push 0  lt
+  if
+    push 0  return
+  end
+  get best  set t
+  // its event: its name, as a control's id
+  push S_PIDL  push PID  get t  push TM_NAME  add  push 31  call scpy_n  store
+  push S_PSTART  push 0  store
+  get t  push TM_KIND  add  load  push 1  eq
+  if
+    // once: gone before it runs (its function may ask for it again)
+    get t  push TM_KIND  add  push 0  store
+  else
+    get t  push TM_DUE  add  get t  push TM_DUE  add  load  get t  push TM_MS  add  load  add  store
+  end
+  push S_JERR  push 0  store
+  get name  call script_run
+  // a repeating one waits at least timer_min after its run
+  get t  push TM_KIND  add  load  push 2  eq
+  if
+    call host_time_ms  call tmr_min  add  set now
+    get now  get t  push TM_DUE  add  load  sub  push 0  gt
+    if
+      get t  push TM_DUE  add  get now  store
+    end
+  end
+  // three failed runs in a row: the page's timers are stopped
+  push S_JERR  load
+  if
+    get e  push PT_FAILS  add  get e  push PT_FAILS  add  load  push 1  add  store
+    get e  push PT_FAILS  add  load  push 3  ge
+    if
+      get e  call tmr_none
+      get name  push M_TSTOP  push EMPTY  call note
+    end
+  else
+    get e  push PT_FAILS  add  push 0  store
+  end
+  get name  get e  call tmr_ival
+  push 1
+end
+
+// a line of words at the foot of the window (x, y, w, h)
+func foot
+  param x
+  param y
+  param w
+  param h
+  param t
+  push NOTE_BG  call color
+  get x  get y  get h  add  push 20  sub  get w  push 20  call host_draw_rect
+  push 255  push 220  push 200  call host_draw_fill
+  get x  push 6  add  get y  get h  add  push 18  sub  get t  get w  push 12  sub  push 8  div  push 1  call say_at
+end
+
+// ── a page's script (script js ... end script), run by js.nb ──
+
+// one byte of the code handed to js.nb
+func jput
+  param c
+  push S_JP  load  push JSB  push JSB_MAX  add  push 2  sub  ge
+  if
+    push S_JOV  push 1  store
+    return
+  end
+  push S_JP  load  get c  store8
+  push S_JP  push S_JP  load  push 1  add  store
+end
+
+// n bytes of it (a 13 left out)
+func jputn
+  param p
+  param n
+  local i
+  block loop
+    get i  get n  ge  branch 1
+    get p  get i  add  load8  push 13  ne
+    if
+      get p  get i  add  load8  call jput
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// a 0-ended text
+func jputs
+  param t
+  get t  get t  call slen  call jputn
+end
+
+// n bytes inside a JavaScript text in single quotes: ' and \ marked,
+// what the font has not a ? and a control byte a blank
+func jesc
+  param p
+  param n
+  local i
+  local c
+  block loop
+    get i  get n  ge  branch 1
+    get p  get i  add  load8  set c
+    get c  push 39  eq  get c  push 92  eq  or
+    if
+      push 92  call jput
+    end
+    get c  push 32  lt
+    if
+      push 32  set c
+    end
+    get c  push 126  gt
+    if
+      push 63  set c
+    end
+    get c  call jput
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// 1 if p .. p+n is letters, digits and _ only (it can be part of a
+// function's name)
+func namey -> i32
+  param p
+  param n
+  local i
+  local c
+  get n  push 1  lt
+  if
+    push 0  return
+  end
+  block loop
+    get i  get n  ge  branch 1
+    get p  get i  add  load8  set c
+    get c  push 48  ge  get c  push 57  le  and
+    get c  push 65  ge  get c  push 90  le  and  or
+    get c  push 97  ge  get c  push 122  le  and  or
+    get c  push 95  eq  or  eqz
+    if
+      push 0  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 1
+end
+
+// an event waits for page `name`: the control id (idl bytes) was used,
+// or (start 1) its window was opened. The newest only.
+func pend
+  param name
+  param id
+  param idl
+  param start
+  push PNAME  get name  push 63  call scpy_n  drop
+  push S_PIDL  push PID  get id  get idl  push 31  call imin  call scpy_n  store
+  push S_PSTART  get start  store
+  push S_PEND  push 1  store
+end
+
+// the waiting event's turn at a paint of its page (laid out): 0 nothing
+// to show, 1 it is said first ("working"), 2 it ran
+func turn -> i32
+  param name
+  local p
+  push S_JS  load  eqz
+  if
+    push S_PEND  push 0  store
+    push 0  return
+  end
+  push SELF  push K_SCRIPTS  push 0  push 1  call host_cas10_num  eqz
+  if
+    push S_PEND  push 0  store
+    push 0  return
+  end
+  push F_JS  call host_providers  eqz
+  if
+    push S_PEND  push 0  store
+    push NOJS  get name  call seq  eqz
+    if
+      push NOJS  get name  push 63  call scpy_n  drop
+      get name  push M_NOJS  push EMPTY  call note
+    end
+    push 0  return
+  end
+  push F_AGAIN  call host_providers
+  if
+    call desktop_again  set p
+    push S_PEND  load  push 1  eq
+    if
+      push S_PEND  push 2  store
+      push S_PPASS  get p  store
+      push 1  return
+    end
+    get p  push S_PPASS  load  eq
+    if
+      push 1  return
+    end
+  end
+  push S_PEND  push 0  store
+  get name  call script_run
+  push 2
+end
+
+// what every script sees, into the code: no line end in it (the
+// script's first line stays the code's first)
+func base_put
+  push J_B1  call jputs
+  push J_B2  call jputs
+  push J_B3  call jputs
+  push J_B4  call jputs
+  push J_B5  call jputs
+end
+
+// the base's number: that text's length (another pane.nb's is another)
+func base_mark -> i32
+  push J_B1  call slen  push J_B2  call slen  add  push J_B3  call slen  add
+  push J_B4  call slen  add  push J_B5  call slen  add
+end
+
+// the code written (JSB up to S_JP) to js.nb, a piece at a time
+func js_send
+  local p
+  local e
+  local n
+  local c
+  call js_clear  drop
+  push JSB  set p
+  push S_JP  load  set e
+  block loop
+    get p  get e  ge  branch 1
+    get e  get p  sub  push 3000  call imin  set n
+    get p  get n  add  load8  set c
+    get p  get n  add  push 0  store8
+    get p  call js_append  drop
+    get p  get n  add  get c  store8
+    get p  get n  add  set p
+    jump 0
+  end end
+end
+
+// run page `name`'s script for the waiting event: js.nb's interpreter
+// with what every script sees (its base), then one js_eval: the values
+// in, the script, the call, the changes back as lines `ID value`,
+// written into the page's values; then a fresh interpreter
+func script_run
+  param name
+  local hb
+  local n
+  local r
+  local p
+  local e
+  local le
+  local w
+  local c
+  local o
+  local t0
+  call host_time_ms  set t0
+  push S_TCH  push 0  store
+  get name  call page_read  set n
+  get n  push 0  le
+  if
+    return
+  end
+  get name  call vread
+  push S_JP  push JSB  store
+  push S_JOV  push 0  store
+  // what every script sees (get, set, the timers, the call, the way
+  // back): the same for every page, so js.nb keeps the interpreter with
+  // it as its base, made once; each run starts from the base put back
+  push F_JSB  call host_providers  push 0  ne  set hb
+  get hb
+  if
+    push T_PANE  call base_mark  call js_base  eqz
+    if
+      call js_reset  drop
+      call base_put
+      call js_send
+      push F_JSL  call host_providers
+      if
+        push 0  call js_limit  drop
+      end
+      push EMPTY  push JOUT  push 200  call js_eval  push 0  ge
+      if
+        push T_PANE  call base_mark  call js_keep  drop
+      end
+      push S_JP  push JSB  store
+    end
+  else
+    // an older js.nb: the same text in front of the run's, one js_eval
+    call base_put
+  end
+  // the values: 'ID\nvalue\n...' (a control byte in one is a blank)
+  push J_IN1  call jputs
+  push VALS  set p
+  push VALS  push S_VLEN  load  add  set e
+  block loop
+    get p  get e  ge  branch 1
+    get p  set le
+    block loop
+      get le  get e  ge  branch 1
+      get le  load8  push 10  eq  branch 1
+      get le  push 1  add  set le
+      jump 0
+    end end
+    get p  set w
+    block loop
+      get w  get le  ge  branch 1
+      get w  load8  call blank  branch 1
+      get w  push 1  add  set w
+      jump 0
+    end end
+    get w  get p  gt
+    if
+      get p  get w  get p  sub  call jesc
+      push 92  call jput
+      push 110  call jput
+      get w  get le  lt
+      if
+        get w  push 1  add  get le  get w  sub  push 1  sub  call jesc
+      end
+      push 92  call jput
+      push 110  call jput
+    end
+    get le  push 1  add  set p
+    jump 0
+  end end
+  push J_IN2  call jputs
+  push S_JCOPY  push 1  store
+  get n  call parse
+  push S_JCOPY  push 0  store
+  push S_JS  load  eqz
+  if
+    return
+  end
+  push S_JS  load  push SELF  push K_SMAX  push 0  push 16000  call host_cas10_num  push 1  call imax  push 24000  call imin  gt
+  if
+    get name  push M_LONG  push EMPTY  call note
+    push S_JERR  push 1  store
+    return
+  end
+  push 10  call jput
+  push S_PSTART  load
+  if
+    push J_START  call jputs
+  else
+    // on_ID() where the id can be part of a name, else on('ID')
+    push J_ON1  call jputs
+    push PID  push S_PIDL  load  call jesc
+    push PID  push S_PIDL  load  call namey
+    if
+      push J_ON2  call jputs
+    else
+      push J_ON3  call jputs
+    end
+  end
+  push J_POST  call jputs
+  push S_JOV  load
+  if
+    get name  push M_LONG  push EMPTY  call note
+    push S_JERR  push 1  store
+    return
+  end
+  call js_send
+  push JOUT  push 0  store8
+  // the most steps this run may take (js.nb ends it as an error then)
+  push F_JSL  call host_providers
+  if
+    push SELF  push K_SSTEPS  push 0  push 30000  call host_cas10_num  call js_limit  drop
+  end
+  // with no bound, a script that does not end is stopped by js.nb's
+  // budget, and this call with it: the word for that is left ready, and
+  // taken back when the answer comes
+  get name  push M_STOP  push EMPTY  call note
+  push EMPTY  push JOUT  push 4000  call js_eval  set r
+  push S_NOTEON  push 0  store
+  push S_RUNS  push S_RUNS  load  push 1  add  store
+  get r  push 0  lt
+  if
+    push JOUT  push 200  add  push 0  store8
+    // js.nb's "script ran too long" reads "script: ran too long" here
+    push JOUT  set o
+    push JOUT  load8  push 115  eq  push JOUT  push 5  add  load8  push 116  eq  and  push JOUT  push 6  add  load8  push 32  eq  and
+    if
+      push JOUT  push 7  add  set o
+    end
+    get name  push M_SCR  get o  call note
+    push S_JERR  push 1  store
+    call js_reset  drop
+    push S_JMS  call host_time_ms  get t0  sub  store
+    return
+  end
+  // its answer is a text in double quotes; anything else: it was stopped
+  push JOUT  load8  push 34  ne
+  if
+    get name  push M_STOP  push EMPTY  call note
+    push S_JERR  push 1  store
+    push S_JMS  call host_time_ms  get t0  sub  store
+    return
+  end
+  // an answer longer than one call carries: the rest in pieces
+  push 3999  set o
+  block loop
+    get r  push 3999  le  branch 1
+    get o  push JOUT_MAX  push 4000  sub  ge  branch 1
+    get o  push JOUT  get o  add  push 4000  call js_result  set n
+    get n  push 1  lt  branch 1
+    get o  get n  add  set o
+    jump 0
+  end end
+  call js_reset  drop
+  // out of its quotes and marks, then a line a change
+  push JOUT  call unquote  set n
+  push JOUT  set p
+  push JOUT  get n  add  set e
+  block loop
+    get p  get e  ge  branch 1
+    get p  set le
+    block loop
+      get le  get e  ge  branch 1
+      get le  load8  push 10  eq  branch 1
+      get le  push 1  add  set le
+      jump 0
+    end end
+    get p  set w
+    block loop
+      get w  get le  ge  branch 1
+      get w  load8  call blank  branch 1
+      get w  push 1  add  set w
+      jump 0
+    end end
+    get w  get p  gt  get w  get p  sub  push 32  lt  and
+    if
+      get w  get le  lt
+      if
+        get name  get p  get w  get p  sub  get w  push 1  add  get le  get w  sub  push 1  sub  call vset
+      else
+        get name  get p  get w  get p  sub  get w  push 0  call vset
+      end
+    end
+    // a line that starts with a blank: a timer asked for or stopped
+    get w  get p  eq  get p  get le  lt  and
+    if
+      get name  get p  push 1  add  get le  call tmr_line
+    end
+    get le  push 1  add  set p
+    jump 0
+  end end
+  // the page's footer interval follows its timers
+  push S_TCH  load
+  if
+    get name  push 0  call ptab_at  set e
+    get e  push 0  ge
+    if
+      get name  get e  call tmr_ival
+    end
+  end
+  push S_JMS  call host_time_ms  get t0  sub  store
+end
+
+// the text at t as js.nb shows a text ("..." with its marks) made plain,
+// in place: how long it is now
+func unquote -> i32
+  param t
+  local i
+  local o
+  local c
+  local stop
+  push 1  set i
+  block loop
+    get stop  branch 1
+    get t  get i  add  load8  set c
+    get c  eqz  get c  push 34  eq  or
+    if
+      push 1  set stop
+    else
+      get c  push 92  eq
+      if
+        get i  push 1  add  set i
+        get t  get i  add  load8  set c
+        get c  eqz
+        if
+          push 1  set stop
+        else
+          get c  push 110  eq
+          if
+            push 10  set c
+          else
+            get c  push 117  eq
+            if
+              get i  get t  get i  add  push 4  call hskip  add  set i
+              push 63  set c
+            else
+              get c  push 120  eq
+              if
+                get i  get t  get i  add  push 2  call hskip  add  set i
+                push 32  set c
+              else
+                get c  push 116  eq  get c  push 98  eq  or  get c  push 102  eq  or  get c  push 114  eq  or
+                if
+                  push 32  set c
+                end
+              end
+            end
+          end
+        end
+      end
+      get stop  eqz
+      if
+        get t  get o  add  get c  store8
+        get o  push 1  add  set o
+        get i  push 1  add  set i
+      end
+    end
+    jump 0
+  end end
+  get t  get o  add  push 0  store8
+  get o
+end
+
+// how many of the n bytes after p are there (not the text's end)
+func hskip -> i32
+  param p
+  param n
+  local k
+  block loop
+    get k  get n  ge  branch 1
+    get p  get k  add  push 1  add  load8  eqz  branch 1
+    get k  push 1  add  set k
+    jump 0
+  end end
+  get k
+end
+
+// the desktop asks a decoder <decoder>_launch(name) when it opens a
+// module: the page's script has its start() then (not when its window
+// is there already). 0: the desktop opens the window as it does.
+export func pane_launch -> i32
+  param name
+  local e
+  get name  push K_OPEN  push 0  call host_cas10_get  eqz
+  if
+    // opened afresh: the timers of its last time are no more
+    get name  push 0  call ptab_at  set e
+    get e  push 0  ge
+    if
+      get e  call tmr_none
+    end
+    get name  push EMPTY  push 0  push 1  call pend
+  end
+  push 0
+end
+
+// how tall page `name` is at width w, nothing drawn (-1: no page)
+export func pane_height -> i32
+  param name
+  param w
+  get name  push 0  push 0  get w  push 0  call lay
+end
+
+// the address of the link under (x, y) of page `name`, where it was last
+// drawn, into out (at most max bytes, no 0 after): its length, 0 none.
+// A picture with an address is a link; a button's id is given as one.
+// For a module that follows its links itself (the browser's look pane).
+export func pane_link_at -> i32
+  param name
+  param x
+  param y
+  param out
+  param max
+  local e
+  local i
+  local a
+  local hit
+  local n
+  get name  push 0  call ptab_at  set e
+  get e  push 0  lt
+  if
+    push 0  return
+  end
+  get name  get e  push 32  add  load  get e  push 36  add  load  get e  push 40  add  load  get e  push 44  add  load  call lay  push 0  lt
+  if
+    push 0  return
+  end
+  push -1  set hit
+  push 1  set i
+  block loop
+    get i  push S_N  load  ge  branch 1
+    get i  call nd  set a
+    get a  push N_TYPE  add  load  push T_LNK  eq
+    get a  push N_TYPE  add  load  push T_IMG  eq  get a  push N_ULEN  add  load  push 0  gt  and  or
+    get a  push N_TYPE  add  load  push T_BTN  eq  get a  push N_ULEN  add  load  push 0  gt  and  or
+    if
+      get x  get a  push N_X  add  load  ge
+      get x  get a  push N_X  add  load  get a  push N_W  add  load  add  lt  and
+      get y  get a  push N_Y  add  load  ge  and
+      get y  get a  push N_Y  add  load  get a  push N_H  add  load  add  lt  and
+      if
+        get a  set hit
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get hit  push 0  lt
+  if
+    push 0  return
+  end
+  get hit  push N_ULEN  add  load  get max  call imin  set n
+  get n  push 0  le
+  if
+    push 0  return
+  end
+  get out  get hit  push N_URL  add  load  get n  call mmove
+  get n
+end
+
+// keep what is typed in the text box (as Enter) and stop typing
+func type_keep
+  push S_TYP  load  eqz
+  if
+    return
+  end
+  push S_TYP  push 0  store
+  push TPAGE  push TID  push S_TIDL  load  push FLD  push 16  add  push FLD  load  push 0  call imax  push 255  call imin  call vset
+  // the page's script hears of it (a page without one: dropped at its paint)
+  push TPAGE  push TID  push S_TIDL  load  push 0  call pend
+end
+
+// a note for page `name`: the words m, then the 0-ended text t
+func note
+  param name
+  param m
+  param t
+  local n
+  get m  push NOTE  call scpy_to  set n
+  push NOTE  get n  add  get t  push 100  get n  sub  call scpy_n  drop
+  push S_NOTEON  push 1  store
+  push S_NOTEP  push TPAGE  push 64  add  store
+  push TPAGE  push 64  add  get name  call scpy  drop
+end
+
+// copy the 0-ended text s to d; its length (argument order: s, d)
+func scpy_to -> i32
+  param s
+  param d
+  get d  get s  call scpy
+end
+
+// at most n bytes of the 0-ended text s to d, a 0 after; how many
+func scpy_n -> i32
+  param d
+  param s
+  param n
+  local i
+  block loop
+    get i  get n  ge  branch 1
+    get s  get i  add  load8  eqz  branch 1
+    get d  get i  add  get s  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get d  get i  add  push 0  store8
+  get i
+end
+
+// a link followed: an http(s) address to the browser, else a module
+func follow
+  param name
+  param i
+  local a
+  local n
+  get i  call nd  set a
+  get a  push N_ULEN  add  load  push 0  push 255  call imax  call imin  set n
+  get n  eqz
+  if
+    return
+  end
+  push SHOW  get a  push N_URL  add  load  get n  call scpy_n  drop
+  push SHOW  push P_HTTP  call starts  push SHOW  push P_HTTPS  call starts  or
+  if
+    push F_WEB  call host_providers
+    if
+      push SHOW  call web_open  drop
+      push F_DOPEN  call host_providers
+      if
+        push N_BROWSER  call desktop_open  drop
+      end
+      return
+    end
+    get name  push M_NOWEB  push SHOW  call note
+    return
+  end
+  push F_DOPEN  call host_providers
+  if
+    push SHOW  call desktop_open  push 0  ge
+    if
+      return
+    end
+  end
+  get name  push M_NOMOD  push SHOW  call note
+end
+
+// what a tap on node i at x does
+func act
+  param name
+  param i
+  param x
+  local a
+  local t
+  local v
+  local n
+  local ix
+  local il
+  get i  call nd  set a
+  get a  push N_TYPE  add  load  set t
+  get a  push N_URL  add  load  set ix
+  get a  push N_ULEN  add  load  set il
+  get t  push T_LNK  eq  get t  push T_IMG  eq  or
+  if
+    get name  get i  call follow  return
+  end
+  get t  push T_BTN  eq
+  if
+    get il  push 0  gt
+    if
+      get name  push W_BUTTON  push W_BUTTON_len  get ix  get il  call vset
+      // a button whose id is a dialog's opens it
+      get ix  get il  call dlg_named
+      if
+        get name  get ix  get il  push 1  call vset_num
+      end
+    end
+    return
+  end
+  get il  push 1  lt
+  if
+    return
+  end
+  get t  push T_ACC  eq
+  if
+    push S_ACTED  push 1  store
+    get name  get ix  get il  get i  call own_val  eqz  call vset_num  return
+  end
+  get t  push T_TAB  eq
+  if
+    // which tab: the head shared among them
+    get a  push N_TXT  add  load  get a  push N_TLEN  add  load  push 0  call option  set n
+    get x  get a  push N_X  add  load  sub  get a  push N_PAD  add  load  sub  get n  mul
+    get a  push N_W  add  load  get a  push N_PAD  add  load  push 2  mul  sub  push 1  call imax  div  set v
+    get v  push 0  call imax  get n  push 1  sub  call imin  set v
+    push S_ACTED  push 1  store
+    get name  get ix  get il  get v  call vset_num  return
+  end
+  get t  push T_DLG  eq
+  if
+    // its x (the head's right end) closes it
+    get x  get a  push N_X  add  load  get a  push N_W  add  load  add  get a  push N_PAD  add  load  sub  push 16  get a  push N_SCALE  add  load  mul  push 12  add  sub  ge
+    if
+      push S_ACTED  push 1  store
+      get name  get ix  get il  push 0  call vset_num
+    end
+    return
+  end
+  get ix  get il  call vnum  set v
+  get t  push T_CHK  eq  get t  push T_TOG  eq  or
+  if
+    get name  get ix  get il  get v  eqz  call vset_num  return
+  end
+  get t  push T_SEL  eq
+  if
+    get a  push N_TXT  add  load  get a  push N_TLEN  add  load  push 0  call option  set n
+    get v  push 1  add  get n  mod  set v
+    get name  get ix  get il  get v  call vset_num  return
+  end
+  get t  push T_SLD  eq
+  if
+    get i  call sld_range
+    get x  get a  push N_X  add  load  sub  push 4  sub  push 0  call imax
+    get a  push N_W  add  load  get a  push N_SCALE  add  load  call track_w  set n
+    get n  call imin
+    push S_DY  load  push S_DX  load  sub  mul  get n  push 2  div  add  get n  div  push S_DX  load  add  set v
+    get name  get ix  get il  get v  call vset_num  return
+  end
+  get t  push T_INP  eq
+  if
+    // typing starts with the value it has
+    push TPAGE  get name  call scpy  drop
+    push TID  get ix  get il  call scpy_n  set n
+    push S_TIDL  get n  store
+    push SHOW  push 0  store8
+    get ix  get il  call vfind  set n
+    get n  push 0  ge
+    if
+      push SHOW  get n  push S_P  load  get n  sub  push 255  call imin  call scpy_n  drop
+    end
+    push F_FIELD  call host_providers
+    if
+      push FLD  push FLD_N  push SHOW  push 255  push 0  call field_put
+      push S_TYP  push 1  store
+    end
+  end
+end
+
+// 1 if a dialog of the page laid out has the id id (idl bytes)
+func dlg_named -> i32
+  param id
+  param idl
+  local i
+  local a
+  push 1  set i
+  block loop
+    get i  push S_N  load  ge  branch 1
+    get i  call nd  set a
+    get a  push N_TYPE  add  load  push T_DLG  eq
+    if
+      get a  push N_URL  add  load  get a  push N_ULEN  add  load  get id  get idl  call wis
+      if
+        push 1  return
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+// how wide the page is: 0, it wraps to the window
+export func pane_content_w -> i32
+  push 0
+end
+
+// about the page last painted: 0 its height, 1 the lines passed over,
+// 2 how many nodes it made, 3 how long its block was; 4 how many times a
+// script was run, 5 how many ms the last run took, 6 the page's script
+// in bytes
+export func pane_stat -> i32
+  param what
+  get what  push 0  eq
+  if
+    push S_H  load  return
+  end
+  get what  push 1  eq
+  if
+    push S_UNK  load  return
+  end
+  get what  push 2  eq
+  if
+    push S_N  load  return
+  end
+  get what  push 3  eq
+  if
+    push S_LEN  load  return
+  end
+  get what  push 4  eq
+  if
+    push S_RUNS  load  return
+  end
+  get what  push 5  eq
+  if
+    push S_JMS  load  return
+  end
+  get what  push 6  eq
+  if
+    push S_JS  load  return
+  end
+  push -1
+end
+
+
+// a tap on page `name` at screen (x, y) (the desktop asks a decoder
+// <decoder>_click): a link followed, a button or control used. -1: it is
+// no member of a folder (the desktop's question); the window is drawn
+// again by the desktop
+export func pane_click -> i32
+  param name
+  param x
+  param y
+  local e
+  local i
+  local a
+  local t
+  local hit
+  push S_NOTEON  push 0  store
+  // an event of this page still waiting (two taps before a paint): now
+  push S_PEND  load  push 0  ne  push PNAME  get name  call seq  and
+  if
+    push S_PEND  push 0  store
+    push SELF  push K_SCRIPTS  push 0  push 1  call host_cas10_num  push 0  ne  push F_JS  call host_providers  push 0  ne  and
+    if
+      get name  call script_run
+    end
+  end
+  get name  push 0  call ptab_at  set e
+  get e  push 0  lt
+  if
+    push -1  return
+  end
+  get name  get e  push 32  add  load  get e  push 36  add  load  get e  push 40  add  load  get e  push 44  add  load  call lay  push 0  lt
+  if
+    push -1  return
+  end
+  // the last node there that does something: the innermost
+  push -1  set hit
+  push 1  set i
+  block loop
+    get i  push S_N  load  ge  branch 1
+    get i  call nd  set a
+    get a  push N_TYPE  add  load  set t
+    get t  push T_LNK  eq  get t  call is_ctl  or
+    get t  push T_IMG  eq  get a  push N_ULEN  add  load  push 0  gt  and  or
+    if
+      get x  get a  push N_X  add  load  ge
+      get x  get a  push N_X  add  load  get a  push N_W  add  load  add  lt  and
+      get y  get a  push N_Y  add  load  ge  and
+      get y  get a  push N_Y  add  load  get a  push N_H  add  load  add  lt  and
+      if
+        get i  set hit
+      end
+    end
+    // the head of an accordion, tabs or a dialog
+    get t  call is_part  get t  push T_LST  ne  and  get a  push N_W  add  load  push 0  gt  and
+    if
+      get x  get a  push N_X  add  load  ge
+      get x  get a  push N_X  add  load  get a  push N_W  add  load  add  lt  and
+      get y  get a  push N_Y  add  load  get a  push N_PAD  add  load  add  ge  and
+      get y  get a  push N_Y  add  load  get a  push N_PAD  add  load  add  get i  call part_head  add  push 4  sub  lt  and
+      if
+        get i  set hit
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  // a tap anywhere but the box being typed keeps what was typed
+  push S_TYP  load
+  if
+    get hit  push 0  lt
+    if
+      call type_keep
+    else
+      get hit  call is_typed  eqz
+      if
+        call type_keep
+        get name  get e  push 32  add  load  get e  push 36  add  load  get e  push 40  add  load  get e  push 44  add  load  call lay  drop
+      else
+        push -1  return
+      end
+    end
+  end
+  get hit  push 0  ge
+  if
+    push S_ACTED  push 0  store
+    get name  get hit  get x  call act
+    // a button or a control with an id, on a page with a script: its
+    // on_ID() runs at the next paint; so does an accordion's, a tab's or
+    // a dialog's when the tap changed it
+    get hit  call nd  set a
+    get a  push N_TYPE  add  load  set t
+    get t  call is_ctl  get t  push T_INP  ne  and
+    get t  call is_part  push S_ACTED  load  push 0  ne  and  or
+    push S_JS  load  push 0  ne  and  get a  push N_ULEN  add  load  push 0  gt  and
+    if
+      get name  get a  push N_URL  add  load  get a  push N_ULEN  add  load  push 0  call pend
+    end
+  end
+  push -1
+end
+
+// a key for page `name` (the desktop gives a decoder's window its keys):
+// 1 if it was used (the text box being typed takes it)
+export func pane_key -> i32
+  param name
+  param k
+  local r
+  push S_TYP  load  eqz
+  if
+    push 0  return
+  end
+  get name  push TPAGE  call seq  eqz
+  if
+    push 0  return
+  end
+  push FLD  push FLD_N  push FLD  push FLD_N  get k  call field_key  set r
+  get r  push 2  eq
+  if
+    call type_keep
+    push 1  return
+  end
+  get r  push 3  eq
+  if
+    push S_TYP  push 0  store
+    push 1  return
+  end
+  get r  push 0  ne
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// scripts: 1                           
+// script_max: 16000                    
+// script_steps: 30000                  
+// timer_min: 250                       
+// timers: 4                            
+// stub: Pane scripts: get set on_ID start timers; next: more events

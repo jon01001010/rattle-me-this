@@ -1,0 +1,407 @@
+// cas9: 1
+// name: prove
+// version: 0
+// category: stub
+// description: CBMC checks of the small C every protection rests on (make prove), on repeat
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| PROVE, ON REPEAT (the person, 2026-12-06: "yes and add to todo on
+//| repeat"). This item never leaves the To Do list: it is a habit.
+//|
+//| EVERY TIME: `make prove` before each zip, and whenever a checked file
+//| changes. It runs CBMC (apt install cbmc) on tests/cbmc/*.c: every
+//| path through the code within the harness's sizes, against written
+//| rules. Minutes, not seconds, so not in make check. A failure is
+//| replayed as a plain C program before it is trusted (CBMC's own
+//| models can be wrong: its memcpy was, 2026-12-06).
+//|
+//| The rule for a harness: it includes the code that runs (a header the
+//| shell or kernel also uses), never a copy, so the check cannot drift
+//| from the device. Sizes small (the logic must not depend on them).
+//|
+//| DONE:
+//| - the bridge (shell/bridge_core.h, tests/cbmc/bridge.c; rules W L Z
+//|   O B F). The first run found three bugs: O (a call's arguments
+//|   overlapping), B (an argument reaching the callee as the caller's
+//|   address: the callee read its own memory), Z (a string with no 0).
+//|   Fixed 94cf305; the code moved into bridge_core.h after.
+//|
+//| - the call gate's domain rules (kernel/gate_core.h, tests/cbmc/
+//|   gate.c; rules N D S P R: domain 0 reaches only its own module, a
+//|   fenced domain never a third domain's function nor a system one not
+//|   shared with it, only the system shares, the <module>_ name rule, a
+//|   new domain starts with nothing shared). Found in 5 s (2026-12-06):
+//|   a new domain could get a number still in a share list (its modules
+//|   gone), so a new outside module started with what was shared; now
+//|   pick_domain skips those too. Checked by planting a bug (D fails).
+//|   Then rules C (calls a second) and K (call depth), same file. C
+//|   found: a module outside the system's domain with a clamp budget of
+//|   1000 or less at level open had no limit at all (neither check ran);
+//|   the outside cap now always applies. Not covered: posts, the stack
+//|   check (kstack_low), the allow list.
+//|
+//|
+//| - the interpreter's memory (nb/nb_mem_core.h, moved unchanged out of
+//|   nb_interp.c; tests/cbmc/mem.c, 2026-12-11; rules M1-M5): any mix
+//|   of grow, join and accesses at any address and length: an access
+//|   given a place is inside the module's most (M2), one refused is
+//|   past it or short of room (M3), every byte holds what was written
+//|   there last, through grows and joins (M4), the two pieces stay in
+//|   order inside what is allocated (M5). 2 pages of 16 bytes, 2 steps
+//|   then a read-back: 15 min, 5M variables (3 steps ran out of memory).
+//|   Nothing found. Checked by planting a bug (join copying one byte
+//|   short: M4 fails in 5 min).
+//|
+//| - the boot reader (fs/fat_boot.c as it is, what the exo kernel reads
+//|   the card with before storage.nb is up; 2026-12-22). The card is
+//|   CBMC's: any read may fail, a sector that comes holds any bytes.
+//|   Two harnesses:
+//|   tests/cbmc/fatboot_mount.c (rules B1-B6, real 512-byte sectors):
+//|   whatever the card holds, fatb_mount touches only its own two
+//|   sectors, its copy of the partition table and the caller's fatb_fs,
+//|   asks the device for one sector at a time, ends, and leaves either
+//|   a volume the rest can use (sectors a cluster a power of two up to
+//|   128, FAT16 or FAT32) or one with nothing to walk and nothing to
+//|   divide by; after a -1 the words are there. Small there: a GPT of
+//|   at most 2 entries (4 by hand: the same; the code takes 256, and
+//|   32 once were 6 million variables). 3 min, 3M variables.
+//|   tests/cbmc/fatboot_read.c (rules F1-F6): any such volume, any
+//|   state kept from earlier calls, then one fatb_list or fatb_read_at
+//|   with any names, offset and length: every byte inside its own
+//|   sectors, its name buffers or the caller's n bytes; whole sectors
+//|   only into what is left of the caller's buffer and only from a
+//|   cluster the volume has; a folder's chain followed at most
+//|   n_clusters + 3 times, a seek off / cluster size steps; got is what
+//|   was asked or what the file has. Small there: a sector of 64 bytes
+//|   (fat_boot.c's SEC may be set by a harness: 2 entries a sector, not
+//|   16; a walk at the real size is 4 million variables), 1-2 sectors a
+//|   cluster, 2 clusters, 140 bytes. 75 s, 1.8M variables.
+//|   No fault found. Two rules written too strong fell and were
+//|   replayed as C, both harmless, the code left as it is: a mounted
+//|   volume can have 0xFFFFFFFE or 0xFFFFFFFF clusters (FAT sizes that
+//|   wrap 32 bits), where n_clusters + 2 is 0 or 1: no cluster is
+//|   valid then, nothing is read from one; and a folder entry of 11 blanks
+//|   is listed under the name "" (nothing in the kernel lists with it).
+//|   Not covered: a GPT of more than 2 entries by CBMC (every entry
+//|   goes through the same lines); two calls in a row (the kept state
+//|   is any state instead); the FAT32 root's first cluster is not
+//|   checked by the code (a made-up number reads some sector of the
+//|   card as a folder: the card's own bytes, no memory at risk); a
+//|   seek on a looping chain takes off / cluster size steps (at most
+//|   8 million), it does not stop at n_clusters.
+//|   Checked by planting bugs in a scratch copy of fat_boot.c, each
+//|   seen to fail: one whole sector too many into the caller's buffer
+//|   (F2, F5), the chain's hop limit gone (F4), a fourth letter of a
+//|   name's ending (F4: the loop's count), a file's cluster not
+//|   checked (F3), a read not cut to the file's size (F5), a GPT
+//|   entry's place not kept inside its sector (B1), sectors a cluster
+//|   not held to a power of two (B5).
+//|
+//| - the written bytecode's reader (nb_bytecode_read and
+//|   nb_bytecode_free in nb/nb_emit_bytecode.c, the file the kernels
+//|   run, included as it is; 2026-12-22). On the exo kernel the loader
+//|   module writes a module's bytecode as bytes and the kernel reads
+//|   them here. Four harnesses, rules R1-R6:
+//|   tests/cbmc/written_any.c: ANY bytes of any length 0 to 72 (72: a
+//|   whole written form with one extern, or one function with nothing
+//|   in it). No byte read outside the bytes given (R1); no byte
+//|   written outside a block the reader allocated, no sum, difference
+//|   or product wraps, no block asked for larger than the bytes given
+//|   allow (R2); every loop ends within the rounds the bytes allow
+//|   (R3); a success hands on only what the linker, the interpreter
+//|   and the shell can use (R4, written_rules.h: memory not negative;
+//|   an extern's params 0-32 and its type one of the five; a
+//|   function's params and locals not negative and together at most
+//|   len, its type lists and code there, the code at most len, each
+//|   call site's 4 bytes inside its code and its target a text;
+//|   globals and data counts that fit, a data piece's length not
+//|   negative); a refusal is NULL with nothing left allocated: the
+//|   reader frees all it made itself (R5, CBMC's leak check); the free
+//|   of a read thing frees each block once, nothing else (R6).
+//|   written_func.c: exactly 84 bytes, the first 24 fixed (no header
+//|   texts, no externs), 60 any: a function with code and a call site.
+//|   written_nomem.c: any 72 bytes, no memory for the reader's first
+//|   block, then none for its list: refused, nothing left.
+//|   written_list.c (rules L1-L4): the list the functions are kept in
+//|   (vec_new, vpush, vfree) with room for one (VEC_INIT_CAP may be
+//|   set by a harness; 8 on the device), three pushed, any bytes: it
+//|   grows twice, holds what was pushed in order; a growth with no
+//|   memory answers NULL and leaves the list as it was.
+//|   Times: any 6-9 min (2.1M variables), func ~4 min (3.5M), nomem
+//|   1 s, list 5 s.
+//|   No fault found. Small or left out, said plainly: the length (a
+//|   real module's is megabytes; from 44 to 72 bytes the run grew
+//|   sevenfold); the reader with two or more functions was too large for
+//|   CBMC here (ran out of memory at 9 GB), so two functions are only
+//|   in written_list.c, the list alone; memory: the reader's first
+//|   two blocks and the list's growth are there or not as the harness
+//|   says, every other allocation fails or not as CBMC likes;
+//|   strlen is a stand-in that may answer any 0 after a non-0 (the
+//|   real answer is one of them); R4 says a block is there (not NULL,
+//|   its first byte read), its room for every element rests on R2
+//|   (the reader writes every element); a length of 2^31 or more is
+//|   not covered (counts go into ints: the shell's one call gives an
+//|   int's length, so at most 2^31 - 1, where they fit); what the
+//|   code bytes mean is the interpreter's (item 2b).
+//|   Checked by planting bugs in a scratch copy, each seen to fail:
+//|   r_bytes not held to the bytes left (R1, R2), r_u32 with 3 bytes
+//|   left (R1), a count not held against the bytes left (R2's block
+//|   size, R3), a text's block one short (R2), memory -1 let through
+//|   (R4), the last refusal without its free (R5), params and locals
+//|   not held to the bytes left (R2's block size), a refused
+//|   function's code not freed (R5), a type list freed twice (R6), one
+//|   local type too many (R1, R2), a call site 3 bytes from the end
+//|   (R4), one call site too many counted (R1, R4, R6), an extern's 33
+//|   params (R4); the list: its growth too small, its new room not
+//|   noted (L1), a push into the wrong place (L2), the list emptied
+//|   when no memory came (L3).
+//|
+//| - the interpreter on any code bytes (nb/nb_interp.c, the file the
+//|   kernels run, included as it is; 2026-12-23). On the exo kernel
+//|   the checker is a module, so the interpreter must hold by itself.
+//|   Five harnesses, rules I1-I8, written in tests/cbmc/interp_any.c:
+//|   I1 no code byte read outside the function's code, whatever a
+//|   jump, branch, else or end says; a number cut off by the code's
+//|   end is a trap; the tables of matching ends stay inside their own.
+//|   I2 the block stack bs[] never read or written outside its places:
+//|   a block too many, a label of any number (negative, past the open
+//|   blocks) is a trap. I3 the value stack never read or written
+//|   outside its places, by an instruction or by a host function; at
+//|   the end 0 <= sp <= its size; what lay under the call's arguments
+//|   is as it was; a called function takes arguments only from its
+//|   caller's own values. I4 a local, global, function or host number
+//|   is in range or a trap. I5 a load or store uses only the 1, 2 or
+//|   4 bytes MEM_AT gave it. I6 a trap's words go into the caller's
+//|   buffer only, every trap has words, the answer is 0 or 1. I7 it
+//|   ends inside the instruction limit, nothing left allocated. I8 no
+//|   division by zero, no signed arithmetic C does not define.
+//|   THE BOUND: each harness is a short fixed start (its numbers any)
+//|   and then ONE instruction of any kind, out of 9 bytes of any
+//|   value: interp_any.c (push, push, dup: 3 values of its own),
+//|   interp_blocks.c (push, push, loop, block: the block stack full,
+//|   blocks nest 2 deep here; NB_MAX_NEST may be set by a harness, 32
+//|   on the device), interp_jump.c (block, a jump with any label, then
+//|   what runs where it lands; no value of its own), interp_if.c
+//|   (push, push, if; 1 value), interp_call.c (a function with one
+//|   value calls a second: push, push, any instruction; a third level
+//|   refused). Each: 0-2 parameters, locals and globals, a result or
+//|   none, a value stack of 4 holding any 0-4 values, a host function
+//|   (0-2 arguments, a result or none, may trap), a memory of one or
+//|   two 16-byte pages. About 1 minute and 0.6-0.8 GB each.
+//|   FOUND AND FIXED (nb_interp.c): (1) a real fault: with the value
+//|   stack full, a host function that takes nothing and gives a result
+//|   wrote one place past the stack (the host puts its result on
+//|   itself and is not told the size). Now a trap, "stack overflow",
+//|   before the host is called. Replayed off the device under ASan
+//|   with text the checker passes (tests/test_stackfull.c, in make
+//|   check). (2) a function called from code took its arguments from
+//|   under its caller's base when the caller had too few of its own
+//|   (inside the stack, the caller's caller's values): a trap now.
+//|   (3) a stray else or end left the two jump tables allocated (a
+//|   leak a call): freed now. (4) a number cut off by the code's end
+//|   left by the loop's end, not the trap's way out: the trap's now.
+//|   (The native code's host call already had check (1).)
+//|   Small or left out, said plainly: ONE instruction of any kind
+//|   after a fixed start, not any run of them: two of any kind did
+//|   not end here (over 9 minutes, three over 14), so what holds
+//|   after many steps rests on the five starts being the states that
+//|   matter (values 0-3, blocks 0-2, a jump's landing, a call). The
+//|   memory's slow path is a stand-in with mem.c's rules (the real
+//|   one with the interpreter did not end); native code
+//|   (nb_native.c) is not in it; the stack-nearly-full check
+//|   answers no; sizes are small (9 bytes, a stack of 4); a float's
+//|   own results are CBMC's model of IEEE.
+//|   Checked by planting bugs in a scratch copy, each seen to fail:
+//|   the nest check one late (I2, blocks), a negative label let
+//|   through (I8, jump: the label sum), a label one past the open blocks
+//|   (I2, blocks), a local one past (I4), a negative global (I4), the
+//|   host's room check out (I3), a host number one past (I4), a
+//|   function number one past (I4), add taking two with one checked
+//|   (I3, if: what lay under changed), dup without its room check
+//|   (I3), load16 reading a byte late (I5), the table's free taken out
+//|   (I7), the table's own stack too small (I1), the called
+//|   function's argument check out (I3, call), a cut-off number let
+//|   through (I1, jump), the instruction limit one late (I7).
+//|
+//| - a host service reaching a CALLER's memory (2026-12-23). Every
+//|   host service reads and writes a module's memory through two
+//|   functions, nb_program_mem_read and nb_program_mem_write
+//|   (nb/nb_interp.c, with the slow path, grow and join of
+//|   nb/nb_mem_core.h), and most of them through three more in the
+//|   shell: read_caller_str, write_caller_str, hs_mem_copy (moved as
+//|   they were out of shell_host.c into shell/caller_core.h so a
+//|   harness includes them; the exo kernel's image came out byte for
+//|   byte the same). Seven harnesses, all including the real code:
+//|   hostmem_read.c: a module's memory in ANY state (no memory, 1 or
+//|   2 pages; a low piece held to any line; a high piece or none),
+//|   then one read with any address (32 bits) and any length (all of
+//|   a size_t: a negative length cast is a huge one). H1 every byte
+//|   read is inside a piece the module holds. H2 only min(length,
+//|   space - address) bytes of the service's buffer are written, the
+//|   rest as it was; no sum wraps. H3 refused (-1) exactly when the
+//|   address is outside the space or there is no memory to have. H4
+//|   each byte given is what the module holds there, 0 where nothing
+//|   is held. H5 a read changes nothing.
+//|   hostmem_write.c and its four cases (_high, _into, _out,
+//|   _through: the same text, cut by whether there is a high piece
+//|   and where the write lies against it, together every state and
+//|   write): W1 every byte written is inside a piece the module
+//|   holds, only `length` bytes of the buffer read. W2 no sum or
+//|   difference wraps; the allocator never asked for more than the
+//|   space. W3 a write that does not fit (address + length in 64
+//|   bits) is refused and changes nothing; one that fits is refused
+//|   only for want of memory. W4 after a 0 every address written
+//|   holds the new byte and every other what it held; after a
+//|   refusal for want of memory every address outside the range what
+//|   it held. W5 the pieces stay in order, the space does not grow.
+//|   hostmem_str.c: the shell's three, over a stand-in memory that
+//|   keeps rules H and W (refuses out of range, may run short). Any
+//|   address, any max or length (negative, 0, huge). read_caller_str:
+//|   S1 only out[0 .. max-1] written, S2 always ends in a 0, S3 the
+//|   bytes before it are the module's. write_caller_str: T1 a max of
+//|   0 or less, an address + length that wraps or passes the space:
+//|   nothing written, T2 at most max-1 bytes and a 0, nothing
+//|   outside [address, address + max), T3 the answer is the length
+//|   written. hs_mem_copy: C1 a range outside the space or a sum
+//|   that wraps is refused, nothing changed, C2 a copy that answers
+//|   0 is right for ranges that overlap either way, C3 its own chunk
+//|   never passed.
+//|   NO FAULT FOUND. Times here: str 7 s (111 MB), read 51 s (224
+//|   MB), write 129 s, _high 171 s, _into 302 s, _out 252 s,
+//|   _through 473 s (each under 900 MB; the write ones were timed
+//|   with other work running, alone they were 80 to 413 s).
+//|   Small or left out, said plainly: a space of at most 8 bytes (a
+//|   granule 2, a page 4, 2 pages; pages of 8 did not end), the
+//|   shell's chunk 3 for 512, a text buffer of 5. The pieces live in
+//|   two fixed arrays with their true sizes checked at every byte (a
+//|   malloc of any size ran CBMC out of memory): a block that MOVES
+//|   when it grows is not in these (mem.c has it for the slow path).
+//|   A state is any the memory's own rules allow, taken from mem.c's
+//|   M5 and two more the code keeps (lines whole granules, a high
+//|   piece never at 0): assumed here, not proved here. One call, not
+//|   a run of them. read_caller_str's callers must give a buffer of
+//|   max bytes, max 1 or more: all 56 pass an array and its sizeof,
+//|   seen by reading, not by CBMC. NOT covered: what each host
+//|   service does with its OWN lengths before and after these calls
+//|   (hs_data_*, hs_card_*, hs_block_*, hs_dma_move, the firmware
+//|   mailbox, host_draw's records and copy_row, host_kreg,
+//|   host_dispatch, host_log, net/neos_net.c): item 3b below; the
+//|   native code's own loads and stores (not a host service's way).
+//|   Checked by planting bugs in a scratch copy, each seen to fail:
+//|   read: the count not cut to the space (H2), the address check
+//|   one late (H3), a gap not stopped at the high piece (H4), the
+//|   high piece read without its start taken off (H1), the high
+//|   piece read to its end, not to what is held (H1), the low piece
+//|   read past what was asked (H1). write: the fit check as a 32-bit
+//|   sum (W2), the address half of it out (W2), a piece not cut to
+//|   what is left (W1), zeros skipped over held bytes, low (W4) and
+//|   high (W4), one byte more copied (W1), a gap write not stopped
+//|   at the high piece (W4). the shell's: read max bytes, not max-1
+//|   (S1), the closing 0 out (S2), max 0 let through (T1), max, not
+//|   max-1, bytes written (T2, T3), the range sum in 32 bits (C1),
+//|   never copied backwards (C2), the chunk not cut to its buffer
+//|   (C3), the source's range check out (C1), the backward copy's
+//|   place one off (C2).
+//|
+//| NEXT, one at a time (each: move the logic where a harness can include
+//| it, write its rules, run, fix, add to make prove):
+//| 3b the host services' own lengths, a file at a time (the shared
+//|   ways into a caller's memory are done, above): host_draw's
+//|   records first (copy_row is safe only because raster_run checks
+//|   the row length), then host_data_*, host_card_*, host_block_*,
+//|   host_dma_*, the firmware mailbox, host_kreg, host_dispatch.
+//| 4 FAT parsing of what is on the card (fs/fat.c, the whole one that
+//|   storage.nb is made of: it also writes): a damaged or hostile card
+//|   never makes it read or write outside its buffers. The boot
+//|   reader's harnesses are the pattern (the card as any bytes, SEC
+//|   small).
+//| 5 the in-place save (save_lean in shell_host.c): offsets and lengths.
+//| Then: the exokernel's pieces as they come (the call gate as SVC, page
+//| tables per domain), the start of the full proof (the rules written
+//| here are the statements it would prove).
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: make prove before each zip (CBMC); next: host services' own lengths

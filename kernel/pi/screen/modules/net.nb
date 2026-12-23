@@ -1,0 +1,643 @@
+// cas9: 1
+// name: net
+// version: 1
+// category: service
+// description: the modules as a net: which module calls which, and how often, most used first
+// format: nb
+// decoder: kernel
+// memory: 2
+// init:
+// public: net_take net_line net_pairs net_read net_pair
+// host:
+// extern i32 host_kmod_count()
+// extern i32 host_kmod_name(i32, i32, i32)
+// extern i32 host_kmod_index(i32)
+// extern i32 host_kstat(i32, i32)
+// extern i32 host_edge(i32, i32, i32)
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+//
+// SEE THE NET (cortexnet's step 1, 2026-12-22). The kernel counts every
+// call between two modules where it is made, one counter a pair (caller
+// -> callee; host_edge, at most 64 modules a caller, the calls to more
+// counted together). This module reads those counters and writes them as
+// lines, one place for whoever shows the net (the terminal's `net` and
+// `net NAME` today; a window or cortex's map later).
+//
+//   net_take(name) -> lines (-1: no module of that name)
+//       read the counters now. name "": every pair, most used first (at
+//       most footer `most` of them, then a line saying how many more);
+//       a module's name: who it calls and who calls it, with counts
+//   net_line(i, out, max) -> its length, -1 past the last line
+//       the i-th line of what net_take read, ended by a 0
+//   net_pairs() -> how many pairs net_take read
+//   net_read(hosts) -> pairs
+//       read the counters now for a caller that wants the pairs
+//       themselves, not lines (the map: netmap.nb), most used first.
+//       hosts 1: pairs with a host service too, 0: without, -1: as the
+//       footer says
+//   net_pair(i, what) -> the i-th pair read, -1 past the last
+//       what 0 the caller's place in the kernel's list (host_kmod_name's
+//       number, good until a module comes or goes), 1 the callee's,
+//       2 the calls
+//
+// A pair to a module since gone is left out. Calls a module makes to
+// itself and calls from the kernel's own C are not pairs. Host services
+// (the kernel's C answering a name) are modules too: footer `hosts` 0
+// leaves them out. Parked between uses: it keeps only the last reading.
+//
+// Footer keys:
+//   most    pairs listed by `net` (40); `net NAME` lists all of one's
+//   hosts   1: pairs with a host service listed; 0: NB modules only
+
+string SELF "net"
+string K_MOST "most"
+string K_HOSTS "hosts"
+string S_ARROW " -> "
+string S_TO "  -> "
+string S_FROM "  <- "
+string S_ALL1 " pairs of modules counted, most used first (calls):"
+string S_NONE "No calls between modules counted yet."
+string S_MORE1 "  ... and "
+string S_MORE2 " more pairs (net NAME: one module's)"
+string S_CALLS " calls "
+string S_MODS " modules:"
+string S_MOD1 " module:"
+string S_NOCALL " calls no other module."
+string S_BY "called by "
+string S_NOBY "called by no module."
+string S_PAST1 "  and "
+string S_PAST2 " calls to modules past the 64 counted"
+string S_DROP1 "  ("
+string S_DROP2 " pairs not read: the most net keeps)"
+
+// the modules' ids, by index
+const IDS 4096
+const IDMAX 5000
+// the pairs read: caller index, callee index, calls (12 bytes each)
+const PAIRS 24576
+const PMAX 4096
+// the lines: kind, a number (8 bytes each)
+const LINES 73728
+const LMAX 2048
+// a name asked
+const ASK 1024
+// how many pairs, lines, modules; the module asked; pairs not read
+const NP 16
+const NL 20
+const NM 24
+const TGT 28
+const DROP 32
+const HOSTS 36
+
+// line kinds
+//   1 the head of `net` (number: pairs)   2 a pair (pair)
+//   3 more pairs (how many)               4 a module's head (pairs out)
+//   5 a callee (pair)                     6 calls past the 64 (calls)
+//   7 called by (pairs in)                8 a caller (pair)
+//   9 pairs not read (how many)
+
+func addline
+  param kind
+  param v
+  local n
+  push NL  load  set n
+  get n  push LMAX  ge
+  if
+    return
+  end
+  push LINES  get n  push 8  mul  add  get kind  store
+  push LINES  get n  push 8  mul  add  push 4  add  get v  store
+  push NL  get n  push 1  add  store
+end
+
+func pair_at -> i32
+  param p
+  param w
+  push PAIRS  get p  push 12  mul  add  get w  push 4  mul  add  load
+end
+
+// the index of the module whose id is id, -1 if none
+func index_of -> i32
+  param id
+  local i
+  local n
+  push NM  load  set n
+  block loop
+    get i  get n  ge  branch 1
+    push IDS  get i  push 4  mul  add  load  get id  eq
+    if
+      get i  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push -1
+end
+
+// a module to leave out: a host service while `hosts` is 0
+func skip -> i32
+  param m
+  push HOSTS  load
+  if
+    push 0  return
+  end
+  get m  push 12  call host_kstat  push 0  ne
+end
+
+// read every caller's pairs, then sort them, most calls first
+func read_all
+  param h
+  local n
+  local i
+  local k
+  local j
+  local id
+  local c
+  local np
+  local x
+  local a
+  local b
+  local t
+  get h  set x
+  get x  push 0  lt
+  if
+    push SELF  push K_HOSTS  push 0  push 1  call host_cas10_num  set x
+  end
+  push HOSTS  get x  store
+  call host_kmod_count  set n
+  get n  push IDMAX  gt
+  if
+    push IDMAX  set n
+  end
+  push NM  get n  store
+  push DROP  push 0  store
+  block loop
+    get i  get n  ge  branch 1
+    push IDS  get i  push 4  mul  add  get i  push 16  call host_kstat  store
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0  set i
+  block loop
+    get i  get n  ge  branch 1
+    get i  push -1  push 0  call host_edge  set k
+    push 0  set j
+    block loop
+      get j  get k  ge  branch 1
+      get i  get j  push 0  call host_edge  call index_of  set id
+      get i  get j  push 1  call host_edge  set c
+      get id  push 0  ge  get c  push 0  gt  and
+      if
+        get i  call skip  get id  call skip  or  eqz
+        if
+          get np  push PMAX  lt
+          if
+            push PAIRS  get np  push 12  mul  add  get i  store
+            push PAIRS  get np  push 12  mul  add  push 4  add  get id  store
+            push PAIRS  get np  push 12  mul  add  push 8  add  get c  store
+            get np  push 1  add  set np
+          else
+            push DROP  push DROP  load  push 1  add  store
+          end
+        end
+      end
+      get j  push 1  add  set j
+      jump 0
+    end end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push NP  get np  store
+  // insertion sort, most calls first
+  push 1  set i
+  block loop
+    get i  get np  ge  branch 1
+    get i  push 0  call pair_at  set a
+    get i  push 1  call pair_at  set b
+    get i  push 2  call pair_at  set t
+    get i  set j
+    block loop
+      get j  push 0  le  branch 1
+      get j  push 1  sub  push 2  call pair_at  get t  ge  branch 1
+      push PAIRS  get j  push 12  mul  add
+      push PAIRS  get j  push 1  sub  push 12  mul  add  load  store
+      push PAIRS  get j  push 12  mul  add  push 4  add
+      push PAIRS  get j  push 1  sub  push 12  mul  add  push 4  add  load  store
+      push PAIRS  get j  push 12  mul  add  push 8  add
+      push PAIRS  get j  push 1  sub  push 12  mul  add  push 8  add  load  store
+      get j  push 1  sub  set j
+      jump 0
+    end end
+    push PAIRS  get j  push 12  mul  add  get a  store
+    push PAIRS  get j  push 12  mul  add  push 4  add  get b  store
+    push PAIRS  get j  push 12  mul  add  push 8  add  get t  store
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+export func net_take -> i32
+  param name
+  local t
+  local most
+  local np
+  local i
+  local k
+  local m
+  push NL  push 0  store
+  push NP  push 0  store
+  push TGT  push -1  store
+  get name  load8
+  if
+    get name  call host_kmod_index  set t
+    get t  push 0  lt
+    if
+      push -1  return
+    end
+  else
+    push -1  set t
+  end
+  push TGT  get t  store
+  push -1  call read_all
+  push NP  load  set np
+  get t  push 0  lt
+  if
+    push SELF  push K_MOST  push 0  push 40  call host_cas10_num  set most
+    push 1  get np  call addline
+    block loop
+      get i  get np  ge  branch 1
+      get i  get most  ge  branch 1
+      push 2  get i  call addline
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get np  get i  gt
+    if
+      push 3  get np  get i  sub  call addline
+    end
+    push DROP  load
+    if
+      push 9  push DROP  load  call addline
+    end
+    push NL  load  return
+  end
+  // one module: its callees
+  push 0  set k
+  block loop
+    get i  get np  ge  branch 1
+    get i  push 0  call pair_at  get t  eq
+    if
+      get k  push 1  add  set k
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 4  get k  call addline
+  push 0  set i
+  block loop
+    get i  get np  ge  branch 1
+    get i  push 0  call pair_at  get t  eq
+    if
+      push 5  get i  call addline
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get t  push -1  push 1  call host_edge  set m
+  get m  push 0  gt
+  if
+    push 6  get m  call addline
+  end
+  // its callers
+  push 0  set k
+  push 0  set i
+  block loop
+    get i  get np  ge  branch 1
+    get i  push 1  call pair_at  get t  eq
+    if
+      get k  push 1  add  set k
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 7  get k  call addline
+  push 0  set i
+  block loop
+    get i  get np  ge  branch 1
+    get i  push 1  call pair_at  get t  eq
+    if
+      push 8  get i  call addline
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push DROP  load
+  if
+    push 9  push DROP  load  call addline
+  end
+  push NL  load
+end
+
+export func net_pairs -> i32
+  push NP  load
+end
+
+export func net_read -> i32
+  param hosts
+  push NL  push 0  store
+  push TGT  push -1  store
+  get hosts  call read_all
+  push NP  load
+end
+
+export func net_pair -> i32
+  param i
+  param what
+  get i  push 0  lt  get i  push NP  load  ge  or
+  if
+    push -1  return
+  end
+  get what  push 0  lt  get what  push 2  gt  or
+  if
+    push -1  return
+  end
+  get i  get what  call pair_at
+end
+
+// writing a line: the text s at out + q; the new q
+func puts -> i32
+  param out
+  param q
+  param max
+  param s
+  local c
+  block loop
+    get q  get max  push 1  sub  ge  branch 1
+    get s  load8  set c
+    get c  eqz  branch 1
+    get out  get q  add  get c  store8
+    get q  push 1  add  set q
+    get s  push 1  add  set s
+    jump 0
+  end end
+  get q
+end
+
+func putc -> i32
+  param out
+  param q
+  param max
+  param c
+  get q  get max  push 1  sub  ge
+  if
+    get q  return
+  end
+  get out  get q  add  get c  store8
+  get q  push 1  add
+end
+
+func putint -> i32
+  param out
+  param q
+  param max
+  param v
+  local d
+  local n
+  get v  push 0  lt
+  if
+    get out  get q  get max  push 45  call putc  set q
+    push 0  get v  sub  set v
+  end
+  push 1  set d
+  block loop
+    get d  push 1000000000  ge  branch 1
+    get d  push 10  mul  get v  gt  branch 1
+    get d  push 10  mul  set d
+    jump 0
+  end end
+  block loop
+    get out  get q  get max  get v  get d  div  push 10  mod  push 48  add  call putc  set q
+    get d  push 1  le  branch 1
+    get d  push 10  div  set d
+    jump 0
+  end end
+  get q
+end
+
+// module m's name
+func putname -> i32
+  param out
+  param q
+  param max
+  param m
+  local l
+  get max  get q  sub  push 1  sub  set l
+  get l  push 1  lt
+  if
+    get q  return
+  end
+  get m  get out  get q  add  get l  call host_kmod_name  set l
+  get l  push 0  lt
+  if
+    get q  return
+  end
+  get q  get l  add
+end
+
+// blanks to column col (at least one)
+func padto -> i32
+  param out
+  param q
+  param max
+  param col
+  get out  get q  get max  push 32  call putc  set q
+  block loop
+    get q  get col  ge  branch 1
+    get q  get max  push 1  sub  ge  branch 1
+    get out  get q  get max  push 32  call putc  set q
+    jump 0
+  end end
+  get q
+end
+
+export func net_line -> i32
+  param i
+  param out
+  param max
+  local kind
+  local v
+  local q
+  get max  push 1  lt
+  if
+    push -1  return
+  end
+  get i  push 0  lt  get i  push NL  load  ge  or
+  if
+    get out  push 0  store8
+    push -1  return
+  end
+  push LINES  get i  push 8  mul  add  load  set kind
+  push LINES  get i  push 8  mul  add  push 4  add  load  set v
+  get kind  push 1  eq
+  if
+    get v
+    if
+      get out  get q  get max  get v  call putint  set q
+      get out  get q  get max  push S_ALL1  call puts  set q
+    else
+      get out  get q  get max  push S_NONE  call puts  set q
+    end
+  end
+  get kind  push 2  eq
+  if
+    get out  get q  get max  push 32  call putc  set q
+    get out  get q  get max  push 32  call putc  set q
+    get out  get q  get max  get v  push 0  call pair_at  call putname  set q
+    get out  get q  get max  push S_ARROW  call puts  set q
+    get out  get q  get max  get v  push 1  call pair_at  call putname  set q
+    get out  get q  get max  push 40  call padto  set q
+    get out  get q  get max  get v  push 2  call pair_at  call putint  set q
+  end
+  get kind  push 3  eq
+  if
+    get out  get q  get max  push S_MORE1  call puts  set q
+    get out  get q  get max  get v  call putint  set q
+    get out  get q  get max  push S_MORE2  call puts  set q
+  end
+  get kind  push 4  eq
+  if
+    get out  get q  get max  push TGT  load  call putname  set q
+    get v
+    if
+      get out  get q  get max  push S_CALLS  call puts  set q
+      get out  get q  get max  get v  call putint  set q
+      get v  push 1  eq
+      if
+        get out  get q  get max  push S_MOD1  call puts  set q
+      else
+        get out  get q  get max  push S_MODS  call puts  set q
+      end
+    else
+      get out  get q  get max  push S_NOCALL  call puts  set q
+    end
+  end
+  get kind  push 5  eq  get kind  push 8  eq  or
+  if
+    get kind  push 5  eq
+    if
+      get out  get q  get max  push S_TO  call puts  set q
+      get out  get q  get max  get v  push 1  call pair_at  call putname  set q
+    else
+      get out  get q  get max  push S_FROM  call puts  set q
+      get out  get q  get max  get v  push 0  call pair_at  call putname  set q
+    end
+    get out  get q  get max  push 36  call padto  set q
+    get out  get q  get max  get v  push 2  call pair_at  call putint  set q
+  end
+  get kind  push 6  eq
+  if
+    get out  get q  get max  push S_PAST1  call puts  set q
+    get out  get q  get max  get v  call putint  set q
+    get out  get q  get max  push S_PAST2  call puts  set q
+  end
+  get kind  push 7  eq
+  if
+    get v
+    if
+      get out  get q  get max  push S_BY  call puts  set q
+      get out  get q  get max  get v  call putint  set q
+      get v  push 1  eq
+      if
+        get out  get q  get max  push S_MOD1  call puts  set q
+      else
+        get out  get q  get max  push S_MODS  call puts  set q
+      end
+    else
+      get out  get q  get max  push S_NOBY  call puts  set q
+    end
+  end
+  get kind  push 9  eq
+  if
+    get out  get q  get max  push S_DROP1  call puts  set q
+    get out  get q  get max  get v  call putint  set q
+    get out  get q  get max  push S_DROP2  call puts  set q
+  end
+  get out  get q  add  push 0  store8
+  get q
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              
+// most: 40                             
+// hosts: 1                             

@@ -1,0 +1,1082 @@
+// cas9: 1
+// name: sdk
+// version: 1
+// category: document
+// description: making a NEos app: the shared modules, their calls and settings, the clamps (made by tools/sdk.py)
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// Written by tools/sdk.py from the modules' own headers and footers;
+// make check fails while it differs. Do not edit: run the tool.
+
+// data text
+//| NEos: making an app
+//|
+//| A module is one .nb file: a header (// cas9:), its code, data
+//| blocks, a footer (// cas10:) of settings with defaults. Your app
+//| writes only its content; every behaviour a person sees or uses is
+//| one shared module, the same for every app. Use them; do not build
+//| your own. tools/check_apps.py says where an app does.
+//| Made by tools/sdk.py from the modules themselves; do not edit.
+//|
+//| EVERY FOOTER has the window settings, with the defaults in
+//| cas10.nb: open x y w h focus sides frame_style frame_color
+//| frame_slice title glow shadow_size shadow_color bg bg_top bg_bot
+//| label_color hint_color font font_size icon_show icon_place
+//| icon_color icon_sides icon_border icon_map icon_map_color group
+//| view data interval align cursor wrap follow_end show_source scale
+//| grid pen color scroll_y scroll_x scrollbar scrollbar_color
+//| scrollbar_thumb grip grip_color brand toolbar toolbar_main panel
+//| panel_tab panel_w status keywords accent bar button_color panel_bg
+//| border kw_color num_color str_color btn_color btn_sel_color
+//| btn_radius btn_edge_color btn_text_color see_through bg_picture.
+//| Your own keys go after them, each with a default.
+//|
+//| THE SHARED MODULES
+//|
+//| winedit.nb
+//|   your window: write text lines; a line starting with [ is a row of
+//|   buttons ([label], [> label] the chosen one); a click comes back as
+//|   (item, line). Footer view: show ... and data: say what is shown
+//|   calls:
+//|     winedit_open(s, name, form)
+//|     winedit_on_button(s, x, y) -> i32
+//|     winedit_hit(s, x, y) -> i32
+//|     winedit_click(s, x, y) -> i32
+//|     winedit_paint(s, x, y, w, h, off, offx) -> i32
+//|     winedit_content_w(s) -> i32
+//|     winedit_key(s, ch) -> i32
+//|   its footer (key default): word_wrap 0
+//|
+//| button.nb
+//|   anything tapped or clicked that is not a [label] line: draw and
+//|   hit-test it here (touch makes it bigger)
+//|   calls:
+//|     button_touch() -> i32
+//|     button_min() -> i32
+//|     button_text(owner, state) -> i32
+//|     button_draw(owner, x, y, w, h, state)
+//|     button_label(x, y, w, h, s, cw, rh)
+//|     button_hit(x, y, w, h, px, py) -> i32
+//|   its footer (key default): sel_color 60 100 180, press_color 90 110
+//|   160, radius 14, inset 4, touch_min 0, edge_color -1, text_color -1
+//|
+//| list.nb
+//|   a list with a chosen item: what a key or a tap does; write every
+//|   item, winedit keeps the chosen one in view
+//|   calls:
+//|     list_key(sel, n, k) -> i32
+//|     list_tap(row, first, n) -> i32
+//|   its footer (key default): page 8, park 1
+//|
+//| field.nb
+//|   a text box: keep a field in your memory, hand it each key and each
+//|   paint
+//|   calls:
+//|     field_put(f, n, text, max, flags)
+//|     field_key(f, n, o, on, k) -> i32
+//|     field_show(f, n, out, max, width) -> i32
+//|   its footer (key default): max_len 255, hide_char 42, cursor_char
+//|   1, park 1
+//|
+//| confirm.nb
+//|   asking yes or no: the answer row, its keys, its tap
+//|   calls:
+//|     confirm_line(out, max) -> i32
+//|     confirm_key(k) -> i32
+//|     confirm_tap(col) -> i32
+//|     confirm_word(s) -> i32
+//|   its footer (key default): yes_text Yes, no_text No, yes_key 121,
+//|   no_key 110, park 1
+//|
+//| progress.nb
+//|   a wait: write a progress line (byte 3, done, total, words:
+//|   progress_line) in the view or status block, winedit draws the bar
+//|   calls:
+//|     progress_line(out, max, done, total) -> i32
+//|     progress_draw(words, x, y, w, h, done, total, rh)
+//|   its footer (key default): track_color 30 34 46, fill_color 60 140
+//|   220, text_color 236 240 252, radius 6, percent 1
+//|
+//| scroller.nb
+//|   scrolling: never yours; write all your content and the scroller
+//|   moves it (finger, wheel, bars)
+//|   calls:
+//|     scroller_open(name, s, flags)
+//|     scroller_area(s, x, y, w, h)
+//|     scroller_part(s, x, y, w, h) -> i32
+//|     scroller_at(s, x, y) -> i32
+//|     scroller_content(s, w, h) -> i32
+//|     scroller_show(s, top, bottom)
+//|     scroller_show_row(s, top, row_h)
+//|     scroller_by(s, dx, dy) -> i32
+//|     scroller_to(s, x, y) -> i32
+//|     scroller_page(s, axis, dir) -> i32
+//|     scroller_home(s) -> i32
+//|     scroller_end(s) -> i32
+//|     scroller_x(s) -> i32
+//|     scroller_y(s) -> i32
+//|     scroller_max_y(s) -> i32
+//|     scroller_max_x(s) -> i32
+//|     scroller_view_w(s) -> i32
+//|     scroller_view_h(s) -> i32
+//|     scroller_draw(s)
+//|     scroller_hit(s, x, y) -> i32
+//|     scroller_grab(s, x, y) -> i32
+//|     scroller_drag(s, x, y) -> i32
+//|     scroller_touch(s, x, y)
+//|     scroller_pan(s, x, y) -> i32
+//|     scroller_drop(s)
+//|
+//| keyboard.nb
+//|   the on-screen keyboard: say keyboard: 1 in your footer if you
+//|   always take typed text; the desktop shows it. If it comes and goes
+//|   (a box tapped, a password asked) tell the desktop each time,
+//|   desktop_keys(your name, 1 or 0): never flip the footer key (a
+//|   footer is saved: each flip writes your file)
+//|   calls:
+//|     keyboard_height(sh) -> i32
+//|     keyboard_draw(x, y, w, h, inset)
+//|     keyboard_hit(x, y) -> i32
+//|   its footer (key default): picture angel, band 8, height 40, gap 4,
+//|   inset_rows 4
+//|
+//| desktop.nb
+//|   work with no window, or after a call returns (a background job):
+//|   export NAME_background and switch it with desktop_job(your name,
+//|   ms): called every ms until you say desktop_job(your name, 0). The
+//|   switch is in the desktop's memory: never write your footer's
+//|   background at run time (it is only where a job starts at boot;
+//|   leave it 0). Do one small step a call and turn it off when done.
+//|   Also desktop_open(name), desktop_close(name), desktop_again()
+//|   calls:
+//|     desktop_job(name, ms) -> i32
+//|     desktop_keys(name, on) -> i32
+//|     desktop_layout(n) -> i32
+//|     desktop_open_editor(name) -> i32
+//|     desktop_open(name) -> i32
+//|     desktop_close(name) -> i32
+//|     desktop_win(n, out, max) -> i32
+//|     desktop_win_front(n) -> i32
+//|     desktop_win_close(n) -> i32
+//|     desktop_again() -> i32
+//|     desktop_pump() -> i32
+//|   its footer (key default): layout auto, swipe face, inset_x 0,
+//|   inset_top 0, home_inset_top 0, hold_ms 400, delete_call trash_put
+//|
+//| wrap.nb
+//|   a file that comes in (a download, a file found on the card):
+//|   wrap_ask(folder, name, move) and the person is asked whether to
+//|   make it a module; never make one yourself
+//|   calls:
+//|     wrap_file(dir, name) -> i32
+//|     wrap_last(out, max) -> i32
+//|     trust_ask(name) -> i32
+//|     wrap_ask(dir, name, move) -> i32
+//|     wrap_background()
+//|     wrap_click(col, row)
+//|     wrap_key(c) -> i32
+//|     wrap_init()
+//|   its footer (key default): max_bytes 8388608, keyboard 0, step_ms
+//|   250, background 0
+//|
+//| doc.nb
+//|   saving: New, the draft, Save as a module of its own, open again (a
+//|   document, a sheet, a saved game)
+//|   calls:
+//|     doc_new(ed) -> i32
+//|     doc_open(ed, name) -> i32
+//|     doc_module(ed, out, max) -> i32
+//|     doc_block(ed, out, max) -> i32
+//|     doc_due(last_ms) -> i32
+//|     doc_free_name(want, name, nmax, file, fmax) -> i32
+//|     doc_save_as(ed, name) -> i32
+//|     doc_files(ed, out, max) -> i32
+//|     doc_list(ed, i, out, max) -> i32
+//|   its footer (key default): block text, category document, save_ms
+//|   2000, draft draft
+//|
+//| table.nb
+//|   rows and columns of cells (a number and a text each), found again
+//|   by name: a sheet's grid, a list of records; you keep the work
+//|   yourself (doc) and fill it again
+//|   calls:
+//|     table_open(name, cols) -> i32
+//|     table_new(cols) -> i32
+//|     table_drop(id) -> i32
+//|     table_clear(id) -> i32
+//|     table_insert(id) -> i32
+//|     table_delete(id, row) -> i32
+//|     table_rows(id) -> i32
+//|     table_cols(id) -> i32
+//|     table_get(id, row, col) -> i32
+//|     table_set(id, row, col, val) -> i32
+//|     table_put(id, row, col, text) -> i32
+//|     table_text(id, row, col, out, max) -> i32
+//|     table_row(id, row, out, max) -> i32
+//|     table_find(id, col, val) -> i32
+//|     table_count() -> i32
+//|
+//| export.nb
+//|   a module out to another device: never copy a module's file
+//|   yourself; export_put(name) writes it to the card's EXPORT folder
+//|   without this device's window places, secrets or working blocks
+//|   calls:
+//|     export_put(name) -> i32
+//|     export_bundle(bname, list) -> i32
+//|     export_count() -> i32
+//|     export_tick()
+//|   its footer (key default): park 1, heading In the card's EXPORT
+//|   folder:, none_text Nothing exported yet. Drop an icon here., drop
+//|   export_put, reset open=0 x=0 y=0 focus=0 scroll_y=0 scroll_x=0
+//|   full=0 full_was=, secret_keys saved_key saved_ssid, secret_blocks
+//|   key
+//|
+//| trash.nb
+//|   deleting a module: never erase one yourself; trash_put(name) moves
+//|   its file to the card's TRASH folder, where the person restores it
+//|   or deletes it for good
+//|   calls:
+//|     trash_count() -> i32
+//|     trash_put(name) -> i32
+//|     trash_restore(name) -> i32
+//|     trash_tick()
+//|     trash_click(col, row)
+//|     trash_key(ch) -> i32
+//|   its footer (key default): park 1, button_rows 2, button_fill 1,
+//|   heading In the trash:, none_text The trash is empty., empty_text
+//|   Empty the trash, restore_text restore, close_text x, may_delete
+//|   app game document picture program face example demo, drop
+//|   trash_put, full_color 196 84 60, empty_color 70 76 96, held 0,
+//|   next 1, forward icon_color
+//|
+//| rollback.nb
+//|   undoing settings: never keep old footer values yourself; every
+//|   footer key you change (host_cas10_put / _set) is journaled at the
+//|   save, and rollback_undo / rollback_redo / rollback_back put it
+//|   back; a saved data block too (its old content kept on the card
+//|   before your host_data_write). A module replaced by new text
+//|   (host_load_source over one that is there) has its old file kept
+//|   too. A key or block that must never go back: name it in your
+//|   footer's forward
+//|   calls:
+//|     footer_changed(m, k, o, v) -> i32
+//|     block_changed(m, b, len) -> i32
+//|     module_changed(m, len, was) -> i32
+//|     rollback_undo(n) -> i32
+//|     rollback_redo(n) -> i32
+//|     rollback_mark(name) -> i32
+//|     rollback_back(name) -> i32
+//|     rollback_count() -> i32
+//|     rollback_tick()
+//|     rollback_click(col, row)
+//|     rollback_key(ch) -> i32
+//|   its footer (key default): park 1, button_rows 2, button_fill 1,
+//|   step minute, most 200, skip open focus scroll_y scroll_x panel_tab
+//|   full_was next held applied used last, skip_modules guard timesync
+//|   sys_canary sys_watchdog, next 1, block_bytes 262144, code_bytes
+//|   1048576, fresh_points 2, keep_bytes 4194304, skip_blocks, boots 0,
+//|   updates 0, stub Rollback next: restore at boot (needs the shell,
+//|   see its top), diffs
+//|
+//| icon.nb
+//|   icons and grids of icons
+//|   calls:
+//|     icon_cell_w() -> i32
+//|     icon_cell_h() -> i32
+//|     icon_grid_cols(w) -> i32
+//|     icon_grid_x(i, w) -> i32
+//|     icon_grid_y(i, w) -> i32
+//|     icon_hit(x, y) -> i32
+//|     icon_draw(name, x, y, sel)
+//|   its footer (key default): icon_scale 100, icon_label_size 1
+//|
+//| iconpic.nb
+//|   an icon's or a frame slice's picture from a picture module:
+//|   iconpic_make(module, picture) writes the module's icon_map (16x16)
+//|   and its colours; iconpic_slice(slice, picture) a slice's picture
+//|   and palette
+//|   calls:
+//|     iconpic_make(target, pic) -> i32
+//|     iconpic_slice(slice, pic) -> i32
+//|   its footer (key default): park 1, threshold 0, colors 1,
+//|   slice_rows 6
+//|
+//| http.nb
+//|   the network: HTTP and HTTPS
+//|   calls:
+//|     http_ready() -> i32
+//|     http_begin(m, u, blen) -> i32
+//|     http_header(h, line) -> i32
+//|     http_write(h, p, n) -> i32
+//|     http_status(h) -> i32
+//|     http_get_header(h, name, out, max) -> i32
+//|     http_header_at(h, name, i, out, max) -> i32
+//|     http_read(h, out, max) -> i32
+//|     http_url(h, out, max) -> i32
+//|     http_close(h) -> i32
+//|     http_why(out, max) -> i32
+//|     http_resolve(b, r, out, max) -> i32
+//|     http_head_end(p, n) -> i32
+//|     http_head_num(p, n, name) -> i32
+//|     http_method(p, n, out, max) -> i32
+//|     http_target(p, n, out, max) -> i32
+//|     http_reply(st, ctype, len, out, max) -> i32
+//|   its footer (key default): redirects 5, connect_wait 20, read_wait
+//|   180, park 1
+//|
+//| meter.nb
+//|   rate clamps (pixels, card, network a second): ask for more, never
+//|   assume
+//|   calls:
+//|     meter_use(name, k, amt) -> i32
+//|     meter_ask(name, k, per) -> i32
+//|     meter_got(name, k) -> i32
+//|     meter_allow(name) -> i32
+//|     meter_held(out, max) -> i32
+//|   its footer (key default): on_pixels 0, start_pixels 11520000,
+//|   max_pixels 23040000, on_read 0, start_read 1048576, max_read
+//|   8388608, on_write 0, start_write 262144, max_write 2097152,
+//|   on_net_in 0, start_net_in 1048576, max_net_in 4194304, on_net_out
+//|   0, start_net_out 262144, max_net_out 1048576, allowed
+//|
+//| guard.nb
+//|   the calls-a-second clamp and its HELD line
+//|   calls:
+//|     guard_step()
+//|     guard_init()
+//|     guard_trust(n) -> i32
+//|     guard_view()
+//|   its footer (key default): new_clamp limited, proving_clamp open,
+//|   new_budget 150000, proving_after_seconds 30, trusted_after_calls
+//|   1000, trusted_after_seconds 300, clock 0
+//|
+//| net.nb
+//|   the calls between modules (the kernel counts each caller -> callee
+//|   pair): net_take(name) then net_line(i, out, max) for lines,
+//|   net_read(hosts) then net_pair(i, what) for the pairs (netmap draws
+//|   them); never read host_edge yourself
+//|   calls:
+//|     net_take(name) -> i32
+//|     net_pairs() -> i32
+//|     net_read(hosts) -> i32
+//|     net_pair(i, what) -> i32
+//|     net_line(i, out, max) -> i32
+//|   its footer (key default): park 1, most 40, hosts 1
+//|
+//| CLAMPS
+//| Every part has a clamp. You do not set them; the system hands every
+//| module its limits, and you ask only for more. Past the most, the
+//| person is asked (a HELD line in the guard's window); never assume.
+//|
+//|   calls a second   a new module: 150000 (limited); a refused call
+//|                    fails (-1) and your module goes on
+//|   memory           memory: N in your header, N x 64 KB the most you may
+//|                    reach; held in 4 KB pieces as you touch it
+//|   call depth       32 module calls deep
+//|   a call's work    budget: N instructions in your header
+//|   between modules  4 text or buffer arguments a call, 4096 bytes each
+//|   data blocks      12 a module, any length (read in pieces)
+//|   per second (built, off until wired; the start, the most):
+//|     pixels   on 0, start 11520000, most 23040000
+//|     read     on 0, start 1048576, most 8388608
+//|     write    on 0, start 262144, most 2097152
+//|     net_in   on 0, start 1048576, most 4194304
+//|     net_out  on 0, start 262144, most 1048576
+//|
+//| OTHER SERVICES AND LIBRARIES
+//|
+//| agentdo.nb: the agent's hands where there is no terminal (the
+//| watch): list, read, set parameters, write or edit a module, undo,
+//| call any function
+//|     agent_run
+//|
+//| battery.nb: the battery: percent, charging, USB power, from the
+//| power chip when there is one
+//|     battery_status battery_tick
+//|
+//| bmp.nb: decodes and draws BMP pictures a piece of the file at a
+//| time (stb_image's pieces, translated); the decoder of modules
+//| whose header says decoder: bmp
+//|     bmp__nb_init bmp_paint bmp_rows bmp_content_w bmp_forget
+//|     bmp_stat
+//|
+//| bootscreen.nb: the boot screen: the NEos picture fades in at
+//| power-on, stays while NEos starts, fades out as the desktop
+//| appears
+//|     boot_phase
+//|
+//| cas10.nb: the parameters every module starts with
+//|     defaults_count defaults_key defaults_value defaults_set
+//|     defaults_add
+//|
+//| checker.nb: the loader as a module: an NB text parsed, checked and
+//| made into bytecode (kernelout 8)
+//|     checker__nb_init checker_clear checker_append checker_known
+//|     checker_run checker_kind checker_count checker_warnings
+//|     checker_issue checker_build checker_made_sum checker_made_func
+//|     checker_made_bytes checker_knows checker_errors checker_room
+//|     checker_load checker_out checker_out_len
+//|
+//| cjson.nb: translated from C (cjson_neos.c cJSON.c cJSON.h
+//| cJSON_Utils.c cJSON_Utils.h) by tools/pipeline
+//|     cjson__nb_init cjson_valid cjson_pretty cjson_minify cjson_get
+//|     cjson_count cjson_set cjson_patch cjson_diff cjson_merge
+//|     cjson_result cjson_clear cjson_append cjson_version
+//|
+//| claudeapi.nb: NEos calls the Claude API: a model reached over the
+//| network, NEos as the container; its tool is the terminal
+//|     api_init api_tick api_chat_say api_say api_set_key
+//|     api_use_claude api_use_local agent_info api_stop api_clear
+//|     api_grant api_tool_line api_asking api_state
+//|
+//| crypto.nb: SHA-1, HMAC-SHA1, the 802.11 PRF, PBKDF2 and AES key
+//| unwrap: what WPA2 needs, checked by crypto_selftest
+//|     crypto_sha1 crypto_hmac_sha1 crypto_prf crypto_pmk
+//|     crypto_aes_unwrap crypto_selftest
+//|
+//| draw.nb: drawing as a module: what is drawn, as records for the
+//| kernel's raster (kernelout 3)
+//|     draw__nb_init draw_run
+//|
+//| f64.nb: IEEE 754 double precision in software, on pairs of 32-bit
+//| halves: + - * / sqrt fmod, compares, conversions, rounding, text
+//|     f64_hi f64_sub f64_add f64_mul f64_div f64_sqrt f64_rem f64_neg
+//|     f64_abs f64_isnan f64_isinf f64_isfinite f64_eq f64_lt f64_le
+//|     f64_gt f64_ge f64_min f64_max f64_from_u32 f64_from_s32
+//|     f64_from_u64 f64_from_i64 f64_to_s32_trunc f64_to_i64_trunc
+//|     f64_to_u32_trunc f64_to_u64_trunc f64_toint32 f64_from_f32bits
+//|     f64_to_f32bits f64_trunc f64_floor f64_ceil f64_round
+//|     f64_nearest f64_round_away f64_parse f64_str
+//|
+//| filetypes.nb: the one table of file types: which extensions are
+//| text, which a JPEG or PNG picture, so a file can become a module
+//|     filetypes_format
+//|
+//| folder.nb: folders: shows the modules whose group names the
+//| folder, and makes a folder for every new group
+//|     folder_count folder_content_w folder_paint folder_click
+//|     folder_new folder_merge folder_sync folder_rename folder_delete
+//|
+//| fonts.nb: makes every font module available as a font face
+//|     fonts_init fonts_count
+//|
+//| frame.nb: draws the frame of any module's window from its Cas10
+//| footer
+//|     frame_span frame_draw frame_body frame_stopped frame_mark
+//|     frame_grip frame_hit
+//|
+//| genesis.nb: the genesis loader (host_load_genesis: modules new on
+//| the card, loaded by name) as a module (kernelout 4)
+//|     host_load_genesis
+//|
+//| gif.nb: decodes and draws GIF pictures, still or moving, a piece
+//| of the file at a time (stb_image's pieces, translated); the
+//| decoder of modules whose header says decoder: gif
+//|     gif__nb_init gif_paint gif_rows gif_content_w gif_forget
+//|     gif_stat
+//|
+//| i64.nb: 64-bit whole numbers as two 32-bit halves: add, multiply,
+//| divide, shift, compare, count bits, text
+//|     i64_hi i64_err i64_add i64_sub i64_neg i64_mul_u32 i64_mul_s32
+//|     i64_mul i64_and i64_or i64_xor i64_not i64_shl i64_shr_u
+//|     i64_shr_s i64_rotl i64_rotr i64_eq i64_ne i64_eqz i64_lt_s
+//|     i64_lt_u i64_le_s i64_le_u i64_gt_s i64_gt_u i64_ge_s i64_ge_u
+//|     i64_clz i64_ctz i64_popcnt i64_from_s32 i64_from_u32 i64_to_s32
+//|     i64_fits_s32 i64_div_u i64_rem_u i64_div_s i64_rem_s i64_str
+//|     i64_parse
+//|
+//| ip.nb: the IP network over wifi: lwIP in the kernel, frames
+//| carried between it and the wifi chip, DHCP for an address
+//|     ip_filter_stat ip_pump ip_text ip_state ip_start
+//|
+//| jpeg.nb: decodes and draws JPEG pictures (photos); the decoder of
+//| every module whose header says format: jpeg
+//|     jpeg_paint_at jpeg_paint jpeg_rows jpeg_content_w jpeg_forget
+//|     jpeg_stat
+//|
+//| js.nb: MuJS 1.3.7 (Artifex, ISC licence), a JavaScript (ES5)
+//| interpreter: js_eval(code, out, max); translated from C by
+//| tools/pipeline
+//|     js__nb_init js_kept js_eval js_result js_clear js_append
+//|     js_limit js_steps js_reset js_keep js_base js_version
+//|
+//| js2nb.nb: one call from a JavaScript text to its NB module:
+//| js2pars, parstype and pars2nb, nothing in between
+//|     js2nb_clear js2nb_append js2nb_run js2nb_result js2nb_why
+//|
+//| js2pars.nb: js2pars.js translated from JavaScript by the pipeline
+//|     js2pars_copyNode js2pars_parseProgram js2pars_parseTopLevel
+//|     js2pars_parsePropertyKey js2pars_parseClassDeclaration
+//|     js2pars_parseClassTail js2pars_parseBindingTarget
+//|     js2pars_withDefault js2pars_bindInto js2pars_exprToTarget
+//|     js2pars_parseParams js2pars_parseFunctionRest
+//|     js2pars_parseFunctionDeclaration js2pars_parseStatements
+//|     js2pars_forOfLoop js2pars_parseStatement
+//|     js2pars_parseStatementOrBlock js2pars_parseVarDeclaration
+//|     js2pars_readOnce js2pars_parseBinary js2pars_parsePostfixFrom
+//|     js2pars_parseArgs js2pars_parseArrowFunction
+//|     js2pars_readTemplate js2pars_parseFunctionExpression
+//|     js2pars_exportTarget js2pars_requiredUse js2pars_rewriteRequired
+//|     js2pars_refuseLeftOver js2pars_carry js2pars_carryFiles
+//|     js2pars_resolveRequires js2pars_loadRequired js2pars_init
+//|     js2pars_peek js2pars_next js2pars_isIdStart js2pars_readIdent
+//|     js2pars_readString js2pars_expect js2pars_eat js2pars_eatWord
+//|     js2pars_peekWord js2pars_peekOp js2pars_eatOp js2pars_expectOp
+//|     js2pars_startSource js2pars_eatModifier js2pars_expectStr
+//|     js2pars_parseExpression js2pars_parseSequence
+//|     js2pars_parseAssignment js2pars_parseTernary js2pars_parseUnary
+//|     js2pars_parsePostfix js2pars_parseSpreadOrExpression
+//|     js2pars_parsePrimary js2pars_dirOf js2pars_run js2pars_files
+//|     js2pars_result js2pars_clear js2pars_append js2pars_loc
+//|     js2pars_eof js2pars_skipAll js2pars_isIdCont js2pars_readNumber
+//|     js2pars_numLit js2pars_ident js2pars_newTemp js2pars_tempDecls
+//|     js2pars_snapshot js2pars_restore js2pars_isExportsTarget
+//|     js2pars_functionDeclAhead js2pars_forEachHead
+//|     js2pars_newlineBefore js2pars_isLValue js2pars_isSimpleRef
+//|     js2pars_isQuestionDotOrChain js2pars_isArrowAhead
+//|     js2pars_parseArrowParamsOrNull js2pars_joinName
+//|     js2pars_requireSpec js2pars_libSpec js2pars_collectRequires
+//|     js2pars_declaredNames js2pars_replaceWord js2pars_renameNames
+//|     js2pars_markFrom js2pars_entryOf js2pars_pathLibs
+//|     js2pars___closure_0 js2pars___closure_1 js2pars___closure_2
+//|     js2pars___closure_3 js2pars___closure_4 js2pars___closure_5
+//|     js2pars___closure_6 js2pars___closure_7 js2pars___closure_8
+//|     js2pars___closure_9 js2pars_lineColAt
+//|
+//| launcher.nb: draws the module menu: panel, scrolling rows,
+//| selection, tags
+//|     launcher_full launcher_row_h launcher_rows launcher_begin
+//|     launcher_row launcher_hit launcher_end
+//|
+//| libm.nb: C's maths library (musl 1.2.5's libm, translated by
+//| tools/pipeline): pow exp log sin cos tan atan2 hypot cbrt ... and
+//| their float forms; doubles through f64.nb
+//|     libm__nb_init libm__hi libm_acos libm_acosf libm_acosh libm_asin
+//|     libm_asinf libm_asinh libm_atan libm_atan2 libm_atan2f
+//|     libm_atanf libm_atanh libm_cbrt libm_cbrtf libm_cos libm_cosf
+//|     libm_cosh libm_coshf libm_erf libm_erfc libm_exp libm_exp2
+//|     libm_exp2f libm_expf libm_expm1 libm_expm1f libm_fdim libm_hypot
+//|     libm_hypotf libm_ilogb libm_log libm_log10 libm_log10f
+//|     libm_log1p libm_log1pf libm_log2 libm_log2f libm_logb libm_logf
+//|     libm_nextafter libm_pow libm_powf libm_remainder libm_remquo
+//|     libm_scalbn libm_sin libm_sinf libm_sinh libm_sinhf libm_tan
+//|     libm_tanf libm_tanh libm_tanhf libm_tgamma
+//|
+//| merge.nb: the update's merge as a module: UPDATE's files into
+//| MODULES at boot, the person's changes kept (kernelout 5a)
+//|     merge__nb_init merge_run merge_count merge_note
+//|
+//| mjpeg.nb: plays MJPEG video (a .mjpeg stream or an .avi of JPEG
+//| pictures): finds each picture in the module's text and has jpeg.nb
+//| draw the one due; Space stops and goes on; the decoder of modules
+//| whose header says decoder: mjpeg
+//|     mjpeg__nb_init mjpeg_paint mjpeg_content_w mjpeg_key
+//|     mjpeg_forget mjpeg_stat
+//|
+//| netstack.nb: lwIP and Mbed TLS as a module: host_net_*,
+//| host_tcp_*, host_tls_* (kernelout 1+2)
+//|     netstack__nb_init host_net_up host_net_input host_net_output
+//|     host_net_poll host_net_ip host_tcp_open host_tcp_state
+//|     host_tcp_write host_tcp_read host_tcp_close host_tls_open
+//|     host_tls_state host_net_why host_tls_error host_tls_write
+//|     host_tls_read host_tls_close
+//|
+//| pane.nb: lays out and draws pages written in Pane's page format;
+//| the decoder of every module whose header says format: pane
+//|     pane_paint pane_launch pane_height pane_link_at pane_content_w
+//|     pane_stat pane_click pane_key
+//|
+//| pars2nb.nb: pars2nb.js translated from JavaScript by the pipeline
+//|     pars2nb_isScriptProgram pars2nb_emitArrGet pars2nb_coerceSlot
+//|     pars2nb_emitFlag pars2nb_emitPyNonZero pars2nb_emitPyFloor
+//|     pars2nb_renameCalls pars2nb_renameHeads pars2nb_walkForLiterals
+//|     pars2nb_markBoolVars pars2nb_ctlTarget pars2nb_emitNewCell
+//|     pars2nb_emitBindFresh pars2nb_tagOf pars2nb_isBoolNode
+//|     pars2nb_typeofKnown pars2nb_tabTags pars2nb_markNeverNull
+//|     pars2nb_emitBox pars2nb_emitUnbox pars2nb_toBool
+//|     pars2nb_emitCjsonRead pars2nb_emitKeysInto
+//|     pars2nb_emitSpreadInto pars2nb_strIndex pars2nb_emitClosureArgs
+//|     pars2nb_emitToStr pars2nb_emitParseFloat pars2nb_convertArr
+//|     pars2nb_sameTabKinds pars2nb_emitTabSlot pars2nb_emitTabLoad
+//|     pars2nb_emitNewTab pars2nb_emitTabMethod pars2nb_emitMapGetOr
+//|     pars2nb_emitScoped pars2nb_emitTabArray pars2nb_emitForOfPiece
+//|     pars2nb_coerce pars2nb_emitIntOp pars2nb_emitNonNegTest
+//|     pars2nb_emitPushLength pars2nb_emitExpr pars2nb_emitExpr0
+//|     pars2nb_emitFinallysHere pars2nb_returnCoerce pars2nb_emitStmt
+//|     pars2nb_switchTree pars2nb_emitArrayHOF pars2nb_emitFunction
+//|     pars2nb_cellBlocks pars2nb_analyzeClosures
+//|     pars2nb_closureCaptures pars2nb_closureArity
+//|     pars2nb_emitClosureFunction pars2nb_deriveModuleName
+//|     pars2nb_init pars2nb_emit pars2nb_isGlobalSlot pars2nb_hasWord
+//|     pars2nb_doublesInPlace pars2nb_curLanding pars2nb_openCtrl
+//|     pars2nb_deriveCategory pars2nb_deriveVersion
+//|     pars2nb_deriveDescription pars2nb_deriveEntry
+//|     pars2nb_readRuntime pars2nb_pyUncaughtText pars2nb_unwindPass
+//|     pars2nb_run pars2nb_files pars2nb_result pars2nb_clear
+//|     pars2nb_append pars2nb_emitLn pars2nb_constInit pars2nb_holdsOf
+//|     pars2nb_kindText pars2nb_typeText pars2nb_needLocal
+//|     pars2nb_emitArrPush pars2nb_runtimeOrigin pars2nb_requiredOrigin
+//|     pars2nb_callsIn pars2nb_runtimeFunctions pars2nb_countNames
+//|     pars2nb_escapeForCas9 pars2nb_internLiteral
+//|     pars2nb_endsByLeaving pars2nb_fnv1aHashStr pars2nb_vt
+//|     pars2nb_isBoxed pars2nb_cellOf pars2nb_cellSize pars2nb_emitTee
+//|     pars2nb_emitGet pars2nb_emitSet pars2nb_emitDrop
+//|     pars2nb_docModuleName pars2nb_typeofSlot pars2nb_typeofNoEffect
+//|     pars2nb_isUndefNode pars2nb_emitKeyLit pars2nb_emitKeyRead
+//|     pars2nb_emitStrLit pars2nb_closureGives pars2nb_staticType
+//|     pars2nb_placeText pars2nb_keyTag pars2nb_tabElemOf pars2nb_fop
+//|     pars2nb_doubleExports pars2nb_plainPlace pars2nb_emitRegion
+//|     pars2nb_emitUnwind pars2nb_closeCtrl pars2nb_ctrlDepthNow
+//|     pars2nb_finallysLeft pars2nb_analyzeClosures__fn_owner
+//|     pars2nb___closure_0 pars2nb___closure_1 pars2nb___closure_2
+//|     pars2nb___closure_3 pars2nb___closure_4 pars2nb___closure_5
+//|     pars2nb___closure_6 pars2nb___closure_7 pars2nb___closure_8
+//|     pars2nb___closure_9 pars2nb___closure_10 pars2nb___closure_11
+//|     pars2nb___closure_12 pars2nb___closure_13 pars2nb___closure_14
+//|     pars2nb___closure_15 pars2nb___closure_16 pars2nb___closure_17
+//|     pars2nb___closure_18 pars2nb___closure_19 pars2nb___closure_20
+//|     pars2nb___closure_21 pars2nb___closure_22 pars2nb___closure_23
+//|     pars2nb___closure_24 pars2nb___closure_25 pars2nb___closure_26
+//|     pars2nb___closure_27 pars2nb___closure_28 pars2nb___closure_29
+//|     pars2nb___closure_30 pars2nb___closure_31 pars2nb___closure_32
+//|     pars2nb___closure_33 pars2nb___closure_34 pars2nb___closure_35
+//|     pars2nb___closure_36 pars2nb___closure_37 pars2nb___closure_38
+//|     pars2nb___closure_39 pars2nb___closure_40 pars2nb___closure_41
+//|     pars2nb___closure_42 pars2nb___closure_43 pars2nb___closure_44
+//|     pars2nb___closure_45 pars2nb___closure_46 pars2nb___closure_47
+//|     pars2nb___closure_48 pars2nb___closure_49 pars2nb___closure_50
+//|     pars2nb___closure_51 pars2nb___closure_52 pars2nb___closure_53
+//|     pars2nb___closure_54 pars2nb___closure_55 pars2nb___closure_56
+//|     pars2nb___closure_57 pars2nb___closure_58 pars2nb___closure_59
+//|     pars2nb___closure_60 pars2nb___closure_61 pars2nb___closure_62
+//|     pars2nb___closure_63 pars2nb___closure_65 pars2nb___closure_67
+//|     pars2nb___closure_68 pars2nb___closure_69 pars2nb___closure_70
+//|     pars2nb___closure_72 pars2nb___closure_73 pars2nb___closure_74
+//|     pars2nb___closure_75 pars2nb___closure_76 pars2nb___closure_77
+//|     pars2nb___closure_79 pars2nb___closure_80 pars2nb___closure_81
+//|     pars2nb___closure_82 pars2nb___closure_83 pars2nb___closure_84
+//|     pars2nb___closure_85 pars2nb___closure_86 pars2nb___closure_87
+//|     pars2nb___closure_88 pars2nb___closure_89 pars2nb___closure_90
+//|     pars2nb___closure_91 pars2nb___closure_92 pars2nb___closure_93
+//|     pars2nb___closure_94 pars2nb___closure_95 pars2nb___closure_96
+//|     pars2nb___closure_97 pars2nb___closure_98 pars2nb___closure_99
+//|     pars2nb___closure_100 pars2nb___closure_101
+//|     pars2nb___closure_102 pars2nb___closure_103
+//|     pars2nb___closure_104 pars2nb___closure_105
+//|     pars2nb___closure_106 pars2nb___closure_107
+//|     pars2nb___closure_108 pars2nb___closure_109
+//|     pars2nb___closure_110 pars2nb___closure_111
+//|     pars2nb___closure_112 pars2nb___closure_113
+//|     pars2nb___closure_115 pars2nb___closure_116
+//|     pars2nb___closure_117 pars2nb___closure_118
+//|     pars2nb___closure_119 pars2nb___closure_120
+//|     pars2nb___closure_121 pars2nb___closure_122
+//|     pars2nb___closure_123 pars2nb___closure_124
+//|     pars2nb___closure_125 pars2nb___closure_126
+//|     pars2nb___closure_127 pars2nb___closure_128
+//|     pars2nb___closure_129 pars2nb___closure_130
+//|     pars2nb___closure_131 pars2nb___closure_132
+//|     pars2nb___closure_133 pars2nb___closure_134
+//|     pars2nb___closure_135 pars2nb___closure_136
+//|     pars2nb___closure_137 pars2nb___closure_138
+//|     pars2nb___closure_139 pars2nb___closure_140
+//|     pars2nb___closure_141 pars2nb___closure_142
+//|     pars2nb___closure_143 pars2nb___closure_144
+//|     pars2nb___closure_145 pars2nb___closure_146
+//|     pars2nb___closure_147 pars2nb___closure_148
+//|     pars2nb___closure_149 pars2nb___closure_150
+//|     pars2nb___closure_151 pars2nb___closure_152
+//|     pars2nb___closure_153 pars2nb___closure_154
+//|     pars2nb___closure_155 pars2nb___closure_156
+//|     pars2nb___closure_157 pars2nb___closure_158
+//|     pars2nb___closure_159 pars2nb___closure_160
+//|     pars2nb___closure_161 pars2nb___closure_162
+//|     pars2nb___closure_163 pars2nb___closure_164
+//|     pars2nb___closure_165 pars2nb___closure_166
+//|     pars2nb___closure_167 pars2nb___closure_168
+//|     pars2nb___closure_169 pars2nb___closure_170
+//|     pars2nb___closure_171 pars2nb___closure_172
+//|     pars2nb___closure_173 pars2nb___closure_174
+//|     pars2nb___closure_175 pars2nb___closure_176
+//|     pars2nb___closure_177 pars2nb___closure_179
+//|     pars2nb___closure_180 pars2nb___closure_181
+//|     pars2nb___closure_182 pars2nb___closure_183
+//|     pars2nb___closure_184 pars2nb___closure_185
+//|     pars2nb___closure_186 pars2nb___closure_187
+//|     pars2nb___closure_188 pars2nb___closure_189
+//|     pars2nb___closure_190 pars2nb___closure_191 pars2nb_widenDepth
+//|     pars2nb_doubleHalves pars2nb___closure_64 pars2nb___closure_66
+//|     pars2nb___closure_71 pars2nb___closure_78 pars2nb___closure_114
+//|     pars2nb___closure_178 pars2nb_emitMissingArgs pars2nb_ctlDepth
+//|     pars2nb__hi
+//|
+//| parstype.nb: parstype.js translated from JavaScript by the
+//| pipeline
+//|     parstype_phase1 parstype_phase3 parstype_phase4
+//|     parstype_lowerSugar parstype_phase6 parstype_fnDeclared
+//|     parstype_fnFree parstype_usesThisOrArguments parstype_renameUses
+//|     parstype_phase7 parstype_lowerFunctionsIn parstype_phase8
+//|     parstype_elemText parstype_shapeSig parstype_internShape
+//|     parstype_shapeFieldType parstype_rewriteThisInBody
+//|     parstype_visitClass parstype_phase11
+//|     parstype_rewriteThisAndSuper parstype_collectThisFields
+//|     parstype_inlineParentCtor parstype_inlineSuperCalls
+//|     parstype_phase12 parstype_phase14 parstype_markDefaults
+//|     parstype_settleCallArgs parstype_settleCalls parstype_phase15
+//|     parstype_parseJSDocHints parstype_phase16
+//|     parstype_evidenceForParam parstype_guessShape parstype_phase17
+//|     parstype_classFamily parstype_classFieldAssigned
+//|     parstype_hasInnerReturn parstype_arrayMethodInPlace
+//|     parstype_arrayHelperCall parstype_runtimeHelperCall
+//|     parstype_meetSigs parstype_fieldSig parstype_elemOf
+//|     parstype_mergeElem parstype_pushArgToParam parstype_boxedHere
+//|     parstype_aliasElem parstype_intoBox parstype_inferFunction
+//|     parstype_phase22 parstype_cjsonTextWhyNot parstype_cjsonSite
+//|     parstype_phase24 parstype_outElem parstype_outTypes
+//|     parstype_phase25 parstype_widthPass parstype_widthReport
+//|     parstype_numberNodes parstype_markWide parstype_wideFound
+//|     parstype_dropNumbers parstype_typeAll
+//|     parstype_rewriteThisInBody__fn_walk
+//|     parstype_inferFunction__fn_assignedInto
+//|     parstype_inferFunction__fn_giveKind
+//|     parstype_inferFunction__fn_putInto
+//|     parstype_widthPass__fn_envKeep parstype_widthPass__fn_killKey
+//|     parstype_widthPass__fn_killField parstype_init parstype_run
+//|     parstype_files parstype_result parstype_clear parstype_append
+//|     parstype_sameOrigin parstype_phase2 parstype_isDynamicRegExp
+//|     parstype_phase5 parstype_typeKey parstype_shapeIsNews
+//|     parstype_isBagShape parstype_markBag parstype_meetShapes
+//|     parstype_anyMeetsObj parstype_phase9 parstype_phase10
+//|     parstype_phase13 parstype_walkDecls parstype_phase18
+//|     parstype_phase19 parstype_unify parstype_phase20 parstype_newSig
+//|     parstype_sigOf parstype_sigLeaks parstype_sameElem
+//|     parstype_phase21 parstype_symtab parstype_markArrows
+//|     parstype_phase23 parstype_cjsonUtf8Len parstype_cjsonStringOk
+//|     parstype_cjsonParentOf parstype_cjsonOnlyDecl
+//|     parstype_cjsonDeclared parstype_cjsonIsWritten
+//|     parstype_cjsonTextOf parstype_cjsonPointerStep
+//|     parstype_cjsonChain parstype_outType parstype_wRange
+//|     parstype_wWide parstype_wJoin parstype_wSame parstype_wAddOk
+//|     parstype_wAdd parstype_wNeg parstype_wSub parstype_wSmall
+//|     parstype_wMul parstype_wMag parstype_wMeet parstype_widthTop
+//|     parstype_phase26 parstype_wideKind parstype_plainTarget
+//|     parstype_widthPass__fn_exported parstype_widthPass__fn_bitsOf
+//|     parstype_widthPass__fn_fnScope parstype_widthPass__fn_arrowScope
+//|     parstype_widthPass__fn_outerKey parstype_widthPass__fn_envNew
+//|     parstype_widthPass__fn_envCopy parstype_widthPass__fn_envGet
+//|     parstype_widthPass__fn_envHas parstype_widthPass__fn_envSet
+//|     parstype_widthPass__fn_bound parstype_widthPass__fn_refineOne
+//|     parstype_widthPass__fn_lit parstype_widthPass__fn_meet
+//|     parstype___closure_0 parstype___closure_1 parstype___closure_2
+//|     parstype___closure_3 parstype___closure_4 parstype___closure_5
+//|     parstype___closure_6 parstype___closure_7 parstype___closure_8
+//|     parstype___closure_9 parstype___closure_10 parstype___closure_11
+//|     parstype___closure_12 parstype___closure_13
+//|     parstype___closure_14 parstype___closure_15
+//|     parstype___closure_16 parstype___closure_17
+//|     parstype___closure_18 parstype___closure_19
+//|     parstype___closure_20 parstype___closure_21
+//|     parstype___closure_22 parstype___closure_23
+//|     parstype___closure_24 parstype___closure_25
+//|     parstype___closure_26 parstype___closure_27
+//|     parstype___closure_28 parstype___closure_29
+//|     parstype___closure_30 parstype___closure_31
+//|     parstype___closure_32 parstype___closure_33
+//|     parstype___closure_34 parstype___closure_35
+//|     parstype___closure_36 parstype___closure_37
+//|     parstype___closure_38 parstype___closure_39
+//|     parstype___closure_40 parstype___closure_41
+//|     parstype___closure_42 parstype___closure_43
+//|     parstype___closure_44 parstype___closure_45
+//|     parstype___closure_46 parstype___closure_47
+//|     parstype___closure_48 parstype___closure_49
+//|     parstype___closure_50 parstype___closure_51
+//|     parstype___closure_52 parstype___closure_53
+//|     parstype___closure_54 parstype___closure_55
+//|     parstype___closure_56 parstype___closure_57
+//|     parstype___closure_58 parstype___closure_59
+//|     parstype___closure_60 parstype___closure_61
+//|     parstype___closure_62 parstype___closure_63
+//|     parstype___closure_64 parstype___closure_65
+//|     parstype___closure_66 parstype___closure_67
+//|     parstype___closure_68 parstype___closure_69
+//|     parstype___closure_70 parstype___closure_71
+//|     parstype___closure_72 parstype___closure_73
+//|     parstype___closure_74 parstype___closure_75
+//|     parstype___closure_76 parstype___closure_77
+//|     parstype___closure_78 parstype___closure_79
+//|     parstype___closure_80 parstype___closure_81
+//|     parstype___closure_82 parstype___closure_83
+//|     parstype___closure_84 parstype___closure_85
+//|     parstype___closure_86 parstype___closure_87
+//|     parstype___closure_88 parstype___closure_89
+//|     parstype___closure_90 parstype___closure_91
+//|     parstype___closure_92 parstype___closure_93
+//|     parstype___closure_94 parstype___closure_95
+//|     parstype___closure_96 parstype___closure_97
+//|     parstype___closure_98 parstype___closure_99
+//|     parstype___closure_100 parstype___closure_101
+//|     parstype___closure_102 parstype___closure_103
+//|     parstype___closure_104 parstype___closure_105
+//|     parstype___closure_106 parstype___closure_107
+//|     parstype___closure_108 parstype___closure_109
+//|     parstype___closure_110 parstype___closure_111
+//|     parstype___closure_112 parstype___closure_113
+//|     parstype___closure_114 parstype___closure_115
+//|     parstype___closure_116 parstype___closure_117
+//|     parstype___closure_118 parstype___closure_119
+//|     parstype___closure_120 parstype___closure_121
+//|     parstype___closure_122 parstype___closure_123
+//|     parstype___closure_124 parstype___closure_125
+//|     parstype___closure_126 parstype___closure_127
+//|     parstype___closure_128 parstype___closure_129
+//|     parstype___closure_130 parstype___closure_131
+//|     parstype___closure_132 parstype___closure_133
+//|     parstype___closure_134 parstype___closure_135
+//|     parstype___closure_136 parstype___closure_137
+//|     parstype___closure_138 parstype___closure_139
+//|     parstype___closure_140 parstype___closure_141
+//|     parstype___closure_142 parstype___closure_143
+//|     parstype___closure_144 parstype___closure_145
+//|     parstype___closure_146 parstype___closure_147
+//|     parstype___closure_148 parstype___closure_149
+//|     parstype___closure_150 parstype___closure_151
+//|     parstype___closure_152 parstype___closure_153
+//|     parstype___closure_154 parstype___closure_155
+//|     parstype___closure_156 parstype___closure_157
+//|     parstype___closure_158 parstype___closure_159
+//|     parstype___closure_160 parstype___closure_161
+//|     parstype___closure_162 parstype___closure_163
+//|     parstype___closure_164 parstype___closure_165
+//|     parstype___closure_166 parstype___closure_167
+//|     parstype___closure_168 parstype___closure_169
+//|     parstype___closure_170 parstype___closure_171
+//|     parstype___closure_172 parstype___closure_173
+//|     parstype___closure_174 parstype___closure_175
+//|     parstype___closure_176 parstype___closure_177
+//|     parstype___closure_178 parstype___closure_179
+//|     parstype___closure_180 parstype___closure_181
+//|     parstype___closure_182 parstype___closure_183
+//|     parstype___closure_184 parstype___closure_185
+//|     parstype___closure_186 parstype___closure_187
+//|     parstype___closure_188 parstype___closure_189
+//|     parstype___closure_190 parstype___closure_191
+//|     parstype___closure_192 parstype___closure_193
+//|     parstype___closure_194 parstype___closure_195
+//|     parstype___closure_196 parstype___closure_197
+//|     parstype___closure_198 parstype___closure_199
+//|     parstype___closure_200 parstype___closure_201
+//|     parstype___closure_202 parstype___closure_203
+//|     parstype___closure_204 parstype___closure_205
+//|     parstype___closure_206 parstype___closure_207
+//|     parstype___closure_208 parstype___closure_209
+//|     parstype___closure_210 parstype___closure_211
+//|     parstype___closure_212 parstype___closure_213
+//|     parstype___closure_214 parstype___closure_215
+//|     parstype___closure_216 parstype___closure_217
+//|     parstype___closure_218 parstype___closure_219
+//|     parstype___closure_220 parstype___closure_221
+//|     parstype___closure_222 parstype___closure_223
+//|     parstype___closure_224 parstype___closure_225
+//|     parstype___closure_226 parstype___closure_227
+//|     parstype___closure_228 parstype___closure_229
+//|     parstype___closure_230 parstype___closure_231
+//|     parstype___closure_232 parstype___closure_233
+//|     parstype___closure_234 parstype___closure_235 parstype_cjsonWalk
+//|     parstype_widthPct parstype__hi
+//|
+//| pdf.nb: shows the text of a .pdf file's pages (a title, then Page
+//| N and its text), read a piece at a time from the module's hex
+//| block: cross reference tables and streams, object streams,
+//| FlateDecode (miniz's inflater, translated), fonts' ToUnicode maps
+//| and encodings; no drawing of the page; the decoder of modules
+//| whose header says decoder: pdf
+//|     pdf__nb_init pdf_view pdf_key pdf_cell pdf_stat pdf_forget
+//|
+//| picture.nb: decodes and draws GIF, BMP and progressive JPEG
+//| pictures (stb_image, translated); the decoder of modules whose
+//| header says decoder: picture
+//|     picture__nb_init picture_paint picture_rows picture_content_w
+//|     picture_forget picture_stat
+//|
+//| plan.nb: the cortex's service (plans, name hashes, weights) as a
+//| module (kernelout 4)
+//|     host_hash_name host_module_count host_weight_set host_weight_get
+//|     host_plan_run host_plan_result host_plan_step
+//|
+//| png.nb: decodes and draws PNG pictures; the decoder of every
+//| module whose header says format: png
+//|     png_forget png_rows png_open png_stat png_pixel png_paint
+//|     png_paint_blend png_content_w
+//|
+//| pointer.nb: the shape of the mouse pointer
+//|     pointer_shape
+//|
+//| power.nb: the screen's brightness by how long since the last
+//| touch: dim, then off (a watch's battery)
+//|     power_hold power_level power_next
+//|
+//| qr.nb: QR codes: qr_make(text), qr_draw(x, y, w, h) (Nayuki's QR
+//| Code generator, MIT, translated)
+//|     qr__nb_init qr_make qr_size qr_at qr_draw
+//|
+//| register.nb: gives a newly registered module its Cas10 parameters
+//|     register_module
+//|
+//| relay.nb: the network over the serial line:
+//| https_open/write/read/close carried by a relay program on a
+//| computer at the other end
+//|     https_open https_write https_read https_close
+//|
+//| runner.nb: parses and dispatches "<fn> [args]" lines from IDE
+//|     run_init run_last_ret run_last_ok run_focused_line
+//|
+//| screenfit.nb: per screen size, sets other modules' footer keys
+//| from a profile (the nearest one for a size with none)
+//|     screenfit_module screenfit_start screenfit_apply
+//|
+//| sound.nb: the sound calls (host_audio_beep, _tone, _stop) as a
+//| module (kernelout 4)
+//|     host_audio_beep host_audio_tone host_audio_stop sound_last
+//|     sound_play_tune sound_init
+//|
+//| source.nb: shows the .nb text of any module, with line numbers
+//|     source_paint source_back source_content_w
+//|
+//| storage.nb: FAT as a module: the card's files, a FAT volume by
+//| number, sectors from the kernel (kernelout 6)
+//|     storage__nb_init storage_mount storage_why storage_info
+//|     storage_list storage_size storage_read_at storage_write
+//|     storage_append storage_write_at storage_delete storage_exists
+//|
+//| svg.nb: draws SVG pictures at the size shown (nanosvg's parser and
+//| rasterizer, translated); the decoder of modules whose header says
+//| decoder: svg
+//|     svg__nb_init svg_paint svg_rows svg_content_w svg_forget
+//|     svg_stat
+//|
+//| taskbar.nb: draws the task bar: badge, one button per window, key
+//| hints, status icons, uptime
+//|     taskbar_height taskbar_begin taskbar_count taskbar_button
+//|     taskbar_title taskbar_hit taskbar_end
+//|
+//| timesync.nb: the time and date from the network (a web server's
+//| Date line), for the clock on the Pi
+//|     timesync_now timesync_init timesync_start timesync_background
+//|     host_time_ok host_time_unix
+//|
+//| ttf.nb: shows TrueType and OpenType fonts: the font's name and a
+//| sample at a few sizes, drawn with the font (stb_truetype,
+//| translated); the decoder of modules whose header says decoder: ttf
+//|     ttf__nb_init ttf_paint ttf_content_w ttf_name ttf_forget
+//|     ttf_stat
+//|
+//| usb.nb: USB as a module: CherryUSB and the keyboard and mouse
+//| glue, the controller reached through the shell (kernelout 7)
+//|     usb__nb_init usb_kbd_init usb_kbd_poll usb_kbd_leds
+//|     usb_mouse_init usb_mouse_poll usb_mouse_view usb_describe
+//|
+//| wallpaper.nb: draws the desktop background and the empty-desktop
+//| hint
+//|     wallpaper_draw wallpaper_picture wallpaper_dots wallpaper_hint
+//|
+//| webp.nb: decodes and draws WebP pictures, lossy and lossless, with
+//| alpha (simplewebp, libwebp's decoder, translated); the decoder of
+//| modules whose header says decoder: webp
+//|     webp__nb_init webp_paint webp_rows webp_content_w webp_forget
+//|     webp_stat
+//|
+//| zip.nb: lists a .zip file's entries as buttons and unpacks the one
+//| tapped onto the card (UNZIP), where it is asked about like any
+//| file; stored and deflate (miniz's inflater, translated), size and
+//| CRC-32 checked; the decoder of modules whose header says decoder:
+//| zip
+//|     zip__nb_init zip_view zip_cell zip_key zip_unpack_one zip_last
+//|     zip_stat zip_forget
+//|
+//| A NEW APP, IN SHORT
+//|   header: name, category: app, memory, public: what you export
+//|   footer: view: show ... (winedit draws you), keyboard: 1 if typed
+//|   saving: doc.nb; export NAME_launch(name) so a saved one opens in you
+//|   ask for more than you are given; the person allows it
+// end text
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: 1                         
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show text                      
+// data: text                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// word_wrap: 1                         
+// buttons: 0                           

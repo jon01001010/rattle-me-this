@@ -1,0 +1,149 @@
+// cas9: 1
+// name: checked
+// version: 0
+// category: stub
+// description: the plan: a kernel proven, not only tested (toward medical-grade)
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| CHECKED (the person, 2026-12-11: "can it be fully checked? For medical
+//| devices and such after?" then "Roadmap that")
+//| Goal: a kernel small enough that what every safety argument rests on
+//| is proven, not only tested. Starts after kernelout (now 340 KB; about
+//| 130 KB with the toolchain's parser, bytecode and interpreter kept,
+//| about 80 KB with the checker and native compiler out as EL0 modules).
+//|
+//| Three kinds of checked, easiest first:
+//|  A no faults: no out-of-bounds, overflow or undefined behaviour in the
+//|    C, for every input (CBMC, as make prove; or Frama-C).
+//|  B isolation: no module reaches another's memory or a call its domain
+//|    forbids. The one that matters for safety; it rests on a few places
+//|    (the call gate, the domain check, the interpreter's bounds), so a
+//|    proof there covers every module, written or not.
+//|  C full correctness: each function does what its written description
+//|    says (seL4: ~10k lines of C, ~20 person-years in Isabelle). Not
+//|    planned; only if a device ever needs it.
+//|
+//| Steps (each: proven, in make prove, written in the table below):
+//|  0 now: make prove checks gate_core.h and bridge_core.h (CBMC).
+//|  1 finish kernelout (the C that is not the kernel leaves first: less
+//|    to prove).
+//|  2 write the rules down: a short spec of the call gate, domains,
+//|    memory grants, budgets (what must always hold), one page, plain.
+//|  3 A for the kernel: kernel.c, the loader's core, the boot reader,
+//|    the memory and time services, file by file into make prove.
+//|  4 A and B for the interpreter and checker: any NB text the checker
+//|    accepts can only touch its own memory and call through the gate
+//|    (bounds, stack, block depth, call depth, budget). Differential
+//|    tests interpreter vs native as today; native out of the trusted
+//|    part (interpreter only where it must be checked).
+//|    Begun 2026-12-11: its memory (grow, join, every access) in make
+//|    prove (tests/cbmc/mem.c).
+//|  5 B end to end: the gate + domains + interpreter rules together
+//|    (a model of the whole call path, CBMC or a small proof tool).
+//|  6 the build: a proven C compiler (CompCert) for the kernel, or the
+//|    produced code compared with the source (translation validation).
+//|  7 timing, if a device needs it: worst-case time per call (budgets
+//|    are instructions now), interrupt latency, no unbounded loops in
+//|    the kernel; one core first.
+//|
+//| Not covered by any proof: the hardware (a Pi 3 is not medical-grade),
+//| outside parts kept as modules (lwIP, Mbed TLS, CherryUSB: SOUP), what
+//| a module itself does (a safety module gets its own checking).
+//|
+//| For a medical device: IEC 62304 (software lifecycle), ISO 14971 (risk),
+//| the FDA's software guidance. They ask for process and evidence:
+//| requirements traced to tests, risk analysis, version control (git), a
+//| list of outside parts with versions. Proofs are strong evidence (class
+//| C most of all), not a replacement. The small proven kernel's gain:
+//| only the kernel and the safety module need the deep checking; every
+//| other module is fenced off by B.
+//|
+//| Table (step, state, what make prove checks):
+//|  0 done  gate_core.h, bridge_core.h
+//|  1-7     not started
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: a proven kernel: spec, CBMC on the kernel, interpreter and checker isolation

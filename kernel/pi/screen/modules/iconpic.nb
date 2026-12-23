@@ -1,0 +1,784 @@
+// cas9: 1
+// name: iconpic
+// version: 1
+// category: service
+// description: makes a module's icon picture (icon_map, 16x16) or a frame slice's picture from a picture module
+// format: nb
+// decoder: kernel
+// memory: 2
+// init:
+// public: iconpic_make iconpic_slice
+// host:
+// extern i32 host_cas9_get(i32, i32, i32, i32)
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+// extern void host_cas10_put(i32, i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern i32 png_rows(str, str, i32, i32, i32, out, i32)
+// extern i32 jpeg_rows(str, str, i32, i32, i32, out, i32)
+// extern i32 gif_rows(str, str, i32, i32, i32, out, i32)
+// extern i32 bmp_rows(str, str, i32, i32, i32, out, i32)
+// extern i32 svg_rows(str, str, i32, i32, i32, out, i32)
+// extern i32 webp_rows(str, str, i32, i32, i32, out, i32)
+//
+// An icon's picture is its footer's icon_map: 64 hex digits, a 1-bit
+// 16x16 picture (the icon module draws it). This module makes one from
+// a picture module (a PNG, JPEG, GIF, BMP, SVG or WebP made a module):
+//
+//   iconpic_make(target, picture)
+//
+// The picture's rows come from its own decoder (X_rows, the same call
+// the browser uses), asked for at most 16x16 (a decoder shrinks by a
+// whole number, so it may give more; an SVG is drawn to fit). Its
+// pixels are averaged into 16x16 squares. A square is set:
+//   - the picture has see-through parts: where it is mostly not see-
+//     through (its shape);
+//   - else: where it is darker than the picture's middle (footer
+//     `threshold`, 0: the mean of the squares), and if that is more
+//     than half of them, the lighter ones (the shape is the smaller
+//     part).
+// Written into the target's footer: icon_map; with footer `colors` 1
+// also icon_map_color (the set squares' mean colour) and, for a picture
+// with no see-through parts, icon_color (the other squares' mean: the
+// tile). Answers the squares set (1..256), or
+//   -1 no module of that name, -2 the picture's decoder is not one of
+//   the six, -3 the picture could not be read, -4 no shape in it
+//   (every square alike).
+// A picture over 1024 pixels wide after the decoder's shrink is read
+// only to its 1024th column (the row a call carries is 4 KB).
+//
+//   iconpic_slice(slice, picture)
+//
+// A frame slice (a module of category slice: its block `picture`, a
+// digit a cell for a colour of its block `palette`, `.` nothing; frame.nb
+// repeats it along a window's sides, the first row outermost) made from
+// a picture module the same way: the picture asked for at most 64 wide
+// and footer `slice_rows` (6; 1-32) tall, averaged into that many rows
+// and as many columns as keep its shape (at most 64), a cell mostly see-
+// through is `.`, the others take the nearest of at most 10 colours (the
+// 10 most used, each a mean of the cells near it: red, green and blue in
+// 8 steps each). Written: the slice's picture and palette (every window
+// whose frame_slice names it changes). Answers the cells not see-
+// through, or -1 no module, -2 not one of the six decoders, -3 cannot
+// be read, -4 nothing shown (all see-through), -5 the module is not a
+// slice. slice_pic is shipped for it: `call iconpic_slice "slice_pic"
+// "NAME"`, then a window's footer `frame_slice: slice_pic`.
+// Nothing runs but the call; parked between uses.
+
+const ROWB 4096
+const ACC 8192
+const HEXB 16640
+const NUMB 16768
+const DECB 16896
+const NAMB 17024
+const SC 20480
+const BUK 86016
+const PALC 94208
+const TXT 94400
+const TXT_MAX 2400
+
+global bw i32 16
+global bh i32 16
+
+string K_DEC "decoder"
+string K_NAME "name"
+string B_IMG "image"
+string D_PNG "png"
+string D_JPEG "jpeg"
+string D_GIF "gif"
+string D_BMP "bmp"
+string D_SVG "svg"
+string D_WEBP "webp"
+string SELF "iconpic"
+string K_THR "threshold"
+string K_COL "colors"
+string K_MAP "icon_map"
+string K_MAPC "icon_map_color"
+string K_ICOL "icon_color"
+string K_CAT "category"
+string D_SLICE "slice"
+string K_SROWS "slice_rows"
+string B_PICT "picture"
+string B_PAL "palette"
+
+func streq -> i32
+  param a
+  param b
+  local i
+  block loop
+    get a  get i  add  load8  get b  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get a  get i  add  load8  eqz  branch 1
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 1
+end
+
+// the picture's rows: y < 0 the size (w * 65536 + h), else row y into ROWB
+func rows -> i32
+  param k
+  param pic
+  param y
+  get k  push 1  eq
+  if
+    get pic  push B_IMG  global_get bw  global_get bh  get y  push ROWB  push 4096  call png_rows  return
+  end
+  get k  push 2  eq
+  if
+    get pic  push B_IMG  global_get bw  global_get bh  get y  push ROWB  push 4096  call jpeg_rows  return
+  end
+  get k  push 3  eq
+  if
+    get pic  push B_IMG  global_get bw  global_get bh  get y  push ROWB  push 4096  call gif_rows  return
+  end
+  get k  push 4  eq
+  if
+    get pic  push B_IMG  global_get bw  global_get bh  get y  push ROWB  push 4096  call bmp_rows  return
+  end
+  get k  push 5  eq
+  if
+    get pic  push B_IMG  global_get bw  global_get bh  get y  push ROWB  push 4096  call svg_rows  return
+  end
+  get pic  push B_IMG  global_get bw  global_get bh  get y  push ROWB  push 4096  call webp_rows
+end
+
+// the kind of decoder named in DECB: 1 png .. 6 webp, 0 none of them
+func kind -> i32
+  push DECB  push D_PNG  call streq
+  if
+    push 1  return
+  end
+  push DECB  push D_JPEG  call streq
+  if
+    push 2  return
+  end
+  push DECB  push D_GIF  call streq
+  if
+    push 3  return
+  end
+  push DECB  push D_BMP  call streq
+  if
+    push 4  return
+  end
+  push DECB  push D_SVG  call streq
+  if
+    push 5  return
+  end
+  push DECB  push D_WEBP  call streq
+  if
+    push 6  return
+  end
+  push 0
+end
+
+// a square's place in ACC: count, light, alpha, red, green, blue (of
+// the pixels not see-through), set, pixels not see-through (8 words)
+func cell -> i32
+  param i
+  push ACC  get i  push 32  mul  add
+end
+
+func addw
+  param a
+  param v
+  get a  get a  load  get v  add  store
+end
+
+// the number v written at p, then a blank; the place after it
+func num -> i32
+  param p
+  param v
+  local d
+  local s
+  push 100  set d
+  block loop
+    get d  eqz  branch 1
+    get v  get d  div  push 10  mod  set s
+    get s  get d  push 1  eq  or  get v  get d  ge  or
+    if
+      get p  get s  push 48  add  store8
+      get p  push 1  add  set p
+    end
+    get d  push 10  div  set d
+    jump 0
+  end end
+  get p
+end
+
+// "r g b" of squares chosen by want (1 set, 0 not) at NUMB; tile 1:
+// never 0 0 0 (to the icon module that is "the category's colour")
+func color
+  param want
+  param tile
+  local i
+  local n
+  local r
+  local g
+  local b
+  local c
+  local p
+  block loop
+    get i  push 256  ge  branch 1
+    get i  call cell  set c
+    get c  load  push 0  gt  get c  push 24  add  load  get want  eq  and
+    if
+      get n  get c  push 28  add  load  add  set n
+      get r  get c  push 12  add  load  add  set r
+      get g  get c  push 16  add  load  add  set g
+      get b  get c  push 20  add  load  add  set b
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get n  eqz
+  if
+    push 1  set n
+  end
+  get r  get n  div  set r
+  get g  get n  div  set g
+  get b  get n  div  set b
+  get tile  get r  get g  or  get b  or  eqz  and
+  if
+    push 1  set r
+    push 1  set g
+    push 1  set b
+  end
+  push NUMB  set p
+  get p  get r  call num  set p
+  get p  push 32  store8
+  get p  push 1  add  get g  call num  set p
+  get p  push 32  store8
+  get p  push 1  add  get b  call num  set p
+  get p  push 0  store8
+end
+
+// iconpic_make(target, picture): see the top
+export func iconpic_make -> i32
+  param target
+  param pic
+  local k
+  local size
+  local ow
+  local oh
+  local n
+  local x
+  local y
+  local c
+  local p
+  local i
+  local see
+  local thr
+  local sum
+  local cnt
+  local on
+  local v
+  push 16  global_set bw
+  push 16  global_set bh
+  get target  push K_NAME  push NAMB  push 64  call host_cas9_get  push 0  le
+  if
+    push -1  return
+  end
+  push DECB  push 0  store8
+  get pic  push K_DEC  push DECB  push 16  call host_cas9_get  push 0  le
+  if
+    push -1  return
+  end
+  call kind  set k
+  get k  eqz
+  if
+    push -2  return
+  end
+  get k  get pic  push -1  call rows  set size
+  get size  push 0  le
+  if
+    push -3  return
+  end
+  get size  push 65536  div  set ow
+  get size  push 65535  and  set oh
+  get ow  push 0  le  get oh  push 0  le  or
+  if
+    push -3  return
+  end
+  get ow  set n
+  get n  push 1024  gt
+  if
+    push 1024  set n
+  end
+  // the squares emptied (8 words each)
+  push 0  set i
+  block loop
+    get i  push 2048  ge  branch 1
+    push ACC  get i  push 4  mul  add  push 0  store
+    get i  push 1  add  set i
+    jump 0
+  end end
+  // each row's pixels added into their squares
+  block loop
+    get y  get oh  ge  branch 1
+    get k  get pic  get y  call rows  push 0  lt  branch 1
+    push 0  set x
+    block loop
+      get x  get n  ge  branch 1
+      push ROWB  get x  push 4  mul  add  set p
+      get y  push 16  mul  get oh  div  push 16  mul  get x  push 16  mul  get ow  div  add  call cell  set c
+      get c  push 1  call addw
+      get c  push 4  add  get p  load8  push 3  mul  get p  push 1  add  load8  push 6  mul  add  get p  push 2  add  load8  add  push 10  div  call addw
+      get c  push 8  add  get p  push 3  add  load8  call addw
+      get p  push 3  add  load8  push 128  ge
+      if
+        get c  push 12  add  get p  load8  call addw
+        get c  push 16  add  get p  push 1  add  load8  call addw
+        get c  push 20  add  get p  push 2  add  load8  call addw
+        get c  push 28  add  push 1  call addw
+      end
+      get x  push 1  add  set x
+      jump 0
+    end end
+    get y  push 1  add  set y
+    jump 0
+  end end
+  get y  eqz
+  if
+    push -3  return
+  end
+  // see-through parts? the mean light
+  push 0  set i
+  block loop
+    get i  push 256  ge  branch 1
+    get i  call cell  set c
+    get c  load  push 0  gt
+    if
+      get c  push 8  add  load  get c  load  div  push 128  lt
+      if
+        push 1  set see
+      end
+      get sum  get c  push 4  add  load  get c  load  div  add  set sum
+      get cnt  push 1  add  set cnt
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get cnt  eqz
+  if
+    push -3  return
+  end
+  push SELF  push K_THR  push 0  push 0  call host_cas10_num  set thr
+  get thr  push 0  le
+  if
+    get sum  get cnt  div  set thr
+  end
+  // each square set or not (word 6)
+  push 0  set i
+  push 0  set on
+  block loop
+    get i  push 256  ge  branch 1
+    get i  call cell  set c
+    push 0  set v
+    get c  load  push 0  gt
+    if
+      get see
+      if
+        get c  push 8  add  load  get c  load  div  push 128  ge  set v
+      else
+        get c  push 4  add  load  get c  load  div  get thr  lt  set v
+      end
+    end
+    get c  push 24  add  get v  store
+    get on  get v  add  set on
+    get i  push 1  add  set i
+    jump 0
+  end end
+  // more than half set with no see-through parts: the lighter part is the shape
+  get see  eqz  get on  push 2  mul  get cnt  gt  and
+  if
+    push 0  set i
+    push 0  set on
+    block loop
+      get i  push 256  ge  branch 1
+      get i  call cell  set c
+      get c  load  push 0  gt
+      if
+        get c  push 24  add  push 1  get c  push 24  add  load  sub  store
+        get on  get c  push 24  add  load  add  set on
+      end
+      get i  push 1  add  set i
+      jump 0
+    end end
+  end
+  get on  eqz  get on  get cnt  eq  or
+  if
+    push -4  return
+  end
+  // 64 hex digits, row by row, the leftmost square the highest bit
+  push 0  set i
+  block loop
+    get i  push 64  ge  branch 1
+    push 0  set v
+    push 0  set x
+    block loop
+      get x  push 4  ge  branch 1
+      get v  push 2  mul  get i  push 4  mul  get x  add  call cell  push 24  add  load  add  set v
+      get x  push 1  add  set x
+      jump 0
+    end end
+    get v  push 10  lt
+    if
+      get v  push 48  add  set v
+    else
+      get v  push 87  add  set v
+    end
+    push HEXB  get i  add  get v  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push HEXB  push 64  add  push 0  store8
+  get target  push K_MAP  push HEXB  call host_cas10_put
+  push SELF  push K_COL  push 0  push 1  call host_cas10_num
+  if
+    push 1  push 0  call color
+    get target  push K_MAPC  push NUMB  call host_cas10_put
+    get see  eqz
+    if
+      push 0  push 1  call color
+      get target  push K_ICOL  push NUMB  call host_cas10_put
+    end
+  end
+  get on
+end
+
+// a slice's cell i: count, alpha, red, green, blue (of the pixels not
+// see-through), pixels not see-through, its colour (255 none) (8 words)
+func scell -> i32
+  param i
+  push SC  get i  push 32  mul  add
+end
+
+// iconpic_slice(slice, picture): see the top
+export func iconpic_slice -> i32
+  param slice
+  param pic
+  local k
+  local size
+  local ow
+  local oh
+  local n
+  local w
+  local h
+  local x
+  local y
+  local c
+  local p
+  local i
+  local j
+  local q
+  local np
+  local best
+  local bi
+  local d
+  local dd
+  local shown
+  get slice  push K_CAT  push NAMB  push 64  call host_cas9_get  push 0  le
+  if
+    push -1  return
+  end
+  push NAMB  push D_SLICE  call streq  eqz
+  if
+    push -5  return
+  end
+  push DECB  push 0  store8
+  get pic  push K_DEC  push DECB  push 16  call host_cas9_get  push 0  le
+  if
+    push -1  return
+  end
+  call kind  set k
+  get k  eqz
+  if
+    push -2  return
+  end
+  push SELF  push K_SROWS  push 0  push 6  call host_cas10_num  set h
+  get h  push 1  lt
+  if
+    push 1  set h
+  end
+  get h  push 32  gt
+  if
+    push 32  set h
+  end
+  push 64  global_set bw
+  get h  global_set bh
+  get k  get pic  push -1  call rows  set size
+  get size  push 0  le
+  if
+    push -3  return
+  end
+  get size  push 65536  div  set ow
+  get size  push 65535  and  set oh
+  get ow  push 0  le  get oh  push 0  le  or
+  if
+    push -3  return
+  end
+  get oh  get h  lt
+  if
+    get oh  set h
+  end
+  get ow  set n
+  get n  push 1024  gt
+  if
+    push 1024  set n
+  end
+  // as many columns as keep its shape, 1 to 64
+  get n  get h  mul  get oh  push 2  div  add  get oh  div  set w
+  get w  push 1  lt
+  if
+    push 1  set w
+  end
+  get w  push 64  gt
+  if
+    push 64  set w
+  end
+  // the cells and the colour buckets emptied
+  push 0  set i
+  block loop
+    get i  push 18432  ge  branch 1
+    push SC  get i  push 4  mul  add  push 0  store
+    get i  push 1  add  set i
+    jump 0
+  end end
+  // each row's pixels added into their cells
+  push 0  set y
+  block loop
+    get y  get oh  ge  branch 1
+    get k  get pic  get y  call rows  push 0  lt  branch 1
+    push 0  set x
+    block loop
+      get x  get n  ge  branch 1
+      push ROWB  get x  push 4  mul  add  set p
+      get y  get h  mul  get oh  div  get w  mul  get x  get w  mul  get n  div  add  call scell  set c
+      get c  push 1  call addw
+      get c  push 4  add  get p  push 3  add  load8  call addw
+      get p  push 3  add  load8  push 128  ge
+      if
+        get c  push 8  add  get p  load8  call addw
+        get c  push 12  add  get p  push 1  add  load8  call addw
+        get c  push 16  add  get p  push 2  add  load8  call addw
+        get c  push 20  add  push 1  call addw
+      end
+      get x  push 1  add  set x
+      jump 0
+    end end
+    get y  push 1  add  set y
+    jump 0
+  end end
+  get y  eqz
+  if
+    push -3  return
+  end
+  // each shown cell's mean colour, counted in its bucket (8 steps a colour)
+  push 0  set i
+  block loop
+    get i  get w  get h  mul  ge  branch 1
+    get i  call scell  set c
+    get c  push 24  add  push 255  store
+    get c  load  push 0  gt
+    if
+      get c  push 4  add  load  get c  load  div  push 128  ge  get c  push 20  add  load  push 0  gt  and
+      if
+        get c  push 8  add  get c  push 8  add  load  get c  push 20  add  load  div  store
+        get c  push 12  add  get c  push 12  add  load  get c  push 20  add  load  div  store
+        get c  push 16  add  get c  push 16  add  load  get c  push 20  add  load  div  store
+        get c  push 8  add  load  push 32  div  push 64  mul  get c  push 12  add  load  push 32  div  push 8  mul  add  get c  push 16  add  load  push 32  div  add  push 16  mul  push BUK  add  set q
+        get q  push 1  call addw
+        get q  push 4  add  get c  push 8  add  load  call addw
+        get q  push 8  add  get c  push 12  add  load  call addw
+        get q  push 12  add  get c  push 16  add  load  call addw
+        get c  push 24  add  push 0  store
+        get shown  push 1  add  set shown
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get shown  eqz
+  if
+    push -4  return
+  end
+  // the palette: the 10 most used buckets' mean colours
+  block loop
+    get np  push 10  ge  branch 1
+    push 0  set best
+    push -1  set bi
+    push 0  set j
+    block loop
+      get j  push 512  ge  branch 1
+      push BUK  get j  push 16  mul  add  load  get best  gt
+      if
+        push BUK  get j  push 16  mul  add  load  set best
+        get j  set bi
+      end
+      get j  push 1  add  set j
+      jump 0
+    end end
+    get bi  push 0  lt  branch 1
+    push BUK  get bi  push 16  mul  add  set q
+    push PALC  get np  push 16  mul  add  set p
+    get p  get q  push 4  add  load  get best  div  store
+    get p  push 4  add  get q  push 8  add  load  get best  div  store
+    get p  push 8  add  get q  push 12  add  load  get best  div  store
+    get q  push 0  store
+    get np  push 1  add  set np
+    jump 0
+  end end
+  // each shown cell takes the nearest colour
+  push 0  set i
+  block loop
+    get i  get w  get h  mul  ge  branch 1
+    get i  call scell  set c
+    get c  push 24  add  load  push 255  ne
+    if
+      push 0x7FFFFFFF  set best
+      push 0  set j
+      block loop
+        get j  get np  ge  branch 1
+        push PALC  get j  push 16  mul  add  set p
+        get c  push 8  add  load  get p  load  sub  set d
+        get d  get d  mul  set dd
+        get c  push 12  add  load  get p  push 4  add  load  sub  set d
+        get dd  get d  get d  mul  add  set dd
+        get c  push 16  add  load  get p  push 8  add  load  sub  set d
+        get dd  get d  get d  mul  add  set dd
+        get dd  get best  lt
+        if
+          get dd  set best
+          get c  push 24  add  get j  store
+        end
+        get j  push 1  add  set j
+        jump 0
+      end end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  // the picture: a row a line, a digit a colour, . nothing
+  push TXT  set p
+  push 0  set y
+  block loop
+    get y  get h  ge  branch 1
+    push 0  set x
+    block loop
+      get x  get w  ge  branch 1
+      get y  get w  mul  get x  add  call scell  push 24  add  load  set c
+      get c  push 255  eq
+      if
+        get p  push 46  store8
+      else
+        get p  get c  push 48  add  store8
+      end
+      get p  push 1  add  set p
+      get x  push 1  add  set x
+      jump 0
+    end end
+    get p  push 10  store8
+    get p  push 1  add  set p
+    get y  push 1  add  set y
+    jump 0
+  end end
+  // the last line's end left off (the block's own end follows)
+  get slice  push B_PICT  push TXT  get p  push TXT  sub  push 1  sub  call host_data_write  drop
+  // the palette: an "r g b" line a colour
+  push TXT  set p
+  push 0  set j
+  block loop
+    get j  get np  ge  branch 1
+    push PALC  get j  push 16  mul  add  set q
+    get p  get q  load  call num  set p
+    get p  push 32  store8
+    get p  push 1  add  get q  push 4  add  load  call num  set p
+    get p  push 32  store8
+    get p  push 1  add  get q  push 8  add  load  call num  set p
+    get p  push 10  store8
+    get p  push 1  add  set p
+    get j  push 1  add  set j
+    jump 0
+  end end
+  get slice  push B_PAL  push TXT  get p  push TXT  sub  push 1  sub  call host_data_write  drop
+  get shown
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              
+// threshold: 0                         
+// colors: 1                            
+// slice_rows: 6                        

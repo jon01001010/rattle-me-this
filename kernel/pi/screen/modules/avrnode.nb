@@ -1,0 +1,170 @@
+// cas9: 1
+// name: avrnode
+// version: 0
+// category: stub
+// description: tinynode add-on: bigger AVRs, the kernel API, flashed and set from a web page over USB
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| AVR NODES, AN ADD-ON TO TINYNODE (the person, 2026-12-12: "retool for
+//| smaller all the way to a atmega"; "zero arduino in the mix"; "From
+//| html to the device ... not from the pi or the watch, through usb";
+//| "add on not replace"). tinynode stays the plan for ATtiny85 limbs on
+//| the brain's I2C; this adds the same tiny kernel one size up, standing
+//| alone, flashed and set from one HTML page over USB.
+//|
+//| THE LADDER (what runs where): Pi and the watch (PSRAM) all of NEos;
+//| ESP32 without PSRAM (tdisplay) a lean NEos (kernel, interpreter, a
+//| few modules, no desktop); an AVR with 2-16 KB RAM a tiny kernel and
+//| ~4-8 small modules; ATtiny85 (tinynode) one module. One tiny kernel
+//| in C for the whole AVR family, sizes as settings (stack, memory a
+//| module, module slots): built once per chip.
+//|
+//| THE CHIP: a UPDI AVR (AVR128DA28 / AVR DB, ATmega4809, ATtiny 1-series
+//| such as the 1616). UPDI is one wire: any USB-serial adapter (CH340,
+//| CP2102) and one resistor is the programmer. No bootloader, no
+//| programmer board, nothing from Arduino. The old ATmega328P (Uno,
+//| Nano) only takes code over USB through Arduino's Optiboot, or once
+//| over the 4 ISP wires first: the awkward path. Chips with USB inside
+//| (ATmega32U4, AVR DU) have Microchip's DFU loader (WebUSB): possible,
+//| UPDI is simpler.
+//|
+//| THE KERNEL (C on the chip, fixed; everything else is a module).
+//| Functions by name (a hash of the name), ~20, the ones the Arduino
+//| core shows are asked for most:
+//| - pins: mode (in, out, in with pull-up), write, read, analog read
+//|   (ADC), analog write (PWM)
+//| - time: ms and us since start, wait ms / us; a module is woken every
+//|   N ms (footer interval) rather than waiting in a loop
+//| - serial: send, receive, how many waiting
+//| - I2C: start, write, read, stop (most sensors, small screens)
+//| - SPI: transfer, select (SD cards, fast screens, radios)
+//| - events: a pin changed, a timer tick
+//| - extras: servo pulse, tone, EEPROM read/write (the footer), sleep
+//|   until a pin or the timer, pulse length in (ultrasonic range);
+//|   LED strips (WS2812) need exact timing: a kernel function too
+//| A sensor's own commands (BME280, VL53L1X), screen drawing, a
+//| protocol over serial are modules (I2C/SPI calls in an order): a new
+//| sensor is a new module, never a kernel change.
+//| The bytecode: a subset of NB, whole numbers, a small value stack, a
+//| few hundred bytes of memory a module, calls out only to the kernel.
+//|
+//| THE PAGE (one HTML file, Chrome or Edge on a computer: Web Serial;
+//| Firefox and Safari have none; phones uncertain). The watch was
+//| flashed the same way (esptool-js). Over the one USB-serial line:
+//| 1 first time: the page writes the tiny kernel over UPDI and sets the
+//|   fuses (seconds);
+//| 2 a module: its NB text written or picked in the page, checked and
+//|   turned into the chip's bytecode IN THE PAGE (nb_validate and the
+//|   translator as WASM or JS), sent to the kernel's loader, written
+//|   into the chip's own flash a page at a time, read back to check;
+//|   the kernel and the other modules stay;
+//| 3 parameters: the editor is drawn from the module's footer (each
+//|   key, its default, range, label: the same data as the Pi's
+//|   parameter page, nothing written per module); a change sends "set
+//|   key to value", written to EEPROM (100k rewrites), never a reflash;
+//|   the module is told "settings changed, ask again";
+//| 4 check: the page reads back the modules and settings and shows the
+//|   chip's serial output live.
+//| Flash takes ~10k rewrites a page: plenty for new module versions.
+//| The rule "modules are never shipped compiled, always readable text"
+//| holds: the text stays the source, the page checks and translates.
+//|
+//| THE SAME KERNEL FROM THE BRAIN: an AVR node can also hang on the Pi's
+//| or an ESP's I2C or serial as tinynode says (a slow far core, `core:
+//| avr 0x22`); then the brain does the page's work (an `updi` or
+//| `avrisp` module on its GPIO, the parameter page served as paste.nb
+//| serves its page, a QR code to open it).
+//|
+//| STEPS WHEN WANTED: 1 the tiny kernel on an AVR128DA28 (or 4809) with
+//| one fixed module (blink, read a pin), first through avr-gcc +
+//| simavr here (check they are there), then the person's board. 2 the
+//| page's UPDI writer in JS (the SerialUPDI / pymcuprog protocol to
+//| follow). 3 the loader and the module path from the page. 4 the
+//| checker and translator in the page. 5 the parameter editor from the
+//| footer. 6 the same kernel built for the ATtiny85 (tinynode).
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: AVR nodes, flashed and set from a web page over USB (tinynode add-on)

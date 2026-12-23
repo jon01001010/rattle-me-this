@@ -1,0 +1,208 @@
+// cas9: 1
+// name: cortexnet
+// version: 0
+// category: stub
+// description: the modules as nodes in a net: the calls between them counted, drawn, and weights that choose between providers
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| Modules as nodes in a net (the person, 2026-12-09: "have a think about
+//| cortex and the modules acting like nodes in a net"; "run from
+//| terminal, put in todo").
+//| WHAT IS THERE: every call names a function and the kernel finds the
+//| module (the wires); a module does nothing until called (a node fires
+//| on a signal); cortex (genesis_cortex.nb + host/host_plan.c) runs
+//| plans of calls and keeps weights for pairs (block `weights`, one line
+//| SRC DST WEIGHT), but nothing reads a weight to decide, and a name
+//| given by two modules is refused (host_plan step state -1; the
+//| pipeline's made-up clock beside timesync).
+//| STEPS, smallest first, each tested before the next:
+//| 1 SEE THE NET: the kernel counts each caller -> callee pair as calls
+//|   pass (one counter a pair, a general mechanism added once, in the
+//|   trampoline where guard counts calls a second); host_edge_* reads
+//|   them. From the terminal: `net` lists the pairs, most used first;
+//|   `net NAME` the links of one module; cortex draws the map.
+//| 2 CHOOSE BY WEIGHT: several modules may give one name; the call goes
+//|   to the strongest. A weight rises when a call ends well and cheap,
+//|   falls on a trap or a slow call (learned only as calls happen: no
+//|   background work). Cases: the time (port or timesync), JSON (cjson
+//|   or claudeapi's reader), the network (wifi or the relay).
+//|   Terminal: `net weights`, `net prefer FN MODULE`.
+//| 3 PLANS AS SMALL NETS: cortex chains modules (format -> decoder ->
+//|   drawer); the agent writes plans instead of code. Terminal: `plan`.
+//| 4 THE PI AND THE WATCH ONE NET: a name nothing here gives goes to
+//|   the other device over the paired link (send/receive, HMAC).
+//| 5 THE FPGA: modules as tiles, the call table as wiring (roadmap 9).
+//| STEP 1 DONE (2026-12-22, the OS worker's turn): the kernel keeps a
+//|   counter a pair as calls pass (kernel.c account: edge_count, beside
+//|   the reach bits; one general mechanism, both kernels): each module
+//|   a list of the modules it calls and how often, at most 64 (K_EDGES:
+//|   the pair table's limit; calls to more are counted together), kept
+//|   about most used first (a pair passing the one before it moves up).
+//|   A call to itself and a call from C are no pair; an entry given to
+//|   a new module forgets the old one's pairs. host_edge(i, j, what)
+//|   reads them (host_kreg.c). net.nb (service, park: 1) turns them into
+//|   lines: net_take(name), net_line(i, out, max), net_pairs(); footer
+//|   most (40 pairs listed) and hosts (0: leave the kernel's host
+//|   services out). The terminal: `net` the pairs, most used first;
+//|   `net NAME` who it calls and who calls it, with counts. Left of
+//|   step 1: cortex drawing the map (a window of the pairs first).
+//| THE MAP (2026-12-22, an agent's work): netmap.nb, a window of its
+//|   own (a system tool) that asks net.nb for the pairs (net_read,
+//|   net_pair: new, the pairs themselves beside the lines; reading the
+//|   counters stays in net.nb). The busiest modules (footer nodes 16,
+//|   fewer where the window is small: the watch) as boxes in two
+//|   columns, callers left, called right, a module that does both in
+//|   both; a line a pair, thicker and brighter by the count's power of
+//|   two; lines run only between the columns. No physics: the same
+//|   counts, the same picture. A tap on a box: its links bright (calls
+//|   made orange, calls taken blue), the rest dim, two lines above the
+//|   map "NAME calls: a 120, b 44 ..." / "called by: ...", every link
+//|   listed under the map. [ Look again ] reads afresh, [ All ] shows
+//|   all. Read at open and at the button only (interval 0). The window
+//|   is winedit's (button row, text, a drawn line), the boxes the
+//|   button module's. Footer hosts 0 (host services left out), map_rows.
+//|   Left of the map: cortex itself using it (weights on the lines,
+//|   step 2); a module in neither column when its links are all to
+//|   modules not drawn; the counts never go back to 0 but at a restart.
+//| RULES: only the system sets weights; a fenced module is never chosen
+//| for a system caller; weights stay readable lines in one place
+//| (cortex); the pair table has a limit (a line in the clamps list).
+//| A NET FIRST, SPEED LATER (the person: "that it can be a net is more
+//| than how fast it can go"): what matters is that the modules can work
+//| as a net, learning included (weights from results, a module as a
+//| node that sums what reaches it). Slow under the interpreter is fine;
+//| speed comes later (native code, the FPGA).
+//| AT SCALE (the person: "imagine 5000+ modules on a real sized fpga or
+//| 500+ core cpu"): the net stops being a picture of the system and is
+//| the system: every module on its own core or tile, calls as signals,
+//| thousands firing at once. NEos fits because a module has its own
+//| memory and passes copies, never shared memory. What changes:
+//| (1) a FIRE call beside the waiting one (send, do not wait), one
+//| general kernel mechanism; (2) placement: modules that talk most sit
+//| side by side, the counts of step 1 are the floor plan; (3) weights in
+//| each node's own footer, changed locally (links that fire together
+//| grow), cortex watches and arranges; (4) the kernel a router: the call
+//| table as routing tables per core or tile, domain checks as gates per
+//| link; (5) one module's text run as many copies (a neuron written
+//| once, placed many times: the instances note); (6) failure routed
+//| around (many providers, weights pick a free, healthy one); (7) quiet
+//| scales: a node not firing draws next to nothing; (8) programs are
+//| wired, not written (the agent arranges). Breaks first today: the one
+//| kernel lock, the one global name table, waiting calls in a loop
+//| (deadlock), the 32-deep call limit (moot for fire calls). Lean now:
+//| copy never share; a fire call when needed; weights in the node.
+//| FUTURE POSSIBLE HARDWARE (looked up 2026-12-09; the person: "a cpu
+//| out there that has 10k ish cores"; no chip of about 10,000
+//| general cores was found by name: the person to name it):
+//| - Cerebras WSE-3 in the CS-3 (the person sent cerebras.ai/cs3; the
+//|   page, 2026-12-09): 900,000 cores, 44 GB of memory on the chip,
+//|   21 PB/s memory bandwidth, 214 Pb/s between cores, a 16U system,
+//|   water cooled. About 48 KB a core: less than one NB page (64 KB),
+//|   so a node there is a small module, its memory held in 4 KB pieces
+//|   as now. The page does not say how cores talk or how they are
+//|   programmed (other sources: a mesh, each core its own memory, an
+//|   SDK of its own); its datasheet PDF may. AI cores, far simpler than
+//|   a CPU's: the closest shape to a module a core.
+//| SLOW NODES ARE FINE (the person: "doesnt matter that its possible.
+//| each running 10mhz would still work too"): what counts is that the
+//| net can be built, not how fast one node is. 900,000 nodes at 10 MHz
+//| is 9 million million steps a second in all, about 1,600 times a Pi
+//| 3's four cores at 1.4 GHz; one slow node is a slow neuron, and a
+//| brain's neurons fire at most a few hundred times a second.
+//| - Graphcore IPU (GC200): 1,472 cores, 6 threads each (8,832), each
+//|   core its own memory, no shared memory (from memory, not checked).
+//| - Esperanto ET-SoC-1: 1,088 small 64-bit RISC-V cores + 4 big ones,
+//|   7 nm, low power.
+//| - XCENA MX1: thousands of RISC-V cores by the memory (CXL), count not
+//|   given.
+//| - UC Davis KiloCore: 1,000 cores, 0.7 W (research).
+//| - SpiNNaker (Manchester): a machine of about a million ARM cores
+//|   sending tiny messages, built for nets like this (from memory).
+//| - FPGAs: SPARKLE, 1,024 RISC-V cores / 16,384 threads on one FPGA
+//|   (a design laid onto the chip): the way to try it before buying.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: Modules as a net: providers chosen by weight (counting, map done)

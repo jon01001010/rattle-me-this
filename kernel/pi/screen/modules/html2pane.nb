@@ -1,0 +1,156 @@
+// cas9: 1
+// name: html2pane
+// version: 0
+// category: stub
+// description: an ordinary web page (HTML) laid out by pane instead of shown as the browser's text and button rows
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| An HTML page through pane (the person, 2026-12-21: "Can grab an
+//| outside page and run through pane?"; "yes todo both, start the .pane
+//| one"). The first, a page already in Pane's format (.pane), is done:
+//| the browser saves it into WEB/, wrap asks, it becomes a fenced page
+//| module that pane draws.
+//|
+//| WHAT: an ordinary web page (Wikipedia, the BBC) laid out as a page:
+//| columns, tables, boxes, rather than the browser's text lines and
+//| button rows. Still no CSS of the page's own and no scripts.
+//|
+//| HOW (put together, not new): the browser's reader already finds the
+//| main part, the links, the form controls and the pictures. It would
+//| write Pane lines instead of its text: headings and paragraphs txt
+//| (a heading fnt larger), links lnk, a form's fields inp / chk / sel
+//| and its buttons btn, a <table> tbl N (N its widest row), lists col,
+//| a <hr> div. The page goes into a working block of the browser's,
+//| drawn by pane (its decoder), so nothing is made on the card until
+//| the person asks (wrap's ask, as for any file).
+//|
+//| NEEDED IN PANE FIRST: a picture line (img ADDRESS W H, the picture
+//| fetched after the page as the browser does now, drawn by its own
+//| decoder); a link's address relative to the page it came from (today
+//| a link that is not http names a module); a form sent back (the
+//| browser's own code for it).
+//|
+//| STEP 1 DONE (2026-12-21): browser footer `look: pane`. The browser
+//| writes what its reader made as Pane lines into its working block
+//| ~pane: a heading larger in a column of its own, paragraphs and list
+//| items txt, a row of link buttons a grid of lnk (3 a row at most, the
+//| links' own addresses, already absolute), a picture its words, "More
+//| on this page" after a div. pane reads ~pane when a module has no
+//| block page, says a page's height (pane_height) and which link is at
+//| a point (pane_link_at); the browser follows that link itself (a
+//| control: its number, web_link). Left, one at a time: pictures drawn
+//| in the page (an img line in pane); a form's controls as pane's inp /
+//| chk / sel (today a control is a link #N, followed as a button's tap);
+//| a <table> as tbl N (the reader flattens tables to lines first).
+//|
+//| STEP 2a DONE (2026-12-22): pictures in the page. pane has a picture
+//| line, img W H NAME [ADDRESS] (made smaller to fit the width, never
+//| larger; a tap follows ADDRESS as a link's). NAME is drawn by the page
+//| module's own <page>_pane_img(NAME, x, y, w, h) if it has one, else
+//| NAME is a picture module drawn by its decoder (wallpaper_picture);
+//| not drawn: its place outlined. The browser writes img W H #K #L (its
+//| link) or #pK (the picture's own tap) for a picture that came, its
+//| words until then (the page is written again as each comes), and
+//| browser_pane_img draws its pixels.
+//|
+//| STEP 2b DONE (2026-12-22): forms and tables. A form's control is a
+//| pane button `btn LABEL #K` (button.nb draws it; pane takes # and
+//| digits as a button's id and pane_link_at gives it back), the tap
+//| goes to the browser's own form code (web_link K: typing with
+//| field.nb, ticks, choices, sending): one place for forms, the
+//| browser's. A typed box shows its cursor as _. A table: in the pane
+//| look the reader marks each cell (byte 31 before its first mark; a
+//| cell that begins with a link keeps that button in its place); the
+//| marked lines in a row (blank lines between pass) are written as tbl
+//| N (N the most cells of a row, at most 6), a cell its words, its
+//| link, or both in a col; short rows filled. One column is no table.
+//| The rows look is as before (no marks).
+//|
+//| ONE PLACE: the reader stays the browser's; pane stays the one that
+//| lays out and draws a page. A footer key on the browser (`look: rows`
+//| / `pane`) chooses, rows the default until the pane look is as good.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          

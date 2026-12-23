@@ -1,0 +1,147 @@
+// cas9: 1
+// name: tinynode
+// version: 0
+// category: stub
+// description: ATtiny85 nodes: a tiny kernel and one module each, the Pi or an ESP the brain
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| TINY NODES (the person, 2026-12-11: ATtiny85 chips, "Multiple
+//| chips", "tiny kernel and a single module per"): many ATtiny85s as
+//| the limbs, the Pi or an ESP as the brain.
+//|
+//| The chip: 8 KB flash, 512 B RAM, 512 B EEPROM, 6 pins, 20 MHz,
+//| 8-bit AVR, no wifi or screen. NEos itself never fits; a node is:
+//| - a TINY KERNEL in C (aim 4-5 KB of flash): the I2C (USI) answer
+//|   side, pin read/write, a timer (servo pulses, a tick), a small
+//|   bytecode interpreter (a subset of NB: 32-bit whole numbers, a
+//|   64-byte value stack, 128 bytes of memory, no floats, no calls
+//|   out but to the kernel's few functions), and the loader;
+//| - ONE MODULE: its NB text lives on the brain's card (readable, as
+//|   every module), the brain checks it and turns it into the compact
+//|   bytecode (at most ~2 KB in the rest of the flash, the chip writes
+//|   its own flash: SPM; or 512 B in EEPROM) and sends it over I2C.
+//|   The text is never on the chip: too small to compile there (the
+//|   hardening rule "compiled on the device" is met by the brain, the
+//|   chip only takes what the brain checked).
+//| - its functions are called by name from the brain as any module's:
+//|   a stand-in module there (tiny_<addr>, made from the module's
+//|   export lines) answers <module>_<func> by sending the call over
+//|   I2C and returning the answer. Calls name only the function, as
+//|   on the Pi; the kernel does not change.
+//|
+//| EACH CHIP A CORE (the person: "think of each as single of multiple
+//| cores"): the Pi already runs modules on cores and moves them
+//| (kernel_balance), calls name only the function and the kernel finds
+//| where the module is, and memory is copied between modules, never
+//| shared. A tiny node is one more core of that kind: a slow, far core
+//| that holds one module. The brain's kernel sees "module X is on core
+//| tiny@0x21" and sends the call there as it posts one to core 2; the
+//| arguments go copied (the bridge's rule), the answer comes back. So
+//| the model does not change, only where a core is. Limits: the core
+//| takes only the small subset (whole numbers, 128 B of memory), a
+//| call costs ~0.5 ms not ~1 us, and a module is placed there on
+//| purpose (its footer: `core: tiny 0x21`), never moved there by the
+//| balance.
+//|
+//| The wire: I2C, two wires shared by all nodes (100-400 kbit/s, a
+//| call ~0.5 ms), an address each (footer); the brain is master. A
+//| node with nothing to do sleeps (microamps) until its address is
+//| called or a pin changes. Serial instead of I2C for one far node.
+//|
+//| Steps when wanted: 1 the tiny kernel's I2C + pins + loader, one
+//| chip, a fixed module (blink, read a pin) called from the Pi. 2 the
+//| bytecode subset and the brain's translator (from the NB text, the
+//| same checker first). 3 the stand-in module and the call by name.
+//| 4 many nodes on one bus, each its address in a footer; a new one
+//| found by a scan of the bus. Uses: a sensor each, a servo each, a
+//| button or a motor's current watched (the ground bots).
+//| Not: shared computing (each chip's 512 B is its own; the wire is
+//| far too slow to pool them). For more power: an ESP32 (esplink).
+//| ADD-ON (2026-12-12): avrnode, the same tiny kernel on bigger AVRs,
+//| standing alone, flashed and set from a web page over USB.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: ATtiny85 nodes, a tiny kernel and one module each

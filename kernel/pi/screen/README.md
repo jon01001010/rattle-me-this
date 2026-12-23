@@ -265,6 +265,18 @@ pixel on the screen is one that a module's call drew.
 - While a pump runs, bytes wait in the UART: QEMU holds them back. A real UART would lose bytes that come during a long pump, as
   there is no interrupt.
 
+## All of NEos's modules
+
+`modules/` holds 194 of NEos's modules, unchanged, and `gfx_demo.nb`. `order.py` writes `scripts/full.txt`, which loads them all in
+NEos's own order. 147 wait until they are first called.
+
+    SCREEN_W=1024 SCREEN_H=600 ./build.sh OUT scripts/full.txt
+    ./drive.py OUT/kernel8.img scripts/full.steps --usb --size 1024x600 --shots OUT/shots --log OUT/log
+
+Not here: `cyw43455_fw.nb`. It holds the Wi-Fi chip's firmware under Cypress's licence and board settings under the GPL-2.0, so
+Wi-Fi can't start from this folder alone. Modules that were made from other people's C carry its sources and notices in their
+blocks (`source`, `libc`).
+
 ## The files
 
 `start.S`, `base.c`, `mmu.c`, `fb.c` boot and bring up the serial line, the timer, the MMU and the framebuffer. `pattern.c` is the

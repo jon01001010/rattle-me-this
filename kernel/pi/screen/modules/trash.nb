@@ -1,0 +1,1036 @@
+// cas9: 1
+// name: trash
+// version: 1
+// category: system
+// description: the trash can: a deleted module is moved there, not erased, until restored or the trash is emptied
+// format: nb
+// decoder: kernel
+// memory: 2
+// init:
+// tick: trash_tick
+// key: trash_key
+// click: trash_click
+// public: trash_put trash_restore trash_count trash_tick trash_key trash_click
+// host:
+// extern i32 host_card_list(i32, i32, i32, i32)
+// extern i32 host_card_read(i32, i32, i32, i32, i32)
+// extern i32 host_card_append(i32, i32, i32, i32)
+// extern i32 host_card_delete(i32, i32)
+// extern i32 host_card_rescan()
+// extern i32 host_mod_text(i32, i32, i32, i32)
+// extern i32 host_mod_delete(i32)
+// extern i32 host_mod_domain_of(i32)
+// extern i32 host_cas9_get(i32, i32, i32, i32)
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+// extern i32 host_cas10_str(i32, i32, i32, i32)
+// extern void host_cas10_set(i32, i32, i32)
+// extern void host_cas10_put(i32, i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern i32 doc_free_name(str, out, i32, out, i32)
+// extern i32 list_key(i32, i32, i32)
+// extern i32 list_tap(i32, i32, i32)
+// extern i32 confirm_line(out, i32)
+// extern i32 confirm_key(i32)
+// extern i32 confirm_tap(i32)
+// extern i32 desktop_open(str)
+// extern i32 desktop_close(str)
+//
+// THE TRASH CAN (the person, 2026-12-17: "Lets do trash can"). ONE PLACE
+// PER BEHAVIOUR: a module is deleted through trash_put and nowhere else;
+// nothing is erased until the person says so here.
+//
+//   trash_put(name) -> 0 in the trash, -1 not allowed (the system needs
+//       it: the words are shown in this window, which opens), -2 no such
+//       module, -3 the card could not take the copy (nothing deleted)
+//   trash_restore(name) -> 0 back where it came from and loaded, -1 no
+//       module of that name is in the trash, -2 a module has that name
+//       now (it stays in the trash), -3 the card could not take it back.
+//       The newest of that name. What the window's restore does; here by
+//       name, for rollback.nb's redo of a made module it had put here.
+//   trash_count() -> how many are in the trash
+//
+// HOW: the module's whole file as it is now (host_mod_text: its code,
+// its blocks, its footer with every changed value) is written to the
+// card's TRASH folder a piece at a time, as Mnnnnn.NB if it was the
+// system's (MODULES) or Fnnnnn.NB if it was a fenced one (FOREIGN); only
+// then is the module unloaded and its own file deleted (host_mod_delete).
+// If that is refused the copy is removed: the module is never in both
+// places and never in neither. The number grows (footer `next`), so the
+// list is newest first. TRASH is never scanned for modules: what is in
+// it does not load, run or show.
+//
+// WHAT MAY GO: host_mod_delete's rule, this footer's `may_delete`: the
+// categories a person makes or opens (app game document picture program
+// face example demo). Services, libraries, system tools, devices and
+// input modules are refused (the system needs them), `unload: no` ones
+// and the trash itself always.
+//
+// THE WINDOW (winedit button rows, the list module's keys, the scroller):
+//   In the trash: N
+//   (what happened last)
+//   [ Empty the trash ]
+//   [ name  kind  N KB ]  [ restore ]  [ x ]
+// restore (or Enter): the file goes back to MODULES or FOREIGN under a
+// free file name and is loaded (host_card_rescan); a fenced one is fenced
+// again. A name a module has meanwhile: "the name is taken: X", it stays
+// in the trash. x (or Delete): asked, then erased for good. Empty (or
+// e): asked, then all erased. The asking is confirm.nb's.
+//
+// WAYS IN: the desktop gives a module dropped on this icon to the
+// function this footer's `drop` names, and Delete on a chosen icon to
+// its own footer's `delete_call` (both trash_put).
+//
+// THE ICON says empty or full: icon_color is set to `full_color` or
+// `empty_color` when the count crosses 0 (footer `held` 0/1), never by
+// a timer. It says what is in the trash now, so the footer names it in
+// `forward`: rollback.nb never journals it or puts it back.
+//
+// Parked between uses (park: 1): the list is read from the folder again
+// when the window next paints.
+//
+// State: VALID the rows are read   SEL the chosen row   NROW how many
+// ASK 0 nothing asked, 1 erase the chosen one, 2 empty
+// A row (96 bytes): the file's name, its size, its number, the module's
+// name (at 24), its category (at 64)
+
+const VALID 0
+const SEL 4
+const NROW 8
+const ASK 12
+const NAME 64
+const FILEB 160
+const TF 176
+const LINE 192
+const LBL 256
+const MSG 384
+const NAMEB 512
+const ROWS 1024
+const ROW_SZ 96
+const ROW_MAX 64
+const R_SIZE 16
+const R_NUM 20
+const R_NAME 24
+const R_KIND 64
+const OUT 8192
+const OUT_MAX 20000
+const TMP 30000
+const BUF 32768
+const BUF_MAX 32768
+
+string SELF "trash"
+string BLOCK "~list"
+string DIR "TRASH"
+string D_MOD "MODULES"
+string D_FOR "FOREIGN"
+string H_NAME "// name: "
+string H_CAT "// category: "
+string K_NAMEK "name"
+string K_NEXT "next"
+string K_HELD "held"
+string K_FULL "full_color"
+string K_EMPTYC "empty_color"
+string K_ICOL "icon_color"
+string K_HEAD "heading"
+string K_NONE "none_text"
+string K_EMPTY "empty_text"
+string K_REST "restore_text"
+string K_CLOSE "close_text"
+string D_HEAD "In the trash:"
+string D_NONE "The trash is empty."
+string D_EMPTY "Empty the trash"
+string D_REST "restore"
+string D_CLOSE "x"
+string T_KB " KB"
+string T_SYS " is part of the system: not deleted"
+string T_CARD "the card could not take it; not deleted: "
+string T_IN "in the trash: "
+string T_TAKEN "the name is taken: "
+string T_BACK "restored: "
+string T_NOBACK "could not be put back: "
+string T_GONE "deleted for good: "
+string T_EMPTIED "the trash was emptied"
+string T_ASK1 "Delete "
+string T_ASK1B " for good?"
+string T_ASK2 "Empty the trash? All in it is deleted for good: "
+string T_NONE ""
+
+func scpy -> i32
+  param dst
+  param src
+  local n
+  local c
+  block loop
+    get src  get n  add  load8  set c
+    get dst  get n  add  get c  store8
+    get c  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+func seq -> i32
+  param a
+  param b
+  local i
+  local c
+  block loop
+    get a  get i  add  load8  set c
+    get c  get b  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get c  eqz
+    if
+      push 1  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+func mcpy
+  param dst
+  param src
+  param n
+  local i
+  block loop
+    get i  get n  ge  branch 1
+    get dst  get i  add  get src  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// the number v as digits at p; the address after them
+func putn -> i32
+  param p
+  param v
+  local d
+  push 1  set d
+  block loop
+    get v  get d  div  push 10  lt  branch 1
+    get d  push 10  mul  set d
+    jump 0
+  end end
+  block loop
+    get p  get v  get d  div  push 10  mod  push 48  add  store8
+    get p  push 1  add  set p
+    get d  push 10  lt  branch 1
+    get d  push 10  div  set d
+    jump 0
+  end end
+  get p
+end
+
+// MSG = a then b
+func say
+  param a
+  param b
+  local n
+  push MSG  get a  call scpy  set n
+  push MSG  get n  add  get b  call scpy  drop
+end
+
+// footer text key k (or the default d) at p; the address after it
+func put_key -> i32
+  param p
+  param k
+  param d
+  local n
+  push LBL  push 0  store8
+  push SELF  get k  push LBL  push 60  call host_cas10_str  set n
+  get n  push 1  lt
+  if
+    get p  get d  call scpy  get p  add  return
+  end
+  get p  push LBL  call scpy  get p  add
+end
+
+func row_at -> i32
+  param i
+  push ROWS  get i  push ROW_SZ  mul  add
+end
+
+// TF = the trash file's name: o (77 M, 70 F), five digits of n, .NB
+func tf_make
+  param o
+  param n
+  push TF  get o  store8
+  push TF  push 1  add  get n  push 10000  div  push 10  mod  push 48  add  store8
+  push TF  push 2  add  get n  push 1000  div  push 10  mod  push 48  add  store8
+  push TF  push 3  add  get n  push 100  div  push 10  mod  push 48  add  store8
+  push TF  push 4  add  get n  push 10  div  push 10  mod  push 48  add  store8
+  push TF  push 5  add  get n  push 10  mod  push 48  add  store8
+  push TF  push 6  add  push 46  store8
+  push TF  push 7  add  push 78  store8
+  push TF  push 8  add  push 66  store8
+  push TF  push 9  add  push 0  store8
+end
+
+// the value of the header line that starts with key in the text at BUF
+// (ended by a 0), at most max - 1 letters at dst, blanks at its end left
+// out; its length (0: no such line)
+func hdr -> i32
+  param key
+  param dst
+  param max
+  local p
+  local i
+  local c
+  local n
+  push BUF  set p
+  block loop
+    get p  load8  eqz
+    if
+      get dst  push 0  store8
+      push 0  return
+    end
+    push 0  set i
+    block loop
+      get key  get i  add  load8  set c
+      get c  eqz  branch 1
+      get p  get i  add  load8  get c  ne  branch 1
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get key  get i  add  load8  eqz  branch 1
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get p  get i  add  set p
+  block loop
+    get n  get max  push 1  sub  ge  branch 1
+    get p  get n  add  load8  set c
+    get c  push 32  lt  branch 1
+    get dst  get n  add  get c  store8
+    get n  push 1  add  set n
+    jump 0
+  end end
+  block loop
+    get n  push 1  lt  branch 1
+    get dst  get n  add  push 1  sub  load8  push 32  ne  branch 1
+    get n  push 1  sub  set n
+    jump 0
+  end end
+  get dst  get n  add  push 0  store8
+  get n
+end
+
+// the icon says empty or full: changed only when the count crosses 0
+func icon_sync
+  param n
+  local full
+  get n  push 0  gt  set full
+  push SELF  push K_HELD  push 0  push -1  call host_cas10_num  get full  eq
+  if
+    return
+  end
+  push SELF  push K_HELD  get full  call host_cas10_set
+  push LBL  push 0  store8
+  get full
+  if
+    push SELF  push K_FULL  push LBL  push 40  call host_cas10_str  drop
+  else
+    push SELF  push K_EMPTYC  push LBL  push 40  call host_cas10_str  drop
+  end
+  push LBL  load8
+  if
+    push SELF  push K_ICOL  push LBL  call host_cas10_put
+  end
+end
+
+// what is in TRASH, read from the folder (the one list): each file named
+// as tf_make names them, its size, the name and category from its top;
+// newest (the highest number) first
+func gather -> i32
+  local i
+  local n
+  local k
+  local p
+  local c
+  local r
+  local v
+  local j
+  local best
+  block loop
+    get n  push ROW_MAX  ge  branch 1
+    push DIR  get i  push LINE  push 60  call host_card_list  set k
+    get k  push 0  lt  branch 1
+    get i  push 1  add  set i
+    // "f Xnnnnn.NB SIZE"
+    push LINE  load8  push 102  eq
+    push LINE  push 8  add  load8  push 46  eq  and
+    push LINE  push 11  add  load8  push 32  eq  and
+    if
+      get n  call row_at  set r
+      get r  push LINE  push 2  add  push 9  call mcpy
+      get r  push 9  add  push 0  store8
+      // its number
+      push 0  set v
+      push 1  set j
+      block loop
+        get j  push 6  ge  branch 1
+        get v  push 10  mul  get r  get j  add  load8  push 48  sub  add  set v
+        get j  push 1  add  set j
+        jump 0
+      end end
+      get r  push R_NUM  add  get v  store
+      // its size
+      push 0  set v
+      push LINE  push 12  add  set p
+      block loop
+        get p  load8  set c
+        get c  push 48  lt  get c  push 57  gt  or  branch 1
+        get v  push 10  mul  get c  push 48  sub  add  set v
+        get p  push 1  add  set p
+        jump 0
+      end end
+      get r  push R_SIZE  add  get v  store
+      // the module's name and category, from the file's top
+      push DIR  get r  push 0  push BUF  push 1000  call host_card_read  set k
+      get k  push 0  lt
+      if
+        push 0  set k
+      end
+      push BUF  get k  add  push 0  store8
+      push H_NAME  get r  push R_NAME  add  push 40  call hdr  eqz
+      if
+        get r  push R_NAME  add  get r  call scpy  drop
+      end
+      push H_CAT  get r  push R_KIND  add  push 24  call hdr  drop
+      get n  push 1  add  set n
+    end
+    jump 0
+  end end
+  // newest first
+  push 0  set i
+  block loop
+    get i  get n  push 1  sub  ge  branch 1
+    get i  set best
+    get i  push 1  add  set j
+    block loop
+      get j  get n  ge  branch 1
+      get j  call row_at  push R_NUM  add  load  get best  call row_at  push R_NUM  add  load  gt
+      if
+        get j  set best
+      end
+      get j  push 1  add  set j
+      jump 0
+    end end
+    get best  get i  ne
+    if
+      push TMP  get i  call row_at  push ROW_SZ  call mcpy
+      get i  call row_at  get best  call row_at  push ROW_SZ  call mcpy
+      get best  call row_at  push TMP  push ROW_SZ  call mcpy
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push NROW  get n  store
+  push SEL  load  get n  ge
+  if
+    push SEL  get n  push 1  sub  store
+  end
+  push SEL  load  push 0  lt
+  if
+    push SEL  push 0  store
+  end
+  push VALID  push 1  store
+  get n  call icon_sync
+  get n
+end
+
+func need -> i32
+  push VALID  load  eqz
+  if
+    call gather  drop
+  end
+  push NROW  load
+end
+
+export func trash_count -> i32
+  call gather
+end
+
+// A module into the trash: its file as it is now copied to TRASH, then
+// the module unloaded and its own file deleted
+export func trash_put -> i32
+  param name
+  local n
+  local off
+  local k
+  local o
+  local bad
+  get name  load8  eqz
+  if
+    push -2  return
+  end
+  push NAME  get name  call scpy  push 63  gt
+  if
+    push -2  return
+  end
+  push NAME  push K_NAMEK  push LINE  push 60  call host_cas9_get  push 0  lt
+  if
+    push -2  return
+  end
+  push NAME  push SELF  call seq
+  if
+    push -1  return
+  end
+  push 77  set o
+  push NAME  call host_mod_domain_of  push -2  ne
+  if
+    push 70  set o
+  end
+  // a file name no file in TRASH has
+  push SELF  push K_NEXT  push 0  push 1  call host_cas10_num  set n
+  block loop
+    get n  push 99999  gt
+    if
+      push 1  set n
+    end
+    get o  get n  call tf_make
+    push DIR  push TF  push 0  push BUF  push 1  call host_card_read  push 0  lt  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  // the copy, a piece at a time
+  block loop
+    push NAME  get off  push BUF  push BUF_MAX  call host_mod_text  set k
+    get k  push 0  lt
+    if
+      push 1  set bad
+    end
+    get k  push 1  lt  branch 1
+    push DIR  push TF  push BUF  get k  call host_card_append  get k  ne  set bad
+    get bad  branch 1
+    get off  get k  add  set off
+    jump 0
+  end end
+  get off  eqz
+  if
+    push 1  set bad
+  end
+  push VALID  push 0  store
+  get bad
+  if
+    push DIR  push TF  call host_card_delete  drop
+    push T_CARD  push NAME  call say
+    push SELF  call desktop_open  drop
+    push -3  return
+  end
+  push NAME  call host_mod_delete
+  if
+    push DIR  push TF  call host_card_delete  drop
+    push MSG  push NAME  call scpy  set k
+    push MSG  get k  add  push T_SYS  call scpy  drop
+    push SELF  call desktop_open  drop
+    push -1  return
+  end
+  push SELF  push K_NEXT  get n  push 1  add  call host_cas10_set
+  push T_IN  push NAME  call say
+  call gather  drop
+  push 0
+end
+
+// row r back where it came from, loaded again: 0 done, -2 a module has
+// its name now, -3 not put back (the card, or no such row)
+func restore -> i32
+  param r
+  local row
+  local dir
+  local off
+  local k
+  local got
+  local bad
+  get r  push 0  lt  get r  push NROW  load  ge  or
+  if
+    push -3  return
+  end
+  get r  call row_at  set row
+  get row  push R_NAME  add  push K_NAMEK  push LINE  push 60  call host_cas9_get  push 0  ge
+  if
+    push T_TAKEN  get row  push R_NAME  add  call say
+    push -2  return
+  end
+  get row  push R_NAME  add  push NAMEB  push 40  push FILEB  push 16  call doc_free_name  push 1  ne
+  if
+    push T_NOBACK  get row  push R_NAME  add  call say
+    push -3  return
+  end
+  push D_MOD  set dir
+  get row  load8  push 70  eq
+  if
+    push D_FOR  set dir
+  end
+  block loop
+    // up to BUF_MAX read (4 KB a call), then written as one piece
+    push 0  set got
+    block loop
+      get got  push BUF_MAX  ge  branch 1
+      push DIR  get row  get off  get got  add  push BUF  get got  add  push 4096  call host_card_read  set k
+      get k  push 1  lt  branch 1
+      get got  get k  add  set got
+      jump 0
+    end end
+    get got  eqz  branch 1
+    get dir  push FILEB  push BUF  get got  call host_card_append  get got  ne  set bad
+    get bad  branch 1
+    get off  get got  add  set off
+    jump 0
+  end end
+  get off  get row  push R_SIZE  add  load  ne
+  if
+    push 1  set bad
+  end
+  push VALID  push 0  store
+  get bad
+  if
+    get dir  push FILEB  call host_card_delete  drop
+    push T_NOBACK  get row  push R_NAME  add  call say
+    push -3  return
+  end
+  push DIR  get row  call host_card_delete  drop
+  push T_BACK  get row  push R_NAME  add  call say
+  call host_card_rescan  drop
+  call gather  drop
+  push 0
+end
+
+// A module back from the trash by its name: the newest of that name
+// (the rows are newest first)
+export func trash_restore -> i32
+  param name
+  local i
+  local n
+  get name  load8  eqz
+  if
+    push -1  return
+  end
+  push NAME  get name  call scpy  push 63  gt
+  if
+    push -1  return
+  end
+  call gather  set n
+  block loop
+    get i  get n  ge  branch 1
+    get i  call row_at  push R_NAME  add  push NAME  call seq
+    if
+      get i  call restore  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push -1
+end
+
+// row r erased for good
+func erase
+  param r
+  local row
+  get r  push 0  lt  get r  push NROW  load  ge  or
+  if
+    return
+  end
+  get r  call row_at  set row
+  push T_GONE  get row  push R_NAME  add  call say
+  push DIR  get row  call host_card_delete  drop
+  call gather  drop
+end
+
+// everything erased for good
+func empty_all
+  local i
+  local n
+  local turns
+  block loop
+    get turns  push 64  ge  branch 1
+    call gather  set n
+    get n  eqz  branch 1
+    push 0  set i
+    block loop
+      get i  get n  ge  branch 1
+      push DIR  get i  call row_at  call host_card_delete  drop
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get turns  push 1  add  set turns
+    jump 0
+  end end
+  push T_EMPTIED  push T_NONE  call say
+  call gather  drop
+end
+
+// the yes to what was asked
+func do_asked
+  local a
+  push ASK  load  set a
+  push ASK  push 0  store
+  get a  push 1  eq
+  if
+    push SEL  load  call erase
+  end
+  get a  push 2  eq
+  if
+    call empty_all
+  end
+end
+
+// Called before each paint: the window's lines, written whole
+export func trash_tick
+  local n
+  local i
+  local p
+  local r
+  call need  set n
+  get n  eqz
+  if
+    push ASK  push 0  store
+  end
+  push OUT  set p
+  push ASK  load  push 1  eq
+  if
+    get p  push T_ASK1  call scpy  get p  add  set p
+    get p  push SEL  load  call row_at  push R_NAME  add  call scpy  get p  add  set p
+    get p  push T_ASK1B  call scpy  get p  add  set p
+  end
+  push ASK  load  push 2  eq
+  if
+    get p  push T_ASK2  call scpy  get p  add  set p
+    get p  get n  call putn  set p
+  end
+  push ASK  load
+  if
+    get p  push 10  store8
+    get p  push 1  add  set p
+    get p  push 200  call confirm_line  get p  add  set p
+    push SELF  push BLOCK  push OUT  get p  push OUT  sub  call host_data_write  drop
+    return
+  end
+  get n  eqz
+  if
+    get p  push K_NONE  push D_NONE  call put_key  set p
+  else
+    get p  push K_HEAD  push D_HEAD  call put_key  set p
+    get p  push 32  store8
+    get p  push 1  add  get n  call putn  set p
+  end
+  get p  push 10  store8
+  get p  push 1  add  push MSG  call scpy  get p  add  push 1  add  set p
+  get n
+  if
+    get p  push 10  store8
+    get p  push 1  add  push 91  store8
+    get p  push 2  add  push 32  store8
+    get p  push 3  add  push K_EMPTY  push D_EMPTY  call put_key  set p
+    get p  push 32  store8
+    get p  push 1  add  push 93  store8
+    get p  push 2  add  set p
+  end
+  block loop
+    get i  get n  ge  branch 1
+    get p  push OUT  sub  push OUT_MAX  ge  branch 1
+    get i  call row_at  set r
+    get p  push 10  store8
+    get p  push 1  add  push 91  store8
+    get p  push 2  add  set p
+    get i  push SEL  load  eq
+    if
+      get p  push 62  store8
+      get p  push 1  add  set p
+    end
+    get p  push 32  store8
+    get p  push 1  add  get r  push R_NAME  add  call scpy  get p  add  push 1  add  set p
+    get p  push 32  store8
+    get p  push 1  add  push 32  store8
+    get p  push 2  add  get r  push R_KIND  add  call scpy  get p  add  push 2  add  set p
+    get p  push 32  store8
+    get p  push 1  add  push 32  store8
+    get p  push 2  add  get r  push R_SIZE  add  load  push 1023  add  push 1024  div  call putn  set p
+    get p  push T_KB  call scpy  get p  add  set p
+    get p  push 32  store8
+    get p  push 1  add  push 93  store8
+    get p  push 2  add  push 32  store8
+    get p  push 3  add  push 32  store8
+    get p  push 4  add  push 91  store8
+    get p  push 5  add  push 32  store8
+    get p  push 6  add  push K_REST  push D_REST  call put_key  set p
+    get p  push 32  store8
+    get p  push 1  add  push 93  store8
+    get p  push 2  add  push 32  store8
+    get p  push 3  add  push 32  store8
+    get p  push 4  add  push 91  store8
+    get p  push 5  add  push 32  store8
+    get p  push 6  add  push K_CLOSE  push D_CLOSE  call put_key  set p
+    get p  push 32  store8
+    get p  push 1  add  push 93  store8
+    get p  push 2  add  set p
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push SELF  push BLOCK  push OUT  get p  push OUT  sub  call host_data_write  drop
+end
+
+// A click: (which button, 0 first; the line). While something is asked,
+// line 1 is the answer row. Else line 2 is Empty and a module's row
+// starts at line 3: its name (chosen), restore, x (asked first).
+export func trash_click
+  param col
+  param row
+  local n
+  local r
+  call need  set n
+  push ASK  load
+  if
+    get row  push 1  eq
+    if
+      get col  call confirm_tap  set r
+      get r  push 1  eq
+      if
+        call do_asked
+      end
+      get r  eqz
+      if
+        push ASK  push 0  store
+      end
+    end
+    return
+  end
+  push MSG  push 0  store8
+  get n  eqz
+  if
+    return
+  end
+  get row  push 2  eq
+  if
+    push ASK  push 2  store
+    return
+  end
+  get row  push 3  get n  call list_tap  set r
+  get r  push 0  lt
+  if
+    return
+  end
+  push SEL  get r  store
+  get col  push 1  eq
+  if
+    get r  call restore  drop
+  end
+  get col  push 2  eq
+  if
+    push ASK  push 1  store
+  end
+end
+
+// Keys: the list module's move the choice; Enter restores the chosen
+// one, Esc closes the window, x or Delete asks to erase it, e asks to
+// empty the trash; while something is asked, confirm's keys answer
+export func trash_key -> i32
+  param ch
+  local n
+  local r
+  call need  set n
+  push ASK  load
+  if
+    get ch  call confirm_key  set r
+    get r  push 1  eq
+    if
+      call do_asked
+    end
+    get r  eqz
+    if
+      push ASK  push 0  store
+    end
+    push 1  return
+  end
+  get ch  push 27  eq
+  if
+    push SELF  call desktop_close  drop
+    push 1  return
+  end
+  get n  eqz
+  if
+    push 0  return
+  end
+  push SEL  load  get n  get ch  call list_key  set r
+  get r  push 0  ge
+  if
+    push SEL  get r  store
+    push 1  return
+  end
+  push MSG  push 0  store8
+  get r  push -2  eq
+  if
+    push SEL  load  call restore  drop
+    push 1  return
+  end
+  get r  push -3  eq
+  if
+    push SELF  call desktop_close  drop
+    push 1  return
+  end
+  get ch  push 120  eq  get ch  push 88  eq  or  get ch  push 262  eq  or
+  if
+    push ASK  push 1  store
+    push 1  return
+  end
+  get ch  push 101  eq  get ch  push 69  eq  or
+  if
+    push ASK  push 2  store
+    push 1  return
+  end
+  push 0
+end
+
+// data info
+//| Trash can
+//|
+//| DONE 2026-12-17: built as this module (read its top). Not built:
+//| emptying by itself after keep_days (asked for only), the date a
+//| module was deleted, a window drag onto the icon. No kernel call was
+//| needed (host_mod_trash / host_mod_restore below were not made).
+//|
+//| Today deleting is for good: host_mod_delete unloads a module and
+//| erases its file (allowed only for the categories a module's
+//| `may_delete:` lists; the folder module deletes folders). Nothing
+//| can be brought back.
+//|
+//| Wanted:
+//| - Delete moves the file to a TRASH folder on the card (the kernel
+//|   unloads the module and renames the file; nothing is erased).
+//|   The file keeps its footer, so a restore puts it back as it was:
+//|   its window place, its group (folders), its data blocks.
+//|   A note of when and from where (MODULES, or a folder) is kept
+//|   with it.
+//| - The trash window lists what is in it, newest first: name, kind
+//|   (category), when deleted, size. Click one: Restore, or Delete
+//|   for good. EMPTY clears it all (asked twice, as power does).
+//| - A trash icon on the desktop: empty or full (its icon changes
+//|   with the count, event-driven, no polling). Drag an icon onto it
+//|   to delete that module; drag one out of its window to restore.
+//| - Keys: Delete on a selected desktop icon sends it to the trash.
+//| - Emptied by itself only if asked: footer `keep_days: 30`, or a
+//|   size limit, checked when the trash changes or at boot.
+//| - Not trashable: modules the system keeps (unload: no), the trash
+//|   itself, the kernel's own services.
+//| - Files the update replaces are not trash (the update merge
+//|   handles those); a module removed by an update could go there.
+//|
+//| The order of a delete (wanted 2026-11-25):
+//|   1 CHECK it is not needed. The kernel knows every module's
+//|     exported functions and every module's externs (calls by
+//|     name). A module is needed if another loaded module calls a
+//|     function that only it provides (wifi calls wl_* in cyw43,
+//|     cyw43 calls sdio_*), if it is the session (desktop_pump), or
+//|     if the system keeps it (unload: no). Then the trash says who
+//|     needs it and does nothing; a second, explicit "delete anyway"
+//|     could trash the users too, listed first.
+//|     A module only some module's text names (a group, a slice
+//|     named by frame_slice, a decoder) is listed as a warning.
+//|   2 UNREGISTER it: the kernel unloads it (its functions leave the
+//|     registry, its windows close), as tasks' unload does; if it is
+//|     busy on another core, wait and try again, never force.
+//|   3 MOVE the file to TRASH, only after the unload worked. If the
+//|     move fails, load it again so nothing is lost.
+//| PROVEN in QEMU 2026-11-25 while the system ran: call cn_count
+//| = 0; call host_mod_unload "canary" = 0; call cn_count: "no one
+//| module provides that function"; load canary (registers the card's
+//| file again): ok; call cn_count = 0. Not yet tried on the Pi.
+//| Restore is the reverse: move back, register, then its users work
+//| again (calls go by name, so nothing else changes).
+//|
+//| Kernel: one host function, host_mod_trash(name) (move instead of
+//| erase) and host_mod_restore(name); may_delete rules as today.
+//| Goes with filesort (folders, search: the trash is one more place
+//| a module can be) and forgeexport (a trashed module exported).
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 160                               
+// y: 60                                
+// w: 520                               
+// h: 340                               
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: 1                         
+// icon_place:                          
+// icon_color: 70 76 96                 
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map: 000003C01FF81FF800000FF00DB00DB00DB00DB00DB00DB00DB00DB00FF00000
+// icon_map_color: 236 242 250          
+// group:                               
+// view: show ~list                     
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              
+// button_rows: 2                       
+// button_fill: 1                       
+// heading: In the trash:               
+// none_text: The trash is empty.       
+// empty_text: Empty the trash          
+// restore_text: restore                
+// close_text: x                        
+// may_delete: app game document picture program face example demo
+// drop: trash_put                      
+// full_color: 196 84 60                
+// empty_color: 70 76 96                
+// held: 0                              
+// next: 1                              
+// forward: icon_color                  

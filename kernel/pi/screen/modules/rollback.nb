@@ -1,0 +1,2638 @@
+// cas9: 1
+// name: rollback
+// version: 1
+// category: system
+// description: the journal of changes: every footer key, data block and replaced code file, undone and redone, and points to go back to
+// format: nb
+// decoder: kernel
+// memory: 20
+// init:
+// tick: rollback_tick
+// key: rollback_key
+// click: rollback_click
+// public: footer_changed block_changed module_changed rollback_undo rollback_redo rollback_mark rollback_back rollback_count rollback_tick rollback_key rollback_click
+// host:
+// extern i32 host_data_read(i32, i32, i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern i32 host_data_size(i32, i32)
+// extern i32 host_data_read_at(i32, i32, i32, i32, i32)
+// extern i32 host_card_read(i32, i32, i32, i32, i32)
+// extern i32 host_card_append(i32, i32, i32, i32)
+// extern i32 host_card_delete(i32, i32)
+// extern i32 host_mod_text(i32, i32, i32, i32)
+// extern i32 host_replace_source(i32, i32)
+// extern i32 host_mod_domain_of(i32)
+// extern i32 host_cas9_get(i32, i32, i32, i32)
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+// extern i32 host_cas10_str(i32, i32, i32, i32)
+// extern void host_cas10_set(i32, i32, i32)
+// extern void host_cas10_put(i32, i32, i32)
+// extern i32 host_time_ms()
+// extern i32 list_key(i32, i32, i32)
+// extern i32 list_tap(i32, i32, i32)
+// extern i32 confirm_line(out, i32)
+// extern i32 confirm_key(i32)
+// extern i32 confirm_tap(i32)
+// extern i32 desktop_close(str)
+// extern i32 host_log_text(i32, i32, i32)
+// extern i32 host_providers(i32)
+// extern i32 trash_put(str)
+// extern i32 trash_restore(str)
+//
+// ROLLBACK, STEP 1: FOOTER CHANGES (2026-12-22, the to-do rollback). ONE
+// PLACE PER BEHAVIOUR: what a module's footer was, and putting it back,
+// is kept here and nowhere else. Every module's own footer stays the
+// truth; this keeps only what changed.
+//
+//   footer_changed(module, key, old, new) -> 1 kept, 0 left out
+//       The shell calls it (a general hook, found by its name) once a
+//       save for each footer key a module changed through host_cas10_put
+//       or host_cas10_set: the value it had when it first changed since
+//       the last save, and the value saved. A change this module makes
+//       itself (an undo, a redo) is not told back to it.
+//   rollback_undo(n) -> how many undone: the newest n changes not undone
+//       get their old value back (host_cas10_put)
+//   rollback_redo(n) -> how many redone: the last undone, oldest first
+//   rollback_mark(name) -> its number: a point to go back to ("" names
+//       it "point N")
+//   rollback_back(name) -> how many undone, -1 no such point: every
+//       change after the newest point of that name undone
+//   rollback_count() -> the lines kept (changes and points)
+//
+// THE JOURNAL is this module's block `journal`, a line each, oldest
+// first: NUMBER TIME STATE MODULE KEY OLD NEW (tabs between). NUMBER
+// only goes up (footer `next`); TIME is seconds since the start; STATE
+// + done, - undone, / undone and then left (a new change after an undo
+// starts a new branch: what was undone is no longer redone, but stays
+// listed), m a point (MODULE *, KEY point, OLD its name). At most `most`
+// lines (200, 256 at most), the oldest out first.
+//
+// THE STEP (footer `step`: change, minute, hour, day; a module's own
+// footer may say `rollback_step` for itself): a change to a key whose
+// newest line is done, in the same step, made since this module last
+// woke, with no point after it, is folded into that line (its old value
+// kept, the new one replaced; back where it began: the line goes). The
+// shell already folds what changes between two saves (a drag is one).
+//
+// LEFT OUT: this module itself; keys named in its footer `skip` (they
+// change all the time and mean nothing to put back: open focus
+// scroll_y scroll_x ...); modules named in `skip_modules` (guard,
+// timesync, the canary, the watchdog: their state only goes forward);
+// keys a module's own footer names in `forward` (the plan's way for a
+// module to say "never back"); keys export.nb's footer `secret_keys`
+// names (a wifi key: never in the journal's readable lines).
+//
+// THE WINDOW (winedit button rows, list.nb, confirm.nb):
+//   Changes kept: N  step: minute
+//   (what happened last)
+//   [ undo ]  [ redo ]  [ mark a point ]
+//   [ 12 clock x: 20 -> 200 ]          a change, newest first
+//   [ 11 undone clock y: 0 -> 40 ]
+//   [ point: before ]  [ back to it ]  asked first (confirm.nb)
+// Keys: u undo, r redo, m a point, Up/Down, Enter on a point asks to go
+// back to it, Esc closes.
+//
+// STEP 2: DATA BLOCKS AND A POINT AT EACH START (2026-12-22).
+//   block_changed(module, block, bytes) -> 1 a line made or folded, 0
+//       left out. The shell calls it (a general hook, found by its
+//       name) BEFORE a saved block is given new content through
+//       host_data_write, at the block's first change since the last
+//       save: the block still holds its old content, read here with
+//       host_data_size / host_data_read_at (from memory, or from the
+//       module's file for a large block left there) and kept as a file
+//       on the card, ROLLBACK/B<number>.OLD. Never in this module's own
+//       blocks: a block can be megabytes.
+// A block's line: KEY is # and the block's name, OLD and NEW its sizes
+// in bytes. STATE x: its old content is not kept (OLD says why: too
+// big, no card, not read), or was given up for room: listed, never
+// undone. Undo keeps the content of now as B<number>.NEW (for the
+// redo), then writes the old back with host_data_write; redo writes the
+// .NEW back. A line dropped (/) or gone from the journal loses its
+// files.
+// CLAMPS (footer): block_bytes (262144, at most 524288): a larger block
+// is not kept; keep_bytes (4194304): the most kept in ROLLBACK in all,
+// the oldest kept content given up first.
+// THE STEP folds as for keys: while a block's line is done, in the same
+// step, the old content is kept ONCE (a text typed for a minute is one
+// change and one file); only the line's new size follows.
+// LEFT OUT: working blocks (~name); blocks named in footer
+// `skip_blocks`; blocks a module's own `forward` names; blocks
+// export.nb's footer `secret_blocks` names (the Claude key: never a
+// copy of it on the card); `skip_modules`; this module.
+// A POINT AT EACH START: the first change journaled after a start makes
+// the point "boot N" (footer `boots`) before its own line, if the
+// journal's newest line is not a point already. Known by the working
+// block ~up (never saved: gone at a start), looked at only when a
+// change comes: nothing runs at a start for it.
+//
+// STEP 3: CODE FILES AND THINNING (2026-12-22).
+//   module_changed(module, bytes, was) -> 1 a line made or folded, 0 left
+//       out. The shell calls it (a general hook, found by its name) when
+//       text loaded from source (host_load_source, host_replace_source:
+//       the IDE's SAVE, the terminal's new, the agent's write and edit)
+//       takes a module's place: was 1, BEFORE the old one is unloaded,
+//       its whole file read here with host_mod_text and kept as
+//       ROLLBACK/C<number>.OLD; was 0, after a module that was not there
+//       loaded. Never for a temporary run, never for this module's own
+//       load (its undo).
+// A code line: KEY @code, OLD and NEW the file's sizes. Undo keeps the
+// module's file of now as C<number>.NEW, then loads the old one again
+// with host_replace_source (the loader checks it, the module keeps its
+// own file on the card); redo loads the .NEW. A module MADE (no old
+// one): OLD `made`, nothing kept here (STEP 4, below: its undo is the
+// trash's).
+// PART OF A CODE CHANGE: while a module's newest line is its code line
+// (done or made, the same step, made since this module woke, no point
+// after it), its key and block changes make no lines: the kept file is
+// the whole module, so the undo puts all of it back, and the redo all
+// of what it holds at the undo. An IDE SAVE is one line, not three.
+// CLAMPS: code_bytes (1048576, the most too): a larger file is listed
+// "too big", not kept; counted under keep_bytes with the blocks. A
+// fenced module's old code is never kept and never loaded again (the
+// forge's way would make it the system's: a rollback never promotes).
+// LEFT OUT: skip_modules, this module.
+// THINNING (func thin): only when a new line finds the journal full
+// (`most`) or new content would pass keep_bytes; no timer. Old history
+// is what lies before the fresh_points-th newest point (footer, 2).
+// There the lines dropped after an undo go, and between two points
+// each module's key, block or code keeps one done line (the oldest old
+// value or kept file, the newest new value). Only then, if still full,
+// the oldest line goes, or the oldest kept content is given up.
+//
+// STEP 4: A POINT AT EACH UPDATE, A MADE MODULE UNDONE (2026-12-22).
+// A POINT AT EACH UPDATE: where a start's point would be made (the first
+// change journaled after a start), the log kept of this start
+// (host_log_text, the last 64 KB of the serial line) is read once for
+// the update merge's closing line, "[update] N new, M merged" with N + M
+// over 0 (an UPDATE folder merged, or files a zip left in MODULES under
+// another system's names). There: the point is "update N" (footer
+// `updates`), made even right after another point; else "boot N" as
+// before. Nothing runs at a start for it. NOT SEEN: a zip unzipped
+// straight over NEos's own files (no merge runs, no line; and this
+// module's own file, with the journal in it, is replaced then); a start
+// whose log passed 64 KB before the first change; a device that keeps no
+// log (the watch).
+// A MADE MODULE UNDONE: deleting is the trash's (ONE PLACE), so the undo
+// of a made line is trash_put(module): its whole file, with the work in
+// it, goes to the trash, nothing is erased; the redo is
+// trash_restore(module), back where it came from (a fenced one fenced
+// again). Nothing is kept in ROLLBACK for it and nothing counts under
+// keep_bytes: the trash holds the file. A made line is done (+) where a
+// module provides trash_put, else x as before (listed, never undone).
+// Refused by the trash (the system needs it, the card took no copy):
+// said, the line x. A new change after the undo drops the line (/): the
+// module stays in the trash, where the person restores or erases it.
+// Going back to a point puts the modules made after it in the trash.
+// NOT DONE: a module the person put in the trash themselves makes no
+// line (the shell tells no one of a delete); the trash's window brings
+// it back.
+//
+// RESTORE AT BOOT, NOT BUILT: WHAT IT WOULD NEED. Wanted: when a change
+// broke the desktop or a module every start needs, the next start goes
+// back to a point before any of it runs. A module cannot do that alone:
+//   1 The shell would ask a module BEFORE the modules load, as it asks
+//     boot_phase for the boot screen: this module and what it calls
+//     named in ramload's footer `first`, and a call such as
+//     boot_restore() answered before any other file is read. A shell
+//     change (one general hook), small.
+//   2 A way for the person to ask with no desktop: a file at the card's
+//     top (ROLLBACK.TXT holding a point's name, made on any computer,
+//     deleted once used, as CLAUDE.KEY is), or a key held at power on
+//     (the USB driver is a module that loads later: the file is the sure
+//     way). Read by the boot_restore call.
+//   3 Putting values back with no module loaded: host_cas10_put,
+//     host_data_write and host_replace_source work on loaded modules.
+//     At that moment nothing is loaded, so either the shell loads the
+//     modules the journal names first and holds their init until the
+//     undo is done (then today's undo code runs as it is), or the files
+//     are rewritten on the card (a footer line, a block, a whole file):
+//     the shell's modfile code does that for the update's merge and
+//     could be asked for one module.
+//   4 The journal itself must be readable then: it is this module's
+//     block, so this module loads first (1). If this module's file is
+//     what broke, nothing here helps: that is recovery's (the whole
+//     system's copy), not rollback's.
+//   5 A point worth going back to: the boot and update points are made
+//     at a start's first change, so "the last start that reached the
+//     desktop" is known only if a mark is kept when the desktop first
+//     paints (a footer number written once a start: one write a boot,
+//     to be weighed against the quiet rule).
+// Until then: the terminal's `call rollback_back "boot N"` on a system
+// that still starts, and recovery for one that does not.
+//
+// Parked between uses (park: 1): the journal is read from its block when
+// it wakes.
+//
+// State: VALID the journal read   SEL the chosen line (0 the newest)
+// NROW lines   ASK 1 back to a point asked   FIRSTN the first number
+// made since it woke   PP where a parse stopped   BACKTO the point's line
+// A line in memory (264 bytes): number, time, state (byte), module (at
+// 12, 64), key (at 76, 28), old (at 104, 80), new (at 184, 80)
+
+const VALID 0
+const SEL 4
+const NROW 8
+const ASK 12
+const FIRSTN 16
+const PP 20
+const BACKTO 24
+const KIND 28
+const LBUF 64
+const WORDS 256
+const MSG 512
+const ROWS 2048
+const ROW_SZ 264
+const ROW_MAX 256
+const R_NUM 0
+const R_T 4
+const R_ST 8
+const R_MOD 12
+const R_KEY 76
+const R_OLD 104
+const R_NEW 184
+const TXT 69632
+const TXT_MAX 66000
+const OUT 135680
+const OUT_MAX 34000
+const FN 1024
+const KBUF 1056
+const BIG 196608
+const BIG_MAX 524288
+const CODE_MAX 1048576
+
+string SELF "rollback"
+string JB "journal"
+string VB "~list"
+string K_NAMEK "name"
+string K_NEXT "next"
+string K_MOST "most"
+string K_STEP "step"
+string K_RSTEP "rollback_step"
+string K_SKIP "skip"
+string K_SKIPM "skip_modules"
+string K_FWD "forward"
+string M_EXPORT "export"
+string K_SECRET "secret_keys"
+string K_POINT "point"
+string STAR "*"
+string D_MINUTE "minute"
+string T_HEAD "Changes kept: "
+string T_STEP "  step: "
+string T_BUTTONS "[ undo ]  [ redo ]  [ mark a point ]"
+string T_UNDONE "undone "
+string T_LEFT "dropped "
+string T_ARROW " -> "
+string T_EMPTYV "(empty)"
+string T_PTL " point: "
+string T_PTR " ]  [ back to it ]"
+string T_POINTN "point "
+string T_UNDID "undone: "
+string T_REDID "redone: "
+string T_NOUNDO "nothing to undo"
+string T_NOREDO "nothing to redo"
+string T_GONE "not restored, the module is gone: "
+string T_MARKED "a point: "
+string T_BACK "back to the point: "
+string T_ASK1 "Back to the point "
+string T_ASK2 "? Changes undone: "
+string T_NONE ""
+string DIR "ROLLBACK"
+string X_OLD ".OLD"
+string X_NEW ".NEW"
+string UPB "~up"
+string ONE "1"
+string K_BOOTS "boots"
+string K_BLKMAX "block_bytes"
+string K_KEEP "keep_bytes"
+string K_SKIPB "skip_blocks"
+string K_SBLK "secret_blocks"
+string T_BOOTN "boot "
+string T_BLOCK " block "
+string T_BYTES " bytes"
+string T_NOTKEPT "not kept "
+string T_TOOBIG " too big"
+string T_NOCARD " no card"
+string T_NOREAD " not read"
+string T_LOST "not restored, its kept content is gone: "
+string T_REFUSED "not restored, the write was refused: "
+string K_CODE "@code"
+string K_CODEMAX "code_bytes"
+string K_FRESH "fresh_points"
+string T_MADE "made"
+string T_CODE " code"
+string T_FENCED " fenced"
+string T_NOTSYS "not restored, it is fenced: "
+string T_NOLOAD "not restored, its text did not load: "
+string T_NONEWER "undone (what it held is too big to keep, no redo): "
+string K_UPDATES "updates"
+string T_UPDN "update "
+string L_UPD "[update] "
+string L_NEW " new, "
+string F_TPUT "trash_put"
+string T_TRASHED "undone, now in the trash: "
+string T_UNTRASH "redone, back from the trash: "
+string T_NOTRASH "not undone, there is no trash here: "
+string T_NEEDED "not undone, the system needs it: "
+string T_NOCOPY "not undone, the card could not take it: "
+string T_TAKEN "not restored, the name is taken: "
+string T_NOTIN "not restored, it is not in the trash: "
+
+func scpy -> i32
+  param dst
+  param src
+  local n
+  local c
+  block loop
+    get src  get n  add  load8  set c
+    get dst  get n  add  get c  store8
+    get c  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+func seq -> i32
+  param a
+  param b
+  local i
+  local c
+  block loop
+    get a  get i  add  load8  set c
+    get c  get b  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get c  eqz
+    if
+      push 1  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+func mcpy
+  param dst
+  param src
+  param n
+  local i
+  block loop
+    get i  get n  ge  branch 1
+    get dst  get i  add  get src  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// the number v (0 or more) as digits at p; the address after them
+func putn -> i32
+  param p
+  param v
+  local d
+  get v  push 0  lt
+  if
+    push 0  set v
+  end
+  push 1  set d
+  block loop
+    get v  get d  div  push 10  lt  branch 1
+    get d  push 10  mul  set d
+    jump 0
+  end end
+  block loop
+    get p  get v  get d  div  push 10  mod  push 48  add  store8
+    get p  push 1  add  set p
+    get d  push 10  lt  branch 1
+    get d  push 10  div  set d
+    jump 0
+  end end
+  get p
+end
+
+// src at dst, at most max - 1 bytes, a tab or a line end a blank; its length
+func cpyn -> i32
+  param dst
+  param src
+  param max
+  local n
+  local c
+  block loop
+    get n  get max  push 1  sub  ge  branch 1
+    get src  get n  add  load8  set c
+    get c  eqz  branch 1
+    get c  push 32  lt
+    if
+      push 32  set c
+    end
+    get dst  get n  add  get c  store8
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get dst  get n  add  push 0  store8
+  get n
+end
+
+// MSG = a then b
+func say
+  param a
+  param b
+  local n
+  push MSG  get a  call scpy  set n
+  push MSG  get n  add  get b  push 200  call cpyn  drop
+end
+
+func row_at -> i32
+  param i
+  push ROWS  get i  push ROW_SZ  mul  add
+end
+
+// a number at p, then past one tab; where it stopped at PP
+func pnum -> i32
+  param p
+  local v
+  local c
+  block loop
+    get p  load8  set c
+    get c  push 48  lt  get c  push 57  gt  or  branch 1
+    get v  push 10  mul  get c  push 48  sub  add  set v
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get p  load8  push 9  eq
+  if
+    get p  push 1  add  set p
+  end
+  push PP  get p  store
+  get v
+end
+
+// a field at p (to a tab, a line end or the end) at dst, at most max - 1;
+// past it and one tab: PP
+func pfld
+  param p
+  param dst
+  param max
+  local n
+  local c
+  block loop
+    get p  load8  set c
+    get c  eqz  get c  push 9  eq  or  get c  push 10  eq  or  branch 1
+    get n  get max  push 1  sub  lt
+    if
+      get dst  get n  add  get c  store8
+      get n  push 1  add  set n
+    end
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get dst  get n  add  push 0  store8
+  get p  load8  push 9  eq
+  if
+    get p  push 1  add  set p
+  end
+  push PP  get p  store
+end
+
+// the journal read from its block, once a waking
+func load_j
+  local n
+  local p
+  local r
+  push VALID  load
+  if
+    return
+  end
+  push VALID  push 1  store
+  push NROW  push 0  store
+  push SELF  push K_NEXT  push 0  push 1  call host_cas10_num  set n
+  push FIRSTN  get n  store
+  push SELF  push JB  push TXT  push TXT_MAX  push 1  sub  call host_data_read  set n
+  get n  push 0  lt
+  if
+    push 0  set n
+  end
+  push TXT  get n  add  push 0  store8
+  push TXT  set p
+  block loop
+    get p  load8  eqz  branch 1
+    push NROW  load  push ROW_MAX  ge  branch 1
+    push NROW  load  call row_at  set r
+    get r  get p  call pnum  store
+    get r  push R_T  add  push PP  load  call pnum  store
+    push PP  load  set p
+    get r  push R_ST  add  get p  load8  store8
+    get p  push LBUF  push 8  call pfld
+    push PP  load  get r  push R_MOD  add  push 64  call pfld
+    push PP  load  get r  push R_KEY  add  push 28  call pfld
+    push PP  load  get r  push R_OLD  add  push 80  call pfld
+    push PP  load  get r  push R_NEW  add  push 80  call pfld
+    push PP  load  set p
+    block loop
+      get p  load8  eqz  branch 1
+      get p  load8  push 10  eq  branch 1
+      get p  push 1  add  set p
+      jump 0
+    end end
+    get p  load8
+    if
+      get p  push 1  add  set p
+    end
+    get r  load  push 0  gt
+    if
+      push NROW  push NROW  load  push 1  add  store
+    end
+    jump 0
+  end end
+end
+
+// the journal written into its block
+func save_j
+  local i
+  local p
+  local r
+  push TXT  set p
+  block loop
+    get i  push NROW  load  ge  branch 1
+    get i  call row_at  set r
+    get i
+    if
+      get p  push 10  store8
+      get p  push 1  add  set p
+    end
+    get p  get r  load  call putn  set p
+    get p  push 9  store8
+    get p  push 1  add  get r  push R_T  add  load  call putn  set p
+    get p  push 9  store8
+    get p  push 1  add  get r  push R_ST  add  load8  store8
+    get p  push 2  add  push 9  store8
+    get p  push 3  add  set p
+    get p  get r  push R_MOD  add  call scpy  get p  add  set p
+    get p  push 9  store8
+    get p  push 1  add  get r  push R_KEY  add  call scpy  get p  add  push 1  add  set p
+    get p  push 9  store8
+    get p  push 1  add  get r  push R_OLD  add  call scpy  get p  add  push 1  add  set p
+    get p  push 9  store8
+    get p  push 1  add  get r  push R_NEW  add  call scpy  get p  add  push 1  add  set p
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push SELF  push JB  push TXT  get p  push TXT  sub  call host_data_write  drop
+end
+
+// 1 if word w is one of the words of module m's footer key k
+func inlist -> i32
+  param m
+  param k
+  param w
+  local p
+  local i
+  local c
+  local d
+  push WORDS  push 0  store8
+  get m  get k  push WORDS  push 250  call host_cas10_str  push 1  lt
+  if
+    push 0  return
+  end
+  push WORDS  set p
+  block loop
+    get p  load8  eqz  branch 1
+    get p  load8  push 32  eq
+    if
+      get p  push 1  add  set p
+    else
+      push 0  set i
+      block loop
+        get p  get i  add  load8  set c
+        get w  get i  add  load8  set d
+        get c  eqz  get c  push 32  eq  or  branch 1
+        get c  get d  ne  branch 1
+        get i  push 1  add  set i
+        jump 0
+      end end
+      get p  get i  add  load8  set c
+      get c  eqz  get c  push 32  eq  or  get w  get i  add  load8  eqz  and
+      if
+        push 1  return
+      end
+      block loop
+        get p  load8  eqz  branch 1
+        get p  load8  push 32  eq  branch 1
+        get p  push 1  add  set p
+        jump 0
+      end end
+    end
+    jump 0
+  end end
+  push 0
+end
+
+// the seconds of a step for module m: its own rollback_step, else this
+// footer's step; change 0, minute 60, hour 3600, day 86400
+func stepsecs -> i32
+  param m
+  local c
+  push LBUF  push 0  store8
+  get m  push K_RSTEP  push LBUF  push 40  call host_cas10_str  push 1  lt
+  if
+    push SELF  push K_STEP  push LBUF  push 40  call host_cas10_str  drop
+  end
+  push LBUF  load8  set c
+  get c  push 99  eq
+  if
+    push 0  return
+  end
+  get c  push 104  eq
+  if
+    push 3600  return
+  end
+  get c  push 100  eq
+  if
+    push 86400  return
+  end
+  push 60
+end
+
+// FN = B<number> and the ending x (.OLD, .NEW): a kept content's file
+func fname
+  param num
+  param x
+  local p
+  push KIND  load  push 67  ne
+  if
+    push KIND  push 66  store
+  end
+  push FN  push KIND  load  store8
+  push FN  push 1  add  get num  push 10000000  mod  call putn  set p
+  get p  get x  call scpy  drop
+end
+
+func file_del
+  param num
+  param x
+  get num  get x  call fname
+  push DIR  push FN  call host_card_delete  drop
+end
+
+// the n bytes at BIG written as that file (32 KB a piece); 1 done, 0 not
+// (nothing left of it)
+func file_put -> i32
+  param num
+  param x
+  param n
+  local off
+  local k
+  get num  get x  call file_del
+  block loop
+    get off  get n  ge  branch 1
+    get n  get off  sub  set k
+    get k  push 32768  gt
+    if
+      push 32768  set k
+    end
+    push DIR  push FN  push BIG  get off  add  get k  call host_card_append  get k  ne
+    if
+      push DIR  push FN  call host_card_delete  drop
+      push 0  return
+    end
+    get off  get k  add  set off
+    jump 0
+  end end
+  push 1
+end
+
+// that file's n bytes read to BIG (4 KB a piece); 1 all there, 0 not
+func file_get -> i32
+  param num
+  param x
+  param n
+  local off
+  local k
+  local g
+  get num  get x  call fname
+  block loop
+    get off  get n  ge  branch 1
+    get n  get off  sub  set k
+    get k  push 4096  gt
+    if
+      push 4096  set k
+    end
+    push DIR  push FN  get off  push BIG  get off  add  get k  call host_card_read  set g
+    get g  push 1  lt
+    if
+      push 0  return
+    end
+    get off  get g  add  set off
+    jump 0
+  end end
+  push 1
+end
+
+// the most bytes of one block kept
+func blkmax -> i32
+  local v
+  local k
+  push SELF  push K_BLKMAX  push 0  push 262144  call host_cas10_num  set v
+  push SELF  push K_KEEP  push 0  push 4194304  call host_cas10_num  set k
+  get v  push BIG_MAX  gt
+  if
+    push BIG_MAX  set v
+  end
+  get v  get k  gt
+  if
+    get k  set v
+  end
+  get v
+end
+
+// 1 if line r keeps files: a block's (#name) or a module's code (@code)
+func filed -> i32
+  param r
+  local c
+  get r  push R_KEY  add  load8  set c
+  get c  push 35  eq  get c  push 64  eq  or
+end
+
+// the bytes line i keeps on the card (a block's line done: its old
+// content; undone: the newer one too)
+func row_bytes -> i32
+  param i
+  local r
+  local st
+  local n
+  get i  call row_at  set r
+  get r  call filed  eqz
+  if
+    push 0  return
+  end
+  // a module made: its file is the trash's to hold, nothing is kept here
+  get r  push R_OLD  add  load8  push 109  eq
+  if
+    push 0  return
+  end
+  get r  push R_ST  add  load8  set st
+  get st  push 43  eq  get st  push 45  eq  or
+  if
+    get r  push R_OLD  add  call pnum  set n
+  end
+  get st  push 45  eq
+  if
+    get n  get r  push R_NEW  add  call pnum  add  set n
+  end
+  get n
+end
+
+// a block's or a code line i loses its files (B<number>, C<number>)
+func files_gone
+  param i
+  local r
+  local was
+  get i  call row_at  set r
+  get r  call filed  eqz
+  if
+    return
+  end
+  push KIND  load  set was
+  push KIND  push 66  store
+  get r  push R_KEY  add  load8  push 64  eq
+  if
+    push KIND  push 67  store
+  end
+  get r  load  push X_OLD  call file_del
+  get r  load  push X_NEW  call file_del
+  push KIND  get was  store
+end
+
+// room for n more bytes under keep_bytes: the oldest kept contents
+// given up (their lines stay, not kept: x), never line `except`
+func make_room
+  param n
+  param except
+  local keep
+  local i
+  local tot
+  local found
+  push SELF  push K_KEEP  push 0  push 4194304  call host_cas10_num  set keep
+  block loop
+    push 0  set tot
+    push -1  set found
+    push NROW  load  set i
+    block loop
+      get i  push 1  lt  branch 1
+      get i  push 1  sub  set i
+      get tot  get i  call row_bytes  add  set tot
+      get i  get except  ne
+      if
+        get i  call row_bytes  push 0  gt
+        if
+          get i  set found
+        end
+      end
+      jump 0
+    end end
+    get tot  get n  add  get keep  le  branch 1
+    get found  push 0  lt  branch 1
+    get found  call files_gone
+    get found  call row_at  push R_ST  add  push 120  store8
+    jump 0
+  end end
+end
+
+// line i taken out (a block's files with it), the ones after it moved
+// down
+func drop_row
+  param i
+  get i  call files_gone
+  get i  call row_at  get i  push 1  add  call row_at
+  push NROW  load  get i  sub  push 1  sub  push ROW_SZ  mul  call mcpy
+  push NROW  push NROW  load  push 1  sub  store
+  push SEL  load  push NROW  load  ge
+  if
+    push SEL  push NROW  load  push 1  sub  store
+  end
+  push SEL  load  push 0  lt
+  if
+    push SEL  push 0  store
+  end
+end
+
+// THINNING OLD HISTORY, only when a new line or new content needs room
+// (never by a timer). Old: the lines before the fresh_points-th newest
+// point (footer, 2). There, lines dropped after an undo (/) go, and
+// between two points each module's key, block or code keeps ONE done
+// line: the oldest (its old value, its kept file) takes the newest's new
+// value, the later ones go with their files. A key back where it began
+// goes. Points stay. How many lines went.
+func thin -> i32
+  local k
+  local c
+  local i
+  local j
+  local lim
+  local r
+  local q
+  local st
+  local gone
+  local hit
+  push SELF  push K_FRESH  push 0  push 2  call host_cas10_num  set k
+  get k  push 1  lt
+  if
+    push 1  set k
+  end
+  push -1  set lim
+  push NROW  load  set i
+  block loop
+    get i  push 1  lt  branch 1
+    get lim  push 0  ge  branch 1
+    get i  push 1  sub  set i
+    get i  call row_at  push R_ST  add  load8  push 109  eq
+    if
+      get c  push 1  add  set c
+      get c  get k  ge
+      if
+        get i  set lim
+      end
+    end
+    jump 0
+  end end
+  push 0  set i
+  block loop
+    get i  get lim  ge  branch 1
+    get i  call row_at  set r
+    get r  push R_ST  add  load8  set st
+    push 0  set hit
+    get st  push 47  eq
+    if
+      push 1  set hit
+    end
+    get st  push 43  eq
+    if
+      get i  push 1  add  set j
+      block loop
+        get j  get lim  ge  branch 1
+        get j  call row_at  set q
+        get q  push R_ST  add  load8  set st
+        get st  push 109  eq  branch 1
+        get st  push 43  eq
+        if
+          get q  push R_MOD  add  get r  push R_MOD  add  call seq
+          if
+            get q  push R_KEY  add  get r  push R_KEY  add  call seq  set st
+          else
+            push 0  set st
+          end
+        else
+          push 0  set st
+        end
+        get st
+        if
+          get r  push R_NEW  add  get q  push R_NEW  add  push 80  call cpyn  drop
+          get j  call drop_row
+          get lim  push 1  sub  set lim
+          get gone  push 1  add  set gone
+        else
+          get j  push 1  add  set j
+        end
+        jump 0
+      end end
+      get r  call filed  eqz
+      if
+        get r  push R_OLD  add  get r  push R_NEW  add  call seq  set hit
+      end
+    end
+    get hit
+    if
+      get i  call drop_row
+      get lim  push 1  sub  set lim
+      get gone  push 1  add  set gone
+    else
+      get i  push 1  add  set i
+    end
+    jump 0
+  end end
+  get gone
+end
+
+// the bytes kept on the card in all
+func kept -> i32
+  local i
+  local n
+  block loop
+    get i  push NROW  load  ge  branch 1
+    get n  get i  call row_bytes  add  set n
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get n
+end
+
+// before a new line that will keep n bytes: old history thinned if
+// keep_bytes would be passed (make_room then gives up what is left over)
+func thin_for
+  param n
+  call kept  get n  add  push SELF  push K_KEEP  push 0  push 4194304  call host_cas10_num  gt
+  if
+    call thin  drop
+  end
+end
+
+// a new line at the end (old history thinned, then the oldest out, if
+// full): its address
+func new_row -> i32
+  local most
+  local n
+  local r
+  local tried
+  push SELF  push K_MOST  push 0  push 200  call host_cas10_num  set most
+  get most  push ROW_MAX  gt
+  if
+    push ROW_MAX  set most
+  end
+  get most  push 1  lt
+  if
+    push 1  set most
+  end
+  block loop
+    push NROW  load  get most  lt  branch 1
+    get tried
+    if
+      push 0  call drop_row
+    else
+      push 1  set tried
+      call thin  drop
+    end
+    jump 0
+  end end
+  push NROW  load  call row_at  set r
+  push SELF  push K_NEXT  push 0  push 1  call host_cas10_num  set n
+  get r  get n  store
+  push SELF  push K_NEXT  get n  push 1  add  call host_cas10_set
+  get r  push R_T  add  call host_time_ms  push 1000  div  store
+  push NROW  push NROW  load  push 1  add  store
+  get r
+end
+
+// a new change after an undo: what was undone is no longer redone
+func branch_off
+  local i
+  local r
+  block loop
+    get i  push NROW  load  ge  branch 1
+    get i  call row_at  set r
+    get r  push R_ST  add  load8  push 45  eq
+    if
+      get r  push R_ST  add  push 47  store8
+      get i  call files_gone
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// 1 if the text at p begins with the words s
+func pre -> i32
+  param p
+  param s
+  local i
+  local c
+  block loop
+    get s  get i  add  load8  set c
+    get c  eqz
+    if
+      push 1  return
+    end
+    get p  get i  add  load8  get c  ne
+    if
+      push 0  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+// 1 if this start's kept log (host_log_text, at most its 64 KB, read to
+// TXT: the journal's text is not there between its reading and its
+// writing) has the update merge's closing line "[update] N new, M
+// merged" with N + M over 0. Where no log is kept: 0.
+func update_seen -> i32
+  local off
+  local k
+  local p
+  local e
+  local a
+  block loop
+    push 65536  get off  sub  set k
+    get k  push 4096  gt
+    if
+      push 4096  set k
+    end
+    get k  push 1  lt  branch 1
+    get off  push TXT  get off  add  get k  call host_log_text  set k
+    get k  push 1  lt  branch 1
+    get off  get k  add  set off
+    jump 0
+  end end
+  push TXT  get off  add  push 0  store8
+  push TXT  set p
+  push TXT  get off  add  set e
+  block loop
+    get p  get e  ge  branch 1
+    get p  load8  push 91  eq
+    if
+      get p  push L_UPD  call pre
+      if
+        get p  push 9  add  call pnum  set a
+        push PP  load  get p  push 9  add  gt
+        if
+          push PP  load  push L_NEW  call pre
+          if
+            get a  push PP  load  push 6  add  call pnum  add  push 0  gt
+            if
+              push 1  return
+            end
+          end
+        end
+      end
+    end
+    get p  push 1  add  set p
+    jump 0
+  end end
+  push 0
+end
+
+// the first change journaled since a start: a point first. "update N"
+// if this start merged an update (update_seen), made unless the journal
+// is empty; else "boot N", unless the journal is empty or its newest
+// line is a point. The working block ~up is never saved, so it is gone
+// after a start.
+func boot_point
+  local r
+  local n
+  local p
+  local up
+  push SELF  push UPB  push LBUF  push 8  call host_data_read  push 1  ge
+  if
+    return
+  end
+  push SELF  push UPB  push ONE  push 1  call host_data_write  drop
+  push NROW  load  eqz
+  if
+    return
+  end
+  call update_seen  set up
+  get up  eqz
+  if
+    push NROW  load  push 1  sub  call row_at  push R_ST  add  load8  push 109  eq
+    if
+      return
+    end
+  end
+  get up
+  if
+    push SELF  push K_UPDATES  push 0  push 0  call host_cas10_num  push 1  add  set n
+    push SELF  push K_UPDATES  get n  call host_cas10_set
+  else
+    push SELF  push K_BOOTS  push 0  push 0  call host_cas10_num  push 1  add  set n
+    push SELF  push K_BOOTS  get n  call host_cas10_set
+  end
+  call new_row  set r
+  get r  push R_ST  add  push 109  store8
+  get r  push R_MOD  add  push STAR  call scpy  drop
+  get r  push R_KEY  add  push K_POINT  call scpy  drop
+  get up
+  if
+    get r  push R_OLD  add  push T_UPDN  call scpy  get r  push R_OLD  add  add  set p
+  else
+    get r  push R_OLD  add  push T_BOOTN  call scpy  get r  push R_OLD  add  add  set p
+  end
+  get p  get n  call putn  push 0  store8
+  get r  push R_NEW  add  push 0  store8
+end
+
+// 1 if a change to module m's keys or blocks now is part of its code
+// change: the newest line of m (no point after it) is its code line,
+// done or "made", made since this module woke, in the same step. That
+// line keeps the module's whole old file, so the undo puts all of it
+// back and the redo all of what it holds then: nothing is lost.
+func code_fold -> i32
+  param m
+  local s
+  local t
+  local i
+  local r
+  local st
+  local a
+  get m  call stepsecs  set s
+  get s  eqz
+  if
+    push 0  return
+  end
+  call host_time_ms  push 1000  div  set t
+  push NROW  load  set i
+  block loop
+    get i  push 1  lt  branch 1
+    get i  push 1  sub  set i
+    get i  call row_at  set r
+    get r  push R_ST  add  load8  set st
+    get st  push 109  eq  branch 1
+    get r  push R_MOD  add  get m  call seq
+    if
+      get st  push 43  eq
+      get st  push 120  eq  get r  push R_OLD  add  load8  push 109  eq  and  or
+      get r  push R_KEY  add  push K_CODE  call seq  and
+      get r  load  push FIRSTN  load  ge  and
+      get r  push R_T  add  load  get s  div  get t  get s  div  eq  and
+      set a
+      get a  return
+    end
+    jump 0
+  end end
+  push 0
+end
+
+// The shell's hook: a footer key of module m changed from o to v
+export func footer_changed -> i32
+  param m
+  param k
+  param o
+  param v
+  local s
+  local t
+  local i
+  local r
+  local st
+  local fold
+  call load_j
+  get m  push SELF  call seq
+  if
+    push 0  return
+  end
+  get m  push STAR  call seq
+  if
+    push 0  return
+  end
+  push SELF  push K_SKIPM  get m  call inlist
+  if
+    push 0  return
+  end
+  push SELF  push K_SKIP  get k  call inlist
+  if
+    push 0  return
+  end
+  get m  push K_FWD  get k  call inlist
+  if
+    push 0  return
+  end
+  // a secret (export.nb's footer says which keys are: one place) is
+  // never written into the journal's readable lines
+  push M_EXPORT  push K_SECRET  get k  call inlist
+  if
+    push 0  return
+  end
+  get m  call code_fold
+  if
+    push 1  return
+  end
+  call boot_point
+  call branch_off
+  get m  call stepsecs  set s
+  call host_time_ms  push 1000  div  set t
+  push -1  set fold
+  // the newest line of this module and key, if no point comes after it
+  get s
+  if
+    push NROW  load  set i
+    block loop
+      get i  push 1  lt  branch 1
+      get i  push 1  sub  set i
+      get i  call row_at  set r
+      get r  push R_ST  add  load8  set st
+      get st  push 109  eq  branch 1
+      get r  push R_MOD  add  get m  call seq  get r  push R_KEY  add  get k  call seq  and
+      if
+        get st  push 43  eq  get r  load  push FIRSTN  load  ge  and
+        get r  push R_T  add  load  get s  div  get t  get s  div  eq  and
+        if
+          get i  set fold
+        end
+        push 0  set i
+      end
+      jump 0
+    end end
+  end
+  get fold  push 0  ge
+  if
+    get fold  call row_at  set r
+    get r  push R_NEW  add  get v  push 80  call cpyn  drop
+    get r  push R_OLD  add  get r  push R_NEW  add  call seq
+    if
+      get fold  call drop_row
+    end
+    call save_j
+    push 1  return
+  end
+  call new_row  set r
+  get r  push R_ST  add  push 43  store8
+  get r  push R_MOD  add  get m  push 64  call cpyn  drop
+  get r  push R_KEY  add  get k  push 28  call cpyn  drop
+  get r  push R_OLD  add  get o  push 80  call cpyn  drop
+  get r  push R_NEW  add  get v  push 80  call cpyn  drop
+  call save_j
+  push 1
+end
+
+// The shell's hook: block b of module m is about to hold len bytes; it
+// still holds its old content
+export func block_changed -> i32
+  param m
+  param b
+  param len
+  local s
+  local t
+  local i
+  local r
+  local st
+  local fold
+  local old
+  local p
+  call load_j
+  get m  push SELF  call seq
+  if
+    push 0  return
+  end
+  get b  load8  push 126  eq
+  if
+    push 0  return
+  end
+  push SELF  push K_SKIPM  get m  call inlist
+  if
+    push 0  return
+  end
+  push SELF  push K_SKIPB  get b  call inlist
+  if
+    push 0  return
+  end
+  get m  push K_FWD  get b  call inlist
+  if
+    push 0  return
+  end
+  // a secret block (export.nb's footer says which are: one place) is
+  // never copied onto the card
+  push M_EXPORT  push K_SBLK  get b  call inlist
+  if
+    push 0  return
+  end
+  get m  call code_fold
+  if
+    push 1  return
+  end
+  push KIND  push 66  store
+  call boot_point
+  call branch_off
+  push KBUF  push 35  store8
+  push KBUF  push 1  add  get b  push 26  call cpyn  drop
+  get m  call stepsecs  set s
+  call host_time_ms  push 1000  div  set t
+  push -1  set fold
+  get s
+  if
+    push NROW  load  set i
+    block loop
+      get i  push 1  lt  branch 1
+      get i  push 1  sub  set i
+      get i  call row_at  set r
+      get r  push R_ST  add  load8  set st
+      get st  push 109  eq  branch 1
+      get r  push R_MOD  add  get m  call seq  get r  push R_KEY  add  push KBUF  call seq  and
+      if
+        get st  push 43  eq  get r  load  push FIRSTN  load  ge  and
+        get r  push R_T  add  load  get s  div  get t  get s  div  eq  and
+        if
+          get i  set fold
+        end
+        push 0  set i
+      end
+      jump 0
+    end end
+  end
+  get fold  push 0  ge
+  if
+    // the old content is kept already: only the size it has now follows
+    get fold  call row_at  set r
+    get r  push R_NEW  add  call pnum  get len  ne
+    if
+      get r  push R_NEW  add  get len  call putn  push 0  store8
+      call save_j
+    end
+    push 1  return
+  end
+  get m  get b  call host_data_size  set old
+  get old  push 0  lt
+  if
+    push 0  set old
+  end
+  get old  call blkmax  le
+  if
+    get old  call thin_for
+  end
+  call new_row  set r
+  get r  push R_ST  add  push 120  store8
+  get r  push R_MOD  add  get m  push 64  call cpyn  drop
+  get r  push R_KEY  add  push KBUF  push 28  call cpyn  drop
+  get r  push R_NEW  add  get len  call putn  push 0  store8
+  get r  push R_OLD  add  get old  call putn  set p
+  get p  push 0  store8
+  get old  call blkmax  gt
+  if
+    get p  push T_TOOBIG  call scpy  drop
+  else
+    get old
+    if
+      get old  push NROW  load  push 1  sub  call make_room
+      get m  get b  push 0  push BIG  get old  call host_data_read_at  get old  eq
+      if
+        get r  load  push X_OLD  get old  call file_put
+        if
+          get r  push R_ST  add  push 43  store8
+        else
+          get p  push T_NOCARD  call scpy  drop
+        end
+      else
+        get p  push T_NOREAD  call scpy  drop
+      end
+    else
+      get r  push R_ST  add  push 43  store8
+    end
+  end
+  call save_j
+  push 1
+end
+
+// the most bytes of one module's file kept
+func codemax -> i32
+  local v
+  local k
+  push SELF  push K_CODEMAX  push 0  push CODE_MAX  call host_cas10_num  set v
+  push SELF  push K_KEEP  push 0  push 4194304  call host_cas10_num  set k
+  get v  push CODE_MAX  gt
+  if
+    push CODE_MAX  set v
+  end
+  get v  get k  gt
+  if
+    get k  set v
+  end
+  get v
+end
+
+// module m's whole file as it is now (host_mod_text, 32 KB a piece): its
+// size, 0 none. At BIG if it is at most max bytes; a larger one is only
+// counted.
+func mod_read -> i32
+  param m
+  param max
+  local off
+  local k
+  local dst
+  block loop
+    push BIG  set dst
+    get off  get max  le
+    if
+      push BIG  get off  add  set dst
+    end
+    get m  get off  get dst  push 32768  call host_mod_text  set k
+    get k  push 1  lt  branch 1
+    get off  get k  add  set off
+    jump 0
+  end end
+  get off
+end
+
+// The shell's hook: text loaded from source takes module m's place (was
+// 1: told before, its old file still whole) or made m (was 0: told
+// after); len the new text's bytes
+export func module_changed -> i32
+  param m
+  param len
+  param was
+  local s
+  local t
+  local i
+  local r
+  local st
+  local fold
+  local old
+  local p
+  call load_j
+  get m  push SELF  call seq
+  if
+    push 0  return
+  end
+  push SELF  push K_SKIPM  get m  call inlist
+  if
+    push 0  return
+  end
+  push KIND  push 67  store
+  call boot_point
+  call branch_off
+  get was  eqz
+  if
+    // a module made: its undo is the trash's (done where there is one)
+    call new_row  set r
+    get r  push R_ST  add  push 120  store8
+    push F_TPUT  call host_providers
+    if
+      get r  push R_ST  add  push 43  store8
+    end
+    get r  push R_MOD  add  get m  push 64  call cpyn  drop
+    get r  push R_KEY  add  push K_CODE  call scpy  drop
+    get r  push R_OLD  add  push T_MADE  call scpy  drop
+    get r  push R_NEW  add  get len  call putn  push 0  store8
+    call save_j
+    push 1  return
+  end
+  get m  call stepsecs  set s
+  call host_time_ms  push 1000  div  set t
+  push -1  set fold
+  get s
+  if
+    push NROW  load  set i
+    block loop
+      get i  push 1  lt  branch 1
+      get i  push 1  sub  set i
+      get i  call row_at  set r
+      get r  push R_ST  add  load8  set st
+      get st  push 109  eq  branch 1
+      get r  push R_MOD  add  get m  call seq  get r  push R_KEY  add  push K_CODE  call seq  and
+      if
+        get st  push 43  eq  get r  load  push FIRSTN  load  ge  and
+        get r  push R_T  add  load  get s  div  get t  get s  div  eq  and
+        if
+          get i  set fold
+        end
+        push 0  set i
+      end
+      jump 0
+    end end
+  end
+  get fold  push 0  ge
+  if
+    // the old file is kept already: only the new size follows
+    get fold  call row_at  set r
+    get r  push R_NEW  add  get len  call putn  push 0  store8
+    call save_j
+    push 1  return
+  end
+  get m  call codemax  call mod_read  set old
+  get old  push 0  gt  get old  call codemax  le  and
+  if
+    get old  call thin_for
+  end
+  call new_row  set r
+  get r  push R_ST  add  push 120  store8
+  get r  push R_MOD  add  get m  push 64  call cpyn  drop
+  get r  push R_KEY  add  push K_CODE  call scpy  drop
+  get r  push R_NEW  add  get len  call putn  push 0  store8
+  get r  push R_OLD  add  get old  call putn  set p
+  get p  push 0  store8
+  // a fenced module's old code is never kept: putting it back through
+  // the forge's way would make it the system's (a rollback never promotes)
+  get m  call host_mod_domain_of  push -2  ne
+  if
+    get p  push T_FENCED  call scpy  drop
+  else
+    get old  call codemax  gt
+    if
+      get p  push T_TOOBIG  call scpy  drop
+    else
+      get old  push 1  lt
+      if
+        get p  push T_NOREAD  call scpy  drop
+      else
+        get old  push NROW  load  push 1  sub  call make_room
+        get r  load  push X_OLD  get old  call file_put
+        if
+          get r  push R_ST  add  push 43  store8
+        else
+          get p  push T_NOCARD  call scpy  drop
+        end
+      end
+    end
+  end
+  call save_j
+  push 1
+end
+
+// a made line i: the module into the trash (w 0: trash_put keeps its
+// whole file, nothing is erased) or back from it (w 1: trash_restore).
+// Deleting is the trash's, one place. 1 done, 0 not done
+func apply_made -> i32
+  param i
+  param w
+  local m
+  local a
+  get i  call row_at  push R_MOD  add  set m
+  push F_TPUT  call host_providers  eqz
+  if
+    push T_NOTRASH  get m  call say
+    push 0  return
+  end
+  get w
+  if
+    get m  call trash_restore  set a
+    get a  eqz
+    if
+      push T_UNTRASH  get m  call say
+      push 1  return
+    end
+    get a  push -2  eq
+    if
+      push T_TAKEN  get m  call say
+    else
+      push T_NOTIN  get m  call say
+    end
+    push 0  return
+  end
+  get m  call host_mod_domain_of  push -1  eq
+  if
+    push T_GONE  get m  call say
+    push 1  return
+  end
+  get m  call trash_put  set a
+  get a  eqz
+  if
+    push T_TRASHED  get m  call say
+    push 1  return
+  end
+  get a  push -1  eq
+  if
+    push T_NEEDED  get m  call say
+  else
+    push T_NOCOPY  get m  call say
+  end
+  push 0
+end
+
+// a code line i: the module's old file loaded again (w 0; the file of
+// now kept first, for the redo) or the newer one (w 1), through
+// host_replace_source: the loader checks the text and the module keeps
+// its own file on the card. 1 done, 2 done but the newer one could not
+// be kept (no redo), 0 not done
+func apply_code -> i32
+  param i
+  param w
+  local r
+  local m
+  local cur
+  local n
+  local res
+  local d
+  push KIND  push 67  store
+  get i  call row_at  set r
+  get r  push R_MOD  add  set m
+  get r  push R_OLD  add  load8  push 109  eq
+  if
+    get i  get w  call apply_made  return
+  end
+  get m  call host_mod_domain_of  set d
+  get d  push -1  eq
+  if
+    push T_GONE  get m  call say
+    push 1  return
+  end
+  get d  push -2  ne
+  if
+    push T_NOTSYS  get m  call say
+    push 0  return
+  end
+  get w
+  if
+    get r  push R_NEW  add  call pnum  set n
+    get r  load  push X_NEW  get n  call file_get  eqz
+    if
+      push T_LOST  get m  call say
+      push 0  return
+    end
+    push BIG  get n  call host_replace_source
+    if
+      push T_NOLOAD  get m  call say
+      push 0  return
+    end
+    get r  load  push X_NEW  call file_del
+    push 1  return
+  end
+  push 2  set res
+  get m  call codemax  call mod_read  set cur
+  get cur  push 0  gt  get cur  call codemax  le  and
+  if
+    get cur  get i  call make_room
+    get r  load  push X_NEW  get cur  call file_put
+    if
+      push 1  set res
+    end
+  end
+  get r  push R_OLD  add  call pnum  set n
+  get r  load  push X_OLD  get n  call file_get  eqz
+  if
+    get r  load  push X_NEW  call file_del
+    push T_LOST  get m  call say
+    push 0  return
+  end
+  push BIG  get n  call host_replace_source
+  if
+    get r  load  push X_NEW  call file_del
+    push T_NOLOAD  get m  call say
+    push 0  return
+  end
+  get r  push R_NEW  add  get cur  call putn  push 0  store8
+  get res  push 2  eq
+  if
+    push T_NONEWER  get m  call say
+  end
+  get res
+end
+
+// a block's line i: its old content written back (w 0; what the block
+// holds now kept first, for the redo) or the newer one (w 1). 1 done,
+// 2 done but the newer one could not be kept (no redo), 0 not done
+func apply_blk -> i32
+  param i
+  param w
+  local r
+  local m
+  local b
+  local cur
+  local n
+  local res
+  push KIND  push 66  store
+  get i  call row_at  set r
+  get r  push R_MOD  add  set m
+  get r  push R_KEY  add  push 1  add  set b
+  get m  get b  call host_data_size  set cur
+  get cur  push 0  lt
+  if
+    push T_GONE  get m  call say
+    push 1  return
+  end
+  get w
+  if
+    get r  push R_NEW  add  call pnum  set n
+    get r  load  push X_NEW  get n  call file_get  eqz
+    if
+      push T_LOST  get m  call say
+      push 0  return
+    end
+    get m  get b  push BIG  get n  call host_data_write  get n  ne
+    if
+      push T_REFUSED  get m  call say
+      push 0  return
+    end
+    get r  load  push X_NEW  call file_del
+    push 1  return
+  end
+  push 2  set res
+  get cur  call blkmax  le
+  if
+    get cur  eqz
+    if
+      push 1  set res
+    else
+      get cur  get i  call make_room
+      get m  get b  push 0  push BIG  get cur  call host_data_read_at  get cur  eq
+      if
+        get r  load  push X_NEW  get cur  call file_put
+        if
+          push 1  set res
+        end
+      end
+    end
+  end
+  get r  push R_OLD  add  call pnum  set n
+  get r  load  push X_OLD  get n  call file_get  eqz
+  if
+    get r  load  push X_NEW  call file_del
+    push T_LOST  get m  call say
+    push 0  return
+  end
+  get m  get b  push BIG  get n  call host_data_write  get n  ne
+  if
+    get r  load  push X_NEW  call file_del
+    push T_REFUSED  get m  call say
+    push 0  return
+  end
+  get r  push R_NEW  add  get cur  call putn  push 0  store8
+  get res  push 2  eq
+  if
+    push T_NONEWER  get m  call say
+  end
+  get res
+end
+
+// line i's value (old if w is 0, else new) put back into its module
+func apply -> i32
+  param i
+  param w
+  local r
+  get i  call row_at  set r
+  get r  push R_KEY  add  load8  push 35  eq
+  if
+    get i  get w  call apply_blk  return
+  end
+  get r  push R_KEY  add  load8  push 64  eq
+  if
+    get i  get w  call apply_code  return
+  end
+  get r  push R_MOD  add  push K_NAMEK  push LBUF  push 60  call host_cas9_get  push 0  lt
+  if
+    push T_GONE  get r  push R_MOD  add  call say
+    push 1  return
+  end
+  get w
+  if
+    get r  push R_MOD  add  get r  push R_KEY  add  get r  push R_NEW  add  call host_cas10_put
+  else
+    get r  push R_MOD  add  get r  push R_KEY  add  get r  push R_OLD  add  call host_cas10_put
+  end
+  push 1
+end
+
+// line i after an undo or a redo that answered a: its state (done as
+// asked: ok; 2: dropped, no redo; 0: not kept), its files gone if not ok
+func settle
+  param i
+  param a
+  param ok
+  local st
+  get ok  set st
+  get a  push 2  eq
+  if
+    push 47  set st
+  end
+  get a  eqz
+  if
+    push 120  set st
+  end
+  get i  call row_at  push R_ST  add  get st  store8
+  get st  get ok  ne
+  if
+    get i  call files_gone
+  end
+end
+
+// MSG: what was done to line i ("undone: clock x")
+func said
+  param what
+  param i
+  local r
+  local n
+  get i  call row_at  set r
+  push MSG  get what  call scpy  set n
+  push MSG  get n  add  get r  push R_MOD  add  call scpy  get n  add  set n
+  get r  push R_KEY  add  load8  push 35  eq
+  if
+    push MSG  get n  add  push T_BLOCK  call scpy  get n  add  set n
+    push MSG  get n  add  get r  push R_KEY  add  push 1  add  call scpy  drop
+    return
+  end
+  get r  push R_KEY  add  load8  push 64  eq
+  if
+    push MSG  get n  add  push T_CODE  call scpy  drop
+    return
+  end
+  push MSG  get n  add  push 32  store8
+  push MSG  get n  add  push 1  add  get r  push R_KEY  add  call scpy  drop
+end
+
+// the newest line done that is a change (not a point); -1 none
+func newest_done -> i32
+  local i
+  local r
+  push NROW  load  set i
+  block loop
+    get i  push 1  lt  branch 1
+    get i  push 1  sub  set i
+    get i  call row_at  push R_ST  add  load8  push 43  eq
+    if
+      get i  return
+    end
+    jump 0
+  end end
+  push -1
+end
+
+func undo_one -> i32
+  local i
+  call newest_done  set i
+  get i  push 0  lt
+  if
+    push -1  return
+  end
+  push T_UNDID  get i  call said
+  get i  get i  push 0  call apply  push 45  call settle
+  get i
+end
+
+export func rollback_undo -> i32
+  param n
+  local done
+  call load_j
+  push MSG  push 0  store8
+  block loop
+    get done  get n  ge  branch 1
+    call undo_one  push 0  lt  branch 1
+    get done  push 1  add  set done
+    jump 0
+  end end
+  get done  eqz
+  if
+    push T_NOUNDO  push T_NONE  call say
+  else
+    call save_j
+  end
+  get done
+end
+
+export func rollback_redo -> i32
+  param n
+  local done
+  local i
+  local r
+  call load_j
+  push MSG  push 0  store8
+  block loop
+    get done  get n  ge  branch 1
+    push -1  set r
+    push 0  set i
+    block loop
+      get i  push NROW  load  ge  branch 1
+      get i  call row_at  push R_ST  add  load8  push 45  eq
+      if
+        get i  set r
+        push NROW  load  set i
+      else
+        get i  push 1  add  set i
+      end
+      jump 0
+    end end
+    get r  push 0  lt  branch 1
+    push T_REDID  get r  call said
+    get r  get r  push 1  call apply  push 43  call settle
+    get done  push 1  add  set done
+    jump 0
+  end end
+  get done  eqz
+  if
+    push T_NOREDO  push T_NONE  call say
+  else
+    call save_j
+  end
+  get done
+end
+
+export func rollback_mark -> i32
+  param name
+  local r
+  local p
+  call load_j
+  call new_row  set r
+  get r  push R_ST  add  push 109  store8
+  get r  push R_MOD  add  push STAR  call scpy  drop
+  get r  push R_KEY  add  push K_POINT  call scpy  drop
+  get name  load8
+  if
+    get r  push R_OLD  add  get name  push 60  call cpyn  drop
+  else
+    get r  push R_OLD  add  push T_POINTN  call scpy  get r  push R_OLD  add  add  set p
+    get p  get r  load  call putn  push 0  store8
+  end
+  get r  push R_NEW  add  push 0  store8
+  push T_MARKED  get r  push R_OLD  add  call say
+  call save_j
+  get r  load
+end
+
+// every change after line m undone; how many
+func back_to -> i32
+  param m
+  local n
+  local i
+  block loop
+    call newest_done  set i
+    get i  get m  le  branch 1
+    call undo_one  drop
+    get n  push 1  add  set n
+    jump 0
+  end end
+  push T_BACK  get m  call row_at  push R_OLD  add  call say
+  call save_j
+  get n
+end
+
+// the newest point named name; -1 none
+func find_mark -> i32
+  param name
+  local i
+  local r
+  push NROW  load  set i
+  block loop
+    get i  push 1  lt  branch 1
+    get i  push 1  sub  set i
+    get i  call row_at  set r
+    get r  push R_ST  add  load8  push 109  eq  get r  push R_OLD  add  get name  call seq  and
+    if
+      get i  return
+    end
+    jump 0
+  end end
+  push -1
+end
+
+export func rollback_back -> i32
+  param name
+  local m
+  call load_j
+  get name  call find_mark  set m
+  get m  push 0  lt
+  if
+    push -1  return
+  end
+  get m  call back_to
+end
+
+export func rollback_count -> i32
+  call load_j
+  push NROW  load
+end
+
+// how many changes done come after line m
+func after -> i32
+  param m
+  local i
+  local n
+  get m  push 1  add  set i
+  block loop
+    get i  push NROW  load  ge  branch 1
+    get i  call row_at  push R_ST  add  load8  push 43  eq
+    if
+      get n  push 1  add  set n
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get n
+end
+
+// a value at p as shown: [ ] as ( ), empty said so; the address after it
+func putv -> i32
+  param p
+  param v
+  local c
+  local n
+  get v  load8  eqz
+  if
+    get p  push T_EMPTYV  call scpy  get p  add  return
+  end
+  block loop
+    get v  get n  add  load8  set c
+    get c  eqz  branch 1
+    get c  push 91  eq
+    if
+      push 40  set c
+    end
+    get c  push 93  eq
+    if
+      push 41  set c
+    end
+    get p  get c  store8
+    get p  push 1  add  set p
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get p
+end
+
+// Called before each paint: the window's lines, newest first
+export func rollback_tick
+  local p
+  local d
+  local i
+  local r
+  local n
+  local st
+  call load_j
+  push OUT  set p
+  push ASK  load
+  if
+    get p  push T_ASK1  call scpy  get p  add  set p
+    get p  push BACKTO  load  call row_at  push R_OLD  add  call putv  set p
+    get p  push T_ASK2  call scpy  get p  add  set p
+    get p  push BACKTO  load  call after  call putn  set p
+    get p  push 10  store8
+    get p  push 1  add  set p
+    get p  push 200  call confirm_line  get p  add  set p
+    push SELF  push VB  push OUT  get p  push OUT  sub  call host_data_write  drop
+    return
+  end
+  block loop
+    get i  push NROW  load  ge  branch 1
+    get i  call row_at  push R_ST  add  load8  push 109  ne
+    if
+      get n  push 1  add  set n
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get p  push T_HEAD  call scpy  get p  add  set p
+  get p  get n  call putn  set p
+  get p  push T_STEP  call scpy  get p  add  set p
+  push LBUF  push 0  store8
+  push SELF  push K_STEP  push LBUF  push 40  call host_cas10_str  push 1  lt
+  if
+    push LBUF  push D_MINUTE  call scpy  drop
+  end
+  get p  push LBUF  call scpy  get p  add  set p
+  get p  push 10  store8
+  get p  push 1  add  push MSG  call scpy  get p  add  push 1  add  set p
+  get p  push 10  store8
+  get p  push 1  add  push T_BUTTONS  call scpy  get p  add  push 1  add  set p
+  block loop
+    get d  push NROW  load  ge  branch 1
+    get p  push OUT  sub  push OUT_MAX  push 400  sub  ge  branch 1
+    push NROW  load  get d  sub  push 1  sub  call row_at  set r
+    get r  push R_ST  add  load8  set st
+    get p  push 10  store8
+    get p  push 1  add  set p
+    get st  push 109  eq
+    if
+      get p  push 91  store8
+      get p  push 1  add  set p
+      get d  push SEL  load  eq
+      if
+        get p  push 62  store8
+        get p  push 1  add  set p
+      end
+      get p  push T_PTL  call scpy  get p  add  set p
+      get p  get r  push R_OLD  add  call putv  set p
+      get p  push T_PTR  call scpy  get p  add  set p
+    else
+      get p  push 91  store8
+      get p  push 1  add  set p
+      get d  push SEL  load  eq
+      if
+        get p  push 62  store8
+        get p  push 1  add  set p
+      end
+      get p  push 32  store8
+      get p  push 1  add  get r  load  call putn  set p
+      get p  push 32  store8
+      get p  push 1  add  set p
+      get st  push 45  eq
+      if
+        get p  push T_UNDONE  call scpy  get p  add  set p
+      end
+      get st  push 47  eq
+      if
+        get p  push T_LEFT  call scpy  get p  add  set p
+      end
+      get st  push 120  eq  get r  push R_OLD  add  load8  push 109  ne  get r  push R_KEY  add  load8  push 64  ne  or  and
+      if
+        get p  push T_NOTKEPT  call scpy  get p  add  set p
+      end
+      get p  get r  push R_MOD  add  call putv  set p
+      get r  push R_KEY  add  load8  push 35  eq
+      if
+        get p  push T_BLOCK  call scpy  get p  add  set p
+        get p  get r  push R_KEY  add  push 1  add  call putv  set p
+      else
+        get r  push R_KEY  add  load8  push 64  eq
+        if
+          get p  push T_CODE  call scpy  get p  add  set p
+        else
+          get p  push 32  store8
+          get p  push 1  add  get r  push R_KEY  add  call putv  set p
+        end
+      end
+      get p  push 58  store8
+      get p  push 1  add  push 32  store8
+      get p  push 2  add  get r  push R_OLD  add  call putv  set p
+      get p  push T_ARROW  call scpy  get p  add  set p
+      get p  get r  push R_NEW  add  call putv  set p
+      get r  call filed
+      if
+        get p  push T_BYTES  call scpy  get p  add  set p
+      end
+      get p  push 32  store8
+      get p  push 1  add  push 93  store8
+      get p  push 2  add  set p
+    end
+    get d  push 1  add  set d
+    jump 0
+  end end
+  push SELF  push VB  push OUT  get p  push OUT  sub  call host_data_write  drop
+end
+
+// the chosen line (0 the newest) as a line number in the journal; -1
+func chosen -> i32
+  push SEL  load  push 0  lt  push SEL  load  push NROW  load  ge  or
+  if
+    push -1  return
+  end
+  push NROW  load  push SEL  load  sub  push 1  sub
+end
+
+// asked: back to the chosen point
+func ask_back
+  local i
+  call chosen  set i
+  get i  push 0  lt
+  if
+    return
+  end
+  get i  call row_at  push R_ST  add  load8  push 109  ne
+  if
+    return
+  end
+  push BACKTO  get i  store
+  push ASK  push 1  store
+end
+
+// A click: (which button, 0 first; the line). While asked, line 1 is the
+// answer row. Else line 2 is undo / redo / mark, a journal line from 3.
+export func rollback_click
+  param col
+  param row
+  local r
+  call load_j
+  push ASK  load
+  if
+    get row  push 1  eq
+    if
+      get col  call confirm_tap  set r
+      get r  push 1  eq
+      if
+        push ASK  push 0  store
+        push BACKTO  load  call back_to  drop
+      end
+      get r  eqz
+      if
+        push ASK  push 0  store
+      end
+    end
+    return
+  end
+  get row  push 2  eq
+  if
+    get col  eqz
+    if
+      push 1  call rollback_undo  drop
+    end
+    get col  push 1  eq
+    if
+      push 1  call rollback_redo  drop
+    end
+    get col  push 2  eq
+    if
+      push T_NONE  call rollback_mark  drop
+    end
+    return
+  end
+  get row  push 3  push NROW  load  call list_tap  set r
+  get r  push 0  lt
+  if
+    return
+  end
+  push SEL  get r  store
+  get col  push 1  eq
+  if
+    call ask_back
+  end
+end
+
+// Keys: u undo, r redo, m a point; the list module's move the choice;
+// Enter on a point asks to go back to it; Esc closes
+export func rollback_key -> i32
+  param ch
+  local r
+  call load_j
+  push ASK  load
+  if
+    get ch  call confirm_key  set r
+    get r  push 1  eq
+    if
+      push ASK  push 0  store
+      push BACKTO  load  call back_to  drop
+    end
+    get r  eqz
+    if
+      push ASK  push 0  store
+    end
+    push 1  return
+  end
+  get ch  push 27  eq
+  if
+    push SELF  call desktop_close  drop
+    push 1  return
+  end
+  get ch  push 117  eq
+  if
+    push 1  call rollback_undo  drop
+    push 1  return
+  end
+  get ch  push 114  eq
+  if
+    push 1  call rollback_redo  drop
+    push 1  return
+  end
+  get ch  push 109  eq
+  if
+    push T_NONE  call rollback_mark  drop
+    push 1  return
+  end
+  push NROW  load  eqz
+  if
+    push 0  return
+  end
+  push SEL  load  push NROW  load  get ch  call list_key  set r
+  get r  push 0  ge
+  if
+    push SEL  get r  store
+    push 1  return
+  end
+  get r  push -2  eq
+  if
+    call ask_back
+    push 1  return
+  end
+  get r  push -3  eq
+  if
+    push SELF  call desktop_close  drop
+    push 1  return
+  end
+  push 0
+end
+
+// data info
+//| Rollback and restore (2026-11-25)
+//|
+//| STEP 1 BUILT (2026-12-22): a journal of FOOTER changes, undo, redo
+//| and restore points (read this module's top). The shell tells the
+//| module that provides footer_changed(module, key, old, new) each key
+//| a module's footer changed, once a save, before the files are
+//| written (shell_host.c: note_change, notes_tell; one look in the
+//| kernel's names a change when nothing listens). The journal is this
+//| module's block `journal`, readable lines; the window lists the
+//| changes newest first with [ undo ] [ redo ] [ mark a point ].
+//| STEP 2 BUILT (2026-12-22): DATA BLOCKS and a point at each start.
+//| The shell tells the module that provides block_changed(module,
+//| block, bytes) BEFORE a saved block gets new content through
+//| host_data_write, at its first change since the last save
+//| (shell_host.c block_tell; one look in the kernel's names when
+//| nothing listens; never a working block, never the listener's own
+//| write). The old content is read then (host_data_read_at: memory, or
+//| the module's file for a large block left there) and kept WHOLE as a
+//| file, ROLLBACK/B<number>.OLD (not a diff of lines: a later step if
+//| the card's room ever matters). Clamps: block_bytes 262144 (a larger
+//| block: "too big", listed, not kept), keep_bytes 4194304 in all (the
+//| oldest given up first). Folded by the step as keys are: one kept
+//| content a block a step. Undo keeps what the block holds now
+//| (B<number>.NEW), writes the old back; redo the other way. Never
+//| kept: working blocks, export's `secret_blocks`, `skip_blocks`, a
+//| module's `forward`. The first change after a start makes the point
+//| "boot N" first (the working block ~up tells a start; nothing runs at
+//| a start for it).
+//| KNOWN: a module that holds its text in its own memory (not read
+//| from its block again) shows an undone block only when it next reads
+//| it (WHAT IS RUNNING, below). ROLLBACK/ files whose journal is gone
+//| (rollback.nb replaced by an unzip) are left: a new line of the same
+//| number writes over them.
+//| STEP 3 BUILT (2026-12-22): CODE FILES and THINNING. The shell tells
+//| the module that provides module_changed(module, bytes, was) when
+//| text loaded from source takes a module's place (shell_host.c
+//| module_tell in shell_load_source: host_load_source and
+//| host_replace_source, so the IDE's SAVE, the terminal's new, the
+//| agent's write and edit, a received or saved-as module): was 1 BEFORE
+//| the old one is unloaded (its file still read with host_mod_text),
+//| was 0 after a new one loaded; never a temporary run, never the
+//| listener's own load; one look in the kernel's names when nothing
+//| listens. The old file is kept whole as ROLLBACK/C<number>.OLD; the
+//| line's key is @code. Undo keeps the file of now (C<number>.NEW) and
+//| loads the old text again with host_replace_source; redo the other
+//| way. WHY THAT WAY and not the file written into MODULES and a
+//| rescan: a rescan only takes files that are new, the loaded module
+//| would have to be deleted first (a card that fails midway leaves no
+//| module), and the loader's checker would not see the text before it
+//| replaces what runs. host_replace_source is the one door the agent's
+//| edit and undo already use: checked, the same file kept, one call.
+//| A module MADE is listed (made -> N bytes); its undo is the trash's
+//| (step 4). While a code line is the module's newest (same step), its key
+//| and block changes are part of it (no lines of their own). Clamps:
+//| code_bytes 1048576 (larger: "too big", listed), under keep_bytes.
+//| Never kept: skip_modules, this module, a fenced module's code
+//| (loading it again would make it the system's).
+//| Thinning: when a new line finds `most` lines, or new content would
+//| pass keep_bytes, the history before the fresh_points-th newest point
+//| (2) is folded first: dropped lines go, each key, block or code keeps
+//| one line between two points. Then the oldest goes as before.
+//| KNOWN: a replace whose new text does not load leaves the old module
+//| unloaded (the shell's way) with its line in the journal: undo loads
+//| it again. A window open on a module whose code is put back is the
+//| desktop's to draw again (as after an IDE SAVE).
+//| STEP 4 BUILT (2026-12-22), modules only: A POINT AT EACH UPDATE (the
+//| start's point is named "update N" when this start's kept log,
+//| host_log_text, has the merge's line "[update] N new, M merged";
+//| looked at once a start, at the first change; footer `updates`) and A
+//| MADE MODULE UNDONE (trash_put: its file in the trash; redo:
+//| trash_restore, new in trash.nb; nothing kept here). Read this
+//| module's top for what is not seen and why.
+//| LEFT, the later steps: restore at boot before the modules load
+//| (this module's top says what it needs: a call from the shell before
+//| the modules load, a file on the card to ask with, values put back
+//| with no module loaded), the files an update's merge or an unzip
+//| replaces (the shell tells no one), a line for a module the person
+//| put in the trash (the shell tells no one of a delete), thinning by
+//| age (per hour for the week, per day after), a diff of a block's
+//| lines in place of the whole, the checksum identity of a module that
+//| is gone, telling the clock and the bar after a rollback.
+//|
+//| Every module keeps its own Cas10 footer and its own blocks, as now:
+//| they stay the truth. This module only keeps what CHANGED: a journal
+//| of the dirty keys and blocks each save writes (shell_cas10_flush
+//| tells it, by name, before writing: module, key or block, old value,
+//| new value). Nothing central, no copy of the system.
+//|
+//| Why it is tiny: a save is a few keys (x, y, open, scroll_y, a
+//| colour) of a few bytes each. A data block that changed is text in
+//| lines, so only the lines that changed are kept (a small diff), even
+//| for saved data (a note, a log, a picture's changed rows).
+//|
+//| What it does:
+//|   undo / redo     write old (or new) values back into the modules'
+//|                   own footers and blocks, newest first, n steps or
+//|                   to a time; a new change after an undo starts a
+//|                   new branch
+//|   restore points  named marks, and one at each boot and update
+//|   reset system    every module back to a restore point in one go
+//|                   (the journal walked back); from boot too
+//|                   (rollback=NAME in cmdline.txt, or safe mode) when
+//|                   a change broke the desktop
+//|   code            the file an update, a forge SAVE or the trash
+//|                   replaced or removed is kept whole, so undoing a
+//|                   module's update or delete is one more step
+//|   keep            so many days or so much space; oldest first out
+//|   granularity     the user picks the step (wanted 2026-11-25):
+//|                   every change, or one step a minute, an hour, a
+//|                   day; changes inside one step are folded together
+//|                   (the oldest old value, the newest new value), so
+//|                   coarse steps keep the journal even smaller.
+//|                   Chosen in this module's footer (`step: minute`,
+//|                   `hour`, `day`, `change`) and changeable any time:
+//|                   minute while working on something fiddly, day
+//|                   for everyday use. A module's own footer can ask
+//|                   for finer steps for itself (`rollback_step:
+//|                   change`, e.g. the forge or a document) while the
+//|                   rest of the system stays at the coarse setting.
+//|                   Older history thins out on its own: per change
+//|                   for today, per hour for the week, per day after.
+//|   a module that is gone (2026-11-25): footer changes need their
+//|                   module; they are never turned into a module by
+//|                   themselves (a footer without code is nothing).
+//|                   - deleted inside NEos (the trash, host_mod_delete,
+//|                     an update that removed it): the journal holds
+//|                     the whole file at that step, so going back past
+//|                     the delete brings the file back first, then the
+//|                     older footer and block changes land on it
+//|                   - gone without NEos knowing (deleted on a PC, the
+//|                     card swapped): its entries are skipped, listed
+//|                     as "not restored: <module> is gone", and kept
+//|                     as orphans in case it comes back; they apply
+//|                     only to the SAME module (the journal keeps an
+//|                     identity per module: its first-save checksum),
+//|                     never to a different one that took its name
+//|                   - orphans age out with the rest of the journal
+//|                   - a restored file goes back to where it came from
+//|                     (MODULES, or the foreign folder and its own
+//|                     domain): a rollback never promotes a module
+//| A window lists the steps (when, module, what), Undo, Redo, the
+//| restore points. Details in the roadmap, Reliability.
+//|
+//| WHAT GOES FORWARD: NEVER ROLLED BACK (asked for 2026-11-29: "the
+//| time should update after the rollback to current time")
+//| A rollback puts back what the person made or set: footers, blocks,
+//| code. It must not put back anything that only moves forward in the
+//| real world. Where other systems got this wrong, and what NEos has
+//| of the same kind:
+//|
+//|   TIME. The Pi has no battery clock. Linux on the Pi keeps the last
+//|   time in a file (fake-hwclock) and loads it at boot; if that file
+//|   goes back, the clock goes back: certificates read as not yet
+//|   valid, logs out of order, timers wrong. In NEos: the wall clock
+//|   (clocksync: host_time_unix), the time zone rules (tz, dst), the
+//|   uptime and the last-known-time kept for the next boot are never
+//|   in the journal. After a rollback the clock shows the time NOW,
+//|   and the clock and taskbar windows are told (host_on_change) so
+//|   they redraw at once. Times written INTO restored data (a "last
+//|   changed", a log line's time) stay as they were: they say when
+//|   that thing happened, which a rollback does not change.
+//|   The journal itself is ordered by a counter that only goes up
+//|   (one per step, kept forward), not by the clock: before the first
+//|   time server answer the clock is "since boot", and two boots can
+//|   both start at 00:00. "Back to 14:00" uses the clock only once it
+//|   is known; else a step number or a restore point.
+//|
+//|   ANYTHING COUNTED BY TIME. Timers and schedules (a reminder, an
+//|   hourly SNTP ask, cron-like modules) are worked out again from
+//|   the time now: a missed one is not fired once per lost hour, and
+//|   none waits for a time that already passed. The guard's "proving
+//|   for 30 s / trusted after 300 s" counts real seconds since the
+//|   module came: a rollback does not give a module back the time it
+//|   had, nor take it away; refusals since are kept (below).
+//|
+//|   SECURITY STATE (the same as phones' and secure boot's
+//|   "anti-rollback": a version counter that only goes up, so an old
+//|   version with a known hole cannot come back):
+//|   - domain numbers: fresh, never reused (domainroll); a rollback
+//|     never brings back an old number or an old share list
+//|   - trust: never promotes (above), and never undoes a distrust: a
+//|     module the person fenced, distrusted or deleted for safety
+//|     stays so, unless the person does it again by hand
+//|   - the guard's clamps, refusals and history, the watchdog's and
+//|     the canary's logs: forward only (they are the record of what
+//|     happened; rolling them back would hide it)
+//|   - keys and secrets: a wifi password or API key that was changed
+//|     (perhaps because it leaked) never comes back (wifisave)
+//|   - the CA roots (ca_roots: which certificates are trusted) and the
+//|     random seed: forward only; an old seed repeats old numbers
+//|   - code that fixed a hole: an update can say `min_version: N` and
+//|     a rollback of that module's code stops at N (it warns; the
+//|     person can still go further by hand, knowingly)
+//|   - the update record: which update zips were applied is kept, so
+//|     the next boot does not apply the same update again on top of
+//|     the rollback, nor think the older module is newer
+//|
+//|   THE JOURNAL ITSELF. A rollback is one more step in it (a new
+//|   branch), never an erase: undoing the rollback is always possible.
+//|
+//|   WHAT THE PERSON MADE SINCE. Documents and notes written after the
+//|   restore point (todo, the IDE's source, a picture) are kept apart
+//|   from settings: "reset system" puts back settings and code, and
+//|   asks before it touches the person's own work (Windows System
+//|   Restore does the same: documents are left alone).
+//|
+//|   WHAT IS RUNNING. A module's state in memory would write its old
+//|   values over the restored ones at its next save. So: the modules
+//|   a rollback touches are paused, their files written, then they
+//|   are loaded again (or told: host_on_change) before anything runs.
+//|   Open network connections (conntemp slots) are closed, not rolled
+//|   back; wifi stays joined; USB devices, the screen and the card are
+//|   the real world: settings for them (screenfit, config.txt) are put
+//|   back and applied again, the hardware is not.
+//|
+//|   HOW A MODULE SAYS IT: a footer key `forward: KEY KEY BLOCK ...`
+//|   lists its keys and blocks the journal never rolls back (the
+//|   guard's log, the clock's tz rules once set, a counter). Working
+//|   blocks (named ~...) are never saved, so never journaled. The
+//|   kernel's own (time, domains, seed, journal counter) are forward
+//|   by nature, outside every module.
+//|
+//|   TEST, when it is built: change things, roll back, check the clock
+//|   shows now, the guard log still holds the newest entries, a
+//|   distrusted module stays fenced, an applied update is not applied
+//|   again, a rolled-back module running in memory shows the old value
+//|   after its next save.
+//|
+//| The full system copy (the recovery image) is its own module:
+//| recovery (the person, 2026-12-06: "rollback and system recovery are
+//| going to be separate"). Rollback is undo inside a running system;
+//| recovery brings the whole system back when it is lost or broken.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 150                               
+// y: 70                                
+// w: 560                               
+// h: 340                               
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 70 96 120                
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map: 00000000080018003FF87FF83FF8180C080400040004000C0FF80FF000000000
+// icon_map_color: 236 242 250          
+// group:                               
+// view: show ~list                     
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              
+// button_rows: 2                       
+// button_fill: 1                       
+// step: minute                         
+// most: 200                            
+// skip: open focus scroll_y scroll_x panel_tab full_was next held applied used last
+// skip_modules: guard timesync sys_canary sys_watchdog
+// next: 1                              
+// block_bytes: 262144                  
+// code_bytes: 1048576                  
+// fresh_points: 2                      
+// keep_bytes: 4194304                  
+// skip_blocks:                         
+// boots: 0                             
+// updates: 0                           
+// stub: Rollback next: restore at boot (needs the shell, see its top), diffs

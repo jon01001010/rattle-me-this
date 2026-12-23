@@ -1,0 +1,994 @@
+// cas9: 1
+// name: sheet
+// version: 2
+// category: app
+// description: a spreadsheet: 8 columns, rows that grow to 512, whole-number formulas (=A1+B2, SUM(A1:A5)); its cells kept in table.nb; New, Save as, Open through doc.nb
+// format: nb
+// decoder: kernel
+// memory: 9
+// init:
+// tick: sheet_tick
+// key: sheet_key
+// click: sheet_click
+// button: sheet_button
+// public: sheet_tick sheet_key sheet_click sheet_button sheet_launch
+// host:
+// extern i32 host_data_read_at(i32, i32, i32, i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern void host_cas10_put(i32, i32, i32)
+// extern i32 host_cas10_str(i32, i32, i32, i32)
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+// extern i32 field_key(buf, i32, out, i32, i32)
+// extern i32 field_show(buf, i32, out, i32, i32)
+// extern void field_put(out, i32, str, i32, i32)
+// extern i32 exprcalc_calc(str)
+// extern i32 exprcalc_calc_error()
+// extern i32 table_open(str, i32)
+// extern i32 table_clear(i32)
+// extern i32 table_insert(i32)
+// extern i32 table_rows(i32)
+// extern i32 table_put(i32, i32, i32, str)
+// extern i32 table_text(i32, i32, i32, out, i32)
+// extern i32 table_row(i32, i32, out, i32)
+// extern i32 doc_new(str)
+// extern i32 doc_open(str, str)
+// extern i32 doc_save_as(str, str)
+// extern i32 doc_module(str, out, i32)
+// extern i32 doc_block(str, out, i32)
+// extern i32 doc_files(str, out, i32)
+// extern i32 doc_list(str, i32, out, i32)
+// extern i32 desktop_open(str)
+//
+// A SPREADSHEET (the person, 2026-12-07: "lets do a small spreadsheet,
+// with doc.nb hooks"; 2026-12-17: "Sheet.nb should have a better way to
+// make it. Attic folder", "table.nb"), put together from parts that are
+// there: the cells are a table of table.nb (named "sheet": a text a
+// cell, 8 columns, rows added at the end up to 512), the grid is
+// winedit's button rows (a tap picks a cell; the scroller moves a long
+// grid), a cell is typed into with field.nb, a formula is worked out by
+// exprcalc.nb (whole numbers: + - * / % **, comparisons, ?:, abs min
+// max gcd sqrt pow), and the work is kept through doc.nb like every
+// editor's.
+//
+// A cell is text, a whole number, or a formula: `=` then an expression
+// where a cell's name (A1 .. H512) stands for its value and SUM(A1:B3)
+// for the sum of a block of cells. A text cell counts as 0. A formula
+// that cannot be worked out, or that reaches itself, shows #ERR.
+//
+// Keys: typing goes into the chosen cell (the first letter typed on a
+// cell just picked starts it afresh; Backspace edits what is there); Enter keeps it and goes down,
+// Tab keeps it and goes right, Esc puts it back as it was, Up/Down move
+// (keeping what was typed). Down or Enter on the last row adds a row. A
+// tap on a cell keeps what was typed and picks that cell.
+//
+// The work (doc.nb): one line a cell that is not empty, `A1=text`, in
+// the draft (this module's block `draft`) or in a saved sheet's block
+// `text`. Each kept cell is written at once. A sheet read again has the
+// rows its cells need (at least the footer's `rows`). Toolbar: NEW (an
+// empty sheet), SAVE-AS (a sheet of its own, named by cell A1, in the
+// group sheet_files; the sheet is then on it; a taken name is refused,
+// the status line says so: rename A1), OPEN (the saved sheets, a
+// button each). A saved sheet opens here again (its decoder is this
+// module: sheet_launch); without it, it reads as its lines.
+//
+// Footer keys:
+//   cols   the columns shown, 1 to 8 (8; the watch's profile 5)
+//   rows   the rows a new or short sheet has (9)
+
+const CT 4096
+const TMP 4700
+const ROWB 5000
+const ROWB_N 600
+const FLD 10000
+const FLD_N 80
+const LINE 10200
+const EXP 26000
+const TGT 32000
+const TGTOLD 32100
+const BLK 32200
+const NAMEB 32300
+const PICK 32500
+const SEL 32600
+const LOADNEED 32604
+const ERRF 32608
+const FRESH 32612
+const TIDP 32616
+const REFL 32620
+const CLEAN 32624
+const COLS 32628
+const MINR 32632
+const VB 32700
+const NUMB 32800
+const OUT 65536
+const OUT_MAX 130000
+const RAW 200000
+const RAW_MAX 290000
+const NCOL 8
+const MAXROW 512
+const ROW0 3
+string SELF "sheet"
+string GRID "~grid"
+string FILES "~files"
+string K_VIEW "view"
+string K_COLS "cols"
+string K_ROWS "rows"
+string V_GRID "show ~grid"
+string V_FILES "show ~files"
+string D_NAME "sheet"
+string T_FILE "File: "
+string T_NEW "a new sheet (SAVE-AS keeps it)"
+string T_ERR "#ERR"
+string HEAD "Open a sheet:"
+string NONE "(no saved sheets yet)"
+string BACK "[ Back ]"
+string EMPTY ""
+
+// the sheet's table (found again by its name after a park)
+func tid -> i32
+  push TIDP  load  eqz
+  if
+    push TIDP  push SELF  push NCOL  call table_open  push 1  add  store
+  end
+  push TIDP  load  push 1  sub
+end
+
+func rows -> i32
+  local n
+  call tid  call table_rows  set n
+  get n  push 0  lt
+  if
+    push 0  return
+  end
+  get n
+end
+
+// copy s to at: the end of it
+func put -> i32
+  param at
+  param s
+  local c
+  block loop
+    get s  load8  set c
+    get at  get c  store8
+    get c  eqz  branch 1
+    get at  push 1  add  set at
+    get s  push 1  add  set s
+    jump 0
+  end end
+  get at
+end
+
+func putc -> i32
+  param at
+  param c
+  get at  get c  store8
+  get at  push 1  add  push 0  store8
+  get at  push 1  add
+end
+
+// a whole number as text at `at`: the end
+func putn -> i32
+  param at
+  param v
+  local n
+  local i
+  get v  push 0  lt
+  if
+    get at  push 45  call putc  set at
+    push 0  get v  sub  set v
+  end
+  block loop
+    push NUMB  get n  add  get v  push 10  rem_u  push 48  add  store8
+    get n  push 1  add  set n
+    get v  push 10  div_u  set v
+    get v  eqz  branch 1
+    jump 0
+  end end
+  get n  set i
+  block loop
+    get i  eqz  branch 1
+    get i  push 1  sub  set i
+    get at  push NUMB  get i  add  load8  call putc  set at
+    jump 0
+  end end
+  get at
+end
+
+// a cell's name (A1 .. H512) at `at`: the end
+func putref -> i32
+  param at
+  param i
+  get at  get i  push NCOL  rem_u  push 65  add  call putc  set at
+  get at  get i  push NCOL  div_u  push 1  add  call putn
+end
+
+func streq -> i32
+  param a
+  param b
+  local c
+  block loop
+    get a  load8  set c
+    get c  get b  load8  ne
+    if
+      push 0  return
+    end
+    get c  eqz  branch 1
+    get a  push 1  add  set a
+    get b  push 1  add  set b
+    jump 0
+  end end
+  push 1
+end
+
+func is_word -> i32
+  param c
+  get c  push 97  ge  get c  push 122  le  and
+  get c  push 65  ge  get c  push 90  le  and  or
+  get c  push 48  ge  get c  push 57  le  and  or
+  get c  push 95  eq  or
+end
+
+// a cell's name at p (A1 .. H512, either case): its index (row * 8 +
+// column) and its length in REFL, else -1
+func ref_at -> i32
+  param p
+  local c
+  local d
+  local r
+  local n
+  get p  load8  set c
+  get c  push 97  ge  if  get c  push 32  sub  set c  end
+  get c  push 65  lt  get c  push 72  gt  or
+  if
+    push -1  return
+  end
+  get p  push 1  add  load8  set d
+  get d  push 49  lt  get d  push 57  gt  or
+  if
+    push -1  return
+  end
+  push 1  set n
+  block loop
+    get p  get n  add  load8  set d
+    get d  push 48  lt  get d  push 57  gt  or  branch 1
+    get n  push 4  ge
+    if
+      push -1  return
+    end
+    get r  push 10  mul  get d  push 48  sub  add  set r
+    get n  push 1  add  set n
+    jump 0
+  end end
+  // not part of a longer name (B1x), not past the last row
+  get d  call is_word  get r  push MAXROW  gt  or
+  if
+    push -1  return
+  end
+  push REFL  get n  store
+  get r  push 1  sub  push NCOL  mul  get c  push 65  sub  add
+end
+
+// a cell's number: a whole number written there, a formula's value;
+// text and empty are 0
+func eval -> i32
+  param i
+  param depth
+  local p
+  local v
+  local neg
+  local c
+  get depth  push 8  gt
+  if
+    push ERRF  push 1  store
+    push 0  return
+  end
+  push CT  get depth  push 64  mul  add  set p
+  call tid  get i  push NCOL  div_u  get i  push NCOL  rem_u  get p  push 64  call table_text  push 1  lt
+  if
+    push 0  return
+  end
+  get p  load8  push 61  eq
+  if
+    get p  push 1  add  get depth  call formula  return
+  end
+  get p  load8  push 45  eq
+  if
+    push 1  set neg
+    get p  push 1  add  set p
+  end
+  get p  load8  push 48  lt  get p  load8  push 57  gt  or
+  if
+    push 0  return
+  end
+  block loop
+    get p  load8  set c
+    get c  push 48  lt  get c  push 57  gt  or  branch 1
+    get v  push 10  mul  get c  push 48  sub  add  set v
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get neg
+  if
+    push 0  get v  sub  return
+  end
+  get v
+end
+
+// the sum of the block of cells from a to b (rows past the sheet's last
+// are empty)
+func sum -> i32
+  param a
+  param b
+  param depth
+  local r
+  local col
+  local last
+  local t
+  get b  push NCOL  div_u  set last
+  call rows  push 1  sub  set r
+  get last  get r  gt
+  if
+    get r  set last
+  end
+  get a  push NCOL  div_u  set r
+  block loop
+    get r  get last  gt  branch 1
+    get a  push NCOL  rem_u  set col
+    block loop
+      get col  get b  push NCOL  rem_u  gt  branch 1
+      get t  get r  push NCOL  mul  get col  add  get depth  push 1  add  call eval  add  set t
+      get col  push 1  add  set col
+      jump 0
+    end end
+    get r  push 1  add  set r
+    jump 0
+  end end
+  get t
+end
+
+// a formula's value: each cell name becomes its value, SUM(X1:Y9) the
+// sum of the block, then exprcalc works it out. ERRF set on a fault.
+func formula -> i32
+  param s
+  param depth
+  local o
+  local q
+  local c
+  local a
+  local b
+  local r
+  local t
+  local s0
+  get depth  push 7  ge
+  if
+    push ERRF  push 1  store
+    push 0  return
+  end
+  get s  set s0
+  push EXP  get depth  push 600  mul  add  set o
+  get o  set q
+  get q  push 0  store8
+  block loop
+    get s  load8  set c
+    get c  eqz  branch 1
+    get q  get o  sub  push 560  ge
+    if
+      push ERRF  push 1  store
+      push 0  return
+    end
+    // SUM(X1:Y9)
+    get c  push 32  or  push 115  eq
+    get s  push 1  add  load8  push 32  or  push 117  eq  and
+    get s  push 2  add  load8  push 32  or  push 109  eq  and
+    get s  push 3  add  load8  push 40  eq  and
+    if
+      get s  push 4  add  set t
+      get t  call ref_at  set a
+      get a  push 0  ge
+      if
+        get t  push REFL  load  add  set t
+        get t  load8  push 58  eq
+        if
+          get t  push 1  add  set t
+          get t  call ref_at  set b
+          get b  push 0  ge
+          if
+            get t  push REFL  load  add  set t
+            get t  load8  push 41  eq
+            if
+              get q  push 40  call putc  set q
+              get q  get a  get b  get depth  call sum  call putn  set q
+              get q  push 41  call putc  set q
+              get t  push 1  add  set s
+              jump 5
+            end
+          end
+        end
+      end
+    end
+    // a cell's name (not inside a longer word)
+    get s  call ref_at  set a
+    get a  push 0  ge
+    if
+      get s  get s0  eq
+      if
+        push 0  set b
+      else
+        get s  push 1  sub  load8  call is_word  set b
+      end
+      get b  eqz
+      if
+        get s  push REFL  load  add  set s
+        get q  push 40  call putc  set q
+        get q  get a  get depth  push 1  add  call eval  call putn  set q
+        get q  push 41  call putc  set q
+        jump 2
+      end
+    end
+    // anything else, letters made small (exprcalc's names are small)
+    get c  push 65  ge  get c  push 90  le  and
+    if
+      get c  push 32  add  set c
+    end
+    get q  get c  call putc  set q
+    get s  push 1  add  set s
+    jump 0
+  end end
+  get o  call exprcalc_calc  set r
+  call exprcalc_calc_error
+  if
+    push ERRF  push 1  store
+    push 0  return
+  end
+  get r
+end
+
+// rows added until the sheet has n (512 at most)
+func need_rows
+  param n
+  block loop
+    call rows  get n  ge  branch 1
+    call tid  call table_insert  push 0  lt  branch 1
+    jump 0
+  end end
+end
+
+// the footer's numbers: the columns shown, the rows a short sheet has
+func dials
+  local v
+  push SELF  push K_COLS  push 0  push NCOL  call host_cas10_num  set v
+  get v  push 1  lt
+  if
+    push 1  set v
+  end
+  get v  push NCOL  gt
+  if
+    push NCOL  set v
+  end
+  get v  push COLS  load  ne
+  if
+    push COLS  get v  store
+    push CLEAN  push 0  store
+  end
+  push SELF  push K_ROWS  push 0  push 9  call host_cas10_num  set v
+  get v  push 1  lt
+  if
+    push 1  set v
+  end
+  get v  push MAXROW  gt
+  if
+    push MAXROW  set v
+  end
+  get v  push MINR  load  ne
+  if
+    push MINR  get v  store
+    push CLEAN  push 0  store
+  end
+end
+
+// the chosen cell's text into the typing line
+func to_field
+  call tid  push SEL  load  push NCOL  div_u  push SEL  load  push NCOL  rem_u  push TMP  push 64  call table_text  drop
+  push FLD  push FLD_N  push TMP  push 63  push 0  call field_put
+end
+
+// the work's lines into the table
+func load
+  local n
+  local i
+  local k
+  local c
+  local e
+  push SELF  push TGT  push 64  call doc_module  drop
+  push SELF  push BLK  push 32  call doc_block  drop
+  call tid  call table_clear  drop
+  push MINR  load  call need_rows
+  push TGT  push BLK  push 0  push RAW  push RAW_MAX  call host_data_read_at  set n
+  get n  push 0  lt
+  if
+    push 0  set n
+  end
+  push RAW  get n  add  push 0  store8
+  push 0  set i
+  block loop
+    get i  get n  ge  branch 1
+    // the line's end, made a 0 so the cell's text can be handed over
+    get i  set e
+    block loop
+      get e  get n  ge  branch 1
+      push RAW  get e  add  load8  push 10  eq  branch 1
+      get e  push 1  add  set e
+      jump 0
+    end end
+    push RAW  get e  add  push 0  store8
+    push RAW  get i  add  call ref_at  set k
+    get k  push 0  ge
+    if
+      push RAW  get i  add  push REFL  load  add  load8  push 61  eq
+      if
+        get k  push NCOL  div_u  push 1  add  call need_rows
+        call tid  get k  push NCOL  div_u  get k  push NCOL  rem_u  push RAW  get i  add  push REFL  load  add  push 1  add  call table_put  drop
+      end
+    end
+    get e  push 1  add  set i
+    jump 0
+  end end
+  push TGTOLD  push TGT  call put  drop
+  push LOADNEED  push 0  store
+  push CLEAN  push 0  store
+  push SEL  load  push NCOL  div_u  call rows  ge
+  if
+    push SEL  push 0  store
+  end
+  call to_field
+end
+
+// the table into the work (one line a cell that is not empty)
+func save
+  local r
+  local c
+  local n
+  local q
+  local p
+  local e
+  local more
+  push RAW  set q
+  call rows  set n
+  block loop
+    get r  get n  ge  branch 1
+    get q  push RAW  sub  push RAW_MAX  push 700  sub  gt  branch 1
+    call tid  get r  push ROWB  push ROWB_N  call table_row  drop
+    push ROWB  set p
+    push 0  set c
+    block loop
+      get c  push NCOL  ge  branch 1
+      get p  set e
+      block loop
+        get e  load8  eqz  branch 1
+        get e  load8  push 9  eq  branch 1
+        get e  push 1  add  set e
+        jump 0
+      end end
+      get e  load8  push 9  eq  set more
+      get e  push 0  store8
+      get p  load8
+      if
+        get q  get r  push NCOL  mul  get c  add  call putref  set q
+        get q  push 61  call putc  set q
+        get q  get p  call put  set q
+        get q  push 10  call putc  set q
+      end
+      get more  eqz  branch 1
+      get e  push 1  add  set p
+      get c  push 1  add  set c
+      jump 0
+    end end
+    get r  push 1  add  set r
+    jump 0
+  end end
+  push TGT  push BLK  push RAW  get q  push RAW  sub  call host_data_write  drop
+end
+
+// what was typed becomes the chosen cell's, kept at once
+func keep
+  push FLD  push 79  add  push 0  store8
+  call tid  push SEL  load  push NCOL  div_u  push SEL  load  push NCOL  rem_u  push FLD  push 16  add  call table_put  drop
+  push CLEAN  push 0  store
+  call save
+end
+
+func pick
+  param i
+  get i  push 0  lt
+  if
+    return
+  end
+  get i  push NCOL  div_u  call rows  ge  get i  push NCOL  rem_u  push COLS  load  ge  or
+  if
+    return
+  end
+  push SEL  get i  store
+  push FRESH  push 1  store
+  push CLEAN  push 0  store
+  call to_field
+end
+
+// the cell under s; on the last row a row is added first
+func down
+  param s
+  get s  push NCOL  div_u  push 2  add  call need_rows
+  get s  push NCOL  add  call pick
+end
+
+func is_grid -> i32
+  push SELF  push K_VIEW  push VB  push 32  call host_cas10_str  drop
+  push VB  push V_FILES  call streq  eqz
+end
+
+export func sheet_tick
+  local q
+  local r
+  local c
+  local n
+  local p
+  local e
+  local more
+  local v
+  call is_grid  eqz
+  if
+    return
+  end
+  push SELF  push TGT  push 64  call doc_module  drop
+  call dials
+  push LOADNEED  load  push TGT  push TGTOLD  call streq  eqz  or
+  if
+    call load
+  end
+  push CLEAN  load
+  if
+    return
+  end
+  push OUT  push T_FILE  call put  set q
+  push TGT  push SELF  call streq
+  if
+    get q  push T_NEW  call put  set q
+  else
+    get q  push TGT  call put  set q
+  end
+  get q  push 10  call putc  set q
+  // the chosen cell's name and what is typed there
+  get q  push SEL  load  call putref  set q
+  get q  push 58  call putc  set q
+  get q  push 32  call putc  set q
+  push FLD  push FLD_N  push LINE  push 120  push 0  call field_show  drop
+  get q  push LINE  call put  set q
+  get q  push 10  call putc  set q
+  // the column names
+  get q  push 91  call putc  set q
+  get q  push 32  call putc  set q
+  get q  push 93  call putc  set q
+  block loop
+    get c  push COLS  load  ge  branch 1
+    get q  push 32  call putc  set q
+    get q  push 32  call putc  set q
+    get q  push 91  call putc  set q
+    get q  get c  push 65  add  call putc  set q
+    get q  push 93  call putc  set q
+    get c  push 1  add  set c
+    jump 0
+  end end
+  get q  push 10  call putc  set q
+  call rows  set n
+  block loop
+    get r  get n  ge  branch 1
+    get q  push OUT  sub  push OUT_MAX  push 400  sub  gt  branch 1
+    get q  push 91  call putc  set q
+    get q  get r  push 1  add  call putn  set q
+    get q  push 93  call putc  set q
+    call tid  get r  push ROWB  push ROWB_N  call table_row  drop
+    push ROWB  set p
+    push 1  set more
+    push 0  set c
+    block loop
+      get c  push COLS  load  ge  branch 1
+      // this cell's text: from p to the tab or the end
+      get more
+      if
+        get p  set e
+        block loop
+          get e  load8  eqz  branch 1
+          get e  load8  push 9  eq  branch 1
+          get e  push 1  add  set e
+          jump 0
+        end end
+        get e  load8  push 9  eq  set more
+        get e  push 0  store8
+      else
+        get e  set p
+      end
+      get q  push 32  call putc  set q
+      get q  push 32  call putc  set q
+      get q  push 91  call putc  set q
+      get r  push NCOL  mul  get c  add  push SEL  load  eq
+      if
+        get q  push 62  call putc  set q
+      end
+      get q  push 32  call putc  set q
+      get p  load8  push 61  eq
+      if
+        push ERRF  push 0  store
+        get p  push 1  add  push 0  call formula  set v
+        push ERRF  load
+        if
+          get q  push T_ERR  call put  set q
+        else
+          get q  get v  call putn  set q
+        end
+      else
+        push 0  set v
+        block loop
+          get v  push 20  ge  branch 1
+          get p  get v  add  load8  eqz  branch 1
+          get q  get p  get v  add  load8  call putc  set q
+          get v  push 1  add  set v
+          jump 0
+        end end
+      end
+      get q  push 32  call putc  set q
+      get q  push 93  call putc  set q
+      get more
+      if
+        get e  push 1  add  set p
+      end
+      get c  push 1  add  set c
+      jump 0
+    end end
+    get q  push 10  call putc  set q
+    get r  push 1  add  set r
+    jump 0
+  end end
+  push SELF  push GRID  push OUT  get q  push OUT  sub  call host_data_write  drop
+  push CLEAN  push 1  store
+end
+
+export func sheet_key -> i32
+  param ch
+  local r
+  local s
+  call is_grid  eqz
+  if
+    get ch  push 27  eq
+    if
+      push SELF  push K_VIEW  push V_GRID  call host_cas10_put
+      push CLEAN  push 0  store
+      push 1  return
+    end
+    push 0  return
+  end
+  push SEL  load  set s
+  get ch  push 9  eq
+  if
+    call keep
+    get s  push NCOL  rem_u  push 1  add  push COLS  load  lt
+    if
+      get s  push 1  add  call pick
+    else
+      get s  push NCOL  div_u  push 2  add  call need_rows
+      get s  push NCOL  div_u  push 1  add  push NCOL  mul  call pick
+    end
+    push 1  return
+  end
+  get ch  push 1  eq  get ch  push 2  eq  or
+  if
+    call keep
+    get ch  push 1  eq
+    if
+      get s  push NCOL  lt  eqz
+      if
+        get s  push NCOL  sub  call pick
+      end
+    else
+      get s  call down
+    end
+    push 1  return
+  end
+  // the first letter typed on a cell just picked starts it afresh
+  get ch  push 32  ge  get ch  push 126  le  and  push FRESH  load  and
+  if
+    push FLD  push FLD_N  push EMPTY  push 63  push 0  call field_put
+  end
+  push FLD  push FLD_N  push FLD  push FLD_N  get ch  call field_key  set r
+  get r
+  if
+    push CLEAN  push 0  store
+  end
+  get r  push 1  eq
+  if
+    push FRESH  push 0  store
+  end
+  get r  push 2  eq
+  if
+    call keep
+    get s  call down
+    push 1  return
+  end
+  get r  push 3  eq
+  if
+    get s  call pick
+    push 1  return
+  end
+  get r  push 0  ne
+end
+
+// a tap: (which button, the line). On the grid a cell; on the Open list
+// a saved sheet (the sheet goes on it) or Back.
+export func sheet_click
+  param col
+  param row
+  push CLEAN  push 0  store
+  call is_grid  eqz
+  if
+    push SELF  push K_VIEW  push V_GRID  call host_cas10_put
+    get row  push 1  lt
+    if
+      return
+    end
+    push SELF  get row  push 1  sub  push PICK  push 40  call doc_list  push 0  ge
+    if
+      push SELF  push PICK  call doc_open  drop
+      push LOADNEED  push 1  store
+    end
+    return
+  end
+  get row  push ROW0  lt  get row  push ROW0  sub  call rows  ge  or  get col  push 1  lt  or  get col  push COLS  load  gt  or
+  if
+    return
+  end
+  call keep
+  get row  push ROW0  sub  push NCOL  mul  get col  push 1  sub  add  call pick
+end
+
+// a toolbar button: 0 NEW, 1 SAVE-AS, 2 OPEN
+export func sheet_button
+  param i
+  local q
+  local k
+  push CLEAN  push 0  store
+  get i  eqz
+  if
+    push SELF  call doc_new  drop
+    push SEL  push 0  store
+    push LOADNEED  push 1  store
+    return
+  end
+  get i  push 1  eq
+  if
+    call keep
+    call tid  push 0  push 0  push NAMEB  push 64  call table_text  drop
+    push NAMEB  load8  eqz
+    if
+      push NAMEB  push D_NAME  call put  drop
+    end
+    // a taken name is refused; doc says so in the status line
+    push SELF  push NAMEB  call doc_save_as  push 1  eq
+    if
+      push LOADNEED  push 1  store
+    end
+    return
+  end
+  get i  push 2  eq
+  if
+    call keep
+    push RAW  push HEAD  call put  set q
+    get q  push 10  call putc  set q
+    push SELF  get q  push 4000  call doc_files  set k
+    get k  push 0  gt
+    if
+      get q  get k  add  set q
+    else
+      get q  push NONE  call put  set q
+      get q  push 10  call putc  set q
+    end
+    get q  push BACK  call put  set q
+    push SELF  push FILES  push RAW  get q  push RAW  sub  call host_data_write  drop
+    push SELF  push K_VIEW  push V_FILES  call host_cas10_put
+  end
+end
+
+// the desktop opens a saved sheet through its decoder: the sheet goes on
+// it and its window opens
+export func sheet_launch -> i32
+  param name
+  push SELF  get name  call doc_open  push 1  eq
+  if
+    push LOADNEED  push 1  store
+    push CLEAN  push 0  store
+    push SELF  push K_VIEW  push V_GRID  call host_cas10_put
+    push SELF  call desktop_open  drop
+    push 1  return
+  end
+  push 0
+end
+
+// data draft
+// end draft
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 760                               
+// h: 440                               
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show ~grid                     
+// data: draft                          
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar: NEW SAVE-AS OPEN            
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status: ~status                      
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: 0                        
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// keyboard: 1                          
+// doc_draft: draft                     
+// doc_group: sheet_files               
+// park: 1                              
+// button_rows: 2                       
+// cols: 8                              
+// rows: 9                              

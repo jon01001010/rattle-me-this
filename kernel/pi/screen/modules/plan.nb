@@ -1,0 +1,1061 @@
+// cas9: 1
+// name: plan
+// version: 1
+// category: service
+// description: the cortex's service (plans, name hashes, weights) as a module (kernelout 4)
+// format: nb
+// decoder: kernel
+// memory: 2
+// init:
+// public: host_plan_run host_plan_result host_plan_step host_hash_name host_module_count host_weight_set host_weight_get
+// host:
+// extern i32 host_kmod_count()
+// extern i32 host_kmod_name(i32, i32, i32)
+// extern i32 host_kfn_count(i32)
+// extern i32 host_kfn_name(i32, i32, i32, i32)
+// extern i32 host_kfn_params(i32, i32)
+// extern i32 host_cas9_get(i32, i32, i32, i32)
+// extern i32 host_cas10_str(i32, i32, i32, i32)
+// extern i32 host_call(i32, i32, i32, i32)
+// extern i32 host_call_ok()
+// extern i32 host_data_read(i32, i32, i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern void host_print(i32)
+//
+// Kernelout step 4 (2026-12-11). On kernel8.img the kernel's own
+// host/host_plan.c (the service host_cortex) has these names first and
+// this module gets no calls. On kernel8-exo.img that C is gone and this
+// module answers them, the same way: the cortex (genesis_cortex.nb)
+// needs no change but its extern lines (the plan a `buf`, a name a
+// `str`) and one op at the end of a plan (op 6 below).
+//
+// A plan is a list of i32 words (see host/host_plan.c, the same format):
+//   op 1  CALL         [1][fn_hash][argc][args...]
+//   op 2  CALL_IF      [2][value][fn_hash][argc][args...]
+//   op 3  LOAD_RESULT  [3][value]
+//   op 4  SET_WEIGHT   [4][src_hash][dst_hash][weight]
+//   op 5  ARGS         [5][result_mask][string_mask] for the next call
+//   op 6  DATA         [6][origin][nbytes][bytes, to a whole word]: the
+//         text arguments the plan carries, as they sit in the caller at
+//         `origin`. A module cannot read another's memory: a string
+//         argument (an address in the caller) is found in this copy. The
+//         C reads the caller's memory and skips it. Not a step.
+// A call names only the function (the FNV-32 hash of its name): the one
+// module that provides it is found in the kernel's list (host_kmod_*,
+// host_kfn_*) and called through host_call. A step that cannot be made
+// sets the last result to -1 and the plan goes on; host_plan_step tells
+// each step's result, state (1 value, 2 no value, 3 set/weight,
+// 0 skipped, -1 more than one provider, -2 no such function, -3 wrong
+// number of arguments, -4 failed) and its function's parameter count.
+//
+// The plan comes through the bridge: at most 4096 bytes (a longer one is
+// cut there and fails at its end, after the steps that came).
+//
+// Weights: a number for a pair of hashes, kept in the data block
+// `weights` of the module named by the footer's weights_in (cortex, the
+// module that runs programs: where the C keeps them too), one line a
+// pair, `SRC DST WEIGHT`, a name or #xxxxxxxx (the hash in hex).
+
+const PLAN 0           // the plan, copied (4096)
+const PLAN_MAX 4096
+const S_RES 4096       // 64 results
+const S_ST 4352        // 64 states
+const S_NP 4608        // 64 parameter counts
+const MAX_STEPS 64
+const ARGS 4864        // 16 arguments
+const MB 4992          // a module's name
+const FB 5056          // a function's name
+const FOUND 5120       // the function found
+const OWNER 5184       // the module keeping the weights
+const DMAP 5248        // op 6 ranges: (origin, at, n) x 8
+const DMAP_MAX 8
+const NUM 5376         // a number as text
+const WT 6144          // weights: 256 x 80 (src dst w 0, two names of 32)
+const WT_SZ 80
+const W_MAX 256
+const WTEXT 26624      // the block's text
+const WTEXT_MAX 28672
+const FNV_START 0x811C9DC5
+const FNV_PRIME 0x01000193
+
+string SELF "plan"
+string K_WIN "weights_in"
+string D_OWNER "cortex"
+string B_WEIGHTS "weights"
+string K_NAME "name"
+string T_FULL "[cortex] weight table full"
+string T_UNK "[plan] unknown op"
+string T_FAIL "[plan] a call failed: "
+
+global G_LAST 0
+global G_NS 0
+global G_POS 0
+global G_END 0
+global G_BAD 0
+global G_ND 0
+global G_NP 0
+global G_NW 0
+global G_WL 0
+global G_O 0
+
+// ---- names ----
+
+// FNV-32 of n bytes at a (n < 0: up to the 0, at most 64, as the C)
+func fnv_n -> i32
+  param a
+  param n
+  local h
+  local i
+  local c
+  push FNV_START  set h
+  block loop
+    get n  push 0  lt
+    if
+      get i  push 64  ge  branch 2
+      get a  get i  add  load8  set c
+      get c  eqz  branch 2
+    else
+      get i  get n  ge  branch 2
+      get a  get i  add  load8  set c
+    end
+    get h  get c  xor  push FNV_PRIME  mul  set h
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get h
+end
+
+export func host_hash_name -> i32
+  param a
+  get a  push -1  call fnv_n
+end
+
+// copy a 0-ended name (at most max-1 bytes)
+func scpy
+  param dst
+  param src
+  param max
+  local i
+  local c
+  block loop
+    get i  get max  push 1  sub  ge  branch 1
+    get src  get i  add  load8  set c
+    get c  eqz  branch 1
+    get dst  get i  add  get c  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get dst  get i  add  push 0  store8
+end
+
+// module i's name into MB; 0 if there is none
+func mod_name -> i32
+  param i
+  local n
+  get i  push MB  push 63  call host_kmod_name  set n
+  get n  push 0  lt
+  if
+    push 0  return
+  end
+  push MB  get n  add  push 0  store8
+  push 1
+end
+
+// function f of the module in MB into FB; 0 if there is none
+func fn_name -> i32
+  param f
+  local n
+  push MB  get f  push FB  push 63  call host_kfn_name  set n
+  get n  push 0  lt
+  if
+    push 0  return
+  end
+  push FB  get n  add  push 0  store8
+  push 1
+end
+
+// How many functions have the hash fh; the first one's name in FOUND
+// and its parameter count (+256: it returns a value) in G_NP.
+func find -> i32
+  param fh
+  local nm
+  local m
+  local nf
+  local f
+  local c
+  call host_kmod_count  set nm
+  block loop
+    get m  get nm  ge  branch 1
+    get m  call mod_name
+    if
+      push MB  call host_kfn_count  set nf
+      push 0  set f
+      block loop
+        get f  get nf  ge  branch 1
+        get f  call fn_name
+        if
+          push FB  push -1  call fnv_n  get fh  eq
+          if
+            get c  eqz
+            if
+              push FOUND  push FB  push 64  call scpy
+              push MB  get f  call host_kfn_params  global_set G_NP
+            end
+            get c  push 1  add  set c
+          end
+        end
+        get f  push 1  add  set f
+        jump 0
+      end end
+    end
+    get m  push 1  add  set m
+    jump 0
+  end end
+  get c
+end
+
+// The name a hash belongs to (a module's first, then a function's) into
+// dst (32 bytes); 0 if no registered name has it.
+func name_of -> i32
+  param h
+  param dst
+  local nm
+  local m
+  local nf
+  local f
+  call host_kmod_count  set nm
+  block loop
+    get m  get nm  ge  branch 1
+    get m  call mod_name
+    if
+      push MB  push -1  call fnv_n  get h  eq
+      if
+        get dst  push MB  push 32  call scpy
+        push 1  return
+      end
+    end
+    get m  push 1  add  set m
+    jump 0
+  end end
+  push 0  set m
+  block loop
+    get m  get nm  ge  branch 1
+    get m  call mod_name
+    if
+      push MB  call host_kfn_count  set nf
+      push 0  set f
+      block loop
+        get f  get nf  ge  branch 1
+        get f  call fn_name
+        if
+          push FB  push -1  call fnv_n  get h  eq
+          if
+            get dst  push FB  push 32  call scpy
+            push 1  return
+          end
+        end
+        get f  push 1  add  set f
+        jump 0
+      end end
+    end
+    get m  push 1  add  set m
+    jump 0
+  end end
+  push 0
+end
+
+// "#xxxxxxxx" (the hash in hex, small letters) into dst
+func hexname
+  param h
+  param dst
+  local i
+  local d
+  get dst  push 35  store8
+  block loop
+    get i  push 8  ge  branch 1
+    get h  push 28  get i  push 4  mul  sub  shr_u  push 15  and  set d
+    get d  push 10  lt
+    if
+      get d  push 48  add  set d
+    else
+      get d  push 87  add  set d
+    end
+    get dst  get i  add  push 1  add  get d  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get dst  push 9  add  push 0  store8
+end
+
+// ---- how many NB modules (the C counts the kernel's app modules) ----
+
+export func host_module_count -> i32
+  local nm
+  local m
+  local c
+  call host_kmod_count  set nm
+  block loop
+    get m  get nm  ge  branch 1
+    get m  call mod_name
+    if
+      // an NB module has a header; a host service has none
+      push MB  push K_NAME  push FB  push 64  call host_cas9_get  push 0  ge
+      if
+        get c  push 1  add  set c
+      end
+    end
+    get m  push 1  add  set m
+    jump 0
+  end end
+  get c
+end
+
+// ---- weights ----
+
+func went -> i32
+  param i
+  push WT  get i  push WT_SZ  mul  add
+end
+
+// text out at G_O
+func o_ch
+  param c
+  global_get G_O  push WTEXT  push WTEXT_MAX  add  push 1  sub  ge
+  if
+    return
+  end
+  global_get G_O  get c  store8
+  global_get G_O  push 1  add  global_set G_O
+end
+
+func o_str
+  param s
+  local c
+  block loop
+    get s  load8  set c
+    get c  eqz  branch 1
+    get c  call o_ch
+    get s  push 1  add  set s
+    jump 0
+  end end
+end
+
+func o_num
+  param v
+  local n
+  local i
+  get v  push 0  lt
+  if
+    push 45  call o_ch
+    push 0  get v  sub  set v
+  end
+  block loop
+    push NUM  get n  add  get v  push 10  mod_u  push 48  add  store8
+    get n  push 1  add  set n
+    get v  push 10  div_u  set v
+    get v  eqz  branch 1
+    jump 0
+  end end
+  get n  set i
+  block loop
+    get i  eqz  branch 1
+    get i  push 1  sub  set i
+    push NUM  get i  add  load8  call o_ch
+    jump 0
+  end end
+end
+
+// a word of the block's text (at a, n bytes) as a hash: #hex or a name
+func tok_hash -> i32
+  param a
+  param n
+  local v
+  local i
+  local c
+  local d
+  get n  push 1  gt  get a  load8  push 35  eq  and
+  if
+    push 1  set i
+    block loop
+      get i  get n  ge  branch 1
+      get a  get i  add  load8  set c
+      push -1  set d
+      get c  push 48  ge  get c  push 57  le  and
+      if
+        get c  push 48  sub  set d
+      end
+      get c  push 97  ge  get c  push 102  le  and
+      if
+        get c  push 87  sub  set d
+      end
+      get c  push 65  ge  get c  push 70  le  and
+      if
+        get c  push 55  sub  set d
+      end
+      get d  push 0  lt  branch 1
+      get v  push 4  shl  get d  or  set v
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get v  return
+  end
+  get a  get n  call fnv_n
+end
+
+// a word into dst (32 bytes)
+func tok_copy
+  param dst
+  param a
+  param n
+  local i
+  block loop
+    get i  get n  ge  branch 1
+    get i  push 31  ge  branch 1
+    get dst  get i  add  get a  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get dst  get i  add  push 0  store8
+end
+
+// a whole number at a, n bytes
+func tok_num -> i32
+  param a
+  param n
+  local i
+  local v
+  local neg
+  get n  push 0  gt  get a  load8  push 45  eq  and
+  if
+    push 1  set neg
+    push 1  set i
+  end
+  block loop
+    get i  get n  ge  branch 1
+    get v  push 10  mul  get a  get i  add  load8  push 48  sub  add  set v
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get neg
+  if
+    push 0  get v  sub  return
+  end
+  get v
+end
+
+// The weights block of the module that keeps them, read once.
+func wload
+  local n
+  local p
+  local e
+  local nt
+  local t0
+  local l0
+  local t1
+  local l1
+  local t2
+  local l2
+  local s
+  local c
+  local w
+  global_get G_WL
+  if
+    return
+  end
+  push SELF  push K_WIN  push OWNER  push 63  call host_cas10_str  push 1  lt
+  if
+    push OWNER  push D_OWNER  push 64  call scpy
+  end
+  // not loaded yet (lazy, or later): try again at the next use
+  push OWNER  call host_kfn_count  push 0  lt
+  if
+    return
+  end
+  push 1  global_set G_WL
+  push OWNER  push B_WEIGHTS  push WTEXT  push WTEXT_MAX  push 1  sub  call host_data_read  set n
+  get n  push 0  gt  eqz
+  if
+    return
+  end
+  push WTEXT  set p
+  push WTEXT  get n  add  set e
+  block loop
+    get p  get e  ge  branch 1
+    global_get G_NW  push W_MAX  ge  branch 1
+    // up to three words of the line
+    push 0  set nt
+    block loop
+      get nt  push 3  ge  branch 1
+      block loop
+        get p  get e  ge  branch 1
+        get p  load8  set c
+        get c  push 32  ne  get c  push 9  ne  and  branch 1
+        get p  push 1  add  set p
+        jump 0
+      end end
+      get p  get e  ge  branch 1
+      get p  load8  push 10  eq  branch 1
+      get p  set s
+      block loop
+        get p  get e  ge  branch 1
+        get p  load8  set c
+        get c  push 32  eq  get c  push 9  eq  or  get c  push 10  eq  or  branch 1
+        get p  push 1  add  set p
+        jump 0
+      end end
+      get nt  eqz
+      if
+        get s  set t0  get p  get s  sub  set l0
+      end
+      get nt  push 1  eq
+      if
+        get s  set t1  get p  get s  sub  set l1
+      end
+      get nt  push 2  eq
+      if
+        get s  set t2  get p  get s  sub  set l2
+      end
+      get nt  push 1  add  set nt
+      jump 0
+    end end
+    // the rest of the line
+    block loop
+      get p  get e  ge  branch 1
+      get p  load8  push 10  eq
+      if
+        get p  push 1  add  set p
+        jump 2
+      end
+      get p  push 1  add  set p
+      jump 0
+    end end
+    get nt  push 3  lt
+    if
+      jump 1
+    end
+    get t0  load8  push 47  eq
+    if
+      jump 1
+    end
+    global_get G_NW  call went  set w
+    get w  get t0  get l0  call tok_hash  store
+    get w  push 4  add  get t1  get l1  call tok_hash  store
+    get w  push 8  add  get t2  get l2  call tok_num  store
+    get w  push 16  add  get t0  get l0  call tok_copy
+    get w  push 48  add  get t1  get l1  call tok_copy
+    global_get G_NW  push 1  add  global_set G_NW
+    jump 0
+  end end
+end
+
+func wsave
+  local i
+  local w
+  global_get G_WL  eqz
+  if
+    return
+  end
+  push WTEXT  global_set G_O
+  block loop
+    get i  global_get G_NW  ge  branch 1
+    get i  call went  set w
+    get i
+    if
+      push 10  call o_ch
+    end
+    get w  push 16  add  call o_str
+    push 32  call o_ch
+    get w  push 48  add  call o_str
+    push 32  call o_ch
+    get w  push 8  add  load  call o_num
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push OWNER  push B_WEIGHTS  push WTEXT  global_get G_O  push WTEXT  sub  call host_data_write  drop
+end
+
+// the entry of (s, d), or -1
+func wfind -> i32
+  param s
+  param d
+  local i
+  local w
+  block loop
+    get i  global_get G_NW  ge  branch 1
+    get i  call went  set w
+    get w  load  get s  eq  get w  push 4  add  load  get d  eq  and
+    if
+      get i  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push -1
+end
+
+func wset
+  param s
+  param d
+  param v
+  local i
+  local w
+  call wload
+  get s  get d  call wfind  set i
+  get i  push 0  lt
+  if
+    global_get G_NW  push W_MAX  ge
+    if
+      push T_FULL  call host_print
+      return
+    end
+    global_get G_NW  set i
+    global_get G_NW  push 1  add  global_set G_NW
+    get i  call went  set w
+    get w  get s  store
+    get w  push 4  add  get d  store
+    // differs: saved below
+    get w  push 8  add  get v  push 1  add  store
+    get s  get w  push 16  add  call name_of  eqz
+    if
+      get s  get w  push 16  add  call hexname
+    end
+    get d  get w  push 48  add  call name_of  eqz
+    if
+      get d  get w  push 48  add  call hexname
+    end
+  end
+  get i  call went  set w
+  get w  push 8  add  load  get v  ne
+  if
+    get w  push 8  add  get v  store
+    call wsave
+  end
+end
+
+export func host_weight_set
+  param s
+  param d
+  param v
+  get s  get d  get v  call wset
+end
+
+export func host_weight_get -> i32
+  param s
+  param d
+  local i
+  call wload
+  get s  get d  call wfind  set i
+  get i  push 0  lt
+  if
+    push 0  return
+  end
+  get i  call went  push 8  add  load
+end
+
+// ---- running a plan ----
+
+// the next word of the plan; G_BAD past its end
+func rd -> i32
+  local v
+  global_get G_POS  push 4  add  global_get G_END  gt
+  if
+    push 1  global_set G_BAD
+    push 0  return
+  end
+  push PLAN  global_get G_POS  add  load  set v
+  global_get G_POS  push 4  add  global_set G_POS
+  get v
+end
+
+func step_done
+  param st
+  param np
+  global_get G_NS  push MAX_STEPS  lt
+  if
+    push S_RES  global_get G_NS  push 4  mul  add  global_get G_LAST  store
+    push S_ST  global_get G_NS  push 4  mul  add  get st  store
+    push S_NP  global_get G_NS  push 4  mul  add  get np  store
+  end
+  global_get G_NS  push 1  add  global_set G_NS
+end
+
+// where a caller's address of a text argument is in this copy, or -1
+func str_at -> i32
+  param a
+  local i
+  local m
+  block loop
+    get i  global_get G_ND  ge  branch 1
+    push DMAP  get i  push 12  mul  add  set m
+    get a  get m  load  ge
+    get a  get m  load  get m  push 8  add  load  add  lt  and
+    if
+      get m  push 4  add  load  get a  add  get m  load  sub  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push -1
+end
+
+// Words to the end of a step (op at G_POS already read); -1 malformed.
+// Used by the first pass, which only notes the DATA ops.
+func scan -> i32
+  local op
+  local n
+  local origin
+  block loop
+    global_get G_POS  global_get G_END  ge  branch 1
+    call rd  set op
+    get op  push 6  eq
+    if
+      call rd  set origin
+      call rd  set n
+      global_get G_BAD  if  push -1  return  end
+      get n  push 0  lt  get n  global_get G_END  global_get G_POS  sub  gt  or
+      if
+        push -1  return
+      end
+      global_get G_ND  push DMAP_MAX  lt
+      if
+        push DMAP  global_get G_ND  push 12  mul  add  set op
+        get op  get origin  store
+        get op  push 4  add  push PLAN  global_get G_POS  add  store
+        get op  push 8  add  get n  store
+        global_get G_ND  push 1  add  global_set G_ND
+      end
+      global_get G_POS  get n  push 3  add  push -4  and  add  global_set G_POS
+      jump 1
+    end
+    get op  push 1  eq  get op  push 2  eq  or
+    if
+      get op  push 2  eq
+      if
+        call rd  drop
+      end
+      call rd  drop
+      call rd  set n
+      get n  push 0  lt  get n  push 16  gt  or
+      if
+        push -1  return
+      end
+      global_get G_POS  get n  push 4  mul  add  global_set G_POS
+      jump 1
+    end
+    get op  push 3  eq
+    if
+      call rd  drop
+      jump 1
+    end
+    get op  push 4  eq
+    if
+      call rd  drop  call rd  drop  call rd  drop
+      jump 1
+    end
+    get op  push 5  eq
+    if
+      call rd  drop  call rd  drop
+      jump 1
+    end
+    push -1  return
+  end end
+  push 0
+end
+
+// One call step: op 1 or 2 read; rm, sm the masks for it.
+func call_step
+  param op
+  param rm
+  param sm
+  local cond
+  local fh
+  local argc
+  local i
+  local nf
+  local np
+  local mask
+  local a
+  local r
+  local bad
+  get op  push 2  eq
+  if
+    call rd  set cond
+  end
+  call rd  set fh
+  call rd  set argc
+  get argc  push 0  lt  get argc  push 16  gt  or
+  if
+    push 1  global_set G_BAD
+    return
+  end
+  block loop
+    get i  get argc  ge  branch 1
+    push ARGS  get i  push 4  mul  add  call rd  store
+    get i  push 1  add  set i
+    jump 0
+  end end
+  global_get G_BAD
+  if
+    return
+  end
+  get op  push 2  eq  global_get G_LAST  get cond  ne  and
+  if
+    push 0  push -1  call step_done
+    return
+  end
+  get fh  call find  set nf
+  get nf  push 1  ne
+  if
+    push -1  global_set G_LAST
+    get nf
+    if
+      push -1  push -1  call step_done
+    else
+      push -2  push -1  call step_done
+    end
+    return
+  end
+  global_get G_NP  push 255  and  set np
+  get np  get argc  ne
+  if
+    push -1  global_set G_LAST
+    push -3  get np  call step_done
+    return
+  end
+  push 0  set i
+  block loop
+    get i  get argc  ge  branch 1
+    push ARGS  get i  push 4  mul  add  set a
+    get rm  get i  shr_u  push 1  and
+    if
+      get a  global_get G_LAST  store
+    else
+      get sm  get i  shr_u  push 1  and
+      if
+        get a  load  call str_at  set r
+        get r  push 0  lt
+        if
+          push 1  set bad
+        else
+          get a  get r  store
+          get mask  push 1  get i  shl  or  set mask
+        end
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0  set r
+  get bad  eqz
+  if
+    push FOUND  push ARGS  get argc  get mask  call host_call  set r
+    call host_call_ok  eqz  set bad
+  end
+  get bad
+  if
+    push T_FAIL  call host_print
+    push FOUND  call host_print
+    push -1  global_set G_LAST
+    push -4  get np  call step_done
+    return
+  end
+  global_get G_NP  push 256  ge
+  if
+    get r  global_set G_LAST
+    push 1  get np  call step_done
+  else
+    push 2  get np  call step_done
+  end
+end
+
+// 0, or -1 if the plan is malformed (it stops there)
+func exec -> i32
+  local op
+  local rm
+  local sm
+  local a
+  local b
+  local c
+  block loop
+    global_get G_POS  global_get G_END  ge  branch 1
+    call rd  set op
+    get op  push 5  eq
+    if
+      call rd  set rm
+      call rd  set sm
+      global_get G_BAD  if  push -1  return  end
+      jump 1
+    end
+    get op  push 3  eq
+    if
+      call rd  set a
+      global_get G_BAD  if  push -1  return  end
+      get a  global_set G_LAST
+      push 3  push -1  call step_done
+      push 0  set rm  push 0  set sm
+      jump 1
+    end
+    get op  push 4  eq
+    if
+      call rd  set a  call rd  set b  call rd  set c
+      global_get G_BAD  if  push -1  return  end
+      get a  get b  get c  call wset
+      push 3  push -1  call step_done
+      push 0  set rm  push 0  set sm
+      jump 1
+    end
+    get op  push 6  eq
+    if
+      // DATA: noted by the first pass; skipped here
+      call rd  drop
+      call rd  set a
+      global_get G_POS  get a  push 3  add  push -4  and  add  global_set G_POS
+      jump 1
+    end
+    get op  push 1  eq  get op  push 2  eq  or  eqz
+    if
+      push T_UNK  call host_print
+      push -1  return
+    end
+    get op  get rm  get sm  call call_step
+    global_get G_BAD  if  push -1  return  end
+    push 0  set rm  push 0  set sm
+    jump 0
+  end end
+  push 0
+end
+
+export func host_plan_run -> i32
+  param addr
+  param len
+  local i
+  push 0  global_set G_LAST
+  push 0  global_set G_NS
+  push 0  global_set G_ND
+  push 0  global_set G_BAD
+  get len  push 3  and  get len  push 0  lt  or  get len  push PLAN_MAX  gt  or
+  if
+    push -1  return
+  end
+  block loop
+    get i  get len  ge  branch 1
+    push PLAN  get i  add  get addr  get i  add  load  store
+    get i  push 4  add  set i
+    jump 0
+  end end
+  get len  global_set G_END
+  // the first pass notes the text the plan carries (op 6)
+  push 0  global_set G_POS
+  call scan  drop
+  push 0  global_set G_POS
+  push 0  global_set G_BAD
+  call exec  push 0  lt
+  if
+    push -1  return
+  end
+  global_get G_LAST
+end
+
+export func host_plan_result -> i32
+  global_get G_LAST
+end
+
+export func host_plan_step -> i32
+  param i
+  param what
+  get i  push 0  lt  get i  global_get G_NS  ge  or  get i  push MAX_STEPS  ge  or
+  if
+    get what  push 1  eq
+    if
+      push 0  return
+    end
+    push -1  return
+  end
+  get what  push 0  eq
+  if
+    push S_RES  get i  push 4  mul  add  load  return
+  end
+  get what  push 1  eq
+  if
+    push S_ST  get i  push 4  mul  add  load  return
+  end
+  get what  push 2  eq
+  if
+    push S_NP  get i  push 4  mul  add  load  return
+  end
+  push -1
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// weights_in: cortex                   

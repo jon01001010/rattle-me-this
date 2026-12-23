@@ -1,0 +1,243 @@
+// cas9: 1
+// name: quiet
+// version: 0
+// category: stub
+// description: the quietest machine: user driven only, the least RAM and background work, so anything asked for runs at once
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| The quietest machine
+//| The person, 2026-11-29: "We are trying for the quietest machine
+//| possible. Lowest RAM and background as we can. User driven only, so
+//| that anytime something needs to happen it can be faster."
+//|
+//| THE RULE
+//| Nothing runs unless the person asked for it, directly (a key, a
+//| click, a command) or by leaving something open that shows what
+//| changes (a clock, sysinfo). No sweeps, no timers for their own sake,
+//| no work done in case it is needed. What is not running holds no RAM.
+//| Then whatever the person asks for has the whole machine: no
+//| background work in its way, the caches its own, RAM free.
+//| Tools to check it: the idle trace (make EXTRA_CFLAGS=-DNEOS_IDLE_TRACE:
+//| serial says each wake-up, which modules ran and what they called) and
+//| the boot log's "[mem] modules took N KB".
+//|
+//| WHERE IT STANDS (measured in QEMU, 2026-11-29)
+//|   quiet already
+//|   - no window open: the desktop wakes once a minute (the taskbar's
+//|     "up" clock), nothing else runs
+//|   - the guard, canary, watchdog and folder sync run only when
+//|     something changed or the person acted, at most once a second
+//|   - the network moves frames only while a module waits for an answer
+//|     (ip_pump); nothing on its own
+//|   - the core balance runs only if a module that can move ran
+//|   - the power flags are read only when sysinfo asks
+//|   - the other cores (4-core kernel) sleep in WFE until given work
+//|   not quiet yet
+//|   - USB: the main loop wakes every 10 ms to read the keyboard and
+//|     mouse (100 wake-ups a second, idle or not): the biggest noise
+//|   - RAM: every module is loaded at boot, 57 MB (see ramload)
+//|   - zeroed memory set aside at boot: 1.35 MB (the shell's buffers
+//|     about 750 KB, the network's receive buffers about 290 KB), held
+//|     whether used or not
+//|   - the guard reads all 280 modules' counters on each run; the folder
+//|     sync reads every module's group: sweeps, though rare ones
+//|   - boot loads and compiles 260 modules before the desktop shows
+//|
+//| THE STEPS (each tested and measured: wake-ups a second idle, RAM,
+//| time from a key to the screen)
+//| [ ] 1 USB on its interrupt, not every 10 ms: the USB controller wakes
+//|       the CPU (its interrupt as a WFI wake-up, still masked); idle
+//|       means no wake-ups at all. Same work as the USB split-timing fix
+//|       (CLAUDE.md, USB research step 2): one change does both.
+//| [ ] 2 Load only what runs: the ramload plan (index, load on first
+//|       call, put back when idle). Boot then loads the desktop and what
+//|       is open, not 260 modules: faster boot too.
+//| [ ] 3 Zeroed memory on use: the shell's and the network's big buffers
+//|       made when first needed (the network's when a connection opens),
+//|       given back when done.
+//| [ ] 4 No sweeps: the kernel keeps a list of what changed since the
+//|       last look (modules registered, clamps, refusals, saves); the
+//|       guard and folder sync read only those, not all 280.
+//| [ ] 5 The taskbar's minute clock: only while the taskbar shows it
+//|       (a setting to hide it makes the idle machine fully still).
+//| [ ] 6 Windows that show changing things (clock, sysinfo, bargraph)
+//|       tick only while visible: covered, hidden or minimised, they
+//|       stop.
+//| [ ] 7 Measure the answer: time from a key to its letter on screen,
+//|       from a click to the window, idle and busy; written here after
+//|       each step, so "faster" is a number.
+//| AIM: idle = no wake-ups at all (bar the minute clock if shown), RAM =
+//| what is open, a key on screen within one frame.
+//|
+//| MEASURED (fill in)
+//|   step  wake-ups/s idle  modules RAM  zeroed  key to screen  date
+//|   0     ~100 (USB)       57 MB        1.35 MB -              2026-11-29
+//|
+//| THE IDLE AUDIT (2026-12-22; kernel8-exo.img on four cores, QEMU, a
+//| fresh card, each scene left alone 3 minutes or more; the idle trace)
+//| Counted a minute: how often the main loop woke, and every call the
+//| kernel carried (into a module or into a host service). The trace's
+//| line now says the time it covers (it comes at the first wake after
+//| 5 s, so a still machine prints one a minute).
+//|   scene                        wakes     calls      wakes   calls
+//|                                before    before     after   after
+//|   as a new card starts it      61        439 400    60      42 200
+//|     (terminal, todo, clock, sysinfo open)
+//|   no window open               3.2       8 600      1.0     1 300
+//|   only the clock open          62        19 300     60      11 900
+//|   only sysinfo open            61        427 900    60      37 800
+//|   a pane page, no timer        3.4       10 900     as no window
+//|   the browser's start page     3.0       7 800      as no window
+//|   USB keyboard and mouse in,   60        -          60      1 243 000
+//|     the four windows open
+//|   USB keyboard and mouse in,   -         -          1.9     2 096 000
+//|     no window open
+//| (The two "as no window" rows were not measured again: what they did
+//| beyond the minute's wake was the time job below.) Against 2026-11:
+//| no window: once a minute then, once a minute again now; the clock:
+//| one tick a second then and now, about 200 calls a tick (250 then).
+//|
+//| FOUND, AND PUT RIGHT
+//| 1 timesync's job never stopped. With no wifi (QEMU, a Pi not joined)
+//|   it woke the desktop every 30 s for good, and the desktop paints the
+//|   whole screen after any background job: the wallpaper's picture and
+//|   46 icons, about 2500 drawing calls, twice a minute, nobody asking.
+//|   Now the job is off at start; ip.nb tells timesync_start() when the
+//|   address comes (ip_start), a turn that finds wifi gone turns the job
+//|   off. No window open: 3 wakes a minute -> 1, 8 600 calls -> 1 300.
+//|   A new card's first start also saved its file for the job's
+//|   period: not any more.
+//| 2 sysinfo's cores rows asked the kernel three counters of every
+//|   module, twice, for each core: 6 600 calls a second with 268 modules
+//|   and four cores. Now each module is asked once whether it took
+//|   calls, and only one that did its kind and core: about 310 a second.
+//|   The four default windows: 439 400 calls a minute -> 42 200.
+//| 3 calltime's window was painted every second (interval 1000) though
+//|   its words change only at a tap: interval 0.
+//| 4 the kernel's "[cpu] light modules on core N" lines (a plain fault
+//|   in the log, the one C change): every time a module was heavy for a
+//|   moment (the card at each save; usb.nb around its 25 %) the whole
+//|   list of every core was printed twice, about 2 KB a save, and the
+//|   kept log (bootlog's 64 KB) filled with them. Now the kept modules
+//|   and a core's list are printed only when that list changed: a save
+//|   is two short lines. Nothing was printed while idle, before or now.
+//|   The exo image is 329 296 bytes, as it was.
+//|
+//| FOUND, LEFT AS IT IS
+//| - USB (usb.nb, with a keyboard and mouse in, nothing touched): the
+//|   main loop's inner sleep reads both about 235 times a second, 470
+//|   calls into usb.nb and 34 500 host calls a second (registers), a
+//|   quarter to a third of one core in QEMU. It is step 1 below, and
+//|   all the rest together is a hundredth of it. With nothing plugged
+//|   in it looks twice a second for each (4 calls, 16 host calls).
+//|   Drivers are closed work: not touched.
+//| - usb.nb's load crosses the balance's 25 % now and then: it is given
+//|   a core alone, 132 light modules move to another core (a number
+//|   each, no work), and the move is one long log line (three in a
+//|   twelve-minute run).
+//| - the desktop paints everything after any background job's turn
+//|   (bg_run), because a job's window may show a working block (the
+//|   browser's pictures) that tells nobody it changed. A job that
+//|   changed nothing still costs a whole paint. Wanted: the job's
+//|   answer says "nothing to show". No job runs while idle now.
+//| - the bar's minute wake stays (step 5): 110 calls.
+//| - the clock asks timesync (host_time_unix) at each tick and writes
+//|   its line each second though only the seconds changed: its own
+//|   window's work, about 200 calls a tick with the frame and scroller.
+//| - sysinfo still asks every module once a second (310 calls) and the
+//|   guard and the watchdog read every module's row when the person
+//|   acts (275 calls each a step): the sweeps of step 4.
+//| - the guard saves its whole file (650 sectors) after the person
+//|   acted when its table changed, at most once a minute of use.
+//| - devices, memcheck, zones, battery: a paint a second (5 s) while
+//|   open; they show things that change.
+//| - not looked at: wrap's, the browser's, wifi's and pane's jobs and
+//|   timers while they work (they were off in every scene: no file
+//|   waiting, no page with pictures, no saved network, no timer), the
+//|   Pi itself, the watch.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: Quiet: idle audit done (2026-12-22); next USB on its interrupt, sweeps

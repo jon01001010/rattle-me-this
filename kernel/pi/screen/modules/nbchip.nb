@@ -1,0 +1,197 @@
+// cas9: 1
+// name: nbchip
+// version: 0
+// category: stub
+// description: plan: a program written in the IDE turned from NB into machine code for Arduino boards (AVR, ESP32, RISC-V, ARM) and flashed from the Pi
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| NB TO THE ARDUINO CHIPS, FROM THE PI'S IDE (the person, 2026-12-18:
+//| "im mean on pi neos ide. todo the nb to avr"; then "whatever uses
+//| arduino, so lots, even the esp"). A program for a small board is
+//| written in NEos's own IDE on the Pi, as any program is, and a new
+//| step turns its NB into that chip's machine code and puts it on the
+//| board over its USB cable. The source stays readable on the Pi (the
+//| module's block source); the board holds only the code.
+//|
+//| WHY MACHINE CODE: an Arduino sketch is C++ compiled off the board;
+//| nothing is interpreted there. An ATtiny85 has 8 KB of flash and 512
+//| bytes of RAM, an Uno 32 KB and 2 KB: no room for an NB interpreter.
+//| The rule holds (the person, 2026-12-18: "more always inspectable not
+//| never compiled"): what NEos writes for another device may be
+//| compiled, because the text it was made from is never lost. Beside
+//| the code NEos keeps a LISTING (address, bytes, the instruction in
+//| words, the NB line it came from) in the program's module: what went
+//| onto the board can be read too.
+//|
+//| THE FAMILIES (Arduino's boards, by instruction set):
+//|   AVR: Uno, Nano, Mega, Leonardo, ATtiny85, the UPDI chips (Nano
+//|     Every, ATtiny 0/1/2 series)
+//|   Xtensa: ESP32, ESP32-S2, ESP32-S3 (the person's T-Display boards;
+//|     the watch's chip)
+//|   RISC-V: ESP32-C3, C6, H2 (and the CH32V boards)
+//|   ARM Cortex-M (Thumb): RP2040 / Pico, SAMD21 (Zero, MKR), nRF52,
+//|     STM32, Uno R4 (RA4M1)
+//| An ESP with PSRAM can also run NEos itself (the watch): a module is
+//| then sent as NB text (send / receive), no machine code needed. This
+//| plan is for the boards too small for that.
+//|
+//| THE PARTS, in the order to build (one family at a time, AVR first):
+//| 1 the front, ONE for all families (chipcode.nb): NB text in, checked
+//|   against the subset a small chip can run, out as a short list of
+//|   simple steps (load, add, compare, jump, call, pin ...) a back end
+//|   reads. The subset: whole numbers of 8, 16 and 32 bits, locals,
+//|   globals, if / block / loop, calls inside the program, load / store
+//|   into a few hundred bytes of memory. Refused with a line and a
+//|   reason: f32 where the chip has no float, memory growth, calls to
+//|   other modules, a program larger than the chip.
+//| 2 a back end per family (avr.nb, xtensa.nb, riscv.nb, thumb.nb):
+//|   the steps to that instruction set. AVR ~130 instructions, RISC-V
+//|   (RV32IMC) the smallest set, Thumb, Xtensa (the old pinned idea of
+//|   a native compiler for the watch would reuse this one). Each tested
+//|   off the device in a simulator, every answer equal to the same NB
+//|   in NEos's interpreter: simavr, QEMU's riscv32 and arm (Cortex-M),
+//|   Espressif's QEMU for ESP32 / S3 (already here for the watch).
+//| 3 the chip words and the board table: pin mode / write / read,
+//|   analog read, PWM, wait ms, ms since start, serial, I2C, SPI. A
+//|   small runtime a family (start-up, the clock, these words) written
+//|   once in NB like the rest and translated by the same back end; a
+//|   board table (a footer / data block: board name, chip, flash and
+//|   RAM size, the pin numbers, how it is flashed) says the rest.
+//|   Arduino's own board files (boards.txt, the variants' pin maps) are
+//|   the source for the table, read once, not reinvented.
+//| 4 the image a family wants: AVR plain bytes at 0 (Intel hex in the
+//|   listing); ESP the app image (header, segments, checksum, as
+//|   esptool's elf2image writes it); RP2040 a second-stage boot block
+//|   in front, sent as UF2; SAMD / nRF / STM32 plain bytes at the
+//|   bootloader's start address.
+//| 5 the Opcode compiler: its numbers are f32. A chip program says so
+//|   at its top (`board uno`, `board esp32c3`): whole numbers only, its
+//|   table gets the chip words in place of the screen's.
+//| 6 the IDE: a board chooser and a button beside RUN (FLASH): compile,
+//|   translate, send; the answer in its console; progress.nb's bar
+//|   while it goes. doc.nb keeps the program as any other.
+//| 7 the cable (a general piece the Pi lacks): USB serial on the Pi.
+//|   usb.nb has only HID and the hub; CherryUSB, which it is made from,
+//|   has the serial classes (CDC-ACM: Leonardo, Pico, the ESP32-S3 and
+//|   C3's own USB; CH340, CP210x, FTDI: the clones' and ESP boards'
+//|   bridges). Brought in as they are, a serial device a module can
+//|   open (also useful for anything else on a serial cable).
+//| 8 the flashers, one a bootloader, each from its published protocol
+//|   (as esptool, avrdude and bossac speak it): Arduino's AVR
+//|   bootloader (STK500 over serial, the reset by DTR); the ESP ROM
+//|   loader (SLIP frames, the reset by DTR / RTS); UPDI over serial
+//|   (one pin and a resistor); SAMD's SAM-BA (bossac's); the Pico by
+//|   PICOBOOT or as a USB drive taking the UF2. Written, read back,
+//|   compared.
+//|
+//| THE BOARD THAT FLASHES (the person, 2026-12-18: "A board that can
+//| control other boards. The esp32 has pins, can it do the same as
+//| pi?"): yes, the flashing side is not the Pi's alone. An ESP32 has
+//| the same kinds of pins: 3 serial ports, SPI, I2C, plain GPIO. So it
+//| can put code on another board by wires: an AVR by ISP (SPI, four
+//| pins: ArduinoISP is exactly this), a UPDI chip by one serial pin,
+//| another ESP by its ROM loader (serial, Espressif's esp-serial-
+//| flasher is the library for it), a Pico by its SWD pins. The S2 / S3
+//| also have USB host: a board's USB cable straight in (CDC, CH340,
+//| CP210x drivers in ESP-IDF). Two ways it fits:
+//|   with PSRAM (the watch, an S3 board): NEos runs there, the IDE and
+//|     the translator too: the ESP is the whole station.
+//|   without (the T-Display boards): the Pi translates and sends the
+//|     code over wifi; the ESP is the hands, a small programmer that
+//|     writes it to the board on its wires and says what it read back
+//|     (a wireless programmer; esplink's line can carry it further).
+//| Either way the flashers of part 8 are written once as modules that
+//| speak to "a serial line" or "four pins"; the Pi's USB serial, an
+//| ESP's UART or its GPIO are what is under them.
+//|
+//| OPEN, the person's to decide: after AVR, which family next (the
+//| person's T-Display ESP32s point at Xtensa); whether a program on the
+//| board stands alone or answers the Pi by name (tinynode's way, over
+//| I2C or the serial cable); where 32-bit helpers stop on AVR.
+//| No kernel change in any part: the USB serial classes go into usb.nb.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: NB to Arduino boards (AVR ESP RP2040) from the IDE, flashed

@@ -1,0 +1,1264 @@
+// cas9: 1
+// name: netmap
+// version: 1
+// category: system
+// description: the net's map: the busiest modules as boxes, their calls as lines; tap a module for its links
+// format: nb
+// decoder: kernel
+// memory: 2
+// init:
+// tick: netmap_tick
+// click: netmap_click
+// public: netmap_tick netmap_click netmap_draw_line netmap_choose netmap_shown
+// host:
+// extern i32 net_read(i32)
+// extern i32 net_pair(i32, i32)
+// extern i32 host_kmod_name(i32, i32, i32)
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern i32 host_pointer(i32)
+// extern i32 host_draw_width()
+// extern i32 host_draw_height()
+// extern void host_draw_fill(i32, i32, i32)
+// extern void host_draw_str(i32, i32, i32)
+// extern void host_draw_line(i32, i32, i32, i32)
+// extern void host_draw_stroke(i32)
+// extern void host_draw_stroke_color(i32, i32, i32)
+// extern void button_draw(str, i32, i32, i32, i32, i32)
+// extern void button_label(i32, i32, i32, i32, str, i32, i32)
+// extern i32 button_hit(i32, i32, i32, i32, i32, i32)
+// extern i32 button_text(str, i32)
+//
+// THE NET'S MAP (cortexnet's step 1, the drawing; 2026-12-22). The
+// kernel counts every caller -> callee pair of modules; net.nb reads the
+// counters (the one place: net_read, net_pair). This window draws them:
+// the busiest modules (footer `nodes`, 16; fewer where the window is
+// small) as boxes in two columns, on the left the ones that call, on the
+// right the ones that are called (a module that does both is in both),
+// and a line for every pair, from the caller to the callee, thicker and
+// brighter the more calls (by the count's power of two). Lines run only
+// between the columns, so none crosses a box or a name. Nothing moves:
+// the same counts give the same picture.
+//
+// A tap on a box chooses that module: its lines are drawn bright (the
+// calls it makes orange, the calls it takes blue), the rest dim, and the
+// two lines above the map say "NAME calls: a 120, b 44 ..." and "called
+// by: ..." (cut to the window; every link is listed under the map, the
+// window scrolls there). A tap on it again, or [ All ], shows all.
+// [ Look again ] reads the counters afresh. They are read when the
+// window opens and at that button, never by a timer (interval 0).
+//
+// How it is put together: the window is winedit's (view: show ~screen):
+// a row of buttons, two text lines, then a DRAWN LINE (byte 2 and its
+// rows) which winedit hands to netmap_draw_line(x, y, w, h, line); the
+// scroller scrolls it. The boxes are the button module's (button_draw,
+// button_label, button_hit: a finger's larger target too).
+//
+//   netmap_tick()               before a paint: read once, write the view
+//   netmap_click(item, line)    a button of the top row, or the map
+//                               (the pointer says which box)
+//   netmap_draw_line(x, y, w, h, line)   the map
+//   netmap_choose(name) -> 1 chosen, 0 no such module among the pairs
+//                               ("" : none chosen)
+//   netmap_shown(what) -> 0 modules drawn, 1 callers (left), 2 called
+//                               (right), 3 pairs read, 4 modules in them
+//
+// Footer keys:
+//   nodes     the busiest modules drawn, at most (16; 32 the limit)
+//   hosts     1: the kernel's host services (host_sys ...) too; 0: not
+//   map_rows  the map's height in text rows (0: from the window)
+
+string SELF "netmap"
+string BLOCK "~screen"
+string K_NODES "nodes"
+string K_HOSTS "hosts"
+string K_ROWS "map_rows"
+string K_FONT "font_size"
+string K_H "h"
+string K_W "w"
+string K_BROWS "button_rows"
+string K_LABEL "label_color"
+string K_HINT "hint_color"
+string B_TOP "[ Look again ]  [ All ]"
+string M_NONE "No calls between modules counted yet."
+string M_PAIRS " pairs between "
+string M_MODS " modules; the "
+string M_SHOWN " busiest drawn."
+string M_TAP "Tap a module: its links, with counts."
+string M_CALLS " calls: "
+string M_NOCALL " calls no other module."
+string M_BY "called by: "
+string M_NOBY "called by no module."
+string M_DOTS "..."
+string M_TO "  -> "
+string M_FROM "  <- "
+string M_LCALLS " calls "
+string M_LBY "called by "
+string M_LMODS " modules:"
+string M_LMOD " module:"
+string H_LEFT "these call"
+string H_RIGHT "are called"
+
+// state
+const S_HAVE 64
+const S_NP 68
+const S_NM 72
+const S_NS 76
+const S_NL 80
+const S_NR 84
+const S_SEL 88
+const S_X 92
+const S_Y 96
+const S_W 100
+const S_H 104
+const S_CW 108
+const S_RH 112
+const S_ROWS 116
+const S_COLS 120
+const S_DIRTY 124
+const S_TOTP 128
+const S_BW 132
+const S_BH 136
+const S_PITCH 140
+const S_TOP 144
+const S_LX 148
+const S_RX 152
+const S_LOFF 156
+const S_ROFF 160
+const S_R 164
+const S_P 168
+const S_LS 172
+const S_DREW 176
+// the chosen module's name; a name being cut
+const SELNAME 192
+const TMP 256
+// the pairs kept: caller, callee (places in MODS), calls
+const PAIRS 1024
+const PMAX 512
+// the modules in them: the kernel's number, calls in all, the name (40)
+const MODS 8192
+const MMAX 256
+const MSZ 48
+// the modules drawn, busiest first; the left and right columns
+const SHOWN 20480
+const LEFT 20736
+const RIGHT 20992
+const NMAX 32
+// a byte a module: drawn; its place + 1 on the left, on the right; linked
+const MARK 21248
+const POSL 21504
+const POSR 21760
+const LNK 22016
+// the view's text
+const OUT 24576
+const OUT_MAX 16000
+// the line of the view that is the map
+const MAPLINE 3
+const S_ND 180
+const S_RD 184
+
+func imin -> i32
+  param a
+  param b
+  get a  get b  gt
+  if
+    get b  return
+  end
+  get a
+end
+
+func imax -> i32
+  param a
+  param b
+  get a  get b  lt
+  if
+    get b  return
+  end
+  get a
+end
+
+func slen -> i32
+  param s
+  local n
+  block loop
+    get s  get n  add  load8  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+func streq -> i32
+  param a
+  param b
+  local c
+  block loop
+    get a  load8  set c
+    get c  get b  load8  ne
+    if
+      push 0  return
+    end
+    get c  eqz
+    if
+      push 1  return
+    end
+    get a  push 1  add  set a
+    get b  push 1  add  set b
+    jump 0
+  end end
+  push 0
+end
+
+// the power of two in a count: 1 -> 0, 2 -> 1, 1000 -> 9
+func ilog2 -> i32
+  param c
+  local n
+  block loop
+    get c  push 2  lt  branch 1
+    get c  push 2  div  set c
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+// ── the view's text, written at OUT + S_P ──
+func em_c
+  param c
+  push S_P  load  push OUT_MAX  ge
+  if
+    return
+  end
+  push OUT  push S_P  load  add  get c  store8
+  push S_P  push S_P  load  push 1  add  store
+end
+
+func em_s
+  param s
+  local c
+  block loop
+    get s  load8  set c
+    get c  eqz  branch 1
+    get c  call em_c
+    get s  push 1  add  set s
+    jump 0
+  end end
+end
+
+func em_n
+  param v
+  local d
+  get v  push 0  lt
+  if
+    push 0  set v
+  end
+  push 1  set d
+  block loop
+    get v  get d  div  push 10  lt  branch 1
+    get d  push 10  mul  set d
+    jump 0
+  end end
+  block loop
+    get v  get d  div  push 10  mod  push 48  add  call em_c
+    get d  push 1  le  branch 1
+    get d  push 10  div  set d
+    jump 0
+  end end
+end
+
+func ln_begin
+  push S_LS  push S_P  load  store
+end
+
+// the line's end; one longer than the window is cut, "..." at the cut
+func ln_end
+  local c
+  push S_COLS  load  set c
+  push S_P  load  push S_LS  load  sub  get c  gt  get c  push 4  gt  and
+  if
+    push S_P  push S_LS  load  get c  add  push 3  sub  store
+    push M_DOTS  call em_s
+  end
+  push 10  call em_c
+end
+
+// blanks to column col of the line (at least one)
+func em_pad
+  param col
+  push 32  call em_c
+  block loop
+    push S_P  load  push S_LS  load  sub  get col  ge  branch 1
+    push S_P  load  push OUT_MAX  ge  branch 1
+    push 32  call em_c
+    jump 0
+  end end
+end
+
+// ── the pairs and their modules ──
+func m_at -> i32
+  param m
+  param off
+  push MODS  get m  push MSZ  mul  add  get off  add
+end
+
+func p_at -> i32
+  param p
+  param w
+  push PAIRS  get p  push 12  mul  add  get w  push 4  mul  add  load
+end
+
+// the place in MODS of the kernel's module k (added if new), -1: full
+func mod_of -> i32
+  param k
+  local i
+  local n
+  local l
+  push S_NM  load  set n
+  block loop
+    get i  get n  ge  branch 1
+    get i  push 0  call m_at  load  get k  eq
+    if
+      get i  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get n  push MMAX  ge
+  if
+    push -1  return
+  end
+  get n  push 0  call m_at  get k  store
+  get n  push 4  call m_at  push 0  store
+  get k  get n  push 8  call m_at  push 39  call host_kmod_name  set l
+  get l  push 0  lt
+  if
+    push 0  set l
+  end
+  get l  push 39  gt
+  if
+    push 39  set l
+  end
+  get n  push 8  call m_at  get l  add  push 0  store8
+  push S_NM  get n  push 1  add  store
+  get n
+end
+
+func set_sel
+  param m
+  local i
+  local c
+  get m  push 0  lt
+  if
+    push S_SEL  push 0  store
+    push SELNAME  push 0  store8
+  else
+    push S_SEL  get m  push 1  add  store
+    block loop
+      get i  push 39  ge  branch 1
+      get m  push 8  call m_at  get i  add  load8  set c
+      get c  eqz  branch 1
+      push SELNAME  get i  add  get c  store8
+      get i  push 1  add  set i
+      jump 0
+    end end
+    push SELNAME  get i  add  push 0  store8
+  end
+  push S_DIRTY  push 1  store
+end
+
+// the place in MODS of the module called name, -1 if none
+func find_name -> i32
+  param name
+  local i
+  block loop
+    get i  push S_NM  load  ge  branch 1
+    get i  push 8  call m_at  get name  call streq
+    if
+      get i  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push -1
+end
+
+// read the pairs afresh from net.nb (the most used first)
+func take
+  local n
+  local i
+  local a
+  local b
+  local c
+  local np
+  push S_NM  push 0  store
+  push SELF  push K_HOSTS  push 0  push 0  call host_cas10_num  call net_read  set n
+  get n  push 0  lt
+  if
+    push 0  set n
+  end
+  push S_TOTP  get n  store
+  block loop
+    get i  get n  ge  branch 1
+    get np  push PMAX  ge  branch 1
+    get i  push 0  call net_pair  call mod_of  set a
+    get i  push 1  call net_pair  call mod_of  set b
+    get i  push 2  call net_pair  set c
+    get a  push 0  ge  get b  push 0  ge  and  get c  push 0  gt  and
+    if
+      push PAIRS  get np  push 12  mul  add  get a  store
+      push PAIRS  get np  push 12  mul  add  push 4  add  get b  store
+      push PAIRS  get np  push 12  mul  add  push 8  add  get c  store
+      get a  push 4  call m_at  get a  push 4  call m_at  load  get c  add  store
+      get b  push 4  call m_at  get b  push 4  call m_at  load  get c  add  store
+      get np  push 1  add  set np
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push S_NP  get np  store
+  push S_HAVE  push 1  store
+  // the chosen one again, by its name (gone: none chosen)
+  push SELNAME  load8
+  if
+    push SELNAME  call find_name  call set_sel
+  else
+    push S_SEL  push 0  store
+  end
+  push S_DIRTY  push 1  store
+end
+
+// the sizes: a character, a row, a box, the map's rows, a column's
+// boxes at most, the text's columns
+func plan
+  local s
+  local rh
+  local rows
+  local sw
+  local sh
+  local av
+  local br
+  push SELF  push K_FONT  push 0  push 8  call host_cas10_num  push 8  div  push 1  call imax  set s
+  push S_CW  get s  push 8  mul  store
+  get s  push 16  mul  set rh
+  push S_RH  get rh  store
+  push S_BH  get rh  push 6  add  store
+  push S_PITCH  get rh  push 10  add  store
+  push SELF  push K_ROWS  push 0  push 0  call host_cas10_num  set rows
+  call host_draw_width  set sw
+  call host_draw_height  set sh
+  get rows  push 1  lt
+  if
+    get sw  push 640  lt
+    if
+      // a small screen: the window is the screen
+      get sh  push 56  sub  set av
+    else
+      push SELF  push K_H  push 0  push 0  call host_cas10_num  set av
+      get av  push 1  lt  get av  get sh  gt  or
+      if
+        get sh  push 60  sub  set av
+      end
+    end
+    push SELF  push K_BROWS  push 0  push 3  call host_cas10_num  push 1  call imax  set br
+    get av  push 44  sub  get rh  div  get br  sub  push 2  sub  set rows
+  end
+  get rows  push 6  call imax  push 64  call imin  set rows
+  push S_ROWS  get rows  store
+  push S_R  get rows  get rh  mul  get rh  sub  push 6  sub  push S_PITCH  load  div  push 1  call imax  store
+  push S_W  load  push 0  gt
+  if
+    push S_W  load  set av
+  else
+    get sw  push 640  lt
+    if
+      get sw  push 16  sub  set av
+    else
+      push SELF  push K_W  push 0  push 0  call host_cas10_num  set av
+      get av  push 1  lt  get av  get sw  gt  or
+      if
+        get sw  set av
+      end
+      get av  push 28  sub  set av
+    end
+  end
+  push S_COLS  get av  push S_CW  load  div  push 1  sub  push 12  call imax  store
+end
+
+// the columns of the first n drawn modules: on the left one that calls
+// another drawn one, on the right one that is called by one; 1 if both
+// columns fit the map
+func columns -> i32
+  param n
+  local i
+  local a
+  local b
+  local m
+  local nl
+  local nr
+  local nd
+  block loop
+    get i  push MMAX  ge  branch 1
+    push MARK  get i  add  push 0  store8
+    push POSL  get i  add  push 0  store8
+    push POSR  get i  add  push 0  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0  set i
+  block loop
+    get i  get n  ge  branch 1
+    push MARK  push SHOWN  get i  push 4  mul  add  load  add  push 1  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0  set i
+  block loop
+    get i  push S_NP  load  ge  branch 1
+    get i  push 0  call p_at  set a
+    get i  push 1  call p_at  set b
+    push MARK  get a  add  load8  push MARK  get b  add  load8  and
+    if
+      push POSL  get a  add  push 1  store8
+      push POSR  get b  add  push 1  store8
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0  set i
+  block loop
+    get i  get n  ge  branch 1
+    push SHOWN  get i  push 4  mul  add  load  set m
+    push POSL  get m  add  load8  push POSR  get m  add  load8  or
+    if
+      get nd  push 1  add  set nd
+    end
+    push POSL  get m  add  load8
+    if
+      push LEFT  get nl  push 4  mul  add  get m  store
+      get nl  push 1  add  set nl
+      push POSL  get m  add  get nl  store8
+    end
+    push POSR  get m  add  load8
+    if
+      push RIGHT  get nr  push 4  mul  add  get m  store
+      get nr  push 1  add  set nr
+      push POSR  get m  add  get nr  store8
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push S_NL  get nl  store
+  push S_NR  get nr  store
+  push S_NS  get n  store
+  push S_ND  get nd  store
+  get nl  push S_R  load  le  get nr  push S_R  load  le  and
+end
+
+// which modules are drawn: the busiest (calls made and taken), as many
+// as footer `nodes` says and the map's height holds; the chosen one
+// always among them
+func pick
+  local n
+  local k
+  local i
+  local best
+  local bt
+  local t
+  local sel
+  local has
+  push SELF  push K_NODES  push 0  push 16  call host_cas10_num  push NMAX  call imin  push S_NM  load  call imin  push 0  call imax  set n
+  block loop
+    get i  push MMAX  ge  branch 1
+    push MARK  get i  add  push 0  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  block loop
+    get k  get n  ge  branch 1
+    push -1  set best
+    push -1  set bt
+    push 0  set i
+    block loop
+      get i  push S_NM  load  ge  branch 1
+      get i  push 4  call m_at  load  set t
+      push MARK  get i  add  load8  eqz  get t  get bt  gt  and
+      if
+        get i  set best
+        get t  set bt
+      end
+      get i  push 1  add  set i
+      jump 0
+    end end
+    push SHOWN  get k  push 4  mul  add  get best  store
+    push MARK  get best  add  push 1  store8
+    get k  push 1  add  set k
+    jump 0
+  end end
+  push S_SEL  load  push 1  sub  set sel
+  get sel  push 0  ge  get n  push 0  gt  and
+  if
+    push MARK  get sel  add  load8  eqz
+    if
+      push SHOWN  get n  push 1  sub  push 4  mul  add  get sel  store
+    end
+  end
+  block loop
+    get n  call columns  branch 1
+    get n  push 2  le  branch 1
+    // one fewer: the least busy goes, but never the chosen one
+    push SHOWN  get n  push 1  sub  push 4  mul  add  load  get sel  eq
+    if
+      push SHOWN  get n  push 1  sub  push 4  mul  add
+      push SHOWN  get n  push 2  sub  push 4  mul  add  load  store
+      push SHOWN  get n  push 2  sub  push 4  mul  add  get sel  store
+    end
+    get n  push 1  sub  set n
+    jump 0
+  end end
+end
+
+// "NAME 120" of pair p's other end (w 0 its caller, 1 its callee)
+func em_link
+  param p
+  param w
+  get p  get w  call p_at  push 8  call m_at  call em_s
+  push 32  call em_c
+  get p  push 2  call p_at  call em_n
+end
+
+// the two lines above the map and the list under it: the chosen
+// module's links; w 0: the modules it calls, 1: the ones that call it
+func em_sum
+  param sel
+  param w
+  local i
+  local k
+  call ln_begin
+  get w  eqz
+  if
+    get sel  push 8  call m_at  call em_s
+  end
+  block loop
+    get i  push S_NP  load  ge  branch 1
+    get i  get w  call p_at  get sel  eq
+    if
+      get k
+      if
+        push 44  call em_c
+        push 32  call em_c
+      else
+        get w
+        if
+          push M_BY  call em_s
+        else
+          push M_CALLS  call em_s
+        end
+      end
+      get i  push 1  get w  sub  call em_link
+      get k  push 1  add  set k
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get k  eqz
+  if
+    get w
+    if
+      push M_NOBY  call em_s
+    else
+      push M_NOCALL  call em_s
+    end
+  end
+  call ln_end
+end
+
+func em_list
+  param sel
+  param w
+  local i
+  local k
+  block loop
+    get i  push S_NP  load  ge  branch 1
+    get i  get w  call p_at  get sel  eq
+    if
+      get k  push 1  add  set k
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  call ln_begin
+  get k
+  if
+    get w
+    if
+      push M_LBY  call em_s
+    else
+      get sel  push 8  call m_at  call em_s
+      push M_LCALLS  call em_s
+    end
+    get k  call em_n
+    get k  push 1  eq
+    if
+      push M_LMOD  call em_s
+    else
+      push M_LMODS  call em_s
+    end
+  else
+    get w
+    if
+      push M_NOBY  call em_s
+    else
+      get sel  push 8  call m_at  call em_s
+      push M_NOCALL  call em_s
+    end
+  end
+  push 10  call em_c
+  push 0  set i
+  block loop
+    get i  push S_NP  load  ge  branch 1
+    get i  get w  call p_at  get sel  eq
+    if
+      call ln_begin
+      get w
+      if
+        push M_FROM  call em_s
+      else
+        push M_TO  call em_s
+      end
+      get i  push 1  get w  sub  call p_at  push 8  call m_at  call em_s
+      push 30  call em_pad
+      get i  push 2  call p_at  call em_n
+      push 10  call em_c
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// write the view: the buttons, two lines, the map's drawn line, and
+// under it every link of the chosen module
+func show
+  local sel
+  push S_P  push 0  store
+  push B_TOP  call em_s
+  push 10  call em_c
+  push S_SEL  load  push 1  sub  set sel
+  push S_NP  load  eqz
+  if
+    call ln_begin
+    push M_NONE  call em_s
+    call ln_end
+    push 32  call em_c
+    push 10  call em_c
+  else
+    get sel  push 0  lt
+    if
+      call ln_begin
+      push S_TOTP  load  call em_n
+      push M_PAIRS  call em_s
+      push S_NM  load  call em_n
+      push M_MODS  call em_s
+      push S_ND  load  call em_n
+      push M_SHOWN  call em_s
+      call ln_end
+      call ln_begin
+      push M_TAP  call em_s
+      call ln_end
+    else
+      get sel  push 0  call em_sum
+      get sel  push 1  call em_sum
+    end
+  end
+  push 2  call em_c
+  push S_ROWS  load  call em_n
+  push 10  call em_c
+  get sel  push 0  ge
+  if
+    get sel  push 0  call em_list
+    get sel  push 1  call em_list
+  end
+  push SELF  push BLOCK  push OUT  push S_P  load  call host_data_write  drop
+  push S_DIRTY  push 0  store
+end
+
+export func netmap_tick
+  push S_HAVE  load  eqz
+  if
+    call take
+  end
+  push S_DIRTY  load
+  if
+    call plan
+    call pick
+    call show
+  end
+end
+
+// one of this module's colours (its footer), into the drawing colour
+func ink
+  param key
+  param r
+  param g
+  param b
+  push SELF  get key  push 0  get r  call host_cas10_num
+  push SELF  get key  push 1  get g  call host_cas10_num
+  push SELF  get key  push 2  get b  call host_cas10_num
+  call host_draw_fill
+end
+
+// a module's box at bx, by
+func node
+  param m
+  param bx
+  param by
+  param nc
+  local st
+  local i
+  local c
+  get m  push S_SEL  load  push 1  sub  eq  set st
+  push SELF  get bx  get by  push S_BW  load  push S_BH  load  push 8  get st  add  call button_draw
+  push SELF  get st  call button_text  eqz
+  if
+    push S_SEL  load  push 0  ne  push LNK  get m  add  load8  eqz  and
+    if
+      push K_HINT  push 146  push 152  push 174  call ink
+    else
+      push K_LABEL  push 236  push 240  push 252  call ink
+    end
+  end
+  block loop
+    get i  get nc  ge  branch 1
+    get m  push 8  call m_at  get i  add  load8  set c
+    get c  eqz  branch 1
+    push TMP  get i  add  get c  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push TMP  get i  add  push 0  store8
+  get bx  get by  push S_BW  load  push S_BH  load  push TMP  push S_CW  load  push S_RH  load  call button_label
+end
+
+// pair p's line, if both its ends are drawn: 1 drawn
+func link -> i32
+  param p
+  local li
+  local ri
+  local mid
+  push POSL  get p  push 0  call p_at  add  load8  push 1  sub  set li
+  push POSR  get p  push 1  call p_at  add  load8  push 1  sub  set ri
+  get li  push 0  lt  get ri  push 0  lt  or
+  if
+    push 0  return
+  end
+  get li  push S_RD  load  ge  get ri  push S_RD  load  ge  or
+  if
+    push 0  return
+  end
+  push S_BH  load  push 2  div  set mid
+  push S_LX  load  push S_BW  load  add  push 3  add
+  push S_TOP  load  push S_LOFF  load  add  get li  push S_PITCH  load  mul  add  get mid  add
+  push S_RX  load  push 4  sub
+  push S_TOP  load  push S_ROFF  load  add  get ri  push S_PITCH  load  mul  add  get mid  add
+  call host_draw_line
+  push 1
+end
+
+// the map (winedit's drawn line): headings, the lines, the boxes
+export func netmap_draw_line
+  param x
+  param y
+  param w
+  param h
+  param line
+  local cw
+  local rh
+  local bw
+  local nc
+  local lg
+  local i
+  local p
+  local sel
+  local rd
+  local a
+  local b
+  local v
+  local cols
+  push S_X  get x  store
+  push S_Y  get y  store
+  push S_W  get w  store
+  push S_H  get h  store
+  push S_DREW  push S_DREW  load  push 1  add  store
+  push S_CW  load  eqz
+  if
+    call plan
+  end
+  push S_CW  load  set cw
+  push S_RH  load  set rh
+  // the text was cut for another width: write it again for this one
+  get w  get cw  div  push 1  sub  push 12  call imax  set cols
+  get cols  push S_COLS  load  ne
+  if
+    push S_COLS  get cols  store
+    push S_HAVE  load
+    if
+      call show
+    end
+  end
+  push S_NL  load  eqz  push S_NR  load  eqz  or
+  if
+    push K_HINT  push 146  push 152  push 174  call ink
+    get x  push 4  add  get y  push 4  add  push M_NONE  call host_draw_str
+    push S_RD  push 0  store
+    return
+  end
+  // a box: as wide as the longest name drawn, at most 14 letters and a
+  // third of the window
+  block loop
+    get i  push S_NL  load  ge  branch 1
+    push LEFT  get i  push 4  mul  add  load  push 8  call m_at  call slen  get lg  call imax  set lg
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0  set i
+  block loop
+    get i  push S_NR  load  ge  branch 1
+    push RIGHT  get i  push 4  mul  add  load  push 8  call m_at  call slen  get lg  call imax  set lg
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get w  push 3  div  get cw  div  push 1  sub  push 14  call imin  get lg  call imin  push 3  call imax  set nc
+  get nc  get cw  mul  push 12  add  set bw
+  get h  get rh  sub  push 6  sub  push S_PITCH  load  div  push 1  call imax  set rd
+  push S_BW  get bw  store
+  push S_RD  get rd  store
+  push S_LX  get x  push 4  add  store
+  push S_RX  get x  get w  add  push 4  sub  get bw  sub  store
+  push S_TOP  get y  get rh  add  push 4  add  store
+  push S_LOFF  get rd  push S_NL  load  sub  push 0  call imax  push S_PITCH  load  mul  push 2  div  store
+  push S_ROFF  get rd  push S_NR  load  sub  push 0  call imax  push S_PITCH  load  mul  push 2  div  store
+  // the headings
+  push K_HINT  push 146  push 152  push 174  call ink
+  push S_LX  load  get y  push 2  add  push H_LEFT  call host_draw_str
+  push S_RX  load  get bw  add  push H_RIGHT  call slen  get cw  mul  sub  get y  push 2  add  push H_RIGHT  call host_draw_str
+  // the modules linked to the chosen one
+  push S_SEL  load  push 1  sub  set sel
+  push 0  set i
+  block loop
+    get i  push MMAX  ge  branch 1
+    push LNK  get i  add  push 0  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get sel  push 0  ge
+  if
+    push LNK  get sel  add  push 1  store8
+    push 0  set p
+    block loop
+      get p  push S_NP  load  ge  branch 1
+      get p  push 0  call p_at  get sel  eq
+      if
+        push LNK  get p  push 1  call p_at  add  push 1  store8
+      end
+      get p  push 1  call p_at  get sel  eq
+      if
+        push LNK  get p  push 0  call p_at  add  push 1  store8
+      end
+      get p  push 1  add  set p
+      jump 0
+    end end
+  end
+  // the lines, the least used first (the most used lie on top): thicker
+  // and brighter by the count's power of two; with a module chosen the
+  // others' are dim
+  push S_NP  load  push 1  sub  set p
+  block loop
+    get p  push 0  lt  branch 1
+    get p  push 0  call p_at  set a
+    get p  push 1  call p_at  set b
+    get sel  push 0  lt
+    if
+      get p  push 2  call p_at  call ilog2  set lg
+      get lg  push 9  mul  push 70  add  push 230  call imin  set v
+      get v  push 2  div  get v  push 6  mul  push 10  div  get v  call host_draw_stroke_color
+      get lg  push 5  div  push 1  add  call host_draw_stroke
+      get p  call link  drop
+    else
+      get a  get sel  ne  get b  get sel  ne  and
+      if
+        push 44  push 50  push 70  call host_draw_stroke_color
+        push 1  call host_draw_stroke
+        get p  call link  drop
+      end
+    end
+    get p  push 1  sub  set p
+    jump 0
+  end end
+  get sel  push 0  ge
+  if
+    push S_NP  load  push 1  sub  set p
+    block loop
+      get p  push 0  lt  branch 1
+      get p  push 0  call p_at  set a
+      get p  push 1  call p_at  set b
+      get a  get sel  eq  get b  get sel  eq  or
+      if
+        get a  get sel  eq
+        if
+          push 255  push 150  push 60  call host_draw_stroke_color
+        else
+          push 90  push 200  push 255  call host_draw_stroke_color
+        end
+        get p  push 2  call p_at  call ilog2  push 4  div  push 1  add  call host_draw_stroke
+        get p  call link  drop
+      end
+      get p  push 1  sub  set p
+      jump 0
+    end end
+  end
+  push 1  call host_draw_stroke
+  // the boxes
+  push 0  set i
+  block loop
+    get i  push S_NL  load  ge  branch 1
+    get i  get rd  ge  branch 1
+    push LEFT  get i  push 4  mul  add  load
+    push S_LX  load
+    push S_TOP  load  push S_LOFF  load  add  get i  push S_PITCH  load  mul  add
+    get nc  call node
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0  set i
+  block loop
+    get i  push S_NR  load  ge  branch 1
+    get i  get rd  ge  branch 1
+    push RIGHT  get i  push 4  mul  add  load
+    push S_RX  load
+    push S_TOP  load  push S_ROFF  load  add  get i  push S_PITCH  load  mul  add
+    get nc  call node
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// the box under the point px, py in one column (tab LEFT or RIGHT, n
+// boxes at bx, the first at by0): the nearest of those hit; packed as
+// distance * 256 + place in the column, -1: none
+func hit_col -> i32
+  param n
+  param bx
+  param by0
+  param px
+  param py
+  local i
+  local by
+  local d
+  local best
+  local bd
+  push -1  set best
+  block loop
+    get i  get n  ge  branch 1
+    get i  push S_RD  load  ge  branch 1
+    get by0  get i  push S_PITCH  load  mul  add  set by
+    get bx  get by  push S_BW  load  push S_BH  load  get px  get py  call button_hit
+    if
+      get py  get by  sub  push S_BH  load  push 2  div  sub  set d
+      get d  push 0  lt
+      if
+        push 0  get d  sub  set d
+      end
+      get best  push 0  lt  get d  get bd  lt  or
+      if
+        get i  set best
+        get d  set bd
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get best  push 0  lt
+  if
+    push -1  return
+  end
+  get bd  push 256  mul  get best  add
+end
+
+// a tap: the top row's buttons (Look again, All), or a box of the map
+export func netmap_click
+  param item
+  param line
+  local px
+  local py
+  local l
+  local r
+  local m
+  get line  eqz
+  if
+    get item  eqz
+    if
+      call take
+    else
+      push -1  call set_sel
+    end
+    call netmap_tick
+    return
+  end
+  get line  push MAPLINE  ne  push S_RD  load  eqz  or
+  if
+    return
+  end
+  push 0  call host_pointer  set px
+  push 1  call host_pointer  set py
+  push S_NL  load  push S_LX  load  push S_TOP  load  push S_LOFF  load  add  get px  get py  call hit_col  set l
+  push S_NR  load  push S_RX  load  push S_TOP  load  push S_ROFF  load  add  get px  get py  call hit_col  set r
+  push -1  set m
+  get l  push 0  ge
+  if
+    push LEFT  get l  push 255  and  push 4  mul  add  load  set m
+  end
+  get r  push 0  ge
+  if
+    get l  push 0  lt  get r  get l  lt  or
+    if
+      push RIGHT  get r  push 255  and  push 4  mul  add  load  set m
+    end
+  end
+  get m  push 0  lt
+  if
+    return
+  end
+  get m  push S_SEL  load  push 1  sub  eq
+  if
+    push -1  call set_sel
+  else
+    get m  call set_sel
+  end
+  call netmap_tick
+end
+
+// choose a module by name ("": none): 1 chosen, 0 not among the pairs
+export func netmap_choose -> i32
+  param name
+  local m
+  push S_HAVE  load  eqz
+  if
+    call take
+  end
+  get name  load8  eqz
+  if
+    push -1  call set_sel
+    call netmap_tick
+    push 1  return
+  end
+  get name  call find_name  set m
+  get m  push 0  lt
+  if
+    push 0  return
+  end
+  get m  call set_sel
+  call netmap_tick
+  push 1
+end
+
+export func netmap_shown -> i32
+  param what
+  get what  push 0  eq
+  if
+    push S_ND  load  return
+  end
+  get what  push 1  eq
+  if
+    push S_NL  load  return
+  end
+  get what  push 2  eq
+  if
+    push S_NR  load  return
+  end
+  get what  push 3  eq
+  if
+    push S_TOTP  load  return
+  end
+  get what  push 4  eq
+  if
+    push S_NM  load  return
+  end
+  push -1
+end
+
+// cas10: 1
+// open: 0                              
+// x: 20                                
+// y: 20                                
+// w: 760                               
+// h: 420                               
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 40 70 120                
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map: 00000000F00FF00FF81F0C30066003C003C006600C30F81FF00FF00F00000000
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show ~screen                   
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              
+// button_rows: 2                       
+// nodes: 16                            
+// hosts: 0                             
+// map_rows: 0                          

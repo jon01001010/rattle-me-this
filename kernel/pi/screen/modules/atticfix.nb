@@ -1,0 +1,192 @@
+// cas9: 1
+// name: atticfix
+// version: 0
+// category: stub
+// description: go through the attic's modules and put each right, so any of them can be used
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| DONE, OFF THE TO DO LIST (2026-12-20, the OS worker's turn): the
+//| genesis set put right, the cortex copy gone (the notes at the end).
+//| Go through the attic and fix them (the person, 2026-12-17: "Todo go
+//| through attic and fix them"; the idea: "with all the functions
+//| possible in all the .nb and the index of them up to date, possibly
+//| anything can be made from them").
+//|
+//| The attic's modules (attic/modules: 111 genesis parts, the older
+//| cortex copy, a few old shell parts) are not built and not on the
+//| card. INDEX.md at the repo's top lists every function of each;
+//| attic/modules/genesis/INDEX.md says what a run found wrong and
+//| REPORT.md what they could build.
+//|
+//| The model is table.nb (2026-12-17): taken out, every call checked
+//| (table, row, column), what was missing added, a test of its own, a
+//| line in the SDK's list, a first user (the sheet).
+//|
+//| One at a time, in the attic index's order of faults first:
+//| - no bounds checks (grid: a 100x100 grid writes into the next)
+//| - wrong answers (trig: the sine past pi/2)
+//| - functions that do nothing (graph: gr_bfs, gr_path; layout:
+//|   lay_calc)
+//| - wrappers over host functions that are not there (fetch, net,
+//|   serial, gpu ...): fixed only if a real module answers them
+//| - doubles of a shared module (quota is meter.nb): left out, noted
+//| For each: fix, a test in make check, tools/index.py, and only then
+//| out of the attic when something uses it (nothing on the card that
+//| nothing calls).
+//|
+//| DONE (2026-12-19): grid (every call checks its grid, x and y; at
+//| most 8192 cells; the last grid inside memory 5: test_grid), trig
+//| (the sine folded to a quarter circle, the series to x^9, within
+//| 1e-5; atan2 within one 256th: test_trig), graph (gr_bfs finds the
+//| fewest edges and keeps the way: gr_path, gr_path_len; gr_edge
+//| refuses a node not there: test_graph). All three stay in the attic
+//| until something uses them.
+//| DONE (2026-12-20): layout (lay_calc lays a box's children out one
+//| under another or side by side: fixed sizes, equal shares, padding;
+//| every call checked: test_layout). Next: the rest of the attic
+//| index's faults (the wrappers over host functions that are not there
+//| are fixed only if a real module answers them).
+//| DONE (2026-12-20, the person: "point sound and fetch at them"): no
+//| attic module gives the host functions the wrappers call (cortex/ has
+//| a second copy of the same wrappers; only the old kernel's
+//| host_stubs.c answers, with nothing). sound now asks sound.nb's
+//| host_audio_tone (MIDI to hertz in the module: test_snd); fetch goes
+//| through http.nb and its answer is read out with fetch_read
+//| (test_fetch). Left with nothing to point at: gpu, worker (no WebGPU
+//| or Web Workers on the Pi); device, serial (no module yet); net could
+//| go onto netstack's host_tcp_*, gfx onto draw.nb.
+//| DONE (2026-12-19): sched (each process waits its own turns: priority
+//| p taken 1 round in 2^p, -1 only when nothing runs, a removed slot used
+//| again: test_sched), bitmap and canvas (their last slot ended past the
+//| module's memory: memory 5 and 9; sizes and every place checked; blit
+//| cut to its destination; canvas read out with cvs_row: test_bitmap).
+//| DONE (2026-12-20): train, with tensor and loss under it. The fault was
+//| not train's weights but tensor's exp (a 12-term series: wrong, even
+//| below 0, for a large negative number, so softmax went bad and the loss
+//| NaN) and loss's ln (a slow series: -5 for ln 1e-7): both now libm.nb's
+//| expf and logf (one place). train: seeded random weights scaled by
+//| 1/sqrt(inputs) (its fixed +-0.1 pattern left ReLUs dead), train_net
+//| (sizes checked: 1-64 in and hidden, 2-32 out), train_output (the
+//| answer could not be read), train_set_lr 0 / -1. test_train: every step
+//| of a 2-4-2 network on XOR the same as the network in C, XOR learnt
+//| (2-8-2), a line between two clouds, three classes.
+//| DONE (2026-12-20, the person: "go on with the RAM-only ones"):
+//| persist (called host_persist_*, a browser's IndexedDB that no module
+//| gives: lines key=value in its own block `store`, host_data_write at
+//| each change, back after a restart), fsys (files on the card in its
+//| folder FILES through host_card_*, 8.3 names; was 64 files of 4 KB in
+//| RAM), env (RAM on purpose, numbers for one run: a deleted key hid the
+//| one placed past it; now marked removed). fs and treefs gone: a third
+//| and fourth RAM file system (git has them). test_rammods. Exo QEMU:
+//| persist_save, vfs_create / write / size from the terminal, restart,
+//| both still there; the card held FILES/HELLO.TXT and the block.
+//| DONE (2026-12-20): the "sends nothing" ones. mqtt is an MQTT 3.1.1
+//| client and websock a WebSocket client (RFC 6455), each written as C
+//| (tools/pipeline/examples/mqtt_neos.c, websock_neos.c) and translated
+//| by c2nb, over the network calls every module has (host_tcp_*, and
+//| host_tls_* for port 8883 / wss://; netstack.nb answers them on the
+//| exo kernel), polled. websock checks the handshake with crypto.nb's
+//| SHA-1. peer gone: WebRTC needs STUN, ICE, DTLS and SRTP. test_netclients
+//| plays a broker and a WebSocket server in C.
+//| DONE (2026-12-20): the last of the genesis set. gfx draws its list
+//| itself through host_draw_* (layer 0 to 15, the colour kept with each
+//| shape; sprites and tiles gone: no sheet source): test_gfx. checksum
+//| was right: test_checksum. Gone (duplicates or the browser's): rand
+//| (rng), quota (meter.nb), net (websock), clip (paste.nb; no clipboard
+//| on exo), gpu, worker, serial (the one serial line is relay.nb's),
+//| device (host_mmio_* with the footer's mmio). Every fault the genesis
+//| INDEX.md and REPORT.md listed is put right or the part is gone.
+//| DONE (2026-12-20): attic/modules/cortex gone (134 files): 96 were
+//| genesis files word for word, 27 older copies of genesis ones (without
+//| their guards) or of ones put right this week, 11 ones already removed;
+//| none exported a function genesis lacks that was not taken out on
+//| purpose. The attic's own old shell files (desktop, taskbar, winedit,
+//| launcher, wm, registry, monitor, memdump) are the shell's history,
+//| not parts to use: left as they are.
+//| THE TO-DO IS DONE: no stub line. Every fault the attic's index named
+//| is put right with a test in make check, or the part is gone.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          

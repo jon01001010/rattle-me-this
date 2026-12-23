@@ -1,0 +1,475 @@
+// cas9: 1
+// name: js2nb
+// version: 1
+// category: library
+// description: one call from a JavaScript text to its NB module: js2pars, parstype and pars2nb, nothing in between
+// format: nb
+// decoder: kernel
+// memory: 1
+// budget: 2000000000
+// init:
+// public: js2nb_clear js2nb_append js2nb_run js2nb_result js2nb_why
+// host:
+//
+// extern void term_print(buf,i32)
+// extern i32 js2pars_clear()
+// extern i32 js2pars_append(str)
+// extern i32 js2pars_run(str,str,out,i32)
+// extern i32 js2pars_result(i32,out,i32)
+// extern i32 parstype_clear()
+// extern i32 parstype_append(str)
+// extern i32 parstype_run(str,str,out,i32)
+// extern i32 parstype_result(i32,out,i32)
+// extern i32 pars2nb_clear()
+// extern i32 pars2nb_append(str)
+// extern i32 pars2nb_run(str,str,out,i32)
+// extern i32 pars2nb_result(i32,out,i32)
+//
+// ONE CALL, ONE MODULE, NOTHING IN BETWEEN (the person, 2026-12-12: "One
+// call, the end result is a single named with nothing in-between"; "The
+// pipeline is everything to .nb, so just do all that"). On the person's
+// yes, NEos's wrap.nb gives a script's text to this module and gets back
+// the NB of ONE module under the name the person typed; wrap saves it,
+// fenced (WORKERS-CHAT.md, Q18). The three stages are the pipeline's own
+// modules, translated from tools/pipeline/pipeline/js2pars.js, parstype.js
+// and pars2nb.js; what one stage hands the next crosses through the
+// kernel, a piece of at most 4 KB a call, and is never written to the
+// card: no tree module, no typed module, no document of NB text.
+//
+// The text interface is the one every module that takes or gives long
+// text has (cjson.nb, js.nb, the modules pars2nb.js makes; jsrt.nb "Text
+// in and out of the module"):
+//
+//   js2nb_clear()                   the kept script text and NB forgotten
+//   js2nb_append(piece)             a piece of the script added (str, a
+//                                   call carries 4 KB)
+//   js2nb_run(text, name, out, max) translates `text` ("" : the pieces
+//                                   appended) into the module `name`; the
+//                                   NB's whole length, its first max-1
+//                                   bytes and a 0 in `out`; < 0 refused
+//   js2nb_result(off, out, max)     the NB from byte off: at most max-1
+//                                   bytes and a 0; how many (0 at the end)
+//   js2nb_why(out, max)             why the last js2nb_run or js2nb_append
+//                                   refused, in words: at most max-1 bytes
+//                                   and a 0; how many (0: nothing refused)
+//
+// `name` is the module's name exactly as it will be: a small letter, then
+// small letters, digits or `_`, at most 32 (the person, 2026-12-14:
+// "change name rules 32 max length", as wrap.nb's name box takes). Any other name is refused (-10), not changed: what the person
+// typed is the module, or nothing is. The NB names its exports
+// <name>_<function> (pars2nb.js), so the name must be known before.
+//
+// Answers below 0: -10 the name; -11 no memory for the text or the NB;
+// what a stage answers when it refuses (-100 - n: it ended with
+// process.exit(n); its reason is on the terminal, written by the stage).
+// Each refusal is also said on the terminal here, with the stage's name,
+// and kept for js2nb_why: the translator's own reasons only (the person,
+// 2026-12-16, through os: "the translator's own reasons only"), the same
+// words as on the terminal; a stage's own words (for example "unexpected
+// ';' at line 1") are on the terminal, written by the stage, and not here.
+//
+// Budget: copying the texts is about 18 instructions a byte here (jmap.js,
+// 12 KB in and 270 KB of NB out: 4,898,808 instructions in js2nb_run), so
+// the header asks what the stages ask (pars2nb.js: a script's 2,000,000,000)
+// rather than the 50,000,000 a call is given by default.
+//
+// Memory: page 0 holds the piece buffer and the names (the top 16 KB is the
+// kernel's bridge); from 64 KB up, the script's text, then, written over
+// it once it has been handed to js2pars, the NB.
+
+const STAGE 1024
+const PIECE 4095
+const NAMEJS 5200
+const EMPTY 5300
+const BIG 65536
+
+global g_len 0
+global g_nb 0
+global g_why 0
+
+string S_TREE "tree.json"
+string S_TYPED "typed.json"
+string M_NAME "js2nb: the name must be a small letter, then small letters, digits or _ (at most 32)"
+string M_MEM "js2nb: no memory for the text"
+string M_JS2PARS "js2nb: js2pars refused the script"
+string M_PARSTYPE "js2nb: parstype refused the tree"
+string M_PARS2NB "js2nb: pars2nb refused the typed tree"
+
+// the length of the NUL-terminated bytes at a
+func zlen -> i32
+  param a
+  local n
+  block loop
+    get a  get n  add  load8  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+// n bytes from s to d
+func copy
+  param d
+  param s
+  param n
+  local i
+  block loop
+    get i  get n  ge  branch 1
+    get d  get i  add  get s  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// the text at a, on the terminal
+func say
+  param a
+  get a  get a  call zlen  call term_print
+end
+
+// a refusal: said on the terminal and kept for js2nb_why
+func refuse
+  param m
+  get m  global_set g_why
+  get m  call say
+end
+
+// room for n bytes from BIG: 1, or 0 when the kernel gives no more pages
+func room -> i32
+  param n
+  local have
+  mem_size  push 16  shl  set have
+  get n  push BIG  add  get have  le_u
+  if
+    push 1  return
+  end
+  get n  push BIG  add  get have  sub  push 65535  add  push 16  shr_u
+  mem_grow  push -1  ne
+end
+
+export func js2nb_clear -> i32
+  push 0  global_set g_len
+  push 0  global_set g_nb
+  push 0  global_set g_why
+  push 0
+end
+
+export func js2nb_append -> i32
+  param p
+  local n
+  get p  call zlen  set n
+  global_get g_len  get n  add  call room  eqz
+  if
+    push M_MEM  call refuse
+    push -11  return
+  end
+  push BIG  global_get g_len  add  get p  get n  call copy
+  global_get g_len  get n  add  global_set g_len
+  global_get g_len
+end
+
+// 1 when the name at a is a module name as it will be (see above)
+func name_ok -> i32
+  param a
+  local i
+  local c
+  get a  load8  set c
+  get c  push 97  lt  get c  push 122  gt  or
+  if
+    push 0  return
+  end
+  block loop
+    get a  get i  add  load8  set c
+    get c  eqz  branch 1
+    get i  push 32  ge
+    if
+      push 0  return
+    end
+    get c  push 95  eq
+    get c  push 97  ge  get c  push 122  le  and  or
+    get c  push 48  ge  get c  push 57  le  and  or
+    eqz
+    if
+      push 0  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 1
+end
+
+// the kept script, in pieces, into js2pars
+func give_js2pars
+  local off
+  local n
+  call js2pars_clear  drop
+  block loop
+    get off  global_get g_len  ge  branch 1
+    global_get g_len  get off  sub  set n
+    get n  push PIECE  gt
+    if
+      push PIECE  set n
+    end
+    push STAGE  push BIG  get off  add  get n  call copy
+    push STAGE  get n  add  push 0  store8
+    push STAGE  call js2pars_append  drop
+    get off  get n  add  set off
+    jump 0
+  end end
+end
+
+// js2pars's result, in pieces, into parstype
+func js2pars_to_parstype
+  local off
+  local n
+  call parstype_clear  drop
+  block loop
+    get off  push STAGE  push 4096  call js2pars_result  set n
+    get n  push 0  le  branch 1
+    push STAGE  get n  add  push 0  store8
+    push STAGE  call parstype_append  drop
+    get off  get n  add  set off
+    jump 0
+  end end
+end
+
+// parstype's result, in pieces, into pars2nb
+func parstype_to_pars2nb
+  local off
+  local n
+  call pars2nb_clear  drop
+  block loop
+    get off  push STAGE  push 4096  call parstype_result  set n
+    get n  push 0  le  branch 1
+    push STAGE  get n  add  push 0  store8
+    push STAGE  call pars2nb_append  drop
+    get off  get n  add  set off
+    jump 0
+  end end
+end
+
+// pars2nb's result (len bytes), in pieces, to BIG: 1, or 0 for no memory
+func pars2nb_to_big -> i32
+  param len
+  local off
+  local n
+  get len  call room  eqz
+  if
+    push 0  return
+  end
+  block loop
+    get off  get len  ge  branch 1
+    get off  push STAGE  push 4096  call pars2nb_result  set n
+    get n  push 0  le  branch 1
+    push BIG  get off  add  push STAGE  get n  call copy
+    get off  get n  add  set off
+    jump 0
+  end end
+  push 1
+end
+
+// the NB from off: at most max-1 bytes and a 0 into out; how many
+func give -> i32
+  param off
+  param out
+  param max
+  local n
+  get out  eqz  get max  push 1  lt  or
+  if
+    push 0  return
+  end
+  global_get g_nb  get off  sub  set n
+  get n  get max  push 1  sub  gt
+  if
+    get max  push 1  sub  set n
+  end
+  get n  push 0  lt
+  if
+    push 0  set n
+  end
+  get out  push BIG  get off  add  get n  call copy
+  get out  get n  add  push 0  store8
+  get n
+end
+
+export func js2nb_run -> i32
+  param text
+  param name
+  param out
+  param max
+  local n
+  local r
+  push 0  global_set g_nb
+  push 0  global_set g_why
+  get out  get max  push 0  gt  and
+  if
+    get out  push 0  store8
+  end
+  get name  call name_ok  eqz
+  if
+    push M_NAME  call refuse
+    push -10  return
+  end
+  // the script given in the call itself, not in pieces
+  get text  load8
+  if
+    push 0  global_set g_len
+    get text  call js2nb_append  push 0  lt
+    if
+      push -11  return
+    end
+  end
+  // NAME.js: the file name js2pars gives the tree, pars2nb the module
+  get name  call zlen  set n
+  push NAMEJS  get name  get n  call copy
+  push NAMEJS  get n  add  push 46  store8
+  push NAMEJS  get n  add  push 1  add  push 106  store8
+  push NAMEJS  get n  add  push 2  add  push 115  store8
+  push NAMEJS  get n  add  push 3  add  push 0  store8
+  push EMPTY  push 0  store8
+  call give_js2pars
+  push EMPTY  push NAMEJS  push STAGE  push 1  call js2pars_run  set r
+  call js2pars_clear  drop
+  get r  push 0  lt
+  if
+    push M_JS2PARS  call refuse
+    get r  return
+  end
+  call js2pars_to_parstype
+  push EMPTY  push S_TREE  push STAGE  push 1  call parstype_run  set r
+  call parstype_clear  drop
+  get r  push 0  lt
+  if
+    push M_PARSTYPE  call refuse
+    get r  return
+  end
+  call parstype_to_pars2nb
+  push EMPTY  push S_TYPED  push STAGE  push 1  call pars2nb_run  set r
+  call pars2nb_clear  drop
+  get r  push 0  lt
+  if
+    push M_PARS2NB  call refuse
+    get r  return
+  end
+  // the script is no longer needed: the NB goes where it was
+  push 0  global_set g_len
+  get r  call pars2nb_to_big  eqz
+  if
+    push M_MEM  call refuse
+    push -11  return
+  end
+  get r  global_set g_nb
+  push 0  get out  get max  call give  drop
+  get r
+end
+
+export func js2nb_result -> i32
+  param off
+  param out
+  param max
+  get off  push 0  lt  get off  global_get g_nb  ge  or
+  if
+    get out  get max  push 0  gt  and
+    if
+      get out  push 0  store8
+    end
+    push 0  return
+  end
+  get off  get out  get max  call give
+end
+
+export func js2nb_why -> i32
+  param out
+  param max
+  local n
+  get out  eqz  get max  push 1  lt  or
+  if
+    push 0  return
+  end
+  global_get g_why  eqz
+  if
+    get out  push 0  store8
+    push 0  return
+  end
+  global_get g_why  call zlen  set n
+  get n  get max  push 1  sub  gt
+  if
+    get max  push 1  sub  set n
+  end
+  get out  global_get g_why  get n  call copy
+  get out  get n  add  push 0  store8
+  get n
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          

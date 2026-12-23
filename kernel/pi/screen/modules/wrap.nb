@@ -1,0 +1,1975 @@
+// cas9: 1
+// name: wrap
+// version: 1
+// category: service
+// description: makes any file a module: text a document, a picture a picture module (its bytes as hex), so every file is .nb
+// format: nb
+// decoder: kernel
+// memory: 1
+// init: wrap_init
+// key: wrap_key
+// click: wrap_click
+// budget: 2000000000
+// public: wrap_ask wrap_file wrap_init wrap_last wrap_key wrap_click wrap_background trust_ask
+// host:
+// extern i32 host_card_list(i32, i32, i32, i32)
+// extern i32 host_card_read(i32, i32, i32, i32, i32)
+// extern i32 host_card_append(i32, i32, i32, i32)
+// extern i32 host_card_delete(i32, i32)
+// extern i32 host_card_rescan()
+// extern i32 host_kmod_index(i32)
+// extern i32 host_cas10_get(i32, i32, i32)
+// extern i32 host_providers(i32)
+// extern i32 filetypes_format(str, out, i32)
+// extern i32 desktop_open(str)
+// extern i32 desktop_close(str)
+// extern i32 doc_free_name(str, out, i32, out, i32)
+// extern void host_print_str(i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern void host_cas10_set(i32, i32, i32)
+// extern i32 confirm_line(out, i32)
+// extern i32 confirm_key(i32)
+// extern i32 confirm_tap(i32)
+// extern i32 field_key(buf, i32, out, i32, i32)
+// extern i32 field_show(buf, i32, out, i32, i32)
+// extern void field_put(out, i32, str, i32, i32)
+// extern i32 progress_line(out, i32, i32, i32)
+// extern i32 host_time_ms()
+// extern i32 js2nb_clear()
+// extern i32 js2nb_append(str)
+// extern i32 js2nb_run(str, str, out, i32)
+// extern i32 js2nb_result(i32, out, i32)
+// extern i32 js2nb_why(out, i32)
+// extern i32 host_mod_trust(i32)
+// extern i32 host_cas10_str(i32, i32, i32, i32)
+// extern i32 desktop_job(str, i32)
+// extern i32 desktop_keys(str, i32)
+//
+// ONE FILE TYPE (the person, 2026-12-01: "the pics and text become .nb,
+// one file type. Drop a .png on the desktop and it becomes a .nb with
+// PNG insides, same for all file types"). A file becomes a module:
+//   text (txt, md, csv ...)  a document: its lines are the data block
+//                            `text`, readable as they are on the card;
+//                            the window shows them, wrapped at words
+//   a picture (jpg, png)     header `format: jpeg` / `png` and the
+//                            decoder of the same name; the file's bytes
+//                            in the data block `image` as hexadecimal
+//                            text (as tools/png2nb.py makes them)
+//   a list (zip, pdf)        the same, category document, and its
+//                            footer `view: show ~view` and `word_wrap:
+//                            1`: the decoder fills that view (zip.nb:
+//                            its entries, a tap unpacks one, which is
+//                            then asked about; pdf.nb: its pages' text)
+//   a page (pane)            readable lines like a document, in the data
+//                            block `page`; header `format: pane` and
+//                            `decoder: pane`: pane.nb lays it out and
+//                            draws it (2026-12-21: a page fetched by the
+//                            browser or dropped is asked about as any)
+// Which formats there are, and which extensions are which, is the table
+// in filetypes' footer (filetypes_format): a new type is a line there
+// and its decoder module.
+//
+// ASKED FIRST (the person, 2026-12-11: "Any time any file is new to the
+// system and not translated it needs an ask"; "yes translation and
+// becomes a module - no nothing happens, file stays in whatever format
+// it started as"). ONE place for every way a file comes in: wrap_ask(dir,
+// name, move) puts the file on a list (16 at most, in memory) and this
+// module's window is a POP-UP (the person, 2026-12-11: "File - pop up
+// allow - name file - yes translation and then still fenced after it
+// becomes a module"), one file at a time: "NAME (KIND, N KB): make it a
+// module?", a name box (field.nb; the name it would get, typed over; at most 32
+// letters, the person 2026-12-14: "name rules 32 max length";
+// typing goes there, Enter is yes, Esc is no), confirm.nb's answer row
+// (a tap: confirm_tap), how many more wait. Yes: made under the name
+// typed (a name a module has: "the name is taken: X" in the pop-up, still
+// asked) and opened; with move 1 the file then leaves its folder. No: it
+// leaves the list, nothing is made, the file stays as it is (asked again
+// only when it comes in again: DROP at the next start, another tap).
+// The pop-up comes to the front with the focus (desktop_open; at start
+// through the desktop's background job, wrap_background, after the
+// windows the start opened) and closes when nothing waits; its footer's
+// keyboard is 1 while it asks (the watch's keyboard comes up).
+// FENCED: the module made goes into FOREIGN, a domain of its own, never
+// the system's; only the person trusts one (host_mod_trust). Its decoder
+// (png, jpeg, winedit) is a system module and reads its blocks. Its own
+// code never runs while it is fenced (the kernel's rule F).
+// TRUST IS ASKED HERE TOO (the person, 2026-12-18: "Created .nb need user
+// permissions to gain domain which would allow run"): host_mod_trust
+// works only while the person's own key or tap is handled; asked any
+// other way (the agent's line, a module), the shell calls trust_ask(name)
+// and the pop-up asks "Trust NAME? It will run as part of the system."
+// with confirm's row (no name box); the person's Yes (a tap, y or Enter)
+// trusts it, No (Esc, n) leaves it fenced. An entry with move 2 is such
+// a question, its name the module's.
+//
+// Where files come from (each asks first):
+//   the card's DROP folder   put files there (from a computer); at the
+//                            next start each is asked about; made a
+//                            module, it leaves DROP
+//   a tap in the SD inspector  wrap_ask(dir, name, 0): the file stays
+//   the browser              a picture tapped (or a link that answers
+//                            with one) is fetched into WEB/ and asked
+//                            about; made a module, it leaves WEB/
+//   a computer               tools/file2nb.py makes the same module
+// wrap_file(dir, name) makes the module at once: the after-yes path.
+//
+// A MODULE MADE ELSEWHERE (2026-12-22, the to-do forgeexport: import):
+// a .NB file (filetypes' `modules: module`, kind 6: export.nb's
+// file from another NEos) is asked about as any file, the name box
+// holding the name in its own header; yes: copied as it is into FOREIGN
+// (fenced, as everything that comes in), its `// name:` line the name
+// typed. A file that does not begin with `// cas9:` or has no name line
+// in its first 4 KB is not made. A BUNDLE (a .NB too, export_bundle's file:
+// a `// bundle: NAME` line, then for each module a `// part: NAME BYTES`
+// line and its BYTES) is split as it comes in: each module written to
+// the card's BUNDLE folder under an 8.3 name of its own and asked about
+// on its own (its rights shown at the trust, as any); the bundle file
+// leaves DROP once split.
+//
+// The module file is written into FOREIGN a piece at a time
+// (host_card_append), never whole in memory: a photo's module is twice
+// the photo. Then the shell loads it (host_card_rescan). Its name is
+// the file's name, small letters, other characters _, and the date
+// after it if that name is taken (doc.nb's doc_free_name: the one place
+// for names; there are never two modules of one name). Footer: max_bytes (the largest file
+// made a module, default 8 MB; the watch's profile less).
+//
+// THE MAKING IS A WAIT (the person, 2026-12-17: "Progress.nb exist"): a
+// big file takes minutes, so after the yes the module is made in steps
+// by the desktop's background job (wrap_background; footer step_ms, the
+// work of one step, 250), and the pop-up shows progress.nb's bar
+// ("making NAME N %") instead of the question; keys and taps wait.
+// wrap_file still makes its file in the one call.
+
+const S_ON 8
+const S_KIND 12
+const S_SIZE 16
+const S_OFF 20
+const S_LINE 24
+const NAMEB 64
+const MODB 128
+const FILEB 192
+const FMTB 224
+const DIRB 256
+const LISTB 288
+const NUMB 352
+const IN 1024
+const IN_MAX 4096
+const OUTB 8192
+const OUT_FLUSH 12288
+const OUT_END 24576
+// the files waiting for the person's answer (ASK_N of ASK_SZ: +0 used,
+// +4 move, +8 size, +16 the kind, +32 the folder, +64 the name), the
+// window's text (~ask)
+const ASKS 24576
+// a bundle being split: a part's module name, its file in BUNDLE, a probe
+const PARTN 400
+const PARTF 464
+const PROBE 480
+const ASK_SZ 128
+const ASK_N 16
+const A_USED 0
+const A_MOVE 4
+const A_SIZE 8
+const A_FMT 16
+const A_DIR 32
+const A_NAME 64
+const TXT 26624
+const TXT_MAX 4000
+// the name box (field.nb: 16 bytes, then the text), the first file it is
+// for, what the last yes met, the name typed (0 at its end)
+const FLD 30720
+const FLD_N 272
+const S_CUR 28
+// the entry being made (0: none), the place kept for a file that comes
+// in meanwhile
+const S_MAKE 32
+const SAVEB 31300
+// the trust question's rights: the keys asked (footer rights), a word,
+// a value
+const RKEYS 32000
+const RWORD 32256
+const RVAL 32320
+const STB 31008
+const TYPEDB 31104
+const DONEB 31200
+
+string SELF "wrap"
+// a module made from a file is FENCED (the person, 2026-12-11: "still
+// fenced after it becomes a module"): its file goes to FOREIGN, a domain
+// of its own; only the person trusts it (host_mod_trust)
+string CARD_DIR "FOREIGN"
+string DROP "DROP"
+string BUNDLE "BUNDLE"
+string F_MODULE "module"
+string P_CAS9 "// cas9:"
+string P_NAMEL "// name:"
+string P_NAMEW "// name: "
+string P_BUN "// bundle:"
+string P_PART "// part: "
+string M_SPLIT "[wrap] bundle split: "
+string F_FORMAT "filetypes_format"
+string F_OPEN "desktop_open"
+string F_CLOSE "desktop_close"
+string K_MAX "max_bytes"
+string HEX "0123456789abcdef"
+string H1 "// cas9: 1~// name: "
+string H2 "~// version: 1~// category: "
+string C_DOC "document"
+string C_PIC "picture"
+string H3 "~// description: "
+string D_TEXT " (text"
+string D_PIC " (a "
+string D_PIC2 " picture"
+string D_LIST2 " file"
+string D_END " bytes), made a module from a file~// format: "
+string F_NB "nb"
+string H4 "~// decoder: "
+string DEC_K "kernel"
+string H5 "~// memory: 1~// init:~// public:~// host:~//~// A file made a module by wrap.nb: "
+string H6T "its text is the data block text,~// shown in its window.~~// data text~"
+string H6P "the file's bytes are the data~// block image, as hexadecimal text; the decoder in the header draws it.~~// data image~"
+string LP "//| "
+string F1T "// end text~~// cas10: 1~// open: 0~// icon_show: 1~// view: show text~// data: text~// wrap: 1~// word_wrap: 1~// cursor: 0~// buttons: 0~"
+string F1P "// end image~~// cas10: 1~// open: 0~// icon_show: 1~"
+string F1V "// view: show "
+string B_VIEW "~view"
+string H6L "the file's bytes are the data~// block image, as hexadecimal text; the decoder in the header shows it~// in the window (a zip: its entries, a tap unpacks one; a pdf: its pages' text).~~// data image~"
+string F1W "// word_wrap: 1~"
+string D_PAGE " page"
+string H6G "its page is the data block page,~// one statement a line; the decoder in the header lays it out and draws it.~~// data page~"
+string F1G "// end page~~// cas10: 1~// open: 0~// icon_show: 1~// data: page~// w: 560~// h: 420~"
+string NB_EXT ".NB"
+string B_ASK "~ask"
+string K_OPEN "open"
+string M_Q1 " ("
+string M_Q2 " KB): make it a module?"
+string M_NONE "Nothing waits. A file that comes in (the DROP folder, a tap in the SD inspector, a picture in the browser) is asked about here first."
+string M_ASKED "[wrap] asked first: "
+string M_NAMEQ "name: "
+string M_MORE " more waiting"
+string M_TAKEN "the name is taken: "
+string M_NOFILE "no file name is free for it"
+string K_KEYB "keyboard"
+string F_KEYS "desktop_keys"
+string K_BG "background"
+string F_JOB "desktop_job"
+string K_STEP "step_ms"
+string F_PLINE "progress_line"
+string M_MAKING "making "
+string M_TRANS "translating "
+string F_JS "js2nb_run"
+string M_NOTMADE "not made: "
+string M_REFUSED "the translator refused it"
+string M_PAR ")"
+string M_TR1 "Trust "
+string M_TR2 "? It will run as part of the system."
+string M_TR3 "Made outside NEos, it has run nothing yet."
+string M_RT1 "It asks for:"
+string M_RT0 "It asks for no hardware and no more than a new module gets."
+string K_RIGHTS "rights"
+string D_RIGHTS "mmio fw_tags dma dma_regs calls_a_second level budget"
+string M_TROK "[wrap] trusted: "
+string M_TRNO "[wrap] not trusted: "
+string M_TRONLY "only your own key or tap trusts it"
+
+
+// WHETHER THIS WINDOW TAKES TYPED TEXT NOW (1 / 0) is said to the
+// desktop, which keeps it in memory: desktop_keys. Nothing is written for
+// it (the footer's `keyboard` is saved: each flip wrote this module's
+// file). Where no desktop gives desktop_keys (an older one): the footer's
+// `keyboard`, as before, written only if it differs.
+func keys
+  param on
+  push F_KEYS  call host_providers
+  if
+    push SELF  get on  call desktop_keys  drop
+    return
+  end
+  push SELF  push K_KEYB  push 0  call host_cas10_get  get on  ne
+  if
+    push SELF  push K_KEYB  get on  call host_cas10_set
+  end
+end
+
+// THE BACKGROUND JOB'S SWITCH (ms apart; 0: off) is in the desktop's
+// memory: desktop_job. Nothing is written for it (a footer key is saved:
+// each flip wrote this module's file). An older footer that still says
+// on is put right once. Where no desktop gives desktop_job (an older
+// one): the footer's `background`, as before, written only if it differs.
+func job
+  param ms
+  push F_JOB  call host_providers
+  if
+    push SELF  get ms  call desktop_job  drop
+    get ms  eqz
+    if
+      push SELF  push K_BG  push 0  call host_cas10_get
+      if
+        push SELF  push K_BG  push 0  call host_cas10_set
+      end
+    end
+    return
+  end
+  push SELF  push K_BG  push 0  call host_cas10_get  get ms  ne
+  if
+    push SELF  push K_BG  get ms  call host_cas10_set
+  end
+end
+
+func slen -> i32
+  param s
+  local n
+  block loop
+    get s  get n  add  load8  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+func scpy -> i32
+  param d
+  param s
+  local n
+  block loop
+    get d  get n  add  get s  get n  add  load8  store8
+    get s  get n  add  load8  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get n
+end
+
+// ── the module file being written: OUTB, sent in pieces ──
+func flush
+  push S_ON  load
+  if
+    push CARD_DIR  push FILEB  push OUTB  push S_ON  load  call host_card_append  drop
+  end
+  push S_ON  push 0  store
+end
+
+func oc
+  param c
+  push OUTB  push S_ON  load  add  get c  store8
+  push S_ON  push S_ON  load  push 1  add  store
+  push S_ON  load  push OUT_FLUSH  ge
+  if
+    call flush
+  end
+end
+
+func os
+  param s
+  block loop
+    get s  load8  eqz  branch 1
+    get s  load8  call oc
+    get s  push 1  add  set s
+    jump 0
+  end end
+end
+
+// a fixed piece of the module's text: each ~ a new line
+func oh
+  param s
+  block loop
+    get s  load8  eqz  branch 1
+    get s  load8  push 126  eq
+    if
+      push 10  call oc
+    else
+      get s  load8  call oc
+    end
+    get s  push 1  add  set s
+    jump 0
+  end end
+end
+
+func onum
+  param v
+  get v  push 10  ge
+  if
+    get v  push 10  div_u  call onum
+  end
+  get v  push 10  rem_u  push 48  add  call oc
+end
+
+// ── names ──
+// the module's name from the file's: small letters and digits, other
+// characters _, no extension, at most 32 (a module's most); a letter first
+func mod_name
+  param src
+  local i
+  local n
+  local c
+  block loop
+    get n  push 32  ge  branch 1
+    get src  get i  add  load8  set c
+    get c  eqz  branch 1
+    get c  push 46  eq  branch 1
+    get c  push 65  ge  get c  push 90  le  and
+    if
+      get c  push 32  add  set c
+    end
+    get c  push 97  ge  get c  push 122  le  and  get c  push 48  ge  get c  push 57  le  and  or  eqz
+    if
+      push 95  set c
+    end
+    get n  eqz  get c  push 97  lt  and
+    if
+      push MODB  push 102  store8
+      push 1  set n
+    end
+    get n  push 32  ge  branch 1
+    push MODB  get n  add  get c  store8
+    get n  push 1  add  set n
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get n  eqz
+  if
+    push MODB  push 102  store8
+    push 1  set n
+  end
+  push MODB  get n  add  push 0  store8
+end
+
+
+// ── the bodies ──
+// one piece of the file (4 KB) written: 1 more to come, 0 the end, -1 it
+// could not be read. S_LINE keeps where in a line the last piece ended.
+// hex: 32 bytes a line, "//| " and 64 digits
+func step_hex -> i32
+  local k
+  local i
+  local b
+  local col
+  push S_LINE  load  set col
+  push DIRB  push NAMEB  push S_OFF  load  push IN  push IN_MAX  call host_card_read  set k
+  get k  push 0  le
+  if
+    get col
+    if
+      push 10  call oc
+      push S_LINE  push 0  store
+    end
+    get k  push 0  lt
+    if
+      push -1  return
+    end
+    push 0  return
+  end
+  block loop
+    get i  get k  ge  branch 1
+    get col  eqz
+    if
+      push LP  call os
+    end
+    push IN  get i  add  load8  set b
+    push HEX  get b  push 4  shr_u  add  load8  call oc
+    push HEX  get b  push 15  and  add  load8  call oc
+    get col  push 1  add  set col
+    get col  push 32  eq
+    if
+      push 10  call oc
+      push 0  set col
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push S_OFF  push S_OFF  load  get k  add  store
+  push S_LINE  get col  store
+  push 1
+end
+
+// text: each line "//| " and the line, CR dropped
+func step_text -> i32
+  local k
+  local i
+  local b
+  local open
+  push S_LINE  load  set open
+  push DIRB  push NAMEB  push S_OFF  load  push IN  push IN_MAX  call host_card_read  set k
+  get k  push 0  le
+  if
+    get open
+    if
+      push 10  call oc
+      push S_LINE  push 0  store
+    end
+    get k  push 0  lt
+    if
+      push -1  return
+    end
+    push 0  return
+  end
+  block loop
+    get i  get k  ge  branch 1
+    push IN  get i  add  load8  set b
+    get open  eqz
+    if
+      push LP  call os
+      push 1  set open
+    end
+    get b  push 10  eq
+    if
+      push 10  call oc
+      push 0  set open
+    else
+      get b  push 13  ne
+      if
+        get b  call oc
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push S_OFF  push S_OFF  load  get k  add  store
+  push S_LINE  get open  store
+  push 1
+end
+
+// the file's size: read to the end in pieces (FAT gives no size here)
+func file_size -> i32
+  local k
+  local n
+  block loop
+    push DIRB  push NAMEB  get n  push IN  push IN_MAX  call host_card_read  set k
+    get k  push 0  le  branch 1
+    get n  get k  add  set n
+    get n  push SELF  push K_MAX  push 8388608  call host_cas10_get  gt  branch 1
+    jump 0
+  end end
+  get k  push 0  lt  get n  eqz  and
+  if
+    push -1  return
+  end
+  get n
+end
+
+// what filetypes says the file NAME is (FMTB its format): 1 lines, 2 a
+// picture, 4 a list (its decoder fills the view: zip), 3 a script the translator makes a module of (js2nb, the
+// pipeline's: only where it is on the card), 0 none
+func kind_of -> i32
+  param name
+  local k
+  get name  push FMTB  push 24  call filetypes_format  set k
+  get k  push 3  eq
+  if
+    push F_JS  call host_providers  eqz
+    if
+      push 0  return
+    end
+  end
+  get k
+end
+
+// a script (kind 3), one step: phase 0 the file's text handed to js2nb a
+// piece at a time, phase 1 the translation (ONE call: js2nb_run; the
+// screen waits for it), phase 2 the module it made written into FOREIGN
+// a piece at a time. 1 more, 0 the end, -1 refused (js2nb_why says why)
+func step_js -> i32
+  local k
+  push S_LINE  load  eqz
+  if
+    push DIRB  push NAMEB  push S_OFF  load  push IN  push 4000  call host_card_read  set k
+    get k  push 0  lt
+    if
+      push -1  return
+    end
+    get k  eqz
+    if
+      push S_LINE  push 1  store
+      push 1  return
+    end
+    push IN  get k  add  push 0  store8
+    push IN  call js2nb_append  push 0  lt
+    if
+      push -1  return
+    end
+    push S_OFF  push S_OFF  load  get k  add  store
+    push 1  return
+  end
+  push S_LINE  load  push 1  eq
+  if
+    // "" for the text: the pieces handed over
+    push IN  push 0  store8
+    push IN  push MODB  push IN  push 256  add  push 64  call js2nb_run  set k
+    get k  push 0  le
+    if
+      push -1  return
+    end
+    push S_SIZE  get k  store
+    push S_OFF  push 0  store
+    push S_LINE  push 2  store
+    push 1  return
+  end
+  push S_OFF  load  push IN  push 4001  call js2nb_result  set k
+  get k  push 0  le
+  if
+    push 0  return
+  end
+  push IN  get k  add  push 0  store8
+  push IN  call os
+  push S_OFF  push S_OFF  load  get k  add  store
+  push 1
+end
+
+// 1 if the text at p begins with s
+func pre -> i32
+  param p
+  param s
+  local i
+  block loop
+    get s  get i  add  load8  eqz  branch 1
+    get p  get i  add  load8  get s  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 1
+end
+
+// the address of the line after the one at p (its 0 if none)
+func next_line -> i32
+  param p
+  block loop
+    get p  load8  eqz  branch 1
+    get p  load8  push 10  eq  branch 1
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get p  load8
+  if
+    get p  push 1  add  set p
+  end
+  get p
+end
+
+// in the 0-ended text at t, the line that begins with `// name:`: its
+// address, else 0
+func name_line -> i32
+  param t
+  local p
+  get t  set p
+  block loop
+    get p  load8  eqz  branch 1
+    get p  push P_NAMEL  call pre
+    if
+      get p  return
+    end
+    get p  call next_line  set p
+    jump 0
+  end end
+  push 0
+end
+
+// a module made elsewhere (kind 6), one piece: copied as it is, its
+// `// name:` line the name chosen (MODB). The first piece must begin
+// with `// cas9:` and hold that line, else it is no module (-1). 1 more,
+// 0 the end, -1 not made
+func step_mod -> i32
+  local k
+  local p
+  local c
+  push DIRB  push NAMEB  push S_OFF  load  push IN  push 4000  call host_card_read  set k
+  get k  push 0  lt
+  if
+    push -1  return
+  end
+  get k  eqz
+  if
+    push S_LINE  load  eqz
+    if
+      push -1  return
+    end
+    push 0  return
+  end
+  push IN  get k  add  push 0  store8
+  push S_OFF  push S_OFF  load  get k  add  store
+  push S_LINE  load
+  if
+    push IN  call os
+    push 1  return
+  end
+  push S_LINE  push 1  store
+  push IN  push P_CAS9  call pre  eqz
+  if
+    push -1  return
+  end
+  push IN  call name_line  set p
+  get p  eqz
+  if
+    push -1  return
+  end
+  // what is before the name line, the line with the name, the rest
+  get p  load8  set c
+  get p  push 0  store8
+  push IN  call os
+  get p  get c  store8
+  push P_NAMEW  call os  push MODB  call os  push 10  call oc
+  get p  call next_line  call os
+  push 1
+end
+
+// the module's own name (its `// name:` line in the file's first 4 KB)
+// into MODB, cleaned as a file's name is: 1, else 0
+func own_name -> i32
+  param dir
+  param name
+  local k
+  local p
+  local n
+  get dir  get name  push 0  push IN  push 4000  call host_card_read  set k
+  get k  push 0  le
+  if
+    push 0  return
+  end
+  push IN  get k  add  push 0  store8
+  push IN  call name_line  set p
+  get p  eqz
+  if
+    push 0  return
+  end
+  get p  push 8  add  set p
+  block loop
+    get p  load8  push 32  ne  branch 1
+    get p  push 1  add  set p
+    jump 0
+  end end
+  block loop
+    get n  push 60  ge  branch 1
+    get p  get n  add  load8  push 33  lt  branch 1
+    push LISTB  get n  add  get p  get n  add  load8  store8
+    get n  push 1  add  set n
+    jump 0
+  end end
+  push LISTB  get n  add  push 0  store8
+  get n  eqz
+  if
+    push 0  return
+  end
+  push LISTB  call mod_name
+  push 1
+end
+
+// the number at p (digits), its value
+func num_at -> i32
+  param p
+  local v
+  block loop
+    get p  load8  push 48  lt  branch 1
+    get p  load8  push 57  gt  branch 1
+    get v  push 10  mul  get p  load8  push 48  sub  add  set v
+    get p  push 1  add  set p
+    jump 0
+  end end
+  get v
+end
+
+// PARTF: a free 8.3 name in BUNDLE for the module PARTN (its first six
+// letters or digits in capitals, a digit, .NB): 1, or 0 none free
+func part_file -> i32
+  local i
+  local c
+  local d
+  block loop
+    get i  push 6  ge  branch 1
+    push PARTN  get i  add  load8  set c
+    get c  eqz  branch 1
+    get c  push 97  ge  get c  push 122  le  and
+    if
+      get c  push 32  sub  set c
+    else
+      get c  push 48  ge  get c  push 57  le  and  get c  push 65  ge  get c  push 90  le  and  or  eqz
+      if
+        push 95  set c
+      end
+    end
+    push PARTF  get i  add  get c  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  block loop
+    get d  push 9  gt  branch 1
+    push PARTF  get i  add  get d  push 48  add  store8
+    push PARTF  get i  add  push 1  add  push NB_EXT  call scpy  drop
+    push BUNDLE  push PARTF  push 0  push PROBE  push 1  call host_card_read  push 0  lt
+    if
+      push 1  return
+    end
+    get d  push 1  add  set d
+    jump 0
+  end end
+  push 0
+end
+
+// a bundle (export_bundle's file) split into BUNDLE, a file a module,
+// each asked about on its own: 1 split, 2 split and the bundle gone
+// from its folder (move), -1 not a bundle or the card refused
+func split -> i32
+  param dir
+  param name
+  param move
+  param open
+  local off
+  local k
+  local e
+  local n
+  local left
+  local parts
+  local bad
+  // the bundle's folder and name, kept: ask_put changes DIRB and NAMEB
+  push SAVEB  push 96  add  get dir  call scpy  drop
+  push SAVEB  push 128  add  get name  call scpy  drop
+  block loop
+    push SAVEB  push 96  add  push SAVEB  push 128  add  get off  push IN  push 300  call host_card_read  set k
+    get k  push 0  le  branch 1
+    push IN  get k  add  push 0  store8
+    push IN  call next_line  push IN  sub  set e
+    push IN  push P_BUN  call pre
+    if
+      get off  get e  add  set off
+    else
+      push IN  push P_PART  call pre  eqz
+      if
+        push 1  set bad
+      else
+        push 0  set n
+        block loop
+          get n  push 60  ge  branch 1
+          push IN  push 9  add  get n  add  load8  push 33  lt  branch 1
+          push PARTN  get n  add  push IN  push 9  add  get n  add  load8  store8
+          get n  push 1  add  set n
+          jump 0
+        end end
+        push PARTN  get n  add  push 0  store8
+        push IN  push 10  add  get n  add  call num_at  set left
+        get off  get e  add  set off
+        get n  eqz  get left  push 1  lt  or  call part_file  eqz  or
+        if
+          push 1  set bad
+        else
+          block loop
+            get left  push 0  le  branch 1
+            get left  push 4000  gt
+            if
+              push 4000  set k
+            else
+              get left  set k
+            end
+            push SAVEB  push 96  add  push SAVEB  push 128  add  get off  push IN  get k  call host_card_read  set n
+            get n  push 0  le  branch 1
+            push BUNDLE  push PARTF  push IN  get n  call host_card_append  get n  ne  branch 1
+            get off  get n  add  set off
+            get left  get n  sub  set left
+            jump 0
+          end end
+          get left
+          if
+            push BUNDLE  push PARTF  call host_card_delete  drop
+            push 1  set bad
+          else
+            get parts  push 1  add  set parts
+            push TXT  push TXT  push M_SPLIT  call scpy  add  push PARTF  call scpy  drop
+            push TXT  call host_print_str
+            push BUNDLE  push PARTF  push 1  get open  call ask_put  drop
+          end
+        end
+      end
+    end
+    get bad  branch 1
+    jump 0
+  end end
+  get parts  eqz
+  if
+    push -1  return
+  end
+  get move
+  if
+    push SAVEB  push 96  add  push SAVEB  push 128  add  call host_card_delete  drop
+    push 2  return
+  end
+  push 1
+end
+
+// a file that came in: a bundle is split, anything else asked about
+func ask_in -> i32
+  param dir
+  param name
+  param move
+  param open
+  get name  push PROBE  push 16  call filetypes_format  push 6  eq
+  if
+    // a bundle is a .NB whose first line says so
+    push PARTN  push 0  store8
+    get dir  get name  push 0  push PARTN  push 12  call host_card_read  drop
+    push PARTN  push 12  add  push 0  store8
+    push PARTN  push P_BUN  call pre
+    if
+      get dir  get name  get move  get open  call split  return
+    end
+  end
+  get dir  get name  get move  get open  call ask_put
+end
+
+// DIRB/NAMEB begins to be a module (its header written): its kind (1
+// text, 2 a picture, 3 a script: no header, the translator writes the
+// whole module), 0 no format for it, -1 it cannot be (too big,
+// unreadable, no room)
+func make_begin -> i32
+  param named
+  local kind
+  push F_FORMAT  call host_providers  eqz
+  if
+    push 0  return
+  end
+  push NAMEB  call kind_of  set kind
+  get kind  push 0  le
+  if
+    push 0  return
+  end
+  push S_SIZE  call file_size  store
+  push S_SIZE  load  push 0  lt  push S_SIZE  load  push SELF  push K_MAX  push 8388608  call host_cas10_get  gt  or
+  if
+    push -1  return
+  end
+  // named: MODB and FILEB were chosen already (the name the person typed)
+  get named  eqz
+  if
+    push NAMEB  call mod_name
+    push MODB  push MODB  push 64  push FILEB  push 32  call doc_free_name  eqz
+    if
+      push -1  return
+    end
+  end
+  push S_ON  push 0  store
+  push S_OFF  push 0  store
+  push S_LINE  push 0  store
+  push S_KIND  get kind  store
+  get kind  push 3  eq
+  if
+    call js2nb_clear  drop
+    get kind  return
+  end
+  // a module already: copied as it is (step_mod)
+  get kind  push 6  eq
+  if
+    get kind  return
+  end
+  push H1  call oh  push MODB  call os
+  push H2  call oh
+  get kind  push 1  eq  get kind  push 4  eq  or  get kind  push 5  eq  or
+  if
+    push C_DOC  call os
+  else
+    push C_PIC  call os
+  end
+  push H3  call oh  push NAMEB  call os
+  get kind  push 1  eq
+  if
+    push D_TEXT  call os
+  else
+    push D_PIC  call os  push FMTB  call os
+    get kind  push 4  eq
+    if
+      push D_LIST2  call os
+    else
+      get kind  push 5  eq
+      if
+        push D_PAGE  call os
+      else
+        push D_PIC2  call os
+      end
+    end
+  end
+  push 44  call oc  push 32  call oc  push S_SIZE  load  call onum  push D_END  call oh
+  get kind  push 1  eq
+  if
+    push F_NB  call os  push H4  call oh  push DEC_K  call os
+    push H5  call oh  push H6T  call oh
+  else
+    push FMTB  call os  push H4  call oh  push FMTB  call os
+    push H5  call oh
+    get kind  push 4  eq
+    if
+      push H6L  call oh
+    else
+      get kind  push 5  eq
+      if
+        push H6G  call oh
+      else
+        push H6P  call oh
+      end
+    end
+  end
+  get kind
+end
+
+// the next piece: 1 more, 0 the end, -1 the file could not be read
+func make_step -> i32
+  push S_KIND  load  push 1  eq  push S_KIND  load  push 5  eq  or
+  if
+    call step_text  return
+  end
+  push S_KIND  load  push 3  eq
+  if
+    call step_js  return
+  end
+  push S_KIND  load  push 6  eq
+  if
+    call step_mod  return
+  end
+  call step_hex
+end
+
+// the end of the module (r: make_step's last answer): 1 made and loaded
+// (its name in MODB), -1 not (no half module left)
+func make_end -> i32
+  param r
+  push S_KIND  load  push 1  eq
+  if
+    push F1T  call oh
+  end
+  push S_KIND  load  push 5  eq
+  if
+    push F1G  call oh
+  end
+  push S_KIND  load  push 1  eq  push S_KIND  load  push 5  eq  or  eqz
+  if
+    push S_KIND  load  push 2  eq  push S_KIND  load  push 4  eq  or
+    if
+      push F1P  call oh
+    end
+    // a list: the decoder fills the view ~view (zip.nb, pdf.nb), wrapped at words
+    push S_KIND  load  push 4  eq
+    if
+      push F1V  call oh  push B_VIEW  call os  push 10  call oc  push F1W  call oh
+    end
+  end
+  call flush
+  get r  push 0  lt
+  if
+    push CARD_DIR  push FILEB  call host_card_delete  drop
+    push -1  return
+  end
+  call host_card_rescan  drop
+  push 1
+end
+
+// make DIRB/NAMEB a module in this one call: 1 made and loaded, 0 no
+// format for it, -1 it could not be
+func make -> i32
+  param named
+  local r
+  get named  call make_begin  set r
+  get r  push 0  le
+  if
+    get r  return
+  end
+  block loop
+    call make_step  set r
+    get r  push 1  ne  branch 1
+    jump 0
+  end end
+  get r  call make_end
+end
+
+// make the file DIR/NAME a module and open it: 1 done (wrap_last says
+// its name), 0 no format for its type, -1 failed
+export func wrap_file -> i32
+  param dir
+  param name
+  local r
+  push DIRB  get dir  call scpy  drop
+  push NAMEB  get name  call scpy  drop
+  push 0  call make  set r
+  get r  push 1  eq
+  if
+    push F_OPEN  call host_providers
+    if
+      push MODB  call desktop_open  drop
+    end
+  end
+  get r
+end
+
+// the name of the module made last
+export func wrap_last -> i32
+  param out
+  param max
+  local n
+  push MODB  call slen  set n
+  get n  get max  ge
+  if
+    get max  push 1  sub  set n
+  end
+  get out  push MODB  get n  call mcopy
+  get out  get n  add  push 0  store8
+  get n
+end
+
+func mcopy
+  param d
+  param s
+  param n
+  local i
+  block loop
+    get i  get n  ge  branch 1
+    get d  get i  add  get s  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// ── asking first ──
+// the entry of dir/name on the list, else -1
+func ask_find -> i32
+  param dir
+  param name
+  local i
+  local e
+  block loop
+    get i  push ASK_N  ge  branch 1
+    push ASKS  get i  push ASK_SZ  mul  add  set e
+    get e  push A_USED  add  load
+    if
+      get e  push A_DIR  add  get dir  call same  get e  push A_NAME  add  get name  call same  and
+      if
+        get i  return
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push -1
+end
+
+func same -> i32
+  param a
+  param b
+  local i
+  block loop
+    get a  get i  add  load8  get b  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get a  get i  add  load8  eqz  branch 1
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 1
+end
+
+// the k-th waiting entry (in list order), else 0
+func ask_at -> i32
+  param k
+  local i
+  local e
+  block loop
+    get i  push ASK_N  ge  branch 1
+    push ASKS  get i  push ASK_SZ  mul  add  set e
+    get e  push A_USED  add  load
+    if
+      get k  eqz
+      if
+        get e  return
+      end
+      get k  push 1  sub  set k
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+// the window's text: the first file waiting, as a pop-up: its question,
+// its name box (field.nb; the name wrap would give it, typed over), the
+// answer row (confirm_line), how many more wait, what the last yes met.
+// Nothing waiting: a line that says so. The footer's keyboard is 1 while
+// a name can be typed (the watch's keyboard comes up)
+global G_KB -1
+func ask_show
+  local k
+  local e
+  local n
+  local v
+  local kb
+  push S_MAKE  load  set e
+  get e
+  if
+    // being made: its line, then the progress line (progress.nb's bar)
+    push TXT  get e  push A_NAME  add  call scpy  set n
+    push TXT  get n  add  push M_Q1  call scpy  get n  add  set n
+    push TXT  get n  add  get e  push A_FMT  add  call scpy  get n  add  set n
+    push TXT  get n  add  push 44  store8
+    push TXT  get n  add  push 1  add  push 32  store8
+    get n  push 2  add  set n
+    get e  push A_SIZE  add  load  push 1023  add  push 1024  div_u  set v
+    push TXT  get n  add  get v  call dec  get n  add  set n
+    push TXT  get n  add  push 32  store8
+    push TXT  get n  add  push 1  add  push 75  store8
+    push TXT  get n  add  push 2  add  push 66  store8
+    push TXT  get n  add  push 3  add  push 41  store8
+    push TXT  get n  add  push 4  add  push 10  store8
+    get n  push 5  add  set n
+    push F_PLINE  call host_providers
+    if
+      push TXT  get n  add  push 40  push S_OFF  load  push S_SIZE  load  call progress_line  set v
+      get v  push 0  gt
+      if
+        get n  get v  add  set n
+      end
+    end
+    push S_KIND  load  push 3  eq
+    if
+      push TXT  get n  add  push M_TRANS  call scpy  get n  add  set n
+    else
+      push TXT  get n  add  push M_MAKING  call scpy  get n  add  set n
+    end
+    push TXT  get n  add  push MODB  call scpy  get n  add  set n
+    push SELF  push B_ASK  push TXT  get n  call host_data_write  drop
+    global_get G_KB
+    if
+      push 0  global_set G_KB
+      push 0  call keys
+    end
+    return
+  end
+  push 0  call ask_at  set e
+  get e  push A_MOVE  add  load  push 2  eq  get e  push 0  ne  and
+  if
+    // a module waiting to be trusted: the question, a line, the answer
+    // row (the third line, as a file's); nothing is typed
+    get e  push S_CUR  load  ne
+    if
+      push S_CUR  get e  store
+      push STB  push 0  store8
+    end
+    get e  call trust_text  set n
+  else
+  get e
+  if
+    push 1  set kb
+    // a new first file: its box holds the name it would get
+    get e  push S_CUR  load  ne
+    if
+      push S_CUR  get e  store
+      push STB  push 0  store8
+      get e  push A_FMT  add  push F_MODULE  call same
+      if
+        get e  push A_DIR  add  get e  push A_NAME  add  call own_name  eqz
+        if
+          get e  push A_NAME  add  call mod_name
+        end
+      else
+        get e  push A_NAME  add  call mod_name
+      end
+      push MODB  push MODB  push 64  push FILEB  push 32  call doc_free_name  drop
+      push FLD  push FLD_N  push MODB  push 32  push 2  call field_put
+    end
+    push TXT  get e  push A_NAME  add  call scpy  set n
+    push TXT  get n  add  push M_Q1  call scpy  get n  add  set n
+    push TXT  get n  add  get e  push A_FMT  add  call scpy  get n  add  set n
+    push TXT  get n  add  push 44  store8
+    push TXT  get n  add  push 1  add  push 32  store8
+    get n  push 2  add  set n
+    get e  push A_SIZE  add  load  push 1023  add  push 1024  div_u  set v
+    push TXT  get n  add  get v  call dec  get n  add  set n
+    push TXT  get n  add  push M_Q2  call scpy  get n  add  set n
+    push TXT  get n  add  push 10  store8
+    get n  push 1  add  set n
+    push TXT  get n  add  push M_NAMEQ  call scpy  get n  add  set n
+    push FLD  push FLD_N  push TXT  get n  add  push 300  push 0  call field_show  set v
+    get v  push 0  gt
+    if
+      get n  get v  add  set n
+    end
+    push TXT  get n  add  push 10  store8
+    get n  push 1  add  set n
+    push TXT  get n  add  push 200  call confirm_line  set v
+    get v  push 0  gt
+    if
+      get n  get v  add  set n
+    end
+    push TXT  get n  add  push 10  store8
+    get n  push 1  add  set n
+  end
+  end
+  get e
+  if
+    push STB  load8
+    if
+      push TXT  get n  add  push 10  store8
+      push TXT  get n  add  push 1  add  push STB  call scpy  get n  add  push 1  add  set n
+      push TXT  get n  add  push 10  store8
+      get n  push 1  add  set n
+    end
+    // how many more wait
+    push 1  set k
+    block loop
+      get k  call ask_at  eqz  branch 1
+      get k  push 1  add  set k
+      jump 0
+    end end
+    get k  push 1  gt
+    if
+      push TXT  get n  add  push 10  store8
+      push TXT  get n  add  push 1  add  get k  push 1  sub  call dec  get n  add  push 1  add  set n
+      push TXT  get n  add  push M_MORE  call scpy  get n  add  set n
+    end
+    get kb  set k
+  else
+    push S_CUR  push 0  store
+    push 0  set k
+    push TXT  push M_NONE  call scpy  set n
+  end
+  push SELF  push B_ASK  push TXT  get n  call host_data_write  drop
+  get k  global_get G_KB  ne
+  if
+    get k  global_set G_KB
+    get k  call keys
+  end
+end
+
+// v written at p in decimal: its length
+func dec -> i32
+  param p
+  param v
+  local n
+  local d
+  push 1  set d
+  block loop
+    get v  get d  push 10  mul  lt  branch 1
+    get d  push 10  mul  set d
+    jump 0
+  end end
+  block loop
+    get p  get n  add  get v  get d  div_u  push 10  rem_u  push 48  add  store8
+    get n  push 1  add  set n
+    get d  push 1  le  branch 1
+    get d  push 10  div_u  set d
+    jump 0
+  end end
+  get n
+end
+
+// put dir/name on the list: 1 asked (or already waiting), 0 no format
+// for its type (not asked: it can never be a module), -1 not readable,
+// too big or the list full. open 1: the pop-up opened (and to the front)
+// now; 0 (at start): by the desktop's background job (wrap_background)
+func ask_put -> i32
+  param dir
+  param name
+  param move
+  param open
+  local i
+  local e
+  local k
+  get dir  get name  call ask_find  push 0  ge
+  if
+    push 1  set k
+  else
+    get dir  call slen  push 31  gt  get name  call slen  push 63  gt  or
+    if
+      push -1  return
+    end
+    push F_FORMAT  call host_providers  eqz
+    if
+      push 0  return
+    end
+    // a file comes in while another is made: that one's folder and name
+    // are kept and put back
+    push SAVEB  push DIRB  push 32  call mcopy
+    push SAVEB  push 32  add  push NAMEB  push 64  call mcopy
+    push DIRB  get dir  call scpy  drop
+    push NAMEB  get name  call scpy  drop
+    push NAMEB  call kind_of  set k
+    get k  push 0  gt
+    if
+      call file_size  set k
+      get k  push 0  lt  get k  push SELF  push K_MAX  push 8388608  call host_cas10_get  gt  or
+      if
+        push -1  set k
+      else
+        get k  eqz
+        if
+          push -2  set k
+        end
+      end
+    else
+      push 0  set k
+    end
+    push LISTB  push FMTB  call scpy  drop
+    push TYPEDB  push NAMEB  call scpy  drop
+    push S_MAKE  load
+    if
+      push DIRB  push SAVEB  push 32  call mcopy
+      push NAMEB  push SAVEB  push 32  add  push 64  call mcopy
+    end
+    get k  push 0  le  get k  push -2  ne  and
+    if
+      get k  return
+    end
+    get k  push -2  eq
+    if
+      push 0  set k
+    end
+    push -1  set e
+    block loop
+      get i  push ASK_N  ge  branch 1
+      push ASKS  get i  push ASK_SZ  mul  add  push A_USED  add  load  eqz
+      if
+        push ASKS  get i  push ASK_SZ  mul  add  set e
+        push 1  branch 2
+      end
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get e  push 0  lt
+    if
+      push -1  return
+    end
+    get e  push A_USED  add  push 1  store
+    get e  push A_MOVE  add  get move  store
+    get e  push A_SIZE  add  get k  store
+    get e  push A_FMT  add  push LISTB  call scpy  drop
+    get e  push A_DIR  add  get dir  call scpy  drop
+    get e  push A_NAME  add  push TYPEDB  call scpy  drop
+    // one serial line (host_print_str ends the line each call)
+    push TXT  push TXT  push M_ASKED  call scpy  add  push TYPEDB  call scpy  drop
+    push TXT  call host_print_str
+    push 1  set k
+  end
+  call ask_show
+  get open
+  if
+    call pop_up
+  else
+    push 1  call job
+  end
+  get k
+end
+
+// what the module's own footer asks for beyond a new module's lot, a
+// line a key of wrap's footer `rights` it has (hardware registers,
+// firmware calls, a transfer area, a call limit, its level, budget,
+// memory), so the person sees it before the yes; TXT's new length
+func rights_text -> i32
+  param e
+  param n
+  local i
+  local k
+  local w
+  local v
+  local c
+  local any
+  push RKEYS  push 0  store8
+  push SELF  push K_RIGHTS  push RKEYS  push 250  call host_cas10_str  push 1  lt
+  if
+    push RKEYS  push D_RIGHTS  call scpy  drop
+  end
+  block loop
+    // the next word of the list
+    block loop
+      push RKEYS  get i  add  load8  push 32  ne  branch 1
+      get i  push 1  add  set i
+      jump 0
+    end end
+    push RKEYS  get i  add  load8  eqz  branch 1
+    push 0  set w
+    block loop
+      push RKEYS  get i  add  load8  set c
+      get c  push 32  le  branch 1
+      get w  push 30  ge  branch 1
+      push RWORD  get w  add  get c  store8
+      get w  push 1  add  set w
+      get i  push 1  add  set i
+      jump 0
+    end end
+    push RWORD  get w  add  push 0  store8
+    push RVAL  push 0  store8
+    get e  push A_NAME  add  push RWORD  push RVAL  push 80  call host_cas10_str  set v
+    get v  push 0  gt  push RVAL  load8  push 32  gt  and  get n  push TXT_MAX  push 200  sub  lt  and
+    if
+      get any  eqz
+      if
+        push TXT  get n  add  push M_RT1  call scpy  get n  add  set n
+        push TXT  get n  add  push 10  store8
+        get n  push 1  add  set n
+        push 1  set any
+      end
+      push TXT  get n  add  push 32  store8
+      push TXT  get n  add  push 1  add  push 32  store8
+      get n  push 2  add  set n
+      push TXT  get n  add  push RWORD  call scpy  get n  add  set n
+      push TXT  get n  add  push 58  store8
+      push TXT  get n  add  push 1  add  push 32  store8
+      get n  push 2  add  set n
+      // the value, its trailing blanks left out
+      get v  set k
+      get k  push 79  gt
+      if
+        push 79  set k
+      end
+      block loop
+        get k  eqz  branch 1
+        push RVAL  get k  add  push 1  sub  load8  push 32  gt  branch 1
+        get k  push 1  sub  set k
+        jump 0
+      end end
+      push RVAL  get k  add  push 0  store8
+      push TXT  get n  add  push RVAL  call scpy  get n  add  set n
+      push TXT  get n  add  push 10  store8
+      get n  push 1  add  set n
+    end
+    jump 0
+  end end
+  get any  eqz
+  if
+    push TXT  get n  add  push M_RT0  call scpy  get n  add  set n
+    push TXT  get n  add  push 10  store8
+    get n  push 1  add  set n
+  end
+  get n
+end
+
+// a trust question's three lines into TXT: its length
+func trust_text -> i32
+  param e
+  local n
+  local v
+  push TXT  push M_TR1  call scpy  set n
+  push TXT  get n  add  get e  push A_NAME  add  call scpy  get n  add  set n
+  push TXT  get n  add  push M_TR2  call scpy  get n  add  set n
+  push TXT  get n  add  push 10  store8
+  get n  push 1  add  set n
+  push TXT  get n  add  push M_TR3  call scpy  get n  add  set n
+  push TXT  get n  add  push 10  store8
+  get n  push 1  add  set n
+  get e  get n  call rights_text  set n
+  push TXT  get n  add  push 200  call confirm_line  set v
+  get v  push 0  gt
+  if
+    get n  get v  add  set n
+  end
+  push TXT  get n  add  push 10  store8
+  get n  push 1  add
+end
+
+// the person is asked to trust module `name` (the shell calls this when
+// host_mod_trust was asked by anything but the person's own key or
+// tap): 1 asked (or already waiting), -1 the name too long or the list
+// full
+export func trust_ask -> i32
+  param name
+  local i
+  local e
+  get name  call slen  push 63  gt
+  if
+    push -1  return
+  end
+  block loop
+    get i  push ASK_N  ge  branch 1
+    push ASKS  get i  push ASK_SZ  mul  add  set e
+    get e  push A_USED  add  load  get e  push A_MOVE  add  load  push 2  eq  and
+    if
+      get e  push A_NAME  add  get name  call same
+      if
+        push 1  return
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0  set i
+  push -1  set e
+  block loop
+    get i  push ASK_N  ge  branch 1
+    push ASKS  get i  push ASK_SZ  mul  add  push A_USED  add  load  eqz
+    if
+      push ASKS  get i  push ASK_SZ  mul  add  set e
+      push 1  branch 2
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get e  push 0  lt
+  if
+    push -1  return
+  end
+  get e  push A_USED  add  push 1  store
+  get e  push A_MOVE  add  push 2  store
+  get e  push A_SIZE  add  push 0  store
+  get e  push A_FMT  add  push 0  store8
+  get e  push A_DIR  add  push 0  store8
+  get e  push A_NAME  add  get name  call scpy  drop
+  push TXT  push TXT  push M_ASKED  call scpy  add  push M_TR1  call scpy  drop
+  push TXT  call slen  push TXT  add  get name  call scpy  drop
+  push TXT  call host_print_str
+  call ask_show
+  call pop_up
+  push 1
+end
+
+// the pop-up in front with the focus (desktop_open brings an open
+// window to the front and focuses it)
+func pop_up
+  push F_OPEN  call host_providers
+  if
+    push SELF  call desktop_open  drop
+  end
+end
+
+// a file that came in: asked about before it becomes a module (move 1:
+// it leaves its folder once made one). 1 asked, 0 not a type that can
+// be a module, -1 not readable, too big or too many waiting
+export func wrap_ask -> i32
+  param dir
+  param name
+  param move
+  get dir  get name  get move  push 1  call ask_in
+end
+
+// the desktop's background job, once after the start: the pop-up for
+// what DROP brought, in front of the windows the start opened
+export func wrap_background
+  local e
+  local r
+  local t
+  push S_MAKE  load  set e
+  get e
+  if
+    // the module being made: pieces for step_ms, then the bar again
+    call host_time_ms  set t
+    block loop
+      call make_step  set r
+      get r  push 1  ne  branch 1
+      call host_time_ms  get t  sub  push SELF  push K_STEP  push 250  call host_cas10_get  ge  branch 1
+      jump 0
+    end end
+    get r  push 1  eq
+    if
+      call ask_show
+      return
+    end
+    push S_MAKE  push 0  store
+    push 0  call job
+    get r  call make_end  set r
+    push S_KIND  load  push 3  eq
+    if
+      get r  push 0  lt
+      if
+        // refused: nothing made, the file stays, still asked; the words
+        push STB  push M_NOTMADE  call scpy  set t
+        push STB  get t  add  push 80  call js2nb_why  push 0  le
+        if
+          push STB  get t  add  push M_REFUSED  call scpy  drop
+        end
+        call js2nb_clear  drop
+        call ask_show
+        return
+      end
+      call js2nb_clear  drop
+    end
+    get e  get r  call ask_done
+    return
+  end
+  push 0  call job
+  push 0  call ask_at
+  if
+    call pop_up
+  end
+end
+
+// the answer r (confirm.nb's: 1 yes, 0 no, else none) for the first
+// file e. Yes: made a module under the name typed; a name a module has
+// already: said so in the pop-up, still asked (the person names it)
+func ask_answer
+  param e
+  param r
+  local made
+  local n
+  get r  push 0  lt
+  if
+    return
+  end
+  get e  push A_MOVE  add  load  push 2  eq
+  if
+    get r
+    if
+      get e  push A_NAME  add  call host_mod_trust  set n
+      // not the person's own key or tap (a line that called wrap_key):
+      // nothing changed, still asked
+      get n  push -4  eq
+      if
+        push STB  push M_TRONLY  call scpy  drop
+        call ask_show
+        return
+      end
+      get n  push 0  ge
+      if
+        push TXT  push M_TROK  call scpy  set n
+      else
+        push TXT  push M_TRNO  call scpy  set n
+      end
+    else
+      push TXT  push M_TRNO  call scpy  set n
+    end
+    push TXT  get n  add  get e  push A_NAME  add  call scpy  drop
+    push TXT  call host_print_str
+    push MODB  push 0  store8
+    get e  push 0  call ask_done
+    return
+  end
+  get r
+  if
+    push FLD  load  set n
+    get n  push 60  gt
+    if
+      push 60  set n
+    end
+    get n  push 0  lt
+    if
+      push 0  set n
+    end
+    push TYPEDB  push FLD  push 16  add  get n  call mcopy
+    push TYPEDB  get n  add  push 0  store8
+    push TYPEDB  call mod_name
+    push MODB  call host_kmod_index  push 0  ge
+    if
+      push STB  push M_TAKEN  call scpy  set n
+      push STB  get n  add  push MODB  call scpy  drop
+      call ask_show
+      return
+    end
+    push MODB  push MODB  push 64  push FILEB  push 32  call doc_free_name  eqz
+    if
+      push STB  push M_NOFILE  call scpy  drop
+      call ask_show
+      return
+    end
+    push DIRB  get e  push A_DIR  add  call scpy  drop
+    push NAMEB  get e  push A_NAME  add  call scpy  drop
+    push 1  call make_begin  set made
+    get made  push 0  gt
+    if
+      // made in steps by the background job; the pop-up shows the bar
+      push S_MAKE  get e  store
+      push 1  call job
+      call ask_show
+      return
+    end
+  end
+  get e  get made  call ask_done
+end
+
+// the first file e is answered (made: 1 a module of it was made, its
+// name in MODB; else none): it leaves the list, the module opens, the
+// next file is asked about or the pop-up closes
+func ask_done
+  param e
+  param made
+  push DONEB  push MODB  call scpy  drop
+  get made  push 1  eq
+  if
+    get e  push A_MOVE  add  load
+    if
+      push DIRB  push NAMEB  call host_card_delete  drop
+    end
+  end
+  get e  push A_USED  add  push 0  store
+  call ask_show
+  push 0  call ask_at  eqz
+  if
+    push F_CLOSE  call host_providers
+    if
+      push SELF  call desktop_close  drop
+    end
+  end
+  // the module made opens; a next file waiting: the pop-up stays in front
+  get made  push 1  eq
+  if
+    push F_OPEN  call host_providers
+    if
+      push DONEB  call desktop_open  drop
+      push 0  call ask_at
+      if
+        call pop_up
+      end
+    end
+  end
+end
+
+// a tap in the pop-up: the answer row (its third line)
+export func wrap_click
+  param col
+  param row
+  local e
+  push S_MAKE  load
+  if
+    return
+  end
+  get row  push 2  ne
+  if
+    return
+  end
+  push 0  call ask_at  set e
+  get e
+  if
+    get e  get col  call confirm_tap  call ask_answer
+  end
+end
+
+// a key in the pop-up: typing goes into the name box (field.nb), Enter
+// is yes, Esc is no
+export func wrap_key -> i32
+  param c
+  local e
+  local r
+  push S_MAKE  load
+  if
+    push 1  return
+  end
+  push 0  call ask_at  set e
+  get e  eqz
+  if
+    push 0  return
+  end
+  get e  push A_MOVE  add  load  push 2  eq
+  if
+    get c  call confirm_key  set r
+    get e  get r  call ask_answer
+    get r  push 0  ge  return
+  end
+  push FLD  push FLD_N  push FLD  push FLD_N  get c  call field_key  set r
+  get r  push 2  eq
+  if
+    get e  push 1  call ask_answer
+    push 1  return
+  end
+  get r  push 3  eq
+  if
+    get e  push 0  call ask_answer
+    push 1  return
+  end
+  get r
+  if
+    call ask_show
+  end
+  get r  push 0  ne
+end
+
+// at start: every file in DROP is asked about (made a module on yes, it
+// then leaves DROP; no: it stays, asked again at the next start)
+export func wrap_init
+  local i
+  local n
+  push SELF  push K_OPEN  push 0  call host_cas10_set
+  block loop
+    get i  push 200  ge  branch 1
+    push DROP  get i  push LISTB  push 60  call host_card_list  set n
+    get n  push 0  le  branch 1
+    push 0  set n
+    push LISTB  load8  push 102  eq
+    if
+      // "f NAME SIZE": the name
+      block loop
+        push LISTB  push 2  add  get n  add  load8  push 32  le  branch 1
+        get n  push 60  ge  branch 1
+        push TXT  get n  add  push LISTB  push 2  add  get n  add  load8  store8
+        get n  push 1  add  set n
+        jump 0
+      end end
+      push TXT  get n  add  push 0  store8
+      push DROP  push TXT  push 1  push 0  call ask_in  push 2  eq
+      if
+        // the bundle left DROP: the next file is at i now
+        get i  push 1  sub  set i
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  call ask_show
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show ~ask                      
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// max_bytes: 8388608                   
+// keyboard: 0                          
+// step_ms: 250                         
+// background: 0                        

@@ -1,0 +1,544 @@
+// cas9: 1
+// name: ip
+// version: 1
+// category: service
+// description: the IP network over wifi: lwIP in the kernel, frames carried between it and the wifi chip, DHCP for an address
+// format: nb
+// decoder: kernel
+// memory: 1
+// budget: 2000000000
+// init:
+// public: ip_start ip_pump ip_state ip_text ip_filter_stat
+// host:
+// extern i32 wl_state()
+// extern i32 wl_mac(out, i32)
+// extern i32 wl_send(buf, i32)
+// extern i32 wl_recv(out, i32)
+// extern i32 host_net_up(buf, i32)
+// extern i32 host_net_input(buf, i32)
+// extern i32 host_net_output(out, i32)
+// extern i32 host_net_poll()
+// extern i32 host_net_ip(i32)
+// extern i32 host_time_ms()
+// extern void term_print(buf, i32)
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+// extern i32 host_providers(i32)
+// extern void timesync_start()
+//
+// lwIP (the IP stack: ARP, IPv4, DHCP, DNS, TCP) runs in the kernel and
+// never calls the wifi module: this module carries the frames, wl_recv
+// -> host_net_input and host_net_output -> wl_send, and runs lwIP's
+// timers (ip_pump). Nothing runs on its own yet: frames move while
+// something pumps (ip_start, and a module waiting on TCP).
+//   ip_start()      after the wifi joined: the interface up, DHCP;
+//                    waits up to 15 s and prints the address: 1 or 0
+//   ip_pump(ms)     move frames for ms milliseconds: 1 if there is an address
+//   ip_state()      1 if there is an address
+// Modules use TCP with the kernel's host_tcp_open/state/write/read/close,
+// calling ip_pump while they wait.
+//
+// THE FILTER (2026-12-21, the to-do netfilter): every frame from the wifi
+// is judged here, in NB, before lwIP (C) reads it. A frame goes on only
+// if it answers something NEos sent: TCP and UDP from an address and port
+// NEos sent to, to the port it sent from (learned from its own outgoing
+// frames, 128 kept, the least used given up first, UDP before TCP); ARP
+// for NEos's own address; DHCP's answers (port 67 to 68). Dropped: ping
+// and all ICMP (no answer, the Pi is not seen), anything unasked, other
+// types (IPv6), broadcasts, IP fragments and malformed frames. Footer
+// `filter` (1; 0 lets all through, still counted). ip_filter_stat(i):
+// 0 passed, 1 dropped, 2 ICMP, 3 unasked TCP/UDP, 4 ARP not for us,
+// 5 another type, 6 malformed or a fragment, 7 conversations known.
+
+const S_UP 8
+const MAC 64
+const LINE 256
+const NUMB 512
+const FR 1024
+const CNT 3072
+const TBL 4096
+const SLOTS 128
+
+string SELF "ip"
+string K_FILTER "filter"
+
+global G_CLK 0
+
+string M_NOWIFI "ip: the wifi is not connected (join a network first)"
+string M_NOADDR "ip: no address from DHCP yet"
+string M_ADDR "ip: address "
+string M_GW "  gateway "
+string F_TIME "timesync_start"
+
+func say
+  param s
+  local n
+  block loop
+    get s  get n  add  load8  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get s  get n  call term_print
+end
+
+// ip (first octet lowest) as dotted text at LINE+off: the new end
+func dotted -> i32
+  param ip
+  param off
+  local i
+  local v
+  local d
+  block loop
+    get i  push 4  ge  branch 1
+    get ip  get i  push 8  mul  shr_u  push 255  and  set v
+    get v  push 100  ge
+    if
+      push LINE  get off  add  get v  push 100  div_u  push 48  add  store8
+      get off  push 1  add  set off
+    end
+    get v  push 10  ge
+    if
+      push LINE  get off  add  get v  push 10  div_u  push 10  rem_u  push 48  add  store8
+      get off  push 1  add  set off
+    end
+    push LINE  get off  add  get v  push 10  rem_u  push 48  add  store8
+    get off  push 1  add  set off
+    get i  push 3  lt
+    if
+      push LINE  get off  add  push 46  store8
+      get off  push 1  add  set off
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get off
+end
+
+func cpy -> i32
+  param s
+  param off
+  block loop
+    get s  load8  eqz  branch 1
+    push LINE  get off  add  get s  load8  store8
+    get off  push 1  add  set off
+    get s  push 1  add  set s
+    jump 0
+  end end
+  get off
+end
+
+// a big-endian 16-bit number at a
+func b16 -> i32
+  param a
+  get a  load8  push 8  shl  get a  push 1  add  load8  or
+end
+
+// an IPv4 address at a, its first octet lowest (as host_net_ip gives it)
+func ip4 -> i32
+  param a
+  get a  load8
+  get a  push 1  add  load8  push 8  shl  or
+  get a  push 2  add  load8  push 16  shl  or
+  get a  push 3  add  load8  push 24  shl  or
+end
+
+func bump
+  param k
+  push CNT  get k  push 4  mul  add  dup  load  push 1  add  store
+end
+
+// a conversation's slot (proto, remote address, remote port, own port), or -1
+func find -> i32
+  param pr
+  param rip
+  param rp
+  param lp
+  local i
+  local e
+  block loop
+    get i  push SLOTS  ge  branch 1
+    push TBL  get i  push 20  mul  add  set e
+    get e  push 16  add  load
+    if
+      get e  load  get pr  eq
+      get e  push 4  add  load  get rip  eq  and
+      get e  push 8  add  load  get rp  eq  and
+      get e  push 12  add  load  get lp  eq  and
+      if
+        get i  return
+      end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push -1
+end
+
+func touch
+  param i
+  global_get G_CLK  push 1  add  global_set G_CLK
+  push TBL  get i  push 20  mul  add  push 16  add  global_get G_CLK  store
+end
+
+// a frame NEos sends: note its conversation
+func learn
+  param f
+  param n
+  local h
+  local pr
+  local l4
+  local i
+  local e
+  local best
+  local bt
+  local t
+  get n  push 34  lt
+  if
+    return
+  end
+  get f  push 12  add  call b16  push 2048  ne
+  if
+    return
+  end
+  get f  push 14  add  load8  push 15  and  push 4  mul  set h
+  get f  push 23  add  load8  set pr
+  get pr  push 6  ne  get pr  push 17  ne  and
+  if
+    return
+  end
+  get f  push 14  add  get h  add  set l4
+  get l4  push 4  add  get f  get n  add  gt
+  if
+    return
+  end
+  get pr  get f  push 30  add  call ip4  get l4  push 2  add  call b16  get l4  call b16  call find  set i
+  get i  push 0  ge
+  if
+    get i  call touch
+    return
+  end
+  // a free slot, else the least used UDP one, else the least used
+  push -1  set best
+  push 0  set i
+  block loop
+    get i  push SLOTS  ge  branch 1
+    push TBL  get i  push 20  mul  add  set e
+    get e  push 16  add  load  set t
+    get t  eqz
+    if
+      get i  set best
+      push SLOTS  set i
+    else
+      // a UDP slot counts as older by half the clock
+      get e  load  push 17  eq
+      if
+        get t  global_get G_CLK  push 2  div  sub  set t
+      end
+      get best  push 0  lt  get t  get bt  lt  or
+      if
+        get i  set best
+        get t  set bt
+      end
+      get i  push 1  add  set i
+    end
+    jump 0
+  end end
+  push TBL  get best  push 20  mul  add  set e
+  get e  get pr  store
+  get e  push 4  add  get f  push 30  add  call ip4  store
+  get e  push 8  add  get l4  push 2  add  call b16  store
+  get e  push 12  add  get l4  call b16  store
+  get best  call touch
+end
+
+// a frame from the wifi: 0 it goes on, else why not (ip_filter_stat's 2-6)
+func judge -> i32
+  param f
+  param n
+  local et
+  local our
+  local h
+  local tot
+  local pr
+  local l4
+  local sp
+  local dp
+  local i
+  get n  push 14  lt
+  if
+    push 6  return
+  end
+  get f  push 12  add  call b16  set et
+  push 0  call host_net_ip  set our
+  get et  push 2054  eq
+  if
+    get n  push 42  lt
+    if
+      push 6  return
+    end
+    get our  push 0  ne  get f  push 38  add  call ip4  get our  eq  and
+    if
+      push 0  return
+    end
+    push 4  return
+  end
+  get et  push 2048  ne
+  if
+    push 5  return
+  end
+  get n  push 34  lt
+  if
+    push 6  return
+  end
+  get f  push 14  add  load8  push 4  shr_u  push 4  ne
+  if
+    push 6  return
+  end
+  get f  push 14  add  load8  push 15  and  push 4  mul  set h
+  get h  push 20  lt
+  if
+    push 6  return
+  end
+  get f  push 16  add  call b16  set tot
+  get tot  get h  lt  get tot  push 14  add  get n  gt  or
+  if
+    push 6  return
+  end
+  get f  push 20  add  call b16  push 16383  and
+  if
+    push 6  return
+  end
+  get f  push 23  add  load8  set pr
+  get pr  push 1  eq
+  if
+    push 2  return
+  end
+  get pr  push 6  ne  get pr  push 17  ne  and
+  if
+    push 5  return
+  end
+  get tot  get h  push 8  add  lt
+  if
+    push 6  return
+  end
+  get f  push 14  add  get h  add  set l4
+  get l4  call b16  set sp
+  get l4  push 2  add  call b16  set dp
+  get pr  push 17  eq  get sp  push 67  eq  and  get dp  push 68  eq  and
+  if
+    push 0  return
+  end
+  get our  eqz
+  if
+    push 3  return
+  end
+  get f  push 30  add  call ip4  get our  ne
+  if
+    push 3  return
+  end
+  get pr  get f  push 26  add  call ip4  get sp  get dp  call find  set i
+  get i  push 0  ge
+  if
+    get i  call touch
+    push 0  return
+  end
+  push 3
+end
+
+// what the filter did: 0 passed, 1 dropped, 2 ICMP, 3 unasked TCP/UDP,
+// 4 ARP not for us, 5 another type, 6 malformed or a fragment,
+// 7 conversations known
+export func ip_filter_stat -> i32
+  param i
+  local k
+  local c
+  get i  push 7  eq
+  if
+    block loop
+      get k  push SLOTS  ge  branch 1
+      push TBL  get k  push 20  mul  add  push 16  add  load
+      if
+        get c  push 1  add  set c
+      end
+      get k  push 1  add  set k
+      jump 0
+    end end
+    get c  return
+  end
+  get i  push 0  lt  get i  push 6  gt  or
+  if
+    push -1  return
+  end
+  push CNT  get i  push 4  mul  add  load
+end
+
+export func ip_pump -> i32
+  param ms
+  local t
+  local n
+  local on
+  local k
+  push SELF  push K_FILTER  push 0  push 1  call host_cas10_num  set on
+  call host_time_ms  set t
+  block loop
+    push FR  push 1600  call wl_recv  set n
+    get n  push 0  gt
+    if
+      push FR  get n  call judge  set k
+      get k
+      if
+        get k  call bump
+      end
+      get k  eqz  get on  eqz  or
+      if
+        push 0  call bump
+        push FR  get n  call host_net_input  drop
+      else
+        push 1  call bump
+      end
+    end
+    block loop
+      push FR  push 1600  call host_net_output  set n
+      get n  push 0  le  branch 1
+      push FR  get n  call learn
+      push FR  get n  call wl_send  drop
+      jump 0
+    end end
+    call host_net_poll  drop
+    call host_time_ms  get t  sub  get ms  ge  branch 1
+    jump 0
+  end end
+  call host_net_poll  set n
+  push S_UP  get n  store
+  get n
+end
+
+// the address as text (192.168.1.5) into out: its length, 0 if none
+export func ip_text -> i32
+  param out
+  param max
+  local n
+  push S_UP  load  eqz
+  if
+    push 0  return
+  end
+  push 0  call host_net_ip  push 0  call dotted  set n
+  get n  get max  gt
+  if
+    get max  set n
+  end
+  push 0  set max
+  block loop
+    get max  get n  ge  branch 1
+    get out  get max  add  push LINE  get max  add  load8  store8
+    get max  push 1  add  set max
+    jump 0
+  end end
+  get n
+end
+
+export func ip_state -> i32
+  push S_UP  load
+end
+
+export func ip_start -> i32
+  local n
+  call wl_state  push 3  ne
+  if
+    push M_NOWIFI  call say
+    push 0  return
+  end
+  push MAC  push 6  call wl_mac  drop
+  push MAC  push 6  call host_net_up  drop
+  push 15000  call ip_pump  set n
+  get n  eqz
+  if
+    push M_NOADDR  call say
+    push 0  return
+  end
+  push M_ADDR  push 0  call cpy  set n
+  push 0  call host_net_ip  get n  call dotted  set n
+  push M_GW  get n  call cpy  set n
+  push 1  call host_net_ip  get n  call dotted  set n
+  push LINE  get n  call term_print
+  // the address is there: whoever keeps the time from the network is
+  // told now (it asks nothing while there is no address)
+  push F_TIME  call host_providers
+  if
+    call timesync_start
+  end
+  push 1
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// filter: 1                            

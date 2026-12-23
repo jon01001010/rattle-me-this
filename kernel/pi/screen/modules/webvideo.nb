@@ -1,0 +1,134 @@
+// cas9: 1
+// name: webvideo
+// version: 0
+// category: stub
+// description: video in the browser: a page's <video>, <audio> and <iframe> as buttons (done); MJPEG plays (mjpeg.nb); done
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| STEP 2 DONE (2026-12-20): MJPEG PLAYS. mjpeg.nb (library, park: 1) is
+//| the decoder of a video module (filetypes `mjpeg: mjpeg mjpg mjp avi`:
+//| a .mjpeg stream, or an .avi whose pictures are JPEG). A video saved by
+//| the browser into WEB/, or dropped in DROP, is asked about by wrap.nb as
+//| any file, made a module (fenced in FOREIGN), and opened it plays: the
+//| module finds each JPEG in the text (start marker, its parts by their
+//| lengths, the coded data to its end marker: an EXIF thumbnail is passed
+//| over) and jpeg.nb draws the one due (jpeg_paint_at, new: a JPEG part
+//| way into a block). An AVI's avih gives the time a picture; a plain
+//| stream footer fps (10); tick sets it outright. Loops (footer loop).
+//| Space stops and goes on (the window then not painted again). Every
+//| picture is shown, none skipped: a slow decode makes it slower. No sound.
+//| A link (<a href>) whose answer is a video or a sound (content-type
+//| video/ or audio/) is saved into WEB/ and asked about the same way.
+//| Not built: other kinds (H.264, VP9, AV1: big decoders, out of reach
+//| on the interpreter), sound. DONE, OFF THE TO DO LIST.
+//|
+//| STEP 1 DONE (2026-12-19, browser.nb): a <video>'s poster is a picture
+//| in the page, as an <img>, and [ video: NAME ] a button to its file
+//| (src, else its first <source>); <audio> [ audio: NAME ]; <iframe>
+//| [ frame: NAME ] a link to the page inside (its title, else its site;
+//| none for a 1-pixel, javascript: or about: one). A tap on a video or a
+//| sound fetches the file into WEB/ on the card a piece at a time (an
+//| 8.3 name, never over a file: NAME1 ...; at most the browser's footer
+//| max_media, 64 MB) and hands it to wrap_ask, as a picture tapped is;
+//| the status line says "saved WEB/NAME (N KB)". Left: step 2 below.
+//|
+//| Video in the browser (the person, 2026-12-08: "stub video"; the
+//| browser keeps navigation and ignores looks)
+//| Today: a <video> shows the words inside it (often a "download it"
+//| link, which is a button). Its own file and its poster are dropped.
+//| Step 1 (navigation, no playing): the poster as a picture in the
+//| page (pic_add with the poster attribute), and a button
+//| [ video: NAME ] to the file (src, or its first <source>); a tap
+//| asks the person what to do with it (save to the card).
+//| Step 2 (playing, a module each): MJPEG (a picture after a picture:
+//| jpeg.nb already decodes them) is the only one in reach. H.264, VP9
+//| and AV1 are big decoders (tens of thousands of lines of C each,
+//| through the pipeline: slow on the Pi's interpreter, out of the
+//| watch's reach). No sound: NEos has no audio output yet.
+//| The same for <audio> (a button to the file) and <iframe> (a button
+//| to the page inside), when wanted.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          

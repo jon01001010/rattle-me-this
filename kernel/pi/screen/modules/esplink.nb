@@ -1,0 +1,123 @@
+// cas9: 1
+// name: esplink
+// version: 0
+// category: stub
+// description: one ESP32 talking to another: same router, its own wifi, or ESP-NOW
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| ESP to ESP (the person, 2026-12-11: "Those connections todo it")
+//| Why: the waldos (two arms, one copies the other) and a drone
+//| remote, each side an ESP32; the Pi and the watch already talk
+//| over the same router (send.nb -> receive.nb, TCP).
+//|
+//| Three ways, one provider each in the ESP port, any module uses them:
+//| 1 Same router: TCP through espnet (net_listen/accept/read/write
+//|   is there). To do: a connect side on the ESP (send.nb runs on
+//|   the Pi only), so ESP sends to ESP. 5-20 ms a message.
+//| 2 Its own wifi: one ESP is an access point (SoftAP), the other
+//|   joins it; then TCP as in 1. Away from a router; 50-100 m.
+//| 3 ESP-NOW: short messages (up to 250 bytes) straight to the
+//|   other's address; no router, no joining, no IP; 1-2 ms, 100+
+//|   a second. Best for live arm angles and stick positions.
+//|   To do: an `espnow` provider in the port (send, receive, pair
+//|   by address; a pairing code as receive.nb's, the messages
+//|   signed with it), registered like espwifi / espnet.
+//|
+//| The fast loops (servos, flight) stay in C firmware on the far
+//| ESP; NEos modules are the panel: record, play back, limits.
+//|
+//| LEAPFROG (the person, 2026-12-11: ESPs 50 m apart in a line for
+//| 500 m): each node passes on what is not for it (11 nodes, 10
+//| hops). Ready-made: ESP-WIFI-MESH (Espressif, a tree, builds and
+//| repairs itself) or ESP-NOW with forwarding (Espressif's esp-now
+//| component: each message carries a count of hops left and an id
+//| so it is passed on once). ~2-5 ms a hop: 20-50 ms end to end.
+//| Overlap: radios reach ~100 m, so each node hears two ahead and
+//| one dead node is skipped. Long Range mode (WIFI_PROTOCOL_LR,
+//| ESP-NOW too) reaches farther, slower; LoRa for km at little data.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: ESP to ESP links (router TCP, own wifi, ESP-NOW)

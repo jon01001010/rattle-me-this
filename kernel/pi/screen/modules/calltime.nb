@@ -1,0 +1,307 @@
+// cas9: 1
+// name: calltime
+// version: 1
+// category: app
+// description: times a call into a system module and into a module from elsewhere, in ns
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// tick: calltime_tick
+// click: calltime_click
+// public: calltime_tick calltime_click calltime_run
+// host:
+// extern i32 host_time_us()
+// extern i32 host_call(i32, i32, i32, i32)
+// extern i32 host_call_ok()
+// extern i32 host_card_append(i32, i32, i32, i32)
+// extern i32 host_card_rescan()
+// extern i32 host_data_write(i32, i32, i32, i32)
+//
+// What a call between modules costs on this device (kernelout step 8:
+// the number that says whether the system's modules can run at the
+// user level too). A tap on [ Measure ] makes COUNT calls of i64_add
+// (a system module) and COUNT of calltimefar_add (a module from
+// elsewhere: fenced, in FOREIGN; on kernel8-exo.img its code runs at
+// EL0 in a memory map of its own) and shows each call's time. Both go
+// through host_call, so the lines differ only by where the code runs.
+// The fenced module is made here the first time (FOREIGN/CALLTIMF.NB,
+// one function, no window, no icon). Nothing runs until the tap.
+// Since 2026-12-18 a fenced module never runs (the kernel's rule F): its
+// line says so until the person trusts calltimefar; trusted, it is a
+// system module and both lines time the same kind of call.
+
+const OUT 1024
+const ARGS 512
+const S_STATE 256
+const S_SYS 260
+const S_FAR 264
+const FILEB 2048
+const COUNT 2000
+
+string SELF "calltime"
+string BLOCK "~screen"
+string F_SYS "i64_add"
+string F_FAR "calltimefar_add"
+string DIR "FOREIGN"
+string FNAME "CALLTIMF.NB"
+string T_BTN "[ Measure ]"
+string L_SYS "into a system module"
+string L_FAR "into a module from elsewhere"
+string M_NS " ns a call"
+string M_HINT "Tap Measure: 2000 calls each way."
+string M_NOSYS "i64_add did not answer."
+string M_NOFAR "The module from elsewhere did not answer: fenced, it never runs until you trust it (host_mod_trust)."
+string FL0 "// cas9: 1"
+string FL1 "// name: calltimefar"
+string FL2 "// version: 1"
+string FL3 "// category: test"
+string FL4 "// description: made by calltime: a module from elsewhere with one small function, to time a call into it"
+string FL5 "// format: nb"
+string FL6 "// decoder: kernel"
+string FL7 "// memory: 1"
+string FL8 "// init:"
+string FL9 ""
+string FL10 "export func calltimefar_add -> i32"
+string FL11 "  param a"
+string FL12 "  param b"
+string FL13 "  param c"
+string FL14 "  param d"
+string FL15 "  get a  get c  add"
+string FL16 "end"
+string FL17 ""
+
+func scpy -> i32
+  param dst
+  param src
+  local n
+  local c
+  block loop
+    get src  get n  add  load8  set c
+    get dst  get n  add  get c  store8
+    get c  eqz  branch 1
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get dst  get n  add
+end
+
+func putnum -> i32
+  param addr
+  param n
+  local div
+  local started
+  local d
+  push 1000000000  set div
+  block loop
+    get div  eqz  branch 1
+    get n  get div  div_u  push 10  rem_u  set d
+    get d  push 0  ne  get started  or  get div  push 1  eq  or
+    if
+      get addr  get d  push 48  add  store8
+      get addr  push 1  add  set addr
+      push 1  set started
+    end
+    get div  push 10  div_u  set div
+    jump 0
+  end end
+  get addr
+end
+
+func nl -> i32
+  param d
+  get d  push 10  store8
+  get d  push 1  add
+end
+
+// one call; 1 if it was answered
+func once -> i32
+  param name
+  get name  push ARGS  push 4  push 0  call host_call  drop
+  call host_call_ok
+end
+
+// COUNT calls of name; the time in us
+func timeit -> i32
+  param name
+  local i
+  local t
+  call host_time_us  set t
+  block loop
+    get i  push COUNT  ge  branch 1
+    get name  push ARGS  push 4  push 0  call host_call  drop
+    get i  push 1  add  set i
+    jump 0
+  end end
+  call host_time_us  get t  sub
+end
+
+// the module from elsewhere: its file written, then loaded by the shell
+func make
+  local p
+  push FILEB  set p
+  get p  push FL0  call scpy  call nl  set p
+  get p  push FL1  call scpy  call nl  set p
+  get p  push FL2  call scpy  call nl  set p
+  get p  push FL3  call scpy  call nl  set p
+  get p  push FL4  call scpy  call nl  set p
+  get p  push FL5  call scpy  call nl  set p
+  get p  push FL6  call scpy  call nl  set p
+  get p  push FL7  call scpy  call nl  set p
+  get p  push FL8  call scpy  call nl  set p
+  get p  push FL9  call scpy  call nl  set p
+  get p  push FL10  call scpy  call nl  set p
+  get p  push FL11  call scpy  call nl  set p
+  get p  push FL12  call scpy  call nl  set p
+  get p  push FL13  call scpy  call nl  set p
+  get p  push FL14  call scpy  call nl  set p
+  get p  push FL15  call scpy  call nl  set p
+  get p  push FL16  call scpy  call nl  set p
+  get p  push FL17  call scpy  call nl  set p
+  push DIR  push FNAME  push FILEB  get p  push FILEB  sub  call host_card_append  drop
+  call host_card_rescan  drop
+end
+
+// measure; 1 done, -1 no system answer, -2 no module from elsewhere
+export func calltime_run -> i32
+  push ARGS  push 3  store
+  push ARGS  push 4  add  push 0  store
+  push ARGS  push 8  add  push 4  store
+  push ARGS  push 12  add  push 0  store
+  push F_SYS  call once  eqz
+  if
+    push S_STATE  push -1  store
+    push -1  return
+  end
+  push F_FAR  call once  eqz
+  if
+    call make
+    push F_FAR  call once  eqz
+    if
+      push S_STATE  push -2  store
+      push -2  return
+    end
+  end
+  push S_SYS  push F_SYS  call timeit  push 1000  mul  push COUNT  div_u  store
+  push S_FAR  push F_FAR  call timeit  push 1000  mul  push COUNT  div_u  store
+  push S_STATE  push 1  store
+  push 1
+end
+
+func row -> i32
+  param p
+  param label
+  param ns
+  get p  get label  call scpy  set p
+  get p  push 9  store8
+  get p  push 1  add  get ns  call putnum  push M_NS  call scpy  call nl
+end
+
+export func calltime_tick
+  local p
+  local s
+  push OUT  push T_BTN  call scpy  call nl  set p
+  push S_STATE  load  set s
+  get s  eqz
+  if
+    get p  push M_HINT  call scpy  set p
+  end
+  get s  push 1  eq
+  if
+    get p  push L_SYS  push S_SYS  load  call row  set p
+    get p  push L_FAR  push S_FAR  load  call row  set p
+  end
+  get s  push -1  eq
+  if
+    get p  push M_NOSYS  call scpy  set p
+  end
+  get s  push -2  eq
+  if
+    get p  push M_NOFAR  call scpy  set p
+  end
+  push SELF  push BLOCK  push OUT  get p  push OUT  sub  call host_data_write  drop
+end
+
+export func calltime_click
+  param col
+  param row
+  get row  eqz
+  if
+    call calltime_run  drop
+    call calltime_tick
+  end
+end
+
+// cas10: 1
+// open: 0                              
+// x: 40                                
+// y: 120                               
+// w: 470                               
+// h: 160                               
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show ~screen                   
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              

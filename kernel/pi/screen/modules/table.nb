@@ -1,0 +1,554 @@
+// cas9: 1
+// name: table
+// version: 2
+// category: library
+// description: rows and columns of cells kept by name: each cell a whole number and a text (the spreadsheet's grid; any list of records)
+// format: nb
+// decoder: kernel
+// public: table_open table_new table_drop table_clear table_insert table_delete table_rows table_cols table_get table_set table_put table_text table_row table_find table_count
+// memory: 36
+// init:
+// host:
+//
+// A TABLE (the person, 2026-12-17: "Sheet.nb should have a better way to
+// make it. Attic folder"; "Yes i meant table.nb"). This is the attic's
+// genesis_table.nb brought back and put right: every call checks its
+// table, row and column (the old one checked nothing), a cell holds a
+// text beside its number (the old one: numbers only), a table has a
+// name so a module that was parked finds its own again, and the room
+// for 8 full tables is asked for in the header (the old 8th table ran
+// into the strings).
+//
+// A table is up to 8 columns and 512 rows. A cell is a whole number
+// (table_get / table_set) and a text of at most 63 letters (table_put /
+// table_text); a new row is all 0 and empty. Rows are added at the end
+// (table_insert) and taken out anywhere (table_delete: the rows after
+// move up). Nothing is saved here: the module using a table keeps its
+// work its own way (the sheet: through doc.nb) and fills the table
+// again when it wakes.
+//
+//   table_open(name, cols) -> the table of that name (made with `cols`
+//       columns if there is none), -1: no table free
+//   table_new(cols)        -> a table without a name, -1: none free
+//   table_drop(id)         the table is given back (0, -1 no such table)
+//   table_clear(id)        no rows left (0, -1)
+//   table_insert(id)       -> the new last row, -1: full or no table
+//   table_delete(id, row)  -> 0, -1: no such row
+//   table_rows(id) table_cols(id) -> the count, -1: no such table
+//   table_get(id, row, col)       -> the number, 0 where there is none
+//   table_set(id, row, col, val)  -> 0, -1: no such cell
+//   table_put(id, row, col, text) -> the letters kept, -1: no such cell
+//   table_text(id, row, col, out, max) -> the letters, -1: no such cell
+//   table_row(id, row, out, max)  -> the row's texts in one call, a tab
+//       (byte 9) between cells, -1: no such row
+//   table_find(id, col, val)      -> the first row with that number in
+//       the column, -1: none
+//   table_count()                 -> the tables in use
+//
+// Memory: a row is 544 bytes (8 numbers, 8 texts of 64), a table 512
+// rows; only the rows touched are held.
+
+const T_ENT 64
+const T_ESZ 64
+const E_COLS 40
+const E_ROWS 44
+const E_USED 48
+const T_MAX 8
+const T_DATA 4096
+const T_EACH 278528
+const T_ROWB 544
+const T_TEXT 32
+const T_MAXCOL 8
+const T_MAXROW 512
+
+func ent -> i32
+  param id
+  push T_ENT  get id  push T_ESZ  mul  add
+end
+
+// 1: a table in use
+func ok -> i32
+  param id
+  get id  push 0  lt  get id  push T_MAX  ge  or
+  if
+    push 0  return
+  end
+  get id  call ent  push E_USED  add  load  push 0  ne
+end
+
+// where a row is, 0: no such table or row
+func rowat -> i32
+  param id
+  param row
+  get id  call ok  eqz
+  if
+    push 0  return
+  end
+  get row  push 0  lt  get row  get id  call ent  push E_ROWS  add  load  ge  or
+  if
+    push 0  return
+  end
+  push T_DATA  get id  push T_EACH  mul  add  get row  push T_ROWB  mul  add
+end
+
+// where a cell's row is, 0: no such cell
+func cellat -> i32
+  param id
+  param row
+  param col
+  local a
+  get id  get row  call rowat  set a
+  get a  eqz
+  if
+    push 0  return
+  end
+  get col  push 0  lt  get col  get id  call ent  push E_COLS  add  load  ge  or
+  if
+    push 0  return
+  end
+  get a
+end
+
+func same -> i32
+  param a
+  param b
+  local c
+  local n
+  block loop
+    get n  push 39  ge  branch 1
+    get a  load8  set c
+    get c  get b  load8  ne
+    if
+      push 0  return
+    end
+    get c  eqz  branch 1
+    get a  push 1  add  set a
+    get b  push 1  add  set b
+    get n  push 1  add  set n
+    jump 0
+  end end
+  push 1
+end
+
+// the first table not in use made one of `cols` columns, named `name`
+// (0: no name)
+func make -> i32
+  param name
+  param cols
+  local id
+  local e
+  local i
+  local c
+  block loop
+    get id  push T_MAX  ge
+    if
+      push -1  return
+    end
+    get id  call ok  eqz  branch 1
+    get id  push 1  add  set id
+    jump 0
+  end end
+  get cols  push 1  lt
+  if
+    push 1  set cols
+  end
+  get cols  push T_MAXCOL  gt
+  if
+    push T_MAXCOL  set cols
+  end
+  get id  call ent  set e
+  block loop
+    get i  push 40  ge  branch 1
+    get e  get i  add  push 0  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get name
+  if
+    push 0  set i
+    block loop
+      get i  push 39  ge  branch 1
+      get name  get i  add  load8  set c
+      get c  eqz  branch 1
+      get e  get i  add  get c  store8
+      get i  push 1  add  set i
+      jump 0
+    end end
+  end
+  get e  push E_COLS  add  get cols  store
+  get e  push E_ROWS  add  push 0  store
+  get e  push E_USED  add  push 1  store
+  get id
+end
+
+export func table_open -> i32
+  param name
+  param cols
+  local id
+  get name  load8
+  if
+    block loop
+      get id  push T_MAX  ge  branch 1
+      get id  call ok
+      if
+        get id  call ent  get name  call same
+        if
+          get id  return
+        end
+      end
+      get id  push 1  add  set id
+      jump 0
+    end end
+  end
+  get name  get cols  call make
+end
+
+export func table_new -> i32
+  param cols
+  push 0  get cols  call make
+end
+
+export func table_drop -> i32
+  param id
+  get id  call ok  eqz
+  if
+    push -1  return
+  end
+  get id  call ent  push E_USED  add  push 0  store
+  get id  call ent  push E_ROWS  add  push 0  store
+  get id  call ent  push 0  store8
+  push 0
+end
+
+export func table_clear -> i32
+  param id
+  get id  call ok  eqz
+  if
+    push -1  return
+  end
+  get id  call ent  push E_ROWS  add  push 0  store
+  push 0
+end
+
+export func table_insert -> i32
+  param id
+  local e
+  local rows
+  local a
+  local i
+  get id  call ok  eqz
+  if
+    push -1  return
+  end
+  get id  call ent  set e
+  get e  push E_ROWS  add  load  set rows
+  get rows  push T_MAXROW  ge
+  if
+    push -1  return
+  end
+  push T_DATA  get id  push T_EACH  mul  add  get rows  push T_ROWB  mul  add  set a
+  block loop
+    get i  push T_ROWB  ge  branch 1
+    get a  get i  add  push 0  store
+    get i  push 4  add  set i
+    jump 0
+  end end
+  get e  push E_ROWS  add  get rows  push 1  add  store
+  get rows
+end
+
+export func table_delete -> i32
+  param id
+  param row
+  local e
+  local rows
+  local dst
+  local n
+  local i
+  get id  get row  call rowat  set dst
+  get dst  eqz
+  if
+    push -1  return
+  end
+  get id  call ent  set e
+  get e  push E_ROWS  add  load  set rows
+  get rows  get row  sub  push 1  sub  push T_ROWB  mul  set n
+  block loop
+    get i  get n  ge  branch 1
+    get dst  get i  add  get dst  get i  add  push T_ROWB  add  load  store
+    get i  push 4  add  set i
+    jump 0
+  end end
+  get e  push E_ROWS  add  get rows  push 1  sub  store
+  push 0
+end
+
+export func table_rows -> i32
+  param id
+  get id  call ok  eqz
+  if
+    push -1  return
+  end
+  get id  call ent  push E_ROWS  add  load
+end
+
+export func table_cols -> i32
+  param id
+  get id  call ok  eqz
+  if
+    push -1  return
+  end
+  get id  call ent  push E_COLS  add  load
+end
+
+export func table_get -> i32
+  param id
+  param row
+  param col
+  local a
+  get id  get row  get col  call cellat  set a
+  get a  eqz
+  if
+    push 0  return
+  end
+  get a  get col  push 4  mul  add  load
+end
+
+export func table_set -> i32
+  param id
+  param row
+  param col
+  param val
+  local a
+  get id  get row  get col  call cellat  set a
+  get a  eqz
+  if
+    push -1  return
+  end
+  get a  get col  push 4  mul  add  get val  store
+  push 0
+end
+
+export func table_put -> i32
+  param id
+  param row
+  param col
+  param text
+  local a
+  local i
+  local c
+  get id  get row  get col  call cellat  set a
+  get a  eqz
+  if
+    push -1  return
+  end
+  get a  push T_TEXT  add  get col  push 64  mul  add  set a
+  block loop
+    get i  push 63  ge  branch 1
+    get text  get i  add  load8  set c
+    get c  eqz  branch 1
+    get a  get i  add  get c  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get a  get i  add  push 0  store8
+  get i
+end
+
+export func table_text -> i32
+  param id
+  param row
+  param col
+  param out
+  param max
+  local a
+  local i
+  local c
+  get max  push 1  lt
+  if
+    push -1  return
+  end
+  get out  push 0  store8
+  get id  get row  get col  call cellat  set a
+  get a  eqz
+  if
+    push -1  return
+  end
+  get a  push T_TEXT  add  get col  push 64  mul  add  set a
+  block loop
+    get i  push 63  ge  branch 1
+    get i  get max  push 1  sub  ge  branch 1
+    get a  get i  add  load8  set c
+    get c  eqz  branch 1
+    get out  get i  add  get c  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get out  get i  add  push 0  store8
+  get i
+end
+
+export func table_row -> i32
+  param id
+  param row
+  param out
+  param max
+  local a
+  local cols
+  local col
+  local i
+  local n
+  local c
+  get max  push 1  lt
+  if
+    push -1  return
+  end
+  get out  push 0  store8
+  get id  get row  call rowat  set a
+  get a  eqz
+  if
+    push -1  return
+  end
+  get id  call ent  push E_COLS  add  load  set cols
+  block loop
+    get col  get cols  ge  branch 1
+    get col
+    if
+      get n  get max  push 1  sub  lt
+      if
+        get out  get n  add  push 9  store8
+        get n  push 1  add  set n
+      end
+    end
+    push 0  set i
+    block loop
+      get i  push 63  ge  branch 1
+      get n  get max  push 1  sub  ge  branch 1
+      get a  push T_TEXT  add  get col  push 64  mul  add  get i  add  load8  set c
+      get c  eqz  branch 1
+      get out  get n  add  get c  store8
+      get n  push 1  add  set n
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get col  push 1  add  set col
+    jump 0
+  end end
+  get out  get n  add  push 0  store8
+  get n
+end
+
+export func table_find -> i32
+  param id
+  param col
+  param val
+  local rows
+  local a
+  local i
+  get id  call ok  eqz
+  if
+    push -1  return
+  end
+  get col  push 0  lt  get col  get id  call ent  push E_COLS  add  load  ge  or
+  if
+    push -1  return
+  end
+  get id  call ent  push E_ROWS  add  load  set rows
+  push T_DATA  get id  push T_EACH  mul  add  get col  push 4  mul  add  set a
+  block loop
+    get i  get rows  ge  branch 1
+    get a  load  get val  eq
+    if
+      get i  return
+    end
+    get a  push T_ROWB  add  set a
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push -1
+end
+
+export func table_count -> i32
+  local id
+  local n
+  block loop
+    get id  push T_MAX  ge  branch 1
+    get n  get id  call ok  add  set n
+    get id  push 1  add  set id
+    jump 0
+  end end
+  get n
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          

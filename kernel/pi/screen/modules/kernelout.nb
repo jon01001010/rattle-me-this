@@ -1,0 +1,656 @@
+// cas9: 1
+// name: kernelout
+// version: 0
+// category: stub
+// description: the plan: C out of the kernel into modules, one piece at a time, each tested before the next
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| DONE, OFF THE TO DO LIST (2026-12-16, the person: "Kernel out is done
+//| in that pulling more makes it less reliable. We will revisit later").
+//| It stopped at step 8c (WHERE IT STOPS, below). This note is kept for
+//| its history and for the day it is taken up again.
+//|
+//| Kernel out: the C into modules, one piece at a time
+//| Set as the plan 2026-11-29 (the person: "we do module then test then
+//| next and test"). The design is in rings; the reasons in hardening.
+//|
+//| HOW EVERY STEP GOES
+//| 1 Move one piece: the C becomes an NB module (clang -> WebAssembly ->
+//|   tools/pipeline -> NB text), or is written as NB where it is small.
+//|   The kernel keeps only what the piece needs from it (a few host
+//|   functions), nothing else changes in the same step.
+//| 2 Test off the device: make check (with a test for the piece, the old
+//|   behaviour kept), QEMU boot and use.
+//| 3 Zip; test on the Pi.
+//| 4 Measure and write down here: the kernel's size (kernel8.img and its
+//|   zeroed memory), the module's size, its speed against the C.
+//| 5 Only then the next step. A step that fails is fixed or undone before
+//|   anything else moves.
+//|
+//| THE STEPS (modules before kernel changes; the network first, it is the
+//| way in under the threat model). Sizes: compiled, measured 2026-11-29.
+//| Kernel today: kernel8.img 590 KB, 1.35 MB zeroed memory.
+//|
+//| [ ] 1 network: lwIP 87 KB + its glue (neos_net.c) -> module net
+//|       Kernel keeps: frames in and out for the wifi module (already
+//|       host calls), the timer. Test: make check's network tests and the
+//|       security net scenarios against the module; on the Pi web
+//|       http://example.com.
+//| [ ] 2 TLS: Mbed TLS 206 KB + certificate list (ca_roots.c) -> module
+//|       tls, calling net for its own connections. Test: tests/security/
+//|       net TLS cases, the agent test; on the Pi web example.com and
+//|       the agent.
+//| [ ] 3 drawing: host_draw.c 22 KB -> a module drawing into the screen
+//|       buffer it is given. Test: test_draw (pixel-exact hashes), QEMU
+//|       screenshots before and after match.
+//| [ ] 4 host services: the other host_*.c, 53 KB (persist, plan,
+//|       clipboard, kreg, input, audio, log, time ...): one service per
+//|       sub-step, each tested; a few stay as thin kernel calls.
+//| [ ] 5 the shell: shell_host.c 82 KB: footers, data blocks and the
+//|       update merge into a module; the loading itself stays (it moves
+//|       with step 8).
+//| [ ] 6 storage: FAT + the SD drivers, 21 KB -> module storage. The
+//|       kernel keeps a tiny read-only card reader to load the first
+//|       modules (storage among them). Test: test_fat, fsck of the card
+//|       image, a save and a reboot in QEMU and on the Pi.
+//| [x] 7 USB (off the device, 2026-12-12): CherryUSB + keyboard/mouse code, 53 KB -> module usb. The
+//|       kernel keeps a small service that starts transfers (the
+//|       controller does DMA: the kernel checks where data goes). After
+//|       the split-timing fix is proved on the Pi (CLAUDE.md, USB).
+//| [ ] 8 the NB toolchain: parser, checker, compiler, interpreter, 84 KB
+//|       -> the loader module, once modules run at EL0 (rings steps 5-6).
+//| Then the kernel steps of rings (W^X, the SVC gate, EL0), the same way:
+//| one at a time, tested.
+//|
+//| WHERE IT STOPS (2026-12-16, the person: "What the kernel needs to
+//| boot should stay in"; "Then thats really where it stops ... we set
+//| at 350 max so have room to manoeuvre and optimize"): kernelout is
+//| DONE at step 8c. kernel8-exo.img is 325 KB; the most it may be is
+//| 350 KB. What the kernel needs to boot stays in it: the parser, the
+//| bytecode maker, the interpreter, the native compiler, the shell's
+//| loader, the card's boot reader and drivers. Way B (the parser out,
+//| bytecode kept on the card) and the rest of the loader out are
+//| closed, not built. The 60-70 KB below was set because it was
+//| possible, not because it was the best idea (the person).
+//|
+//| THE OLD AIM: kernel8.img about 60-70 KB (51 KB of what stays today plus the
+//| new gate, page tables, grants, DMA service, event routing; the last
+//| part an estimate), about 60 KB zeroed memory. The code moved becomes
+//| modules on the card: the system as a whole grows a little, the part
+//| with full rights shrinks about tenfold.
+//|
+//| MEASURED AFTER EACH STEP (fill in)
+//|   step  kernel8.img  zeroed  module  speed vs C  date
+//|   0     590 KB       1.35 MB -       -           2026-11-29
+//|
+//| THE OLD KERNEL STAYS (the person, 2026-12-06: "you are keeping the old
+//| kernel while working on the new"): today's kernel8.img stays the one
+//| in the zip and keeps working the whole time. The small kernel (the
+//| end goal: an exokernel, ~2-3k lines: the call gate, pages per domain,
+//| the timer, interrupts to their owners, hardware grants) is a second
+//| image beside it (kernel8-exo.img, chosen by one line in config.txt),
+//| same card, same modules. It takes over only after make check, make
+//| prove, QEMU, the Pi and the watch all pass; then the old one goes to
+//| attic/ with its history. Pieces move one at a time, as the table above.
+//|
+//| RESEARCH, EACH PIECE AND ITS STRINGS (2026-12-09, the person: "break
+//| down what and research well for each piece, follow the strings").
+//| Measured on the 2026-12-09 build: kernel8.img 654 KB. Text = code +
+//| data, zeroed = memory cleared at start.
+//|
+//| HOW A MODULE CAN STAND IN FOR KERNEL C (true for every piece)
+//| - A call names only the function. kernel_provider answers with the
+//|   EARLIEST registered provider of that name. On the old kernel the C
+//|   registers first and keeps answering; a module with the same names
+//|   on the same card is never called there. So ONE card serves both
+//|   kernels: the old one ignores the stand-in, the new one (without
+//|   that C) finds the module.
+//| - The buffer string: C reads the caller's memory straight (through
+//|   g_primary_rt); a module cannot. The kernel copies a buffer only when
+//|   the caller's extern line types it `str`, `buf` or `out` (at most
+//|   4 KB a buffer, BRIDGE_MAX). Today the callers type them `i32`. So
+//|   step one of every piece: the callers' extern lines get str/buf/out.
+//|   Harmless on the old kernel (a C callee gets the address as before).
+//| - The name string: a translated module exports <module>_<name>. To
+//|   answer host_tcp_open the module must be named `host` (C names
+//|   tcp_open ...), or the translator learns an export name option.
+//| - A module's own C (printf) goes to the terminal, not the serial line
+//|   as the kernel's did: the "[net] ..." lines move unless it calls
+//|   host_log.
+//|
+//| 1 NETWORK: lwIP 87 KB text + neos_net.c 12 KB text, 293 KB zeroed
+//|   (four 64 KB receive rings, 16 frames waiting).
+//|   Answers: host_net_up/input/output/poll/ip/why, host_tcp_open/
+//|   state/write/read/close (11 names, registered as module host_sys).
+//|   Called by: ip.nb (the frame pump: wl_recv -> host_net_input,
+//|   host_net_output -> wl_send, host_net_poll for lwIP's timers), http.nb
+//|   (tcp for http://), send.nb (tcp to the watch), netfilter (stub).
+//|   lwIP needs from outside: malloc (MEM_LIBC_MALLOC: the module's own
+//|   heap), sys_now (-> host_time_ms), LWIP_RAND (-> host_random), its
+//|   timers (already pumped by ip.nb). No threads (NO_SYS).
+//|   THE KNOT: TLS (piece 2) shares the connection table: Mbed TLS's
+//|   bio_send/bio_recv read and write g_conn[i] straight. With TCP in a
+//|   module, TLS left in the kernel would have to call the module from C
+//|   with C buffers (no such path today). So: on the new image, https
+//|   comes back only with piece 2, or 1 and 2 move together.
+//|   The watch is not touched: its port answers the same names in C
+//|   (port_tls.c, ESP-IDF sockets).
+//|   Module memory: ~6 pages (the rings 256 KB, lwIP's heap, frames).
+//|   Tests: tests/security/net (glue.c links neos_net.c straight: needs a
+//|   twin that drives the module), test_http, Pi QEMU web http://... via
+//|   the relay? No: the relay is http.nb's other road, it never reaches
+//|   lwIP. lwIP in QEMU needs the wifi module, which QEMU does not have:
+//|   the frame pump must be fed by a stand-in (frames from a file or a
+//|   tap). On the Pi: web http://example.com.
+//|
+//| 2 TLS: Mbed TLS 206 KB text + 9 KB zeroed, root certificates 26 KB.
+//|   Answers: host_tls_open/state/error/write/read/close. Called by
+//|   http.nb only (https). Needs: tcp from piece 1, randomness
+//|   (mbedtls_hardware_poll: arch_random32 -> host_random), no clock.
+//|   THE RISK IS SPEED: the handshake is big-number maths. On a 32-bit
+//|   target (wasm32) Mbed's limbs are 32 bits with 64-bit products, and
+//|   translated 64-bit maths goes through i64.nb, two kernel calls an
+//|   operation (the multiply-add inner loop runs millions of times a
+//|   handshake). To measure before anything else: one ECDHE + RSA-2048
+//|   verify, translated, in NB instructions.
+//|   MEASURED (2026-12-10): Mbed 2.28.8 bignum + ecp (P-256, NIST optim)
+//|   through c2nb, both answers equal to native C. One P-256 point
+//|   multiply (ECDH): 51.3M NB instructions (35.1M its own, 16.2M in
+//|   i64.nb); one RSA-2048 public op (e 65537): 23.5M (9.0M + 14.5M).
+//|   Native C on this computer: 1.45 ms and 0.07 ms. NB text 2.4 MB.
+//|   A handshake is about 2 multiplies (ECDHE) + 2-3 verifies: ~150M
+//|   NB instructions, about 1 s interpreted on this computer; the Pi
+//|   several times that (not yet measured there). Workable, not fast;
+//|   inline 64-bit multiply in the translator would cut the i64 part.
+//|   Size as NB: several MB of text (js.nb 8.5 MB for MuJS's ~350 KB).
+//|   BUILT (2026-12-10, the person: TCP and TLS together): netstack.nb,
+//|   9.9 MB, lwIP + 38 Mbed TLS files + net/ca_roots.c + the glue
+//|   tools/pipeline/examples/netstack_neos.c (net/neos_net.c with plain
+//|   C functions named host_net_* host_tcp_* host_tls_*: c2nb
+//|   --keep-names; calls name only the function). Needs from the host:
+//|   host_time_ms, host_random (the Pi has none for modules yet: add it
+//|   with the exo image), host_serial_write. tests/pipeline/netstack.sh
+//|   (make check): libslirp stands in for wifi; DHCP 47k NB
+//|   instructions, GET over TCP 88k, a self-signed server refused, a
+//|   whole TLS handshake (ECDHE-ECDSA P-256, a test root put in place)
+//|   302M NB instructions, 2.2 s on this computer. On the default
+//|   kernel the shell gives the module no calls by those names (the C
+//|   has them: 17 "[modules] netstack exports ..." lines at boot); Pi
+//|   QEMU: boots as before, http_ready 2.
+//|   THE EXO IMAGE (2026-12-10): make EXO=1 -> build/exo/kernel8.img,
+//|   without net/, lwIP, Mbed TLS: 393 KB (kernel8.img 654 KB; code 642
+//|   -> 386 KB, zeroed 1.32 -> 1.02 MB). In the zip as kernel8-exo.img
+//|   (config.txt kernel= picks it). host_random: the shell gives it from
+//|   the hardware generator (arch_random_ok, the Pi). Pi QEMU: boots, 220
+//|   modules, netstack lazy with no clash; its first call (host_net_poll)
+//|   woke it in 54 s (9.9 MB read, checked, built), answered 0; host_random
+//|   gives numbers. ON THE PI (2026-12-10, the person's photo, exo image):
+//|   wifi joined, DHCP gave an address (10.149.55.81), chat's "hi" was
+//|   answered by the Claude API over https: DNS, TCP and TLS all in the
+//|   module. Two fixes it needed: netstack never parks once woken (it
+//|   holds lwIP's state), and a module's own extern line is bound by
+//|   name when the kernel lacks the host function (ip.nb's host_net_*
+//|   went to host_sys, which has no network there). Times not measured.
+//|
+//| 3 DRAWING: host_draw.c 22 KB text, 42 KB zeroed; 32 names.
+//|   Called by: 59 modules, and the shell 35 places, init 2 (the status
+//|   line, the cursor). The string: every draw becomes a module call
+//|   (the desktop's frames make thousands a second: frame 7419 calls/s
+//|   measured). A module call costs more than a C call: measure one
+//|   frame's time both ways first. host_draw_str carries text (a str
+//|   type). The kernel keeps the screen copy to the framebuffer.
+//|
+//| 4 HOST SERVICES: host/*.c 6763 lines: persist 970, clipboard 463,
+//|   plan 493, kreg 385, input 375, audio 323, dispatch 303, log 262,
+//|   time 185, sys 108, mem 99, genesis 99, stubs 196. Registered through
+//|   shell_host.c's one table (~170 names) and host_stubs.c. Each moves
+//|   alone; kreg, time, input, mem, sys read kernel state and stay as
+//|   thin calls. Callers to count per service before each move.
+//|   4a DONE (2026-12-11): counted. persist (11 names), clipboard (4) and
+//|   the genesis I/O stubs (53) have NO caller in any module: left out
+//|   of kernel8-exo.img (Makefile, NEOS_NO_UNUSED_HOST in shell_host.c),
+//|   kept in kernel8.img. Exo text 377 -> 359 KB. Exo QEMU: 222 modules,
+//|   the desktop as before. Callers left: audio (beep 7 modules), log
+//|   (print 8), plan (cortex 2), genesis (1); kreg/time/input/mem/sys
+//|   read kernel state.
+//|   4b DONE (2026-12-11): sound. modules/shell/sound.nb answers
+//|   host_audio_beep/tone/stop on kernel8-exo.img (host_audio.c left out,
+//|   NEOS_SOUND_MODULE); the C only filled a buffer nothing played, so
+//|   the module keeps the last tone (sound_last) and makes none until a
+//|   driver exists. Exo text 359 -> 353 KB. Exo QEMU: beep and tone from
+//|   the terminal, snake (beeps) runs. Left: log (the serial line: stays
+//|   a kernel call), plan (cortex), genesis loader.
+//|   4c DONE (2026-12-11): plan.nb answers host_cortex's 7 names
+//|   (host_plan_run/_result/_step, host_hash_name, host_module_count,
+//|   host_weight_set/_get), genesis.nb host_load_genesis (host_plan.c,
+//|   host_genesis.c left out, NEOS_PLAN_MODULE). Calls found by hash in
+//|   the kernel's list (host_kmod_*, host_kfn_*), made with host_call;
+//|   weights in the cortex's block `weights` as before. The cortex's
+//|   extern lines say buf / str, and a plan carries its text arguments
+//|   (op 6 DATA; the C skips it). The shell no longer registers a
+//|   module's export that a C service has (kernel8.img: the C alone).
+//|   tests/test_plan.c. Exo text 353 -> 345 KB, zeroed 1047 -> 923 KB.
+//|   Exo QEMU: programs time, text, math and `load` as on kernel8.img.
+//|   Stay in the kernel: log (the serial line), kreg, time, input, mem,
+//|   sys, dispatch (kernel state, thin calls). Step 4 done in QEMU, not
+//|   yet on the Pi.
+//|
+//| 5 THE SHELL: shell_host.c 119 KB text, 725 KB zeroed (the largest
+//|   piece): loading, footers (cas10), data blocks, the bridge, the
+//|   update merge, the load table, lazy load, parking, swap. Most of it
+//|   is the loader, which cannot load itself: only footers, blocks and
+//|   the merge can leave before piece 8. Strings: every module.
+//|   5a THE UPDATE'S MERGE, DONE OFF THE DEVICE (2026-12-12): what a
+//|   module's file is as text (the footer, `changed:`, data blocks,
+//|   where the code ends, composing the file, the update's merge and
+//|   its walk through UPDATE) left shell_host.c for ONE shared header,
+//|   shell/modfile_core.h (838 lines moved as they were). Built twice:
+//|   the shell includes it; merge.nb is the same header through c2nb
+//|   with the glue tools/pipeline/examples/merge_neos.c (fat.h's calls
+//|   answered by storage.nb by name, 4 KB a call; the log to the serial
+//|   line; storage_printf.c's snprintf). kernel8.img keeps the C merge;
+//|   kernel8-exo.img leaves it out (NEOS_MERGE_MODULE, with FAT_MODULE):
+//|   when UPDATE holds a module file the shell reads MERGE.NB (the
+//|   update's own copy first, else MODULES'), loads it, calls merge_run
+//|   until it answers 0, keeps merge_note for the screen, unloads it.
+//|   The translator's one addition: neos_str (a text handed to another
+//|   module: `str` in the extern line), general.
+//|   Two limits a module has that C has not, met and put right in the
+//|   shared code (both kernels gain): a call's work (budget 2e9: the
+//|   whole merge was 2.8e9 with the big modules): the walk is a file a
+//|   step (card_updates_begin / _one / _end), merge_run does about 1 MB
+//|   of text a call; and memory (64 MB a module; the whole merge holds
+//|   ~6x the file, netstack is 9.9 MB): a module of 1 MB+ the card has
+//|   already is merged a piece at a time (merge_big: both footers from
+//|   the files' last 32 KB, the update's bytes up to its footer copied
+//|   32 KB at a time, then the merged footer; its data blocks are the
+//|   update's: a translated module's blocks are its C data and go with
+//|   its code; before, a legacy copy kept its old blocks under new
+//|   code). `changed:` naming a block: the whole merge, as before.
+//|   tests/pipeline/merge.sh (make check, 3 s): a card with 12 cases,
+//|   the module against the same C: answers, log and card image equal
+//|   byte for byte, the kernel's way (fat.c direct) the same image,
+//|   checked by content, fsck clean; 284M NB instructions, the longest
+//|   call 169M, memory 7.2 MB. MERGE_BIG=1: netstack and js merged in
+//|   5.6M instructions and 192 KB (were 2.8e9 and past 64 MB).
+//|   Known: merge_big empties the card's file before it copies (FAT has
+//|   no rename here): a card that fails midway leaves a half file; the
+//|   update stays in UPDATE and is done again at the next start, the
+//|   person's footer values of that one module lost. A new card has no
+//|   MODULES: its first start must be kernel8.img (as for storage.nb).
+//|   NEXT IN 5: footers and blocks are asked on every paint (cas10_get)
+//|   and the loader needs them: they stay with the loader until piece
+//|   8; what can still leave is the load table's writing (idx_write).
+//| 7 USB, DONE OFF THE DEVICE (2026-12-12): modules/shell/usb.nb (1.3 MB
+//|   with its C carried) is CherryUSB (core, hub, hid, the DWC2 port) and
+//|   drivers/usb_cherry/neos_usb.c as kernel8.img has them, through c2nb;
+//|   the module's side of the glue is tools/pipeline/examples/usb_neos.c
+//|   (the exported usb_kbd_init / usb_kbd_poll / usb_mouse_init /
+//|   usb_mouse_poll / usb_kbd_leds / usb_mouse_view / usb_describe) and
+//|   usb_os.c. kernel8-exo.img has no USB C: drivers/usb/usb_call.c answers
+//|   pi_kbd.h and pi_mouse.h by calling the module (one call a poll; what
+//|   comes back is drivers/usb/usb_wire.h). make EXO=1 USB_MODULE=0 keeps
+//|   the C. Exo image 348312 -> 310912 bytes.
+//|   HOW A DRIVER RUNS AS A MODULE (general, both kernels):
+//|   - registers: c2nb --mmio ADDR [--mmio-in FILE]: a 32-bit load or
+//|     store at ADDR or above is host_mmio_read / host_mmio_write (the
+//|     footer's mmio allows them), decided when it runs; the driver's C
+//|     is not changed. 8 NB instructions more a plain load in those files.
+//|   - waiting: host_mmio_wait(addr, mask, us) waits in the shell until
+//|     the register shows a bit of mask (at most 10 ms): the split timing
+//|     is the shell's loop, not a loop of module calls. host_time_us().
+//|   - transfers: host_dma_open(bytes) gives the module a transfer area
+//|     in the shell, byte for byte the low part of its memory;
+//|     host_dma_put / _get(addr, n) move bytes there and back (where
+//|     CherryUSB cleans and invalidates the cache). The controller is
+//|     pointed at it only by the shell: a write to a register the footer
+//|     names in dma_regs (FIRST STEP COUNT, hex) takes a place in the
+//|     area, never an address. Footer: mmio 3F980000 3F990000, fw_tags
+//|     28001 (power), dma 262144, dma_regs 3F980514 20 10 (HCDMA).
+//|   - CherryUSB's class drivers are named in the glue (a module has no
+//|     link script marks); lsusb is left out (CONFIG_USBHOST_NO_LSUSB).
+//|   Checked: make check (tests/pipeline/usb.sh, mmio.sh, p46_mmio);
+//|   QEMU with a USB keyboard and mouse behind its hub, both kernels: a
+//|   command typed, Caps Lock, Shift, the pointer moved and clicked, the
+//|   counters in sysinfo, no trap. NOT CHECKED: the Pi. Its keyboard and
+//|   mouse sit behind the LAN7515 with split transactions, which QEMU
+//|   does not do: each register is a call into the shell there (about 2
+//|   us in QEMU), so the complete-split may come later than in C. If
+//|   keys are lost on the Pi: usb faults / usb resets in sysinfo, and
+//|   USB_MODULE=0.
+//|   LEFT IN THE KERNEL: the key map (drivers/usb/hid_keymap.c, 1 KB),
+//|   the stand-in (1.5 KB).
+//|
+//|
+//| 6 STORAGE: fat.c 15 KB, SD drivers (sdhost 5 KB, emmc 5 KB, block
+//|   2 KB). Called by the shell 51 places, init 2. The kernel must still
+//|   read the first modules at boot (storage among them): a tiny
+//|   read-only FAT reader stays. Writes, the card inspector, eject/mount
+//|   move.
+//|
+//| 7 USB: CherryUSB core 17 KB, dwc2 15 KB, hid 5 KB, neos_usb.c 17 KB
+//|   text, 20 KB zeroed. The controller writes memory by DMA (the kernel
+//|   must check where); the split timing (split_wait tends the
+//|   controller every 10 ms poll, up to 3 ms) is tight: a module poll
+//|   must not be slower. Last of the drivers, after the Pi proves it.
+//|
+//| 8 THE NB TOOLCHAIN: parse 15, validate 13, emit 10, interp 22, native
+//|   29 KB text. It loads and runs every module: it can only leave when
+//|   modules run at EL0 (rings), the kernel then holding the gate.
+//|   BEGUN (2026-12-12): the memory walls (rings step 4) on
+//|   kernel8-exo.img: code read-only, data never run, native code in
+//|   sealed pages of its own, stack guards. Exo QEMU: six fault tests,
+//|   1 and 4 cores, the desktop. On the Pi 2026-12-13: holds.
+//|   THE CALL GATE (2026-12-13, rings step 5): kernel_call_prep is an
+//|   SVC there; the vector runs the same checks and comes back. Exo
+//|   QEMU: 1 and 4 cores, the desktop. Not yet on the Pi.
+//|   THE USER LEVEL (2026-12-13, rings step 6): a FOREIGN module's
+//|   compiled code runs at EL0 in a memory map of its own; its calls
+//|   out of its code are doors (svc); a fault ends its call as a trap.
+//|   Exo QEMU: eight hostile tests, 1 and 4 cores. Not yet on the Pi.
+//|   The system's modules stay at the kernel's level (the person,
+//|   2026-12-14: the trusted core); `level: user` walls one by choice.
+//|   THE LOADER, 8a (2026-12-15): the parser and the checker as a
+//|   module, off the device. checker.nb is nb_parse.c + nb_validate.c
+//|   (unchanged) with the glue checker_neos.c through c2nb: clear,
+//|   append (4 KB a call), known, run, kind, count, warnings, issue.
+//|   tests/pipeline/checker.sh: 279 modules and 123 broken texts, the
+//|   module's answers equal to the C's. Cost ~400 NB instructions a
+//|   byte of text (the desktop's 157 KB: 68 million). Exo QEMU as
+//|   native code: the desktop checked in 119 ms. The kernel's loader
+//|   still checks with its own C.
+//|   8b (2026-12-15): the bytecode maker (nb_emit_bytecode.c) in the
+//|   same module: build, made_sum, made_func, made_bytes. 251 modules'
+//|   bytecode equal to the C's by sum. The desktop: 78 million
+//|   instructions with its own parse. Next: say how the loader asks
+//|   the module at a load (a written form of the bytecode, a small
+//|   reader in the kernel, and how the first modules get in).
+//|   8c (2026-12-15, way A): on the exo kernel the loader asks
+//|   checker.nb (ramload's footer `loader: i64 f64 checker`; LOADER=0
+//|   leaves it out). The bytecode has a written form
+//|   (nb_bytecode_write / nb_bytecode_read); the shell writes a text
+//|   into the module's memory, calls checker_load and reads the
+//|   bytes back. The kernel has no checker; it keeps its parser and
+//|   bytecode maker for the loader, what it needs and what loads
+//|   before it (8 texts a boot, checked by the loader right after).
+//|   Exo QEMU: boot 36.1 -> 38.6 s, 64 built by the loader, 8 by the
+//|   kernel's own; js (7.6 MB) 17.7 s, netstack 6 s. Exo image
+//|   329680 -> about 325 KB. Way B (the kernel's parser out) is
+//|   closed: see WHERE IT STOPS at the top.
+//|
+//| STEP 3 TIMED (2026-12-10, the person: "3 first need to know the timing").
+//| Pi QEMU, make EXTRA_CFLAGS=-DNEOS_DRAW_TRACE (host_draw.c: serial says
+//| each second the draw calls, the C's time, the busiest names), and a
+//| scratch module timing calls and a pixel loop:
+//|   a call into C 1.65 us, into a module 5.85 us (+4.2 us a call);
+//|   10,000 pixels filled: C 11 us, an NB loop (native) 90 us (8x).
+//|   idle desktop (clock, sysinfo, terminal, todo): ~100 calls/s, C 2.5
+//|   ms/s -> as a module about +0.4 ms calls, ~20 ms pixels: fits.
+//|   an animated example (starfield): ~25,000 calls/s (line 4,700,
+//|   circle 3,500, rect 530 ...), C 130-155 ms/s (13-15% of the core) ->
+//|   as a module +105 ms/s in calls alone, and the pixel work at 8x is
+//|   ~1 s a second: does not fit; such a window would run at ~1/8 speed.
+//| What would make it fit (each the person's call):
+//|   - a fill instruction in NB (a span of one word, memset-like: the
+//|     pixel loop near C; the pending "fill" of the speed list);
+//|   - drawing sent as a list per frame, not a call per shape (the
+//|     recording of posted calls and host_draw_rects already do this):
+//|     25,000 calls become a few hundred;
+//|   - the span fill and the copy kept as the kernel's one drawing
+//|     primitive, everything above it (lines, circles, text, clipping)
+//|     in the module.
+//| QEMU, not the Pi: the ratios should hold, the times not.
+//|
+//| ORDER THE STRINGS SUGGEST: the extern-line typing first (all pieces,
+//| no behaviour change, old kernel unaffected); then 1+2 measured
+//| together (TCP and TLS are one knot); 3 only after a frame is timed;
+//| 4 one service at a time; 6, 7, 5, 8 later.
+//|
+//| STEP 3 BUILT (2026-12-10, the person: "Yes 2 3": the list and the
+//| primitive). host/draw_shapes.c: every shape (lines, circles, text,
+//| polygons, clipping, pictures) as plain C writing 8-word records
+//| (SPAN x y n rgba, AREA, COPY of picture rows, PRESENT); host_draw.c
+//| keeps the canvas and runs the records (raster_run, every number
+//| checked). The old kernel links both (same pixels; test_draw: 18,654
+//| canvases equal, the dirty box tighter). kernel8-exo.img (make EXO=1)
+//| drops draw_shapes.c: its host_draw_* calls are queued (ops + a blob of
+//| strings, pictures, rects, faces) and sent as one call per frame,
+//| draw_run(w, h, n), to modules/shell/draw.nb (draw_shapes.c translated
+//| by c2nb, 260 KB, lazy); it reads the queue (host_drawq_ops / _blob)
+//| and hands back records (host_draw_records). tests/pipeline/draw.sh:
+//| 3 x 3000 random calls, the module's records equal to C's byte for
+//| byte. Exo kernel 393 -> 377 KB. On the way: the translator writes
+//| 64-bit compares in place (were i64.nb calls; every translated module
+//| again, all their tests equal). Exo QEMU: the desktop drawn by draw.nb;
+//| idle 7-11 ms a second in the module; the starfield example 10-12k
+//| calls a second with 0.7 s of module work (was saturated at 7-10k;
+//| the old kernel ~25k). Not yet on the Pi. Next if it is too slow
+//| there: lines and circles still go a pixel at a time through
+//| put_pixel; the first frames of the boot screen draw nothing until
+//| draw.nb has woken (~0.6 s).
+//| SHAPES WHOLE (2026-12-10, the person: "cant lines and circles be drawn
+//| as a whole?"): in draw_shapes.c (the module's source), the same pixels
+//| (test_draw's canvases unchanged): a one-pixel line goes out a straight
+//| run at a time; a triangle one span a row (its edges solved per row,
+//| not every pixel of its box tried); a filled circle steps each row from
+//| the one before, a square root only for a big one (the stars were small
+//| circles: ~7 calls to f64.nb a row). Exo QEMU starfield: 16-22k calls a
+//| second (the old kernel ~25k), the module 0.55-0.6 s a second with the
+//| raster's own pixel work in it. The serial log now names a module that
+//| stays interpreted when it wakes too.
+//|
+//| STEP 6, STORAGE: THE PLAN (2026-12-11, the person: FAT first, off
+//| the device, the boot unchanged).
+//| WHAT STAYS IN THE KERNEL
+//| - The SD block driver (sdhost, emmc, pi_block: 12 KB). The kernel must
+//|   read the card before any module runs, so it needs a driver anyway;
+//|   a second one in a module would be two drivers. It answers modules
+//|   with two host calls: host_block_read(vol, lba, count, out, max) and
+//|   host_block_write(vol, lba, count, data, n), at most 8 sectors (4 KB,
+//|   the bridge) a call, 0 or -1; vol is the shell's volume number. Raw
+//|   sectors are the whole card: system modules only (storage). The
+//|   driver leaves later, with hardware grants and EL0 (rings).
+//| - A tiny READ-ONLY boot reader (fs/fat_boot.c, ~200 lines: fat.c's
+//|   read half: mount with MBR/GPT/no table, the root and one folder, 8.3
+//|   names, a file read at an offset, a folder listed). It reads only
+//|   what comes before storage: MODULES/STORAGE.NB (it needs no other
+//|   module: no doubles, no 64-bit division, its own small snprintf),
+//|   then the kernel loads it and everything else goes through it. If
+//|   storage will not load, the boot goes on read-only and says why.
+//| WHAT MOVES: all of fs/fat.c (unchanged) into modules/shell/storage.nb
+//| (the name the table gave the step: the drivers may join it later);
+//| writes, append, write_at, delete, the card's words (fat_why), the
+//| SD inspector's listing, eject/mount's remount.
+//| HOW THE SHELL'S fat_* CALLS REACH IT (71 calls in shell/ and init/:
+//| read_at 20, delete 13, list 12, write 7, append 6, read 3, exists 3,
+//| mount 2, why 2, write_at 2, list_all 1): nothing in the shell changes. On
+//| kernel8-exo.img fs/fat.c is replaced by fs/fat_call.c with the same
+//| fat.h (as draw_shapes.c gave way to the queue): a fat_fs holds its
+//| volume number, each fat_* calls storage_* by name through the kernel,
+//| in 4 KB pieces: fat_read = storage_size + storage_read_at a piece at
+//| a time; fat_write = storage_write of the first piece + storage_append
+//| of the rest (a power cut midway leaves the file short, as an append
+//| does today); fat_list / fat_list_all = storage_list pages ("f NAME
+//| SIZE" / "d NAME" lines, from the n-th), all collected first and the
+//| callbacks run after, so a callback that reads a file (card_load_one)
+//| never calls the module from inside the module. kernel8.img keeps
+//| fat.c: one card serves both (the C answers first, as before).
+//| THE ORDER (each tested before the next)
+//| 6a DONE (2026-12-11): the module, off the device. fs/fat.c + the glue
+//|    tools/pipeline/examples/storage_neos.c (storage_mount/why/info/
+//|    list/size/read_at/write/append/write_at/delete/exists; its small
+//|    snprintf in storage_printf.c, kept inside) through
+//|    c2nb --keep-names -> storage.nb, 238 KB, lazy, no other module
+//|    needed. tests/pipeline/fat.sh (make check, 2 s): 80 calls on a
+//|    FAT32 and a FAT16 card (mkfs.fat + mtools, a long-named file, new
+//|    files, a new folder, rewrites longer and shorter, a file appended
+//|    past 64 KB, write_at, deletes), each through the module (piperun,
+//|    its sectors from one copy of the image) and through the same C
+//|    (fat_ref.c, another copy): every answer and byte read equal, the
+//|    two images equal byte for byte, fsck clean.
+//|    COST (NB instructions, interpreter): a mount 947 (+ its sector
+//|    reads); the module's init 41k once (its data blocks); a listing of
+//|    3 files 5k; a 3 KB write 33-73k. A 64 KB file read in 17 calls of
+//|    up to 4000 bytes: 255k with 512-byte clusters (the test card),
+//|    102k with 4 KB clusters, 86k with 32 KB clusters (a real card's
+//|    FAT32): ~1.3k a KB. Each call finds the file again and walks its
+//|    chain from the start (fat_read_at), so a big file costs more per
+//|    KB the further in; netstack's 9.9 MB would be ~2,500 calls. If it
+//|    shows at boot: a read cursor kept in fat.c (the old kernel gains
+//|    too).
+//| 6b DONE (2026-12-11): host_block_read/_write in the shell
+//|    (shell_host.c, both kernels, system modules only, 1-8 sectors a
+//|    call, the volume's device: an ejected one answers -1; each write
+//|    asks write_allowed). storage.nb is on the card (lazy), unused by
+//|    kernel8.img. storage_info also gives 5 the volume's first sector,
+//|    6 the FAT's, 7 sectors a FAT, 8 cluster 2's (the card test).
+//|    Pi QEMU, kernel8.img, from the terminal: storage_mount 0 = 0;
+//|    storage_list of the top 2 entries, of MODULES 216 + 16 = 232 (mdir
+//|    of the image: 232; the SD inspector: KERNEL8.IMG 658888, MODULES/);
+//|    storage_size of STORAGE.NB and KERNEL8.IMG the files' sizes;
+//|    host_card_eject 0 -> storage_size -1, host_card_mount 0 -> the size
+//|    again; storage_write + storage_append of DOCS/T.TXT read back by
+//|    mtype, fsck clean. (The C and the module both wrote the card then:
+//|    two writers, each with its own free-cluster hint; a test only.)
+//| 6c DONE (2026-12-11): fs/fat_call.c, the same fat.h, built
+//|    instead of fs/fat.c by make EXO=1 FAT_MODULE=1 (off until the boot
+//|    reader: kernel8-exo.img still has fat.c). Each fat_* names the
+//|    shell's volume (shell_volume_of; fat_why: shell_volume_of_dev) and
+//|    calls storage_* by name through the kernel with shell_call_c (new,
+//|    general: C pointers bridged as an extern line's, 's' text, 'b'
+//|    bytes, 'o' room copied back, 4 KB each): fat_read = storage_size +
+//|    storage_read_at pieces, fat_write = storage_write + storage_append,
+//|    fat_list(_all) = every storage_list page first, the callbacks
+//|    after; a volume the module has not mounted is mounted at its first
+//|    use; the fields the shell reads (bits, clusters, ...) copied from
+//|    storage_info. Exo text 346 -> 340 KB (FAT_MODULE=1).
+//|    fs/fat_boot.c WRITTEN AND TESTED (2026-12-11, not wired in yet):
+//|    fatb_mount (the volume fat_mount finds: MBR entry, GPT, no table;
+//|    FAT16/32; a few words when it cannot: no card, not formatted,
+//|    exFAT, NTFS, GPT without FAT, ...), fatb_read_at (the root or one
+//|    folder down, 8.3 names in any case; the place reached in a file is
+//|    kept, so reading on in pieces walks its chain once), fatb_list. Two
+//|    static sectors, no printf, no 64-bit division; 3.8 KB of AArch64
+//|    code. tests/test_fatboot.sh (make check): FAT16 with no table,
+//|    FAT32 behind an MBR, FAT32 in a GPT, FAT16 behind a wrongly typed
+//|    entry; files of 0 bytes to 245 KB, a long-named one, one in two
+//|    pieces; every listing and byte equal to fat.c's, read whole, in
+//|    pieces of 1 byte to 70 KB, and here and there; the words for 8
+//|    cards it cannot read, and a card that answers nothing.
+//|    WIRED IN (2026-12-11), exo's default now (FAT_MODULE=0 keeps
+//|    fat.c): kernel_main mounts the card with fatb_mount (the fat_fs
+//|    fields filled from it), reads MODULES/STORAGE.NB with it and hands
+//|    it to shell_boot_module (new, general: a module the port read
+//|    before the card's file code is there: volume 0 set, loaded whole,
+//|    its init run, `unload: no` in its RAM copy only, so it is never
+//|    parked, set aside or left waiting, which would need it to read its
+//|    own file); then shell_use_card as before, every fat_* through it.
+//|    No STORAGE.NB or it will not load: no card, said why. Exo QEMU:
+//|    boot (229 modules through it), doc_save_as from the terminal wrote
+//|    EXOTES0.NB and notebook, fsck clean, reboot: 232 loaded, exotest
+//|    there. BOOT TIME (QEMU, a fresh card, to "[boot] ready"): fat.c 59
+//|    s, storage.nb ~120 s. Likely: each fat_* call finds the file in
+//|    MODULES again (232 entries) and walks its chain from the start;
+//|    the next step is a cursor kept in fat.c (the file's entry and the
+//|    place in its chain: the boot reader has one), both kernels gain.
+//|    THE CURSOR, DONE (2026-12-12): fat.c keeps the file last found
+//|    (first cluster, size, where its entry is, the cluster last
+//|    reached); a sector really written and a mount forget it; a call
+//|    that reads no data reads the entry again (a card that is out
+//|    answers nothing). QEMU, a fresh card, to "[boot] ready" (another
+//|    computer than the times above): exo through storage.nb 131 s ->
+//|    22 s, kernel8.img 31 s -> 18 s; a 64 KB file in 17 calls 256k ->
+//|    98k NB instructions (512-byte clusters). test_fat: 11 checks.
+//|    The FOREIGN question: a fenced module is given no host function
+//|    (it cannot save or draw: host_data_write "no module provides it",
+//|    checked), so a fat_* never runs on its behalf today. If host
+//|    functions are ever shared with it, the fix is general and small: a
+//|    host service's own call to a module counts as the system's (the
+//|    running module set aside for that call; tried, then left out).
+//| 6d the Pi (exo): boot, save, reboot; then the times.
+//| Later: the SD drivers, with hardware grants and EL0.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          

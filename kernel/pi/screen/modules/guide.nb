@@ -1,0 +1,190 @@
+// cas9: 1
+// name: guide
+// version: 1
+// category: data
+// description: the agent's guide to NEos by topic (written by tools/agent_notes.py from tools/agent_guide.txt; the brief is agentinfo's)
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// No code. Read it with `read guide LINE`. The index: topic, the
+// line it starts on, how many facts.
+//
+// universal 23 18
+// modules 44 39
+// arch 86 7
+// pi 96 5
+// watch 104 3
+// plans 110 5
+
+// data universal
+//| universal.buttons: anything tapped is a [label] in a shown line (winedit button rows, [> label] chosen) or button.nb: button_draw, button_label, button_hit, button_touch (is the pointer a finger?); footer color sel_color press_color radius inset touch_min (watch 54); an owner's btn_color btn_radius win
+//| universal.scroll: scroller.nb owns every scroll: offsets, finger drag (scroller_touch, scroller_pan 1:1, scroller_drop saves at the lift), wheel, bars, side panels (scroller_part, scroller_at); apps never scroll, page or redraw for a scroll
+//| universal.lists: a list writes every line and marks the chosen ([> label], or a > line with chosen_line: 1); winedit keeps it in view; list.nb: list_key (Up/Down Home/End PgUp/PgDn; Enter -2, Esc -3, else -1), list_tap
+//| universal.keys_scroll: Home, End, PgUp/PgDn, Ctrl-U go to the focused window first (winedit_key returns its answer); only a key it does not use scrolls
+//| universal.field: a text box is field.nb: a 16-byte field (length, cursor, most, flags 1 hidden 2 no blanks) then text, in the module's memory; field_put, field_key (0 no, 1 taken, 2 Enter, 3 Esc), field_show; Delete 262, Backspace 127
+//| universal.field_footer: field.nb footer max_len 255, hide_char 42 (stars), cursor_char 1 (drawn as the cursor bar); paste arrives as keys at the cursor
+//| universal.confirm: yes/no is confirm.nb: confirm_line ([ Yes ]  [ No ]), confirm_key (y/Enter, n/Esc), confirm_tap, confirm_word; the asker writes the question
+//| universal.icons: icon.nb's grid (icon_grid_cols, icon_grid_x, icon_grid_y) for home and folders; icon_scale sets the size
+//| universal.openlist: openlist.nb: a row per open window [ name ] [ ... ] [ x ] (name fills the row: button_fill 1; front; parameter page; close, never unload); a hold on the NEos badge, a right click on it, or Ctrl-K
+//| universal.openlist_table: the open windows are the desktop's own table: desktop_win, desktop_win_front, desktop_win_close; openlist keeps only the chosen row
+//| universal.doc: saving is doc.nb (doc_files: the [ name ] rows an editor can open, shown by its OPEN button; blocks have no size cap): doc_new (draft: block doc_draft), doc_module/doc_block/doc_due, doc_save_as (new module made_by the editor, in group EDITOR_files or doc_group, icon_show 0), doc_open, doc_list; games too. notes: NEW, SAVE-AS (group notebook). sheet: a spreadsheet, 8 columns (footer cols; the watch 5), rows that grow to 512 (Enter or Down on the last adds one; footer rows 9 the least), its cells a table of table.nb named sheet (table_open/insert/put/text/row; a number and a 63-letter text a cell, every call checked; from the attic 2026-12-17), NEW SAVE-AS OPEN, cells A1=raw lines (to H512), =formulas through exprcalc.nb (A1, SUM(A1:B3)), #ERR on a fault or cycle. Names: never two modules of one name; Save as refuses a taken one (-2, said in the editor's ~status line); a dropped file gets name_YYYYMMDD_HHMM (a sorting name until renamed), with no clock name_2, name_3, the whole name at most 32 letters (doc_free_name). IDE SAVE keeps source. INDEX.md (the repo's top, tools/index.py, checked by make check): every module's exported functions, the attic's too, and every function by name: look there before writing code. sdk.nb: the shared modules; check_apps.py flags apps doing their work
+//| universal.keyboard: keyboard.nb is the one on-screen keyboard (letters, 123 with paste, shift, ok, hide); shown when a window with keyboard: 1 is tapped
+//| universal.desktop: desktop.nb: windows, icons, home (compact under 640 px: swipe pages, hold 400 ms drags an icon, drop on one makes a folder), desktop_open, desktop_close, desktop_open_editor; a module that comes (loaded, saved, received) opens nothing by itself: whoever wants its window calls desktop_open(name); a window drawn by its decoder alone (a folder) gives keys to <decoder>_key or to nothing; swipe on a face shows the next face
+//| universal.bar: taskbar.nb: footer marks (the watch 0), battery_text, inset_x; status icons wifi, battery, bluetooth
+//| universal.settings: settings.nb: its block quick (module key min max step label; * every window) as [ - ] value [ + ], [ Wifi ], [ All defaults ]
+//| universal.screenfit: screenfit.nb sets footer values per screen from a profile block (p410x502 the watch); only again when the screen or profile changed, so settings changes stay; a screen with no profile takes the nearest one (footer fit 1, narrow 640; the one used in footer used)
+//| universal.power: power.nb: power_level, power_next, power_hold; footer bright 80, dim 20, dim_after 15, off_after 30 (0 never)
+//| universal.battery: battery.nb: battery_status(0) percent or -1 (none: the Pi), (1) charging, (2) on USB
+// end universal
+
+// data modules
+//| names: a module's name at most 32 letters, a function's at most 127 (one number, K_NAME_MAX in kernel.h); a longer one is cut and then not found
+//| module.http: http.nb: http_begin(method, url, body_len), http_header, http_write, http_status (redirects), http_get_header, http_read (streams), http_close, http_why, http_resolve; server side http_method, http_target, http_reply
+//| module.http_footer: http.nb is park: 1; footer redirects 5, connect_wait 20, read_wait 180 (seconds); https by TLS on wifi
+//| module.net: Pi: lwIP and Mbed TLS in the kernel (host_tcp_*, host_tls_*, host_net_why), wifi by sdio, cyw43, wifi, ip; watch: the port's espwifi, same names; else the serial relay (relay.nb)
+//| module.wifi: wifi.nb: networks as buttons, [ Look again ]; keeps saved_ssid and saved_key (hex, never the password), rejoins at start; [ Forget saved: NAME ] asks first
+//| module.cjson: cjson.nb (cJSON, Pi only: 1 MB): cjson_valid pretty minify get set (path a.b[2] or /a/b/2) count patch diff merge; long text cjson_clear, cjson_append, cjson_result
+//| module.js: js.nb (MuJS, ES5, park: 1, slow): js_eval(code, out, max), js_clear, js_append, js_result, js_reset; print goes to the terminal
+//| module.math: i64.nb, f64.nb: 64 bits as (low, high); the high half of a result from i64_hi() / f64_hi(); libm.nb as libm_<name>
+//| module.pictures: png.nb, jpeg.nb draw picture modules (shrunk to fit; jpeg baseline only, EXIF turned)
+//| module.files: every file can become a module: wrap.nb makes one in MODULES (text a document, a picture its bytes in block image); filetypes.nb has the formats; ASKED FIRST (2026-12-11): every way a file comes in (DROP/ at start, a tap in the SD inspector, a picture or a link's picture in the browser, fetched into WEB/) calls wrap_ask(dir, name, move) and wrap's pop-up (in front, one file at a time) asks NAME (KIND, N KB): make it a module? with a name box (field.nb; Enter yes, Esc no) and confirm.nb's [ Yes ] [ No ]; yes: made under the typed name (a taken name is refused in the pop-up) in steps by wrap's background job while the pop-up shows progress.nb's bar (making NAME N %; footer step_ms 250), FENCED in FOREIGN (its own domain; only the person trusts it, host_mod_trust), opened (move 1: the file leaves DROP/ or WEB/); no: nothing made, the file stays as it is; wrap_file(dir, name) is the after-yes path, never called by an app; a script (.js, filetypes translate: js) is made by the pipeline's js2nb.nb after the yes (one long call, the screen waits; refused: its words in the pop-up); fenced it cannot reach f64.nb, so it runs only once trusted
+//| module.pictures: gif.nb and bmp.nb (2026-12-17; stb_image's pieces put together to read the file 4 KB at a time and keep only the shrunk picture, as png.nb): X_paint / X_rows / X_content_w / X_forget / X_stat; a GIF moves (gif_paint shows the next picture when due and sets the picture module's footer interval once; the desktop's open windows follow their footer interval); filetypes footer gif: gif, bmp: bmp dib; footer max_pixels max_source, gif tick; picture.nb (stb_image whole) is kept only for a progressive JPEG, which jpeg.nb hands it
+//| module.svg: svg.nb (2026-12-19; nanosvg, zlib, translated): an SVG drawn at the size shown, sharp in any window (svg_paint fits it to the window, svg_rows never larger than its own size); same calls as the other picture decoders; filetypes svg: svg; the browser draws SVG pictures in a page (kind 5); not drawn: <text> (no fonts); a gradient wants percent (x2="100%"), a bare number is read as pixels; footer max_bytes max_pixels
+//| module.webp: webp.nb (2026-12-19; simplewebp, libwebp's decoder, BSD, translated, with gif and bmp's shared part pic_core.h): lossy and lossless WebP, alpha; same calls as the other picture decoders; decoded whole, then shrunk 1-16 to fit; filetypes webp: webp web (the browser saves one as .WEB, an 8.3 name); the browser draws WebP pictures in a page (kind 6); one that moves: not shown yet; slow on a big photo (1600x1200 ~1.4e9 NB instructions); footer max_bytes max_source max_pixels
+//| module.zip: zip.nb (2026-12-19; miniz's inflater tinfl, MIT, translated): a .zip asked about and made a module (wrap kind 4: filetypes `listed: zip`; footer view: show ~view, decoder zip, category document, fenced in FOREIGN); its window lists the entries, a button row each `[ path  N KB ]`, a folder a plain line; a tap (zip_cell) or Enter (list.nb keys) unpacks that one into UNZIP/ on the card under an 8.3 name of its own (never over a file), then wrap_ask(UNZIP, NAME, 1) asks about it; stored and deflate only (else "not unpacked: method N"), locked refused, size and CRC-32 checked (a bad one: its half file removed); no zip64 yet; one unpack is one call (the screen waits); footer max_bytes 8000000 (an entry) max_entries 2000 max_list 4000000
+//| module.ttf: ttf.nb (2026-12-19; stb_truetype, public domain, translated): TrueType and OpenType (CFF) fonts; a font module (decoder ttf) opened shows its name and the footer's sample at its sizes (12 18 24 36), drawn with the font in the window's label_color, wrapped to the window; ttf_paint ttf_content_w ttf_forget ttf_stat, ttf_name(mod, out, max); filetypes ttf: ttf otf; footer max_bytes max_pixels sizes name_size sample
+//| module.pdf: pdf.nb (2026-12-19; its own reader + miniz's inflater tinfl, MIT, translated): a .pdf asked about and made a module (wrap kind 4: filetypes `listed: zip pdf`; decoder pdf, category document, fenced in FOREIGN, word_wrap 1); its window shows the TEXT of each page (pdf_view fills ~view: title, N pages, Page N and its text, ASCII folded), not the page drawn; xref tables and streams, object streams, Flate, ASCIIHex, ASCII85, ToUnicode and encodings; LZW not shown yet, encrypted said locked; pdf_key pdf_cell 0, pdf_stat, pdf_forget; footer max_bytes 16000000 max_text 200000 max_pages 500 max_stream 4000000
+//| module.mjpeg: mjpeg.nb (2026-12-20; library, park 1): plays MJPEG video (.mjpeg .mjpg .mjp, or an .avi of JPEG pictures; filetypes mjpeg, wrap writes decoder mjpeg): finds each JPEG in the module's hex text and jpeg.nb draws it (jpeg_paint_at(name, at, x, y, w, h): a JPEG at text offset at); time a picture from an AVI's avih, else footer fps 10, tick ms over both; loops (loop 1); Space stops/goes on (interval 0 while stopped); every picture shown, none skipped; mjpeg_paint mjpeg_key mjpeg_stat(0 status 1 picture 2 count 3 ms 4 stopped 5-6 jpeg's status and ms 7 avi) mjpeg_content_w mjpeg_forget; no sound; the browser saves a link answering video/ or audio/ into WEB/ and asks
+//| module.iconpic: iconpic.nb (2026-12-19; service, park 1): iconpic_make(module, picture) makes the module's icon_map (16x16, 1 bit) from a picture module through its decoder's X_rows (png jpeg gif bmp svg webp): see-through picture: its shape; opaque: the darker squares, or the lighter if more than half; also icon_map_color (the shape's colour) and, opaque, icon_color (the rest); answers squares set, -1 no module, -2 not a picture decoder, -3 unreadable, -4 no shape; footer threshold 0 (the mean), colors 1. iconpic_slice(slice, picture) writes a frame slice's picture and palette (blocks) from a picture module: slice_rows rows (footer, 6), at most 64 columns, at most 10 colours, `.` where see-through; -5 not a slice; slice_pic is the shipped one to fill, then a window's frame_slice: slice_pic
+//| module.slicecorner: a frame slice (category slice, a window's frame_slice) may hold a block `corner` (the same digits and palette, at most 32 x 32): frame.nb draws it at each corner over the mitred sides, mirrored to face each corner, `.` shows the sides; slice_royal has one (2026-12-20)
+//| module.windowlook: every footer has see_through (0 solid, 100 no background: what is under shows, between faded; then the border is a ring outside the window and no shadow) and bg_picture (a picture module drawn over the window's background by its decoder through wallpaper_picture); frame_style 3 is no frame or title (2026-12-20)
+//| module.windowmarks: a window's title bar has minimize and full screen marks left of the close x (frame_hit parts 4, 5; not in the compact layout); footer min_button / full_button 0 leaves one out; minimized: not drawn or ticked, its bar button brings it back; full screen keeps the old place in footer full_was (x y w h) and sets full 1, the same mark puts it back (2026-12-21)
+//| module.sdinspect: sdinspect.nb: the card read only (host_card_list, host_card_read; N:DIR volume N), why a card is not used (host_card_status), what did not load
+//| module.card_writes: host_card_append, host_card_delete (never a loaded module's file), host_card_rescan: system modules only
+//| module.card_blocks: host_block_read(vol, lba, count, out, max) / host_block_write(vol, lba, count, buf, n): 1-8 raw sectors of a volume, 0 or -1, system modules only (storage.nb, FAT as a module, uses them)
+//| module.paste: paste.nb (watch): while shown serves http://WATCH/CODE (port 80), shown as a QR code (qr.nb) to scan; a phone pastes text: Copy keeps it in memory only (the keyboard's paste key types it anywhere), Send to chat sends it to the agent (chat_say); a window line starting with byte 2 and N rows is drawn by the module's <name>_draw_line(x, y, w, h, line)
+//| module.send: send.nb (Pi app): pairs with a watch code, asks what it has, sends apps and faces as buttons, [ Send Claude key ]; call send_pair "CODE", call send_module "name" "addr"
+//| module.receive: receive.nb (watch): listens while shown (port 7457), 12-character code, HMAC-SHA1 per piece; refuses wrong code, tampering, system modules, over 64 KB
+//| module.chat: chat.nb (watch): [ New ] [ Stop ] [ Key ] on top, the agent's lines (agent_print), typed line sent with ok (api_say); while it asks (ask_first 1) [ Yes ] [ No ] [ Stop ] right under the question; the window follows the end
+//| module.bootscreen: bootscreen.nb fades the person's NEos picture (a PNG in its block image; footer picture names the picture module) in while NEos starts and out as the desktop appears
+//| module.forge: ide.nb writes Opcode programs; RUN, SAVE; examples and faces (face_digital, face_analog, face_rings) carry their compiled NB, so opening one needs no compiler
+//| module.forge_new: the terminal's `new NAME` (2026-12-22): the lines after it, to a line /end (not `.`: Opcode ends a function with one), made module NAME as the IDE's SAVE does (NB text with a // cas9 line, or an Opcode program kept in block source, made_by ide); `try NAME` runs it not saved and opens it; /back puts the lines back; a name not made by the forge is refused; the agent can send these lines too
+//| module.pane: pane.nb draws a page module (format pane, block page): lines txt, lnk, btn LABEL ID, inp chk tog sel sld, grid / tbl N, lst acc tab dlg, img, out ID WORDS (shows the value kept under ID); values in the page's own block values (ID value a line); since 2026-12-22 a page may hold JavaScript between `script js` and `end script`, run by js.nb only at a tap or at open: get(id), set(id, value), handlers on_ID() or on(id), start(); no DOM, no print, no timers; an error shows at the window's foot; demo pane_script; timers after(ms, 'NAME') / every(ms, 'NAME') / stop('NAME') call on_NAME while the window is open (at most 4 a page, every at least 1000 ms); btn LABEL @word gives a word id; a run is bounded (pane footer script_steps 30000: past it `script: ran too long`); the browser runs a page's inline scripts the same way after the page shows (a small document: write, getElementById innerHTML / textContent / value, title, alert; onclick and javascript: links are buttons; scripts from other files fetched from the page's own host only (footer script_files 4, script_sites same), timers run once without waiting (script_timers 8); footer scripts, script_max, script_steps 100000); js.nb: js_limit(steps) bounds the next js_eval
+//| module.export: export.nb (2026-12-22): call export_put "NAME" writes a module to the card's EXPORT folder (NAME0.NB) without what is this device's (window place, secret keys and blocks, working blocks); call export_bundle "NAME" "a b c" several modules as one EXPORT/NAME0.NB (a .nb too, its first line `// bundle:`) (a word that is a group brings its members; an empty list is the group NAME); in another NEos's DROP folder a .NB is asked about and made fenced under the name typed, a bundle is split into the BUNDLE folder and each module asked about on its own (wrap.nb, filetypes kind 6)
+//| module.net: the terminal's `net` (2026-12-22): the caller -> callee module pairs the kernel counts, most used first; `net NAME` who a module calls and who calls it (net.nb: net_take, net_line; host_edge)
+//| module.rollback: rollback.nb (2026-12-22): every footer key changed through host_cas10_put / _set is journaled at the save (not secrets, not keys in its footer skip); call rollback_undo 1 / rollback_redo 1 put a change back or forward, rollback_mark "NAME" makes a point, rollback_back "NAME" goes back to it; its window lists the changes; since step 2 a data block written with host_data_write is journaled too (its old content kept as ROLLBACK/Bn.OLD on the card, at most 256 KB a block, 4 MB in all) and undo puts it back; the first change after a start makes a point boot N; since step 3 a module replaced by new text (the IDE's SAVE, new NAME, your write / edit) has its whole old file kept (ROLLBACK/Cn.OLD, at most 1 MB) and rollback_undo loads it again, a module newly made is listed and not undone (the trash removes), old history before the newest two points is folded when the journal is full; netmap is the window that draws the pairs `net` lists An update merge gives the point "update N" (read from the kept log at the first change after a start). Undo of a made module puts it in the trash (trash_put), redo trash_restore(name).
+//| module.stubs: plans as stub modules (read NAME): roadmap watch watchui network hardening rings kernelout ramload quiet limits conntemp agentdomain netfilter clocksync forgelist appcards drivers rollback
+//| universal.button_colors: every button's colour comes from button.nb's footer (color sel_color radius inset edge_color text_color); the bar, keyboard, menu and a window's toolbar have none of their own; a module differs only by its own footer keys btn_color btn_sel_color btn_radius btn_edge_color btn_text_color (-1: take button's)
+//| module.trash: deleting a module is trash.nb's alone: `call trash_put "NAME"` copies its file to the card's TRASH folder, then unloads it and deletes its own file (0 done, -1 the system needs it, -2 no such module, -3 the card took no copy); only categories app game document picture program face example demo; the trash window restores (back to MODULES or FOREIGN, loaded again) or deletes for good after asking; trash_count() says how many
+//| module.opcode_calls: an IDE (Opcode) program may call any module's exported function by its name, name(a b) or name a b; the compiler asks the kernel's list (host_kfn_*) for its argument count and refuses a wrong count or an unknown name; arguments are whole numbers; it writes the extern lines itself
+// end modules
+
+// data arch
+//| arch.boot: ramload's footer first (png bootscreen) load first, boot_phase draws the boot screen; a file that does not load is kept with its reason (host_load_failed; sysinfo not loaded N)
+//| arch.park_mode: the watch always parks; the Pi by ramload's footer disk 1 (default) or 0, awake 8 (least recently used parked first); a module not open and not a service, system tool, device or input is loaded lazily: only its function names read at boot, checked and built at its first call (a checker refusal then: it never runs); short of memory (the watch, past ramload keep 256 KB) an idle module not called for aside_after 30 s is set aside: its state to SWAP/ on the card, parked, its state read back at its next call (nothing lost); big picture blocks stay in their file (load and save around them)
+//| arch.jobs: a background job's switch is in RAM (2026-12-23): desktop_job(name, ms) turns NAME_background on (called every ms, first at the next pass) and desktop_job(name, 0) off; the desktop keeps the period in its own memory (16 jobs), nothing is written or saved (a footer key is saved: each flip wrote the module's whole file, the browser's at every page and tap); the footer's background is where a job starts when the module is first seen (0 in every shipped module) and a value typed there on a parameter page is taken when a footer changes; a module calls it only where host_providers("desktop_job") is above 0, else it writes the footer as before (an older desktop); after a restart every job is off until its module asks
+//| arch.keys: whether a window takes typed text NOW is said the same way: desktop_keys(name, 1 or 0) (-1: as the footer says again), kept in the desktop's memory; footer keyboard: 1 is for a module that always takes text (calc, notes); browser, wifi, wrap, send and settings say it with the call
+//| arch.checks: background checks (guard, canary, watchdog, folder sync) run only when something changes or the person acts, at most once a second
+//| arch.time: the watch takes UTC by SNTP over wifi (host_time_unix); clock.nb: footer tz (minutes, -420), clock_local, clock_daysec, clock_day, clock_minutes; the Pi: timesync.nb gives the same host_time_unix from a web server's Date line (HEAD to its footer url, every 3600 s, retry 30 s; only while wifi is on, never through the serial relay)
+//| arch.level: on kernel8-exo.img a module from elsewhere (FOREIGN: new to the system) runs its compiled code at the processor's user level (EL0) in a memory map of its own: it reaches only its own pages, its calls out are doors into the kernel, a fault ends its call as a trap (stopped at the wall) and the system goes on; the system's own modules are the trusted core and run at the kernel's level (the person, 2026-12-14); footer `level: user` walls one off by choice
+// end arch
+
+// data pi
+//| pi.works: Pi, confirmed: wifi join and address, USB keyboard and mouse (one core), caps lock, TCP (a module sent to the watch)
+//| pi.untried: Pi, not tried: DNS, TLS, the browser (web http://example.com, then web example.com), the agent over wifi, the wheel, the boot screen, wifi rejoin, four cores
+//| pi.browser: browser.nb keeps a page's navigation and ignores its looks (2026-12-08): elements only (text, links, buttons, pictures), in the page's order, kinds clustered: links of a list or menu one row of buttons, a form's controls a row, pictures side by side (pic_row 480 px); no numbers: a link on a line of its own is a button of its words [ Moon ]; links side by side one row of buttons; a link inside a sentence stays words there and its button comes in a row under that line; pictures (PNG, JPEG) are drawn in the page: all fetched when the page comes, decoded with png_rows / jpeg_rows, shrunk to pic_w x pic_h (240 x 160), drawn by browser_draw_line (winedit's drawn line); a tap on a picture follows its link, else fetches it into WEB/ and wrap.nb asks whether to make it a module (so does a link that answers with a PNG or JPEG); footer pictures 0 shows their words instead; forms: a box [ Search: ], a tick box [ on Safe ], a choice [ Size: Large ], a button [ Go ] (a tap uses it; a box is typed with field.nb: Enter keeps and sends, Tab the next box, Esc puts it back); GET or POST (a POST's redirect fetched with GET); a script-only button shows its words only; the main part first (menus, footers, banners, cookie notices after it under "More on this page:", footer reader 0 turns it off); cookies kept in memory per host; the font is ASCII: accented letters plain, other scripts left out (a link with no letters shows its site); radios of one name are one choice button [ amount: $10 ] Scripts (2026-12-22): a small tree of the page (at most script_nodes 400) for getElementById, searches by tag and class, createElement / appendChild, style.display, click listeners as buttons; one run, bounded by script_steps.
+//| pi.browser.media: video, audio, frames (2026-12-19, webvideo step 1; nothing plays): a <video>'s poster is a picture in the page as an <img>, then [ video: NAME ] (src, else its first <source>); <audio> [ audio: NAME ]; <iframe> [ frame: NAME ] is a link to the page inside (its title, else its site; none for 1-pixel, javascript: or about: frames); a tap on a video or a sound fetches the file into WEB/ (an 8.3 name, never over a file: NAME1 ...; at most footer max_media, 64000000 bytes, past it stopped and the half file removed) and calls wrap_ask (a type filetypes cannot make a module of is not asked; the file stays in WEB/); the status line says saved WEB/NAME (N KB)
+//| pi.net_words: each network step is said on serial and in the terminal: [net] HOST is A.B.C.D, connected, name not found, could not connect; [tls] HOST: secure, certificate refused, handshake failed (dates not checked: no clock)
+// end pi
+
+// data watch
+//| watch.works: watch, confirmed: desktop, touch, scroll, keyboard, notes saved, wifi and time, battery, screen dim/off, the TF card, the IDE, receiving a module
+//| watch.untried: watch, not tried: the Claude API and agentdo, paste, wifi rejoin, face swipe, the boot screen, the open windows list, compiled examples
+//| watch.memory: ~4 MB PSRAM free at ready (QEMU; modules hold 4 KB granules, ~0.5 MB in all); growth keeps 256 KB free; cjson, js, most stubs stay on the card; sysinfo shows psram free and block
+// end watch
+
+// data plans
+//| pipeline: tools/pipeline/c2nb.sh: C -> clang WASM -> NB, C names kept, source in block source, 64 bits via i64/f64, musl libc inside, --flat for deep recursion; made cjson, js, libm, demos (modules/demo)
+//| security.open: all runs at EL1 with RAM writable and executable: a C bug (lwIP, Mbed TLS, FAT, USB) is the whole machine; network handles have no owner; the agent has the system's rights
+//| security.plan: hardening, rings, kernelout: W^X, a call gate, modules at EL0; C out of the kernel piece by piece; kernelout, rings and drivers off the To Do list 2026-12-16 (the person: pulling more out makes it less reliable; to revisit later); kernelout done 2026-12-16: the exo kernel is 325 KB, 350 KB the most, what it needs to boot (parser, bytecode maker, interpreter, compiler, loader) stays in
+//| open.ramload: next for memory: an index so boot reads no module, parking by memory rather than a count, (the forge's function list comes from the kernel since 2026-12-17)
+//| open.decisions: waiting on the person: fractional text sizes (a kernel change); keeping claudeapi's conversation when parked; a data line in NB; the browser's engines
+// end plans
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data: universal modules arch pi watch plans
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// park: 1                              

@@ -1,0 +1,188 @@
+// cas9: 1
+// name: forgeexport
+// version: 0
+// category: stub
+// description: the forge's SAVE keeps the program's source, and a module can be exported from the Pi and imported into another
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| Forge: export and import
+//|
+//| SAVE AS DONE (2026-12-22): the IDE's toolbar SAVE-AS. The status line
+//| asks ("save as: NAME", the box field.nb, starting with the text's
+//| `// name:`); Enter writes that line (or puts it first) and saves as
+//| SAVE does; a name another module has that the forge did not make is
+//| refused ("the name is taken"), still asked; Esc puts it back. CREATE
+//| is NEW then SAVE AS. OPEN is the examples tab (step 1).
+//|
+//| STEP 2 DONE (2026-12-22): export.nb. A module's icon dropped on the
+//| Export icon or window, or `call export_put "NAME"`, writes the module
+//| to the card's EXPORT folder (NAME0.NB, six letters and a digit) as
+//| the same text but for what is this device's: the window's place,
+//| focus, scroll and full screen reset (its footer `reset`), the keys
+//| and blocks `secret_keys` / `secret_blocks` name written empty (a wifi
+//| key, the Claude key), working blocks (~...) empty, no `changed:`
+//| line. Exported again it replaces its last export. Step 1 was done
+//| with the IDE's `source` block (CLAUDE.md, THE IDE ON IT). Import is
+//| the DROP folder: wrap.nb asks, and the module is fenced until the
+//| person trusts it. Left: SAVE AS and CREATE in the forge (the IDE has
+//| NEW, SAVE and its examples tab as Open), a group of modules as one
+//| bundle, and showing a module's rights (mmio, fw_tags) when it is
+//| asked about.
+//|
+//| Today SAVE in the forge (ide.nb, host_load_source) makes the
+//| program a module with its own file on the card (MODULES/name.nb):
+//| it is there after a restart. What is written is the compiled NB
+//| (an Opcode program's functions renamed name_...), not what was
+//| typed: the Opcode text is not kept, so it cannot be opened in the
+//| forge again and edited as it was written.
+//|
+//| 1 Keep the source
+//|   The saved file also carries the program as typed, in a data
+//|   block `source` (as the examples do: format opcode, decoder ide).
+//|   Opening the module in the forge puts that text in the editor;
+//|   SAVE again replaces the module.
+//|
+//| 1b SAVE AS and CREATE (wanted 2026-11-25). Today the forge has
+//|   NEW RUN STOP SAVE, and SAVE takes the name from a `// name:`
+//|   line in the text (else userN): there is no asking for a name.
+//|   - SAVE AS: the status line asks for a name, Enter saves under
+//|     it (the `// name:` line written or changed in the text); a
+//|     name that is another module the forge did not make is refused
+//|   - CREATE (NEW with a name): a new program already named, with a
+//|     starting template (init, tick), so SAVE needs no question
+//|   - OPEN: a module the forge made is put back in the editor from
+//|     its kept source (item 1)
+//|   - the terminal the same way: `new NAME` collects the lines that
+//|     follow until a line `.`, then makes the module and saves it
+//|     (`try NAME` loads it without saving, as RUN); errors print in
+//|     the terminal. The serial cable and the agent use this too.
+//|
+//| 2 Export
+//|   One module out as one file someone else can use: its .nb (code,
+//|   source, blocks, footer), with the footer's window places reset
+//|   (open, x, y, focus, scroll) and nothing of this Pi in it.
+//|   Where to: an EXPORT folder on the card (take the card out, copy
+//|   the file); a USB stick when NEos reads one; over the network
+//|   once there is one (IP stack, then a simple file send).
+//|   A group of modules (an app with its helpers, a folder) as one
+//|   bundle.
+//|
+//| 3 Import
+//|   A file put in UPDATE (or IMPORT) is loaded at boot as a module
+//|   (the update merge already does this), with a check first: its
+//|   footer's rights (mmio, fw_tags, may_delete) are shown and must be
+//|   allowed, since a module from elsewhere is not trusted.
+//|
+//| RIGHTS SHOWN (2026-12-22): wrap's trust question lists what the
+//| module's footer asks for (wrap's footer `rights`: mmio, fw_tags,
+//| dma, dma_regs, calls_a_second, level, budget) before the yes.
+//|
+//| THE TERMINAL'S new NAME (2026-12-22): `new NAME` takes the lines
+//| typed after it (or sent by the serial cable or the agent) to a line
+//| /end (not `.`: an Opcode function ends with one), sets the text's
+//| `// name:` line, and makes it a module as the forge's SAVE does;
+//| an Opcode program keeps its text in block `source`, made_by ide, so
+//| the IDE edits it. `try NAME` runs it, not saved, and opens it. /back
+//| puts the lines back. A name another module has that the forge did
+//| not make is refused.
+//|
+//| BUNDLES AND IMPORT DONE (2026-12-22): export_bundle(name, list) in
+//| export.nb writes several modules as one file, EXPORT/NAME0.NB (a .nb
+//| like every file; the person, 2026-12-22: "all need to be the same"): a
+//| line `// bundle: NAME`, then for each module `// part: MODULE BYTES`
+//| and its BYTES, each by export_put's rules (counted first, then
+//| written). The list is module names; a word that is a group brings
+//| its members; an empty list is the group `name`. At most 32. Import:
+//| filetypes' `modules: module` (.nb; kind 6). A .NB from
+//| another NEos is asked about as any file, the box holding its own
+//| name; yes: copied as it is into FOREIGN (fenced), its name line the
+//| name typed; a file with no `// cas9:` line or no name line is not
+//| made. A bundle (a .NB whose first line says `// bundle:`) is split as
+//| it comes in: each module into the card's
+//| BUNDLE folder under an 8.3 name, each asked about on its own; the
+//| bundle leaves DROP once split. The forge's to-dos are all done.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          

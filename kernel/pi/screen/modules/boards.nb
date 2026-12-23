@@ -1,0 +1,135 @@
+// cas9: 1
+// name: boards
+// version: 0
+// category: stub
+// description: one kernel per CPU on one card; an ARM kernel that finds its board and loads its drivers
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// STUB: this part of the system is not built yet. The file has no code.
+// Its window is the text below, and the `stub` line in its footer is
+// what the To Do list shows. To finish it, give the module its real
+// content and remove the `stub` line; it then leaves the list.
+
+// data info
+//| Boards and CPUs (the person, 2026-12-21: "possible that the kernel
+//| could say these are the options are you an architecture i support? a
+//| smart kernel?"; "ok to do that one").
+//|
+//| WHAT CANNOT BE: one kernel file for every CPU. The CPU runs the first
+//| instruction without asking; an ARM kernel is noise to an x86 chip.
+//| The choice is made before the kernel, by the board's firmware.
+//|
+//| STEP 1, THE BOARD (one CPU family, ARM; do this first):
+//| - The kernel finds which board it is on at start: the CPU's ID
+//|   register (MIDR_EL1: Cortex-A53 Pi 3, A72 Pi 4, A76 Pi 5) and the
+//|   device tree the firmware hands over (its `model` and `compatible`).
+//| - The board's numbers come from a table, not from constants: the
+//|   peripheral base (Pi 3 0x3F000000, Pi 4 0xFE000000), the memory
+//|   map the MMU sets up (arch/arm64/mmu.c), the timer, the SD reader.
+//|   A board the table lacks: said on the screen, the Pi 3's numbers
+//|   not guessed.
+//| - host_board(out, max) gives the board's name to modules.
+//| - Drivers are modules with a footer key `board: pi3` (or several
+//|   words); the shell loads a driver only where its word matches. A
+//|   module with no `board` key loads everywhere (all of today's above
+//|   the drivers). usb.nb, sound.nb, cyw43.nb, sdio.nb get `board: pi3`.
+//| - The footers' `mmio` addresses are per board: a key per board, or
+//|   the kernel moves them by the board's base (to decide when built).
+//| - Test: the Pi 3 the same as before (QEMU raspi3b), a QEMU board
+//|   with another base (raspi4b where QEMU has it) says its name and
+//|   boots to the desktop without the Pi 3's drivers.
+//|
+//| STEP 2, ONE CARD, MANY CPUS (later):
+//| - arch.h is the line between the CPU and the rest; arch/x86_64 (and
+//|   later others) a folder of stubs answering it, built only when asked.
+//| - The card carries one kernel per CPU, each picked by its firmware:
+//|   UEFI's BOOTAA64.EFI / BOOTX64.EFI / BOOTRISCV64.EFI, the Pi's
+//|   config.txt sections ([pi3], [pi4]). One modules/ folder for all:
+//|   NB modules are text and run on any of them (interpreted where no
+//|   native compiler exists for that CPU).
+//| - The 350 KB limit is per image; a kernel carries only its own CPU.
+//| - x86's real work: UEFI start and memory, its screen (GOP), the APIC,
+//|   PCI, its MMU and syscall door; its drivers (xHCI for USB) modules.
+//|
+//| WAITS FOR THE PERSON: a Pi 4 or 5 to try step 1 on; step 2 is not
+//| started without their word.
+// end info
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// stub: One ARM kernel finds its board, drivers by footer board:; then one kernel a CPU

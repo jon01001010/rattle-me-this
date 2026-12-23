@@ -1,0 +1,581 @@
+// cas9: 1
+// name: sound
+// version: 1
+// category: service
+// description: the sound calls (host_audio_beep, _tone, _stop) as a module (kernelout 4)
+// format: nb
+// decoder: kernel
+// memory: 1
+// init: sound_init
+// public: host_audio_beep host_audio_tone host_audio_stop sound_last sound_play_tune
+// host:
+// extern i32 host_providers(i32)
+// extern i32 host_mmio_read(i32)
+// extern void host_mmio_write(i32, i32)
+// extern i32 host_data_read(i32, i32, i32, i32)
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+//
+// Kernelout step 4b (2026-12-11). On kernel8.img the kernel's own
+// host/host_audio.c has these names first and this module gets no calls.
+// On kernel8-exo.img that C is gone and this module answers them.
+//
+// What it does: the Pi has no sound driver in NEos. The kernel's C only
+// wrote the tone into a sample buffer that nothing played. So this module
+// keeps the last tone asked (frequency, length, wave).
+//
+// THE JACK (2026-12-11, the person: "Jack in speaker"): the Pi 3's 3.5 mm
+// jack is fed by the PWM on GPIO 40 and 41 (ALT0). sound_init plays the
+// block `tune` once at start (footer start 1): the PWM clock from PLLD
+// (500 MHz / 2), a range of 250 MHz / 11025 so a sample is one FIFO word,
+// each sample written to both channels while the FIFO has room
+// (host_mmio_read/_write, the registers listed in the footer's mmio).
+// The note is a sine from a 256-step table, 2 ms fades at each end, at
+// footer volume % of full. Blocks while it plays (1.75 s); gives up if the
+// FIFO never empties (no PWM there: the watch has no such call at all).
+// BEEP AND TONE THROUGH THE JACK (2026-12-21, the to-do volume): each
+// is played at once the same way (footer play 1; 0: only kept, as
+// before), its wave from the phase (sine from the table, square, saw,
+// triangle), at footer volume %, at most footer max_ms long (1000), so
+// the screen waits at most that. Not in steps: the PWM's FIFO holds
+// under 1 ms of sound and the main loop wakes every 10 ms; steps would
+// need the DMA controller feeding the FIFO (a kernel matter, not done).
+//
+//   host_audio_beep(freq, ms)        a square tone
+//   host_audio_tone(freq, ms, wave)  0 sine 1 square 2 saw 3 triangle
+//   host_audio_stop()                forget it
+//   sound_last(which)                0 freq, 1 ms, 2 wave, 3 tones asked,
+//                                    4 tones played through the jack
+//
+// The same defaults as the C: freq <= 0 is 440, ms <= 0 is 200,
+// wave taken mod 4.
+
+global G_FREQ 0
+global G_MS 0
+global G_WAVE 0
+global G_COUNT 0
+
+func keep
+  param freq
+  param ms
+  param wave
+  get freq  push 0  gt  eqz
+  if
+    push 440  set freq
+  end
+  get ms  push 0  gt  eqz
+  if
+    push 200  set ms
+  end
+  get wave  push 4  mod  push 4  add  push 4  mod  set wave
+  get freq  global_set G_FREQ
+  get ms  global_set G_MS
+  get wave  global_set G_WAVE
+  global_get G_COUNT  push 1  add  global_set G_COUNT
+end
+
+export func host_audio_beep
+  param freq
+  param ms
+  get freq  get ms  push 1  call keep
+  call play_kept
+end
+
+export func host_audio_tone
+  param freq
+  param ms
+  param wave
+  get freq  get ms  get wave  call keep
+  call play_kept
+end
+
+export func host_audio_stop
+  push 0  global_set G_FREQ
+  push 0  global_set G_MS
+end
+
+export func sound_last -> i32
+  param which
+  get which  push 0  eq
+  if
+    global_get G_FREQ  return
+  end
+  get which  push 1  eq
+  if
+    global_get G_MS  return
+  end
+  get which  push 2  eq
+  if
+    global_get G_WAVE  return
+  end
+  get which  push 4  eq
+  if
+    global_get G_PLAYED  return
+  end
+  global_get G_COUNT
+end
+
+// ---- the jack ----
+const TBL 0          // 256 i32: the sine, -32767..32767
+const RAW 2048       // the tune block's text
+const RAW_MAX 4000
+const CM_CTL 0x3F1010A0
+const CM_DIV 0x3F1010A4
+const GPFSEL4 0x3F200010
+const PWM_CTL 0x3F20C000
+const PWM_STA 0x3F20C004
+const PWM_RNG1 0x3F20C010
+const PWM_FIF 0x3F20C018
+const PWM_RNG2 0x3F20C020
+const RATE 11025
+const RANGE 22675     // 250000000 / 11025
+const FADE 22         // 2 ms of samples
+
+string SELF "sound"
+string B_TUNE "tune"
+string K_START "start"
+string K_VOL "volume"
+string F_MMIO "host_mmio_read"
+string K_PLAY "play"
+string K_MAXMS "max_ms"
+
+global G_MID 0
+global G_AMP 0
+global G_DEAD 0
+global G_TBL 0
+global G_PLAYED 0
+
+func table
+  local i
+  local fs
+  local fc
+  local t
+  global_get G_TBL
+  if
+    return
+  end
+  push 1  global_set G_TBL
+  pushf 0  set fs
+  pushf 1  set fc
+  push 0  set i
+  block
+    loop
+      get i  push 256  ge  branch 1
+      push TBL  get i  push 4  mul  add  get fs  pushf 32767  fmul  f2i  store
+      get fs  pushf 0.9996988  fmul  get fc  pushf 0.02454123  fmul  fadd  set t
+      get fc  pushf 0.9996988  fmul  get fs  pushf 0.02454123  fmul  fsub  set fc
+      get t  set fs
+      get i  push 1  add  set i
+      jump 0
+    end
+  end
+end
+
+// one word into the FIFO when it has room; 0 if it never had room
+func put -> i32
+  param v
+  local n
+  push 0  set n
+  block
+    loop
+      push PWM_STA  call host_mmio_read  push 1  and  eqz  branch 1
+      get n  push 1  add  set n
+      get n  push 200000  gt
+      if
+        push 1  global_set G_DEAD  push 0  return
+      end
+      jump 0
+    end
+  end
+  push PWM_FIF  get v  call host_mmio_write
+  push 1
+end
+
+// a sample of the wave at phase ph: -32767..32767
+func wave_at -> i32
+  param ph
+  param wave
+  local p
+  get ph  push 16  shr_u  set p
+  get wave  push 1  eq
+  if
+    get p  push 32768  lt
+    if
+      push 32767  return
+    end
+    push -32767  return
+  end
+  get wave  push 2  eq
+  if
+    get p  push 32768  sub  set p
+    get p  push -32767  lt
+    if
+      push -32767  return
+    end
+    get p  return
+  end
+  get wave  push 3  eq
+  if
+    get p  push 32768  lt
+    if
+      get p  push 2  mul  push 32767  sub  return
+    end
+    push 65535  get p  sub  push 2  mul  push 32767  sub  return
+  end
+  push TBL  get ph  push 24  shr_u  push 4  mul  add  load
+end
+
+// one note: freq 0 is quiet
+func note
+  param freq
+  param ms
+  param wave
+  local n
+  local k
+  local ph
+  local inc
+  local e
+  local v
+  get ms  push RATE  mul  push 1000  div  set n
+  get freq  push 389566  mul  set inc
+  push 0  set ph
+  push 0  set k
+  block
+    loop
+      get k  get n  ge  branch 1
+      global_get G_DEAD  branch 1
+      get k  set e
+      get n  get k  sub  get e  lt
+      if
+        get n  get k  sub  set e
+      end
+      get e  push FADE  gt
+      if
+        push FADE  set e
+      end
+      global_get G_MID  set v
+      get freq  push 0  gt
+      if
+        get ph  get wave  call wave_at
+        global_get G_AMP  mul  push 15  shr  get e  mul  push FADE  div
+        global_get G_MID  add  set v
+      end
+      get v  call put  drop
+      get v  call put  drop
+      get ph  get inc  add  set ph
+      get k  push 1  add  set k
+      jump 0
+    end
+  end
+end
+
+// from 0 to the middle (or back) over 20 ms, so the jack does not click
+func ramp
+  param up
+  local k
+  local v
+  push 0  set k
+  block
+    loop
+      get k  push 220  ge  branch 1
+      global_get G_DEAD  branch 1
+      global_get G_MID  get k  mul  push 220  div  set v
+      get up  eqz
+      if
+        global_get G_MID  get k  push 1  add  mul  push 220  div  set v
+        global_get G_MID  get v  sub  set v
+      end
+      get v  call put  drop
+      get v  call put  drop
+      get k  push 1  add  set k
+      jump 0
+    end
+  end
+end
+
+func wait_busy
+  param want
+  local n
+  push 0  set n
+  block
+    loop
+      push CM_CTL  call host_mmio_read  push 128  and  push 0  ne  get want  eq  branch 1
+      get n  push 1  add  set n
+      get n  push 100000  gt  branch 1
+      jump 0
+    end
+  end
+end
+
+func pwm_on
+  local g
+  push PWM_CTL  push 0  call host_mmio_write
+  push CM_CTL  push 0x5A000020  call host_mmio_write
+  push 0  call wait_busy
+  push CM_DIV  push 0x5A002000  call host_mmio_write
+  push CM_CTL  push 0x5A000006  call host_mmio_write
+  push CM_CTL  push 0x5A000016  call host_mmio_write
+  push 1  call wait_busy
+  push GPFSEL4  call host_mmio_read  push -64  and  push 0x24  or  set g
+  push GPFSEL4  get g  call host_mmio_write
+  push PWM_RNG1  push RANGE  call host_mmio_write
+  push PWM_RNG2  push RANGE  call host_mmio_write
+  push PWM_CTL  push 0x40  call host_mmio_write
+  push PWM_CTL  push 0x2121  call host_mmio_write
+end
+
+func pwm_off
+  local n
+  push 0  set n
+  block
+    loop
+      push PWM_STA  call host_mmio_read  push 2  and  branch 1
+      get n  push 1  add  set n
+      get n  push 200000  gt  branch 1
+      jump 0
+    end
+  end
+  push PWM_CTL  push 0  call host_mmio_write
+end
+
+func num -> i32
+  param at
+  local v
+  local c
+  push 0  set v
+  block
+    loop
+      get at  load8  set c
+      get c  push 48  lt  get c  push 57  gt  or  branch 1
+      get v  push 10  mul  get c  push 48  sub  add  set v
+      get at  push 1  add  set at
+      jump 0
+    end
+  end
+  get v
+end
+
+// past the digits and blanks from at
+func skip -> i32
+  param at
+  param digits
+  local c
+  block
+    loop
+      get at  load8  set c
+      get digits
+      if
+        get c  push 48  lt  get c  push 57  gt  or  branch 2
+      else
+        get c  push 32  ne  branch 2
+      end
+      get at  push 1  add  set at
+      jump 0
+    end
+  end
+  get at
+end
+
+export func sound_play_tune -> i32
+  local n
+  local at
+  local e
+  local f
+  push F_MMIO  call host_providers  push 1  lt
+  if
+    push 0  return
+  end
+  push SELF  push B_TUNE  push RAW  push RAW_MAX  call host_data_read  set n
+  get n  push 1  lt
+  if
+    push 0  return
+  end
+  push RAW  get n  add  push 0  store8
+  call start
+  push RAW  set at
+  block
+    loop
+      get at  load8  eqz  branch 1
+      global_get G_DEAD  branch 1
+      get at  set e
+      block
+        loop
+          get e  load8  eqz  branch 1
+          get e  load8  push 10  eq  branch 1
+          get e  push 1  add  set e
+          jump 0
+        end
+      end
+      get at  load8  push 48  ge  get at  load8  push 57  le  and
+      if
+        get at  call num  set f
+        get at  push 1  call skip  push 0  call skip  call num  set n
+        get f  get n  push 0  call note
+      end
+      get e  load8  eqz  branch 1
+      get e  push 1  add  set at
+      jump 0
+    end
+  end
+  call finish
+end
+
+// the PWM on, the jack up to the middle; the volume from the footer
+func start
+  local vol
+  push SELF  push K_VOL  push 0  push 30  call host_cas10_num  set vol
+  get vol  push 0  lt
+  if
+    push 0  set vol
+  end
+  get vol  push 100  gt
+  if
+    push 100  set vol
+  end
+  push RANGE  push 2  div  global_set G_MID
+  global_get G_MID  get vol  mul  push 100  div  global_set G_AMP
+  push 0  global_set G_DEAD
+  call table
+  call pwm_on
+  push 1  call ramp
+end
+
+// back down from the middle, the PWM off; 1 played, 0 the FIFO never had room
+func finish -> i32
+  push 0  call ramp
+  call pwm_off
+  global_get G_DEAD  eqz
+end
+
+// the tone just kept, through the jack (footer play 1), at most max_ms
+func play_kept
+  local ms
+  local most
+  push SELF  push K_PLAY  push 0  push 1  call host_cas10_num  eqz
+  if
+    return
+  end
+  push F_MMIO  call host_providers  push 1  lt
+  if
+    return
+  end
+  global_get G_MS  set ms
+  push SELF  push K_MAXMS  push 0  push 1000  call host_cas10_num  set most
+  get most  push 1  lt
+  if
+    return
+  end
+  get ms  get most  gt
+  if
+    get most  set ms
+  end
+  call start
+  global_get G_FREQ  get ms  global_get G_WAVE  call note
+  call finish
+  if
+    global_get G_PLAYED  push 1  add  global_set G_PLAYED
+  end
+end
+
+export func sound_init
+  push SELF  push K_START  push 0  push 1  call host_cas10_num
+  if
+    call sound_play_tune  drop
+  end
+end
+
+// data tune
+//| # the start sound: Der Holle Rache (Mozart), bars 31-32, the person's cut
+//| # (tools/startsound), 120 beats a minute, played as a sine (footer wave 0).
+//| # One note a line: frequency_hz length_ms, 0 a rest.
+//| 1047 230
+//| 0 20
+//| 1397 230
+//| 0 20
+//| 1047 230
+//| 0 20
+//| 1175 230
+//| 0 20
+//| 932 230
+//| 0 20
+//| 1047 460
+//| 0 40
+// end tune
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data: tune                           
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// start: 1                             
+// volume: 30                           
+// mmio: 3F1010A0 3F1010A8 3F200010 3F200014 3F20C000 3F20C028
+// wave: 0                              
+// play: 1                              
+// max_ms: 1000                         
