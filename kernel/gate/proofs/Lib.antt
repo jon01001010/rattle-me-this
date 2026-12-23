@@ -11,8 +11,10 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.gate.crate.needs use
     find-loop-i-preserved-goal, find-returns-clause-nothing-goal, find-returns-clause-one-goal,
-    find-returns-then-caller-len-clause-nothing-goal
-from Rattle.gate.specs use Reaches, Settled, Together
+    find-returns-then-caller-len-clause-nothing-goal, index-loop-i-init-goal, index-loop-i-preserved-goal,
+    index-loop-name-preserved-goal, lookup-loop-at-init-goal, lookup-loop-at-preserved-goal,
+    lookup-returns-then-name-len-clause-nothing-goal
+from Rattle.gate.specs use Chained, Indexed, Points, Reaches, Seen, Settled, Together
 from Rattle.gate.types use Domain, Fenced, Found, Function, Nothing, One, Place, Several
 
 pub ruleset default_tactic = (auto)
@@ -142,3 +144,168 @@ fence_fences places id below = grind (at_set_same, elements)
 pub others_stay : (places : List Place) (id other : ℕ) (place : Place) → other ≢ id →
     get_elem? (set places id place) other ≡ get_elem? places other
 others_stay places id other place apart = grind (at_set_other, elements)
+
+-- THE CHAINS.
+
+-- With all heads 0, no function is chained.
+none_chained : (functions : List Function) (first next : List ℕ) → ((k v : ℕ) → get_elem? first k ≡ Some v → v ≡ 0) → Chained 0 functions first next
+none_chained functions first next zeros = record {
+    heads = λ name v at. (omega only (zeros name v at), (λ j f is _. absurd (omega only (is, zeros name v at))), λ j f _ low _. absurd (omega only (low)));
+    links = λ i v f low _ _. absurd (omega only (low));
+    inside = λ i f low _. absurd (omega only (low));
+    room = omega only }
+
+-- One more function goes to the head of its name's chain, and the head that was there after it.
+one_more : (functions : List Function) (first next : List ℕ) (i was : ℕ) (g : Function) → Chained i functions first next →
+    get_elem? functions i ≡ Some g → get_elem? first g.name ≡ Some was → i < length next →
+    Chained (i + 1) functions (set first g.name (i + 1)) (set next i was)
+one_more functions first next i was g chained at_i at_name room = record {
+    heads = heads'; links = links'; inside = inside'; room = omega only (room, same_length next i was) }
+  where
+    same_length : (xs : List ℕ) (k x : ℕ) → length (set xs k x) ≡ length xs
+    same_length xs k x = grind only (lengths)
+    heads' : (name v : ℕ) → get_elem? (set first g.name (i + 1)) name ≡ Some v → Points functions name v (i + 1)
+    heads' name v at = elim (at_set first g.name name (i + 1) at) [
+      | inl is ↦
+          ( omega only (is.1)
+          , (λ j f v_is at_j. let here : j ≡ i = omega only (is.1, v_is) in grind only (at_i, at_j, is.0, ap (λ k. get_elem? functions k) here))
+          , λ j f low high _. absurd (omega only (is.1, low, high)) )
+      | inr other ↦
+          let was_so = chained.heads name v other.1 in
+          ( omega only (was_so.0)
+          , was_so.1
+          , λ j f low high at_j same.
+              let cases : (j < i) ⊎ (j ≡ i) = omega only (high) in
+              elim cases [
+                | inl less ↦ was_so.2 j f low less at_j same
+                | inr here ↦ other.0 (grind only (at_i, at_j, same, ap (λ k. get_elem? functions k) here))
+              ] )
+      ]
+    links' : (k v : ℕ) (f : Function) → k < i + 1 → get_elem? (set next i was) k ≡ Some v → get_elem? functions k ≡ Some f → Points functions f.name v k
+    links' k v f low at at_k = elim (at_set next i k was at) [
+      | inl is ↦
+          let named : f.name ≡ g.name = grind only (at_i, at_k, ap (λ k. get_elem? functions k) is.0) in
+          subst (λ x. Points functions x v k) (sym named) (subst (λ x. Points functions g.name v x) (sym is.0)
+            (subst (λ x. Points functions g.name x i) (sym is.1) (chained.heads g.name was at_name)))
+      | inr other ↦ chained.links k v f (omega only (low, other.0)) other.1 at_k
+      ]
+    inside' : (k : ℕ) (f : Function) → k < i + 1 → get_elem? functions k ≡ Some f → f.name < length (set first g.name (i + 1))
+    inside' k f low at_k =
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (low) in
+        let long = same_length first g.name (i + 1) in
+        elim cases [
+          | inl less ↦ omega only (chained.inside k f less at_k, long)
+          | inr here ↦
+              let named : f.name ≡ g.name = grind only (at_i, at_k, ap (λ k. get_elem? functions k) here) in
+              omega only (named, long, at_bound first g.name at_name)
+        ]
+
+pub index-loop-name-preserved {𝓁} : index-loop-name-preserved-goal {𝓁}
+index-loop-name-preserved known =
+    ( grind only (lengths, known.loop-name.invariant.0)
+    , λ k v low at. elim (at_set known.loop-name.first known.loop-name.name k 0 at) [
+        | inl is ↦ is.1
+        | inr other ↦ known.loop-name.invariant.1 k v (omega only (low, known.name.is, other.0)) other.1
+      ] )
+
+pub index-loop-i-init {𝓁} : index-loop-i-init-goal {𝓁}
+index-loop-i-init known =
+    ( omega only, known.loop-name.invariant.0, refl
+    , none_chained _ _ _ (λ k v at. known.loop-name.invariant.1 k v
+        (omega only (at_bound known.loop-name.first k at, known.loop-name-test.is, known.len-3.ensures.value)) at) )
+
+pub index-loop-i-preserved {𝓁} : index-loop-i-preserved-goal {𝓁}
+index-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    ( omega only (known.i.is, known.loop-i-test.is, known.len-4.ensures.value)
+    , grind only (lengths, inv.1)
+    , grind only (lengths, inv.2)
+    , subst (λ n. Chained n known.args.functions.now (set known.loop-i.first known.name.result (known.loop-i.i + 1)) (set known.loop-i.next known.loop-i.i known.element-first.value)) (sym known.i.is)
+        (subst (λ n. Chained (known.loop-i.i + 1) known.args.functions.now (set known.loop-i.first n (known.loop-i.i + 1)) (set known.loop-i.next known.loop-i.i known.element-first.value)) (sym known.name.is)
+          (one_more known.args.functions.now known.loop-i.first known.loop-i.next known.loop-i.i known.element-first.value known.element-functions.value inv.3 known.element-functions.is
+            (subst (λ n. get_elem? known.loop-i.first n ≡ Some known.element-first.value) known.name.is known.element-first.is)
+            (at_bound known.loop-i.next known.loop-i.i known.element-next.is))) )
+
+-- A name that `first` has no entry for is no function's.
+pub lookup-returns-then-name-len-clause-nothing {𝓁} : lookup-returns-then-name-len-clause-nothing-goal {𝓁}
+lookup-returns-then-name-len-clause-nothing known _ i (f , at_i , named , (d , mine , its)) =
+    elim known.after-if-caller-len-2.branch [
+      | inl way ↦ nothing_past known.args.places.now known.args.caller (Domain d) (grind only (way.if-caller-len.is, known.len.ensures.value)) mine
+      | inr way ↦ absurd (omega only (known.requires.inside i f (at_bound known.args.functions.now i at_i) at_i, named, way.if-name-len.is,
+          way.len-else-caller-len.ensures.value))
+    ]
+
+pub lookup-loop-at-init {𝓁} : lookup-loop-at-init-goal {𝓁}
+lookup-loop-at-init known =
+    let head = known.requires.heads known.args.name known.element-first.value known.element-first.is in
+    ( head.0, head.1
+    , λ j low (f , at_j , named , together). head.2 j f low (at_bound known.args.functions.now j at_j) at_j named )
+
+-- Down the chain by one: `at` becomes `v`. Between them no function has the name, and function `i` is looked at.
+mod _ (places : List Place) (functions : List Function) (caller name i v : ℕ) (g : Function)
+    (at_i : get_elem? functions i ≡ Some g) (named : g.name ≡ name) (link : Points functions g.name v i) where
+
+  -- A function from `v` on that the call can go to is `i`, or was seen before.
+  only_here : (j : ℕ) → v ≤ j → Reaches places functions caller name j → (j ≡ i) ⊎ (i + 1 ≤ j)
+  only_here j low (f , at_j , is , together) =
+      let cases : (j < i) ⊎ (j ≡ i) ⊎ (i + 1 ≤ j) = omega in
+      elim cases [
+        | inl less ↦ absurd (link.2 j f low less at_j (is ∙ sym named))
+        | inr (inl here) ↦ inl here
+        | inr (inr more) ↦ inr more
+      ]
+
+  passes : (found now : Found) → now ≡ found → ¬ Reaches places functions caller name i →
+      Seen places functions caller name (i + 1) found → Seen places functions caller name v now
+  passes found now same not_here seen = subst (λ f. Seen places functions caller name v f) (sym same) (more found seen)
+    where
+      more : (f : Found) → Seen places functions caller name (i + 1) f → Seen places functions caller name v f
+      more Nothing none = λ j low there. elim (only_here j low there) [
+          | inl here ↦ not_here (subst (λ k. Reaches places functions caller name k) here there)
+          | inr old ↦ none j old there
+        ]
+      more (One k) (low , reaches , only) = (omega only (low, link.0) , reaches , λ j low there. elim (only_here j low there) [
+          | inl here ↦ absurd (not_here (subst (λ k. Reaches places functions caller name k) here there))
+          | inr old ↦ only j old there
+        ])
+      more Several never = never
+
+  meets : (found now : Found) → now ≡ One i → found ≡ Nothing → Reaches places functions caller name i →
+      Seen places functions caller name (i + 1) found → Seen places functions caller name v now
+  meets found now same was reaches seen =
+      subst (λ f. Seen places functions caller name v f) (sym same) (link.0 , reaches , λ j low there. elim (only_here j low there) [
+          | inl here ↦ here
+          | inr old ↦ absurd (subst (λ f. Seen places functions caller name (i + 1) f) was seen j old there)
+        ])
+
+pub lookup-loop-at-preserved {𝓁} : lookup-loop-at-preserved-goal {𝓁}
+lookup-loop-at-preserved known =
+    let inv = known.loop-at.invariant in
+    let i = known.loop-at.at - 1 in
+    let up : known.loop-at.at ≡ i + 1 = omega only (known.loop-at-test.is) in
+    let g = known.element-functions.value in
+    let named : g.name ≡ known.args.name = inv.1 i g up known.element-functions.is in
+    let link = known.requires.links i known.element-next.value g (at_bound known.args.functions.now i known.element-functions.is)
+          known.element-next.is known.element-functions.is in
+    let seen = subst (λ n. Seen known.args.places.now known.args.functions.now known.args.caller known.args.name n known.loop-at.only) up inv.2 in
+    let skip = λ (same : known.if-owner-len.only ≡ known.loop-at.only) (not_here : ¬ Reaches known.args.places.now known.args.functions.now known.args.caller known.args.name i).
+          passes _ _ _ _ i known.element-next.value g known.element-functions.is named link known.loop-at.only known.if-owner-len.only same not_here seen in
+    ( omega only (link.0, up, inv.0)
+    , (λ j f is at_j. link.1 j f is at_j ∙ named)
+    , elim known.if-owner-len.branch [
+        | inl way ↦ elim way.after-match-places-then-owner-len.branch [
+            | inl placed ↦ elim placed.if-theirs-mine.branch [
+                | inl same ↦ elim same.in_default.is [
+                    | inl none ↦ meets _ _ _ _ i known.element-next.value g known.element-functions.is named link known.loop-at.only known.if-owner-len.only
+                        (grind only (way.only-is, placed.only-is, same.only-is)) none.is
+                        (g , known.element-functions.is , named , (known.in-Domain.field-0 , grind (known.element-places.is, known.in-Domain.is) ,
+                            grind (way.element-places-2.is, placed.in-Domain-places.is, same.if-theirs-mine.is)))
+                        seen
+                    | inr full ↦ absurd (subst (λ f. Seen known.args.places.now known.args.functions.now known.args.caller known.args.name (i + 1) f) full.is seen)
+                  ]
+                | inr other ↦ skip (grind only (way.only-is, placed.only-is, other.only-is)) (λ (f , at_i , is , (d , mine , its)). grind (elements))
+              ]
+            | inr fenced ↦ skip (grind only (way.only-is, fenced.only-is)) (λ (f , at_i , is , (d , mine , its)). grind (elements))
+          ]
+        | inr way ↦ skip way.only-is (λ (f , at_i , is , (d , mine , its)). grind (elements, at_bound))
+      ] )

@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from native.List use elements, get_elem?, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.built.types use Piece
+from Rattle.load.crate.proofs.Lists use part_high, part_low, part_same
+from Rattle.load.specs use DataIn, Filled
+from Rattle.load.types use Part
+from Rattle.memory.specs use Apart, Sound, byte, inside
+from Rattle.memory.types use Frame
+from Rattle.whole.specs use AllSound, MapsApart, Untouched, part
+from Rattle.whole.types use Program
+
+-- One more piece of data was written. It wins over those before it where they overlap.
+pub data_next : (p : Program) (q : Part) (i : ℕ) (pieces : List Piece) (code : List ℕ) (map0 : List (Option ℕ)) (bytes0 : List ℕ)
+    (map : List (Option ℕ)) (bytes : List ℕ) (map' : List (Option ℕ)) (bytes' : List ℕ) (d : Piece) →
+    get_elem? pieces (q.pieces_at + i) ≡ Some d →
+    ((x : ℕ) → x < d.len → byte map' bytes' (d.to + x) ≡ get_elem? code (p.code_at + d.at + x)) →
+    ((a : ℕ) → (a < d.to) ⊎ (d.to + d.len ≤ a) → byte map' bytes' a ≡ byte map bytes a) →
+    DataIn p q i pieces code map0 bytes0 map bytes → DataIn p q (i + 1) pieces code map0 bytes0 map' bytes'
+data_next p q i pieces code map0 bytes0 map bytes map' bytes' d at_d written elsewhere before =
+    ( (λ j x e lt at_e inside clear.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (lt) in
+        elim cases [
+            inl low ↦ elsewhere (e.to + x) (clear i d (omega only (low)) (omega only) at_d)
+              ∙ before.0 j x e low at_e inside (λ k f from below. clear k f from (omega only (below)))
+          | inr same ↦
+              let one : d ≡ e = grind only (at_d, at_e, same) in
+              subst (λ z. x < z.len → byte map' bytes' (z.to + x) ≡ get_elem? code (p.code_at + z.at + x)) one (written x) inside ])
+    , λ a clear. elsewhere a (clear i d (omega only) (omega only) at_d) ∙ before.1 a (λ k f from below. clear k f from (omega only (below))) )
+
+-- Another module's byte is as it was.
+stays : (me you pg : ℕ) (map : List (Option ℕ)) (frames frames' : List Frame) (bytes bytes' : List ℕ) →
+    Sound you pg map frames bytes → Apart me frames bytes frames' bytes' → you ≢ me → (x : ℕ) → byte map bytes' x ≡ byte map bytes x
+stays me you pg map frames frames' bytes bytes' sound apart other x = its (get_elem? map (x / 4096)) refl
+  where
+    its : (m : Option (Option ℕ)) → get_elem? map (x / 4096) ≡ m →
+        inside (get_elem? map (x / 4096)) bytes' (x % 4096) ≡ inside (get_elem? map (x / 4096)) bytes (x % 4096)
+    its None at_x = ap (λ m. inside m bytes' (x % 4096)) at_x ∙ sym (ap (λ m. inside m bytes (x % 4096)) at_x)
+    its (Some None) at_x = ap (λ m. inside m bytes' (x % 4096)) at_x ∙ sym (ap (λ m. inside m bytes (x % 4096)) at_x)
+    its (Some (Some f)) at_x =
+        let held = (sound.mine (x / 4096) f at_x).0 in
+        ap (λ m. inside m bytes' (x % 4096)) at_x ∙ apart.same f you (x / 4096) (x % 4096) other held omega
+          ∙ sym (ap (λ m. inside m bytes (x % 4096)) at_x)
+
+-- One module got data, in its own map. Every other module has the map and the bytes that it had, from the start on.
+pub others_next : (progs : List Program) (pages : List ℕ) (maps0 : List (Option ℕ)) (bytes0 : List ℕ) (maps maps' : List (Option ℕ))
+    (frames frames' : List Frame) (bytes bytes' : List ℕ) (me : ℕ) (p : Program) (new : List (Option ℕ)) →
+    AllSound progs pages maps frames bytes → MapsApart progs → get_elem? progs me ≡ Some p → length pages ≡ length progs →
+    p.map_at + p.map_len ≤ length maps → length new ≡ p.map_len →
+    maps' ≡ (take p.map_at (take (p.map_at + p.map_len) maps) ++ new) ++ drop (p.map_at + p.map_len) maps →
+    Apart me frames bytes frames' bytes' → Untouched progs me pages maps0 bytes0 pages maps bytes →
+    Untouched progs me pages maps0 bytes0 pages maps' bytes'
+others_next progs pages maps0 bytes0 maps maps' frames frames' bytes bytes' me p new all apart at_p paged inside len is moved before m q other at_q =
+    let pg = has_some pages m (omega only (at_bound progs m at_q, paged)) in
+    let old = all m pg.0 q at_q pg.1 in
+    let theirs : part maps' q.map_at q.map_len ≡ part maps q.map_at q.map_len
+          = part_same maps maps' q.map_at q.map_len (λ i low high. elim (apart m me q p other at_q at_p) [
+                inl under ↦ part_low maps new maps' p.map_at p.map_len inside len is i (omega only (high, under))
+              | inr over ↦ part_high maps new maps' p.map_at p.map_len i inside len (omega only (low, over)) is ]) in
+    let was = before m q other at_q in
+    ( refl
+    , theirs ∙ was.1
+    , λ x. ap (λ l. byte l bytes' x) theirs ∙ stays me m pg.0 (part maps q.map_at q.map_len) frames frames' bytes bytes' old moved other x ∙ was.2 x )

@@ -8,11 +8,29 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
 from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
 from std.Path use ap, subst, sym, ◌∙◌
-from Rattle.gate.crate.given use find-given
-from Rattle.gate.specs use Reaches, Settled
+from Rattle.gate.crate.given use find-given, index-given, lookup-given
+from Rattle.gate.specs use Chained, Points, Reaches, Seen, Settled
 
 abbrev pub find {𝓁} : find-given {𝓁, _}
 find = record {
   loop-i = λ now. Settled now.places.now now.functions.now now.caller now.name now.i now.found;
   loop-i-measure = λ now. length now.functions - now.i;
+}
+
+abbrev pub index {𝓁} : index-given {𝓁, _}
+index = record {
+  loop-name = λ now. (length now.first.old ≡ length now.args.first.old)
+    × ((k v : ℕ) → k < now.name → get_elem? now.first.old k ≡ Some v → v ≡ 0);
+  loop-name-measure = λ now. length now.first - now.name;
+  loop-i = λ now. (now.i ≤ length now.functions.now) × (length now.first.old ≡ length now.args.first.old)
+    × (length now.next.old ≡ length now.args.next.old) × Chained now.i now.functions.now now.first.old now.next.old;
+  loop-i-measure = λ now. length now.functions - now.i;
+}
+
+abbrev pub lookup {𝓁} : lookup-given {𝓁, _}
+lookup = record {
+  loop-at = λ now. (now.at ≤ length now.functions.now)
+    × ((j : ℕ) (f : _) → now.at ≡ j + 1 → get_elem? now.functions.now j ≡ Some f → f.name ≡ now.name)
+    × Seen now.places.now now.functions.now now.caller now.name now.at now.only;
+  loop-at-measure = λ now. now.at;
 }

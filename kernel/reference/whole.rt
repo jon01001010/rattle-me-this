@@ -4,7 +4,7 @@
 // It prints how each run ended. `whole.txt` has what it should print.
 use bridge::{Kind, Piece};
 use clamp::{Clamp, Count, Level};
-use gate::{Function, Place};
+use gate::{index, Function, Place};
 use machine::{link, Func, Host, Running};
 use memory::{read_byte, Frame};
 use registry::{Module, State};
@@ -38,7 +38,7 @@ struct World {
     modules: Vec<Module>, places: Vec<Place>, functions: Vec<Function>, shapes: Vec<Shape>, allowed: Vec<Allow>, numbers: Vec<usize>,
     counts: Vec<Count>, pages: Vec<usize>, maps: Vec<Option<usize>>, frames: Vec<Frame>, bytes: Vec<u8>, globals: Vec<u32>,
     stack: Vec<u32>, calls: Vec<Running>, locals: Vec<u32>, areas: Vec<Area>, acts: Vec<Act>, n: usize, path: Vec<Open>, depth: u32,
-    left: usize, turns: usize, most: usize,
+    left: usize, turns: usize, most: usize, firsts: Vec<usize>, nexts: Vec<usize>,
     bridges: Vec<Bridge>, kinds: Vec<Kind>, kinds_at: Vec<usize>, used: Vec<usize>, pieces: Vec<Piece>, jobs: Vec<Carried>, stage: Vec<u8>,
 }
 
@@ -99,6 +99,9 @@ impl World {
         for _ in 0..params {
             self.kinds.push(Kind::Plain);
         }
+        // The functions of one name are chained anew.
+        self.nexts.push(0);
+        index(&self.functions, &mut self.firsts, &mut self.nexts);
     }
 
     // Says what a number of the function that was offered last is: a text, bytes, or room to write in.
@@ -110,7 +113,7 @@ impl World {
     fn turn(&mut self) -> Turn {
         turn(
             &self.code, &self.ends, &self.elses, &self.funcs, &self.hosts, &self.names, &self.progs, &self.modules, &self.places,
-            &self.functions, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &self.bridges, &self.kinds, &self.kinds_at,
+            &self.functions, &self.firsts, &self.nexts, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &self.bridges, &self.kinds, &self.kinds_at,
             &mut self.pages, &mut self.maps, &mut self.frames, &mut self.bytes, &mut self.used, &mut self.pieces, &mut self.jobs, &mut self.stage,
             &mut self.globals, &mut self.stack, &mut self.calls, &mut self.locals, &mut self.areas,
             &mut self.acts, &mut self.n, &mut self.path, &mut self.depth, &mut self.left,
@@ -120,7 +123,7 @@ impl World {
     fn drive(&mut self) -> Turn {
         drive(
             &self.code, &self.ends, &self.elses, &self.funcs, &self.hosts, &self.names, &self.progs, &self.modules, &self.places,
-            &self.functions, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &self.bridges, &self.kinds, &self.kinds_at,
+            &self.functions, &self.firsts, &self.nexts, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &self.bridges, &self.kinds, &self.kinds_at,
             &mut self.pages, &mut self.maps, &mut self.frames, &mut self.bytes, &mut self.used, &mut self.pieces, &mut self.jobs, &mut self.stage,
             &mut self.globals, &mut self.stack, &mut self.calls, &mut self.locals, &mut self.areas,
             &mut self.acts, &mut self.n, &mut self.path, &mut self.depth, &mut self.left,
@@ -222,8 +225,8 @@ impl World {
     fn within(&mut self, what: &str, own: Option<usize>, name: u32, args: &[u32], is_text: &[bool], total: usize) -> u32 {
         loop {
             let called = call_in(
-                &self.funcs, &self.hosts, &self.names, &self.progs, &self.modules, &self.places, &self.functions, &self.shapes,
-                &self.allowed, &self.numbers, &mut self.counts, 7, &self.bridges, &self.pages, &mut self.maps, &mut self.frames,
+                &self.funcs, &self.hosts, &self.names, &self.progs, &self.modules, &self.places, &self.functions,
+                &self.firsts, &self.nexts, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &self.bridges, &self.pages, &mut self.maps, &mut self.frames,
                 &mut self.bytes, &mut self.used, &self.pieces, &mut self.jobs, &self.stage, &mut self.stack, &mut self.calls,
                 &mut self.locals, &mut self.acts, &mut self.n, &mut self.path, &mut self.depth, own, name, args, is_text, total,
             );
@@ -283,6 +286,7 @@ fn main() {
         locals: vec![0u32; 4096], areas: vec![Area { again: false, start: 0, end: 0 }; 256 * 32],
         acts: vec![Act { who: 0, func: 0, to: 0, sb: 0, sp: 0, cb: 0, cd: 0, lb: 0, h: 0, is_service: false, is_asking: false }; 40], n: 0,
         path: vec![Open { caller: 0, function: 0 }; 32], depth: 0, left: 0, turns: 0, most: 0,
+        firsts: vec![0usize; 64], nexts: Vec::new(),
         bridges: Vec::new(), kinds: Vec::new(), kinds_at: Vec::new(), used: Vec::new(),
         pieces: vec![Piece { argument: 0, kind: Kind::Plain, from: 0, len: 0, is_whole: false, offset: 0 }; 40 * 4],
         jobs: vec![Carried { count: 0, total: 0, start: 0, is_placed: false }; 40], stage: vec![0u8; 16384],

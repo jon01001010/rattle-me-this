@@ -75,6 +75,7 @@ void say_function(size_t who, size_t func);                           /* the nam
 long init_function(size_t who);                                       /* the function NEos would call to start it, or -1 */
 void place_data(size_t who);                                          /* puts its pieces of data into its memory */
 extern gate_Function functions[OFFERS];
+extern uint64_t name_first[NAMES + 1], name_next[OFFERS];   /* the functions of one name, chained by gate::index: the gate goes over those alone */
 extern route_Shape shapes[OFFERS];
 extern uint64_t numbers[OFFERS];
 extern whole_Program progs[MODS];

@@ -11,7 +11,7 @@ export SCREEN_W=${SCREEN_W:-1024} SCREEN_H=${SCREEN_H:-600}
 "$k/pi/screen/build.sh" "$work/image" "$script"
 # The crates once more, with what the old loader calls as well.
 python3 "$k/arm/mir2c.py" --out "$work/kernel.c" --header "$work/kernel.h" --root whole::start --root whole::turn --root whole::resume \
-    --root whole::call_in --root whole::give_up --root memory::write --root built::read --root built::lay --root load::find --root load::name_of \
+    --root whole::call_in --root whole::give_up --root gate::index --root memory::write --root built::read --root built::lay --root load::find --root load::name_of \
     --root load::begin_names --root load::begin --root load::add --root load::offer_all --root load::name_calls --root load::link \
     --root load::place_data --root footer::read --root footer::header --root footer::change --root footer::give_default --root footer::nth \
     --root footer::grants --root hardware::is_given "$work"/image/mir/*.mir

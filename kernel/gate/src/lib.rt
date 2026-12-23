@@ -5,7 +5,7 @@
 
 #![targets("x86_64-linux")]
 
-ghost { from native.List use set };
+ghost { from native.List use get_elem?, set };
 
 #[derive(Clone, Copy)]
 pub enum Place {
@@ -87,4 +87,78 @@ pub fn find(places: &[Place], functions: &[Function], caller: usize, name: u32) 
         i += 1;
     }
     found
+}
+
+/// Chains the functions that have one name, so that `lookup` goes over those alone. `first` has an entry for each name: 0, or the place
+/// after the last function with that name. `next` has one for each function: 0, or the place after the one before it with its name.
+/// `false`: a table is too short. Whoever changes the list of functions afterwards has to chain it again.
+#[total]
+pub fn index(functions: &[Function], first: &mut [usize], next: &mut [usize]) -> bool
+    ensures chained { result ≡ true → specs.Indexed functions.now first.new next.new }
+    ensures short {
+        result ≡ false → (length next.old < length functions.now)
+            ⊎ ((i : ℕ) × (f : _) × (get_elem? functions.now i ≡ Some f) × (length first.old ≤ f.name))
+    }
+    ensures long { (length first.new ≡ length first.old) × (length next.new ≡ length next.old) }
+{
+    if next.len() < functions.len() {
+        return false;
+    }
+    let mut name = 0;
+    while name < first.len() {
+        first[name] = 0;
+        name += 1;
+    }
+    let mut i = 0;
+    while i < functions.len() {
+        let name = functions[i].name as usize;
+        if name >= first.len() {
+            return false;
+        }
+        next[i] = first[name];
+        first[name] = i + 1;
+        i += 1;
+    }
+    true
+}
+
+/// The same answer as `find`, from the functions that `index` chained under the name.
+#[total]
+pub fn lookup(places: &[Place], functions: &[Function], first: &[usize], next: &[usize], caller: usize, name: u32) -> Found
+    requires { specs.Indexed functions.now first.now next.now }
+    ensures one {
+        (i : ℕ) → result ≡ types.One i →
+            specs.Reaches places.now functions.now caller name i
+            × ((j : ℕ) → specs.Reaches places.now functions.now caller name j → j ≡ i)
+    }
+    ensures nothing { result ≡ types.Nothing → (i : ℕ) → ¬ specs.Reaches places.now functions.now caller name i }
+    ensures several {
+        result ≡ types.Several →
+            (i : ℕ) × (j : ℕ) × (i ≢ j)
+            × specs.Reaches places.now functions.now caller name i × specs.Reaches places.now functions.now caller name j
+    }
+{
+    if caller >= places.len() || name as usize >= first.len() {
+        return Found::Nothing;
+    }
+    let Place::Domain(mine) = places[caller] else {
+        return Found::Nothing;
+    };
+    let mut only = Found::Nothing;
+    let mut at = first[name as usize];
+    while at != 0 {
+        let owner = functions[at - 1].owner;
+        if owner < places.len() {
+            if let Place::Domain(theirs) = places[owner] {
+                if theirs == mine {
+                    if let Found::One(_) = only {
+                        return Found::Several;
+                    }
+                    only = Found::One(at - 1);
+                }
+            }
+        }
+        at = next[at - 1];
+    }
+    only
 }

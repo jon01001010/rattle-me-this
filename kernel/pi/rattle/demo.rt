@@ -4,7 +4,7 @@
 // The crates that decide are the proven ones. This file is not proven: it is the loop around them, which holds the tables, starts the
 // interpreter and carries the numbers of a call from one module's stack to the other's.
 use clamp::{Clamp, Count, Level};
-use gate::{Function, Place};
+use gate::{index, Function, Place};
 use machine::{enter, link, run as go, Exit, Func, Host, Running};
 use memory::Frame;
 use registry::{add_module, make_ready, Added, Module, State, NOBODY};
@@ -120,8 +120,10 @@ const MATHS_CODE: [u8; 12] = [
 
 /// `frames` and `bytes` are the memory that all modules share out, with 4096 bytes for each frame. The tables come as they are, and `run`
 /// fills each before it reads it. `modules`, `places` and `counts` have to be as long as each other, and so have `functions` and `shapes`.
+/// `firsts` and `nexts` chain the functions of one name: `nexts` has to be as long as `functions`, and `firsts` longer than any name.
 pub fn run(
-    out: &mut [u8], modules: &mut [Module], places: &mut [Place], counts: &mut [Count], functions: &mut [Function], shapes: &mut [Shape],
+    out: &mut [u8], modules: &mut [Module], places: &mut [Place], counts: &mut [Count], functions: &mut [Function], firsts: &mut [usize],
+    nexts: &mut [usize], shapes: &mut [Shape],
     path: &mut [Open], frames: &mut [Frame], bytes: &mut [u8], mut asks: Room<'_>, mut maths: Room<'_>,
 ) -> usize {
     let mut text = Text { bytes: out, len: 0 };
@@ -147,6 +149,7 @@ pub fn run(
     while i < bytes.len() { bytes[i] = 0; i += 1; }
     clear(&mut asks);
     clear(&mut maths);
+    index(functions, firsts, nexts);
     let allowed: [Allow; 0] = [];
     let mut depth = 0u32;
     let second = 1u32;
@@ -156,17 +159,17 @@ pub fn run(
     let a = added(&mut text, b"register asks", add_module(modules, places, ASKS, open));
     let m = added(&mut text, b"register maths", add_module(modules, places, MATHS, open));
     added(&mut text, b"register asks again", add_module(modules, places, ASKS, open));
-    added(&mut text, b"maths provides times", declare(modules, functions, shapes, m, TIMES, Shape { params: 2, returns: true, writes: false }));
+    added(&mut text, b"maths provides times", declare(modules, functions, firsts, nexts, shapes, m, TIMES, Shape { params: 2, returns: true, writes: false }));
     yes_no(&mut text, b"asks is ready", make_ready(modules, a));
     yes_no(&mut text, b"maths is ready", make_ready(modules, m));
 
     // Fenced modules have nothing to call. Only the person takes them out of the fence.
-    routed(&mut text, b"asks calls times while fenced", send(modules, places, functions, shapes, &allowed, counts, second, path, &mut depth, a, TIMES, 2));
+    routed(&mut text, b"asks calls times while fenced", send(modules, places, functions, firsts, nexts, shapes, &allowed, counts, second, path, &mut depth, a, TIMES, 2));
     yes_no(&mut text, b"a module trusts asks", trust(places, a, SYSTEM, false));
     yes_no(&mut text, b"the person trusts asks", trust(places, a, SYSTEM, true));
-    routed(&mut text, b"asks calls times while maths is fenced", send(modules, places, functions, shapes, &allowed, counts, second, path, &mut depth, a, TIMES, 2));
+    routed(&mut text, b"asks calls times while maths is fenced", send(modules, places, functions, firsts, nexts, shapes, &allowed, counts, second, path, &mut depth, a, TIMES, 2));
     yes_no(&mut text, b"the person trusts maths", trust(places, m, SYSTEM, true));
-    routed(&mut text, b"asks calls times with three numbers", send(modules, places, functions, shapes, &allowed, counts, second, path, &mut depth, a, TIMES, 3));
+    routed(&mut text, b"asks calls times with three numbers", send(modules, places, functions, firsts, nexts, shapes, &allowed, counts, second, path, &mut depth, a, TIMES, 3));
 
     // Each module's one function, and what `asks` may call outside.
     let asks_funcs = [Func { start: 0, len: 39, params: 0, locals: 0, returns: true, is_linked: link(&ASKS_CODE, &mut asks.ends[..39], &mut asks.elses[..39]) }];
@@ -207,7 +210,7 @@ pub fn run(
                 text.word(b" and ");
                 text.number(asks.stack[asks_sp - 1] as u64);
                 text.byte(10);
-                let to = routed(&mut text, b"the kernel routes it", send(modules, places, functions, shapes, &allowed, counts, second, path, &mut depth, a, asks_names[h], given as u32));
+                let to = routed(&mut text, b"the kernel routes it", send(modules, places, functions, firsts, nexts, shapes, &allowed, counts, second, path, &mut depth, a, asks_names[h], given as u32));
                 if to == NOBODY { break; }
                 text.word(b"open calls: ");
                 text.number(depth as u64);

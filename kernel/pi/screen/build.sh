@@ -54,7 +54,7 @@ mkdir -p "$out/built"
     load="$k/load/src/lib.rt,bridge,built,clamp,gate,machine,memory,registry,route,steps,whole" \
     hardware="$k/hardware/src/lib.rt" footer="$k/footer/src/lib.rt,hardware" blocks="$k/blocks/src/lib.rt,footer,hardware" input="$k/input/src/lib.rt" > /dev/null
 python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" --root whole::start --root whole::turn --root whole::resume \
-    --root whole::call_in --root whole::give_up \
+    --root whole::call_in --root whole::give_up --root gate::index \
     --root memory::write --root load::find --root load::name_of --root load::begin_names --root load::begin --root load::add \
     --root load::offer_all --root load::name_calls --root load::link --root load::place_data \
     --root hardware::is_given --root hardware::write --root hardware::wait --root hardware::firmware --root hardware::area_for \

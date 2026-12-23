@@ -64,9 +64,10 @@ uint32_t microseconds(void) { return MICROSECONDS; }
 
 /* Since the start, from the processor's own counter, as NEos's host/host_time.c reads it. */
 uint64_t milliseconds(void) {
-    uint64_t count, rate;
+    static uint64_t rate;   /* the same always, so it is read once: this runs at each turn of the loop */
+    uint64_t count;
     __asm__("mrs %0, cntvct_el0" : "=r"(count));
-    __asm__("mrs %0, cntfrq_el0" : "=r"(rate));
+    if (!rate) __asm__("mrs %0, cntfrq_el0" : "=r"(rate));
     return rate ? count * 1000 / rate : 0;
 }
 

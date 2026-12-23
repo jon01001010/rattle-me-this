@@ -7,11 +7,12 @@ from native.List use get_elem?, set
 from Rattle.load.crate.given use
     add_all-given, place_all-given, link_all-given, link-given, place_data-given, offer_all-given, name_calls-given, begin_names-given, index-given, offer-given, set_kinds-given, clear-given, copy-given, data_end-given, find-given, first_values-given, in_order-given, is_text-given,
     rest-given, slot_of-given
-from Rattle.load.specs use AllPatched, Index, Shelf, OnlyCalls, Patched, CallsInside, NamesKept, Numbered, SameBut, Table, DataBelow, Holds, InOrder, Kept, Names, mix, slot_of as slot_of_text
+from Rattle.bridge.types use Kind, Plain
+from Rattle.load.specs use AllFilled, DataIn, Exports, AllPatched, Index, Shelf, OnlyCalls, Patched, CallsInside, NamesKept, Numbered, SameBut, Table, DataBelow, Holds, InOrder, Kept, Names, mix, slot_of as slot_of_text
 from Rattle.built.types use Extern, Site, Function as BuiltFunction
 from Rattle.load.types use Known, Name, Nobody
 from Rattle.memory.types use Free
-from Rattle.whole.specs use AllSound, part
+from Rattle.whole.specs use AllSound, Untouched, part
 
 abbrev pub slot_of {𝓁} : slot_of-given {𝓁, _}
 slot_of = record {
@@ -107,7 +108,8 @@ index = record {
 
 abbrev pub set_kinds {𝓁} : set_kinds-given {𝓁, _}
 set_kinds = record {
-  loop-a = λ now. (now.a ≤ 32) × (0 < now.bit) × (length now.kinds.old ≡ length now.args.kinds.old);
+  loop-a = λ now. (now.a ≤ 32) × (0 < now.bit) × (length now.kinds.old ≡ length now.args.kinds.old)
+    × ((j : ℕ) (k : Kind) → get_elem? now.args.kinds.old j ≡ Some k → k ≢ Plain → get_elem? now.kinds.old j ≡ Some k);
   loop-a-measure = λ now. 32 - now.a;
 }
 
@@ -121,7 +123,9 @@ offer_all = record {
     × SameBut now.args.used.old now.used.old × (now.used.old.hosts ≡ now.args.used.old.hosts) × (now.args.used.old.offers ≤ now.used.old.offers)
     × (length now.texts.old ≡ length now.args.texts.old) × (length now.names.old ≡ length now.args.names.old)
     × (length now.slots.old ≡ length now.args.slots.old) × (length now.functions.old ≡ length now.args.functions.old)
-    × (length now.kinds.old ≡ length now.args.kinds.old) × (length now.offered.old ≡ length now.args.offered.old);
+    × (length now.kinds.old ≡ length now.args.kinds.old) × (length now.offered.old ≡ length now.args.offered.old)
+    × Exports now.who now.p now.i now.bfuncs.now now.args.used.old.offers now.used.old.offers now.code.now now.functions.old now.shapes.old
+        now.numbers.old now.known.old now.texts.old now.names.old;
   loop-i-measure = λ now. now.p.funcs_len - now.i;
 }
 
@@ -149,7 +153,10 @@ name_calls = record {
 abbrev pub place_data {𝓁} : place_data-given {𝓁, _}
 place_data = record {
   loop-i = λ now. (now.i ≤ now.q.pieces_len) × AllSound now.progs.now now.pages.now now.maps.old now.frames.old now.bytes.old
-    × (length now.maps.old ≡ length now.args.maps.old) × (length now.frames.old ≡ length now.args.frames.old);
+    × (length now.maps.old ≡ length now.args.maps.old) × (length now.frames.old ≡ length now.args.frames.old)
+    × DataIn now.p now.q now.i now.pieces.now now.code.now (part now.args.maps.old now.p.map_at now.p.map_len) now.args.bytes.old
+        (part now.maps.old now.p.map_at now.p.map_len) now.bytes.old
+    × Untouched now.progs.now now.who now.pages.now now.args.maps.old now.args.bytes.old now.pages.now now.maps.old now.bytes.old;
   loop-i-measure = λ now. now.q.pieces_len - now.i;
 }
 
@@ -197,6 +204,7 @@ link_all = record {
 abbrev pub place_all {𝓁} : place_all-given {𝓁, _}
 place_all = record {
   loop-who = λ now. AllSound (take now.used.mods now.progs.now) (take now.used.mods now.pages.now) now.maps.old now.frames.old now.bytes.old
-    × (length now.maps.old ≡ length now.args.maps.old);
+    × (length now.maps.old ≡ length now.args.maps.old)
+    × AllFilled now.who now.progs.now now.parts.now now.pieces.now now.code.now now.maps.old now.bytes.old;
   loop-who-measure = λ now. now.used.mods - now.who;
 }

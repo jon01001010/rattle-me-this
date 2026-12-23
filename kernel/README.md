@@ -31,13 +31,17 @@ See also [Rattle's threat model](../rattle/docs/THREAT_MODEL.md).
 
 | In words | Where it is proven, for any number of modules and functions |
 |---|---|
-| A call only ever goes to a function with that name, in the caller's own domain, and it is the only one there. | `find`, clause `one` |
-| If the gate finds nothing, there is nothing by that name in the caller's domain. | `find`, clause `nothing` |
-| If it says that there are several, there are at least two, and the call is refused. | `find`, clause `several` |
+| A call only ever goes to a function with that name, in the caller's own domain, and it is the only one there. | `lookup` and `find`, clause `one` |
+| If the gate finds nothing, there is nothing by that name in the caller's domain. | `lookup` and `find`, clause `nothing` |
+| If it says that there are several, there are at least two, and the call is refused. | `lookup` and `find`, clause `several` |
 | A fenced module can call nothing. | `fenced_has_nothing_to_call` |
 | Nobody can call a fenced module's functions, not even the system. | `nothing_calls_a_fenced_one` |
 | After `fence`, a module is fenced. | `fence`, `fence_fences` |
 | Accepting or fencing a module moves no other. | `accept`, `fence`, `others_stay` |
+
+Calls use `lookup`. It goes only over the functions that have the name: `index` chains them (`specs.Indexed`), and the loop asks that
+its tables are chained. `find` goes over all functions, for whoever has no index. The domain is read at each call, so accepting or
+fencing a module needs no new index. Any other change of the functions does.
 
 The first three and `accept` and `fence` are contracts in `gate/src/lib.rt`. The others are theorems in `gate/proofs/Lib.antt`.
 
@@ -45,7 +49,7 @@ The first three and `accept` and `fence` are contracts in `gate/src/lib.rt`. The
 
 - That `accept` runs only for the person's own key or tap. As in NEos, that is checked outside the gate. What is proven is that a fenced
   module can't call it, since it can't call anything. Code that the person has accepted is trusted.
-- That every call goes through `find`, and only to a module that is ready.
+- That every call goes through the gate, and only to a module that is ready.
 
 NEos's gate also has shares between domains, and an exception for a module's own functions. This one needs neither: nothing is shared, and
 a module's calls to itself don't go through the gate.
@@ -96,7 +100,8 @@ They are those of `register_locked`, `register_fn_locked`, `kernel_unregister_mo
 
 `reference/tables.rt` makes the checks of NEos's `tests/test_ktables.c` with 1,000 modules, and all pass.
 
-- It differs from NEos in two ways: the tables have a fixed size, and it searches them one by one instead of by a hash. Speed comes later.
+- It differs from NEos in two ways: the tables have a fixed size, and registering searches them one by one instead of by a
+  hash. Calls don't: see `lookup` above.
 - A name is a number here. Nothing yet turns the text of a name into its number.
 - `pending`, the calls that run or wait, is to be kept by the code that makes the calls, which isn't written yet.
 - Handing out default settings isn't the kernel's work. The module `register.nb` does it.
@@ -271,11 +276,15 @@ functions by name. The loop asks for much of its tables, and this is what makes 
 | A call in the bytes became a function of the same module with that name, or a place in that module's own list, with that name | `patched`, `only` |
 | A name that two modules offer goes nowhere | `goes_to`: `several` |
 
-`python3 load/faults.py` plants 111 faults. 97 are refused. 14 pass, and the file lists them: they are what is not proven here.
+| Each global begins with the 4 bytes that the module's file gives it | `add`: `values`, `theirs` |
+| Each piece of data is in the module's own memory at its address, and no other module's memory changed | `place_data`: `data`, `others`; `load_all`: `filled` |
+| Exactly the exported functions are offered, with their name, number, parameters and result | `offer_all`: `exports` |
+
+`python3 load/faults.py` plants 124 faults. 120 are refused. 4 pass, and the file lists them: they are what is not proven here.
 `reference/loads.sh` compares the tables with those of the C that did this before.
 
-**Not proven:** the C that calls these in order (`pi/screen/load.c`); the contents of placed data and the first values of globals;
-which numbers are texts; that exactly the exported functions are offered.
+**Not proven:** the C that calls these in order (`pi/screen/load.c`), the index among them; the globals' first values as one
+sentence about all modules at the end; that a patched call never lies inside a piece of data; which numbers are texts.
 
 **Unlike NEos:** a module whose call sites overlap or are out of order is left out.
 

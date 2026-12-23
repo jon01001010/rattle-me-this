@@ -14,6 +14,7 @@ fn main() {
     let mut modules = vec![Module { name: 0, state: State::Free, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 }; 4];
     let mut places = vec![Place::Fenced; 4];
     let mut counts = vec![Count { second: 0, calls: 0 }; 4];
+    let (mut firsts, mut nexts) = (vec![0usize; 64], vec![0usize; 8]);
     let mut functions = vec![Function { owner: 0, name: 0 }; 8];
     let mut shapes = vec![Shape { params: 0, returns: false, writes: false }; 8];
     let mut path = vec![Open { caller: 0, function: 0 }; 8];
@@ -27,7 +28,7 @@ fn main() {
     let (mut m2, mut e2, mut o2): (Vec<Option<usize>>, _, _) = (vec![None; 16], vec![0u32; 64], vec![0u32; 64]);
     let asks = Room { stack: &mut s1, locals: &mut l1, globals: &mut g1, areas: &mut a1, calls: &mut c1, map: &mut m1, ends: &mut e1, elses: &mut o1 };
     let maths = Room { stack: &mut s2, locals: &mut l2, globals: &mut g2, areas: &mut a2, calls: &mut c2, map: &mut m2, ends: &mut e2, elses: &mut o2 };
-    let len = demo::run(&mut out, &mut modules, &mut places, &mut counts, &mut functions, &mut shapes, &mut path, &mut frames, &mut bytes,
+    let len = demo::run(&mut out, &mut modules, &mut places, &mut counts, &mut functions, &mut firsts, &mut nexts, &mut shapes, &mut path, &mut frames, &mut bytes,
         asks, maths);
     std::io::stdout().write_all(&out[..len]).unwrap();
 }

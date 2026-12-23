@@ -157,7 +157,7 @@ to??") We leave it only where the proof needs that, and say so first. So far:
 | Functions that are open in a module | The interpreter calls itself for each, on the kernel's stack | A list of 256, beside the module's stack | The same limits and errors. The kernel's stack can't run out, however deep a module calls. |
 | A call to another module, from the interpreter | The interpreter calls the kernel's function | The interpreter stops and says which function it asks for. The kernel does the call and goes on with the module. | So that the proof shows that a module has no other way out. |
 | Reading memory that isn't held | Takes memory for it | Gives 0, and takes none | NB can't tell, but a module that only reads can't run out of memory. |
-| Tables of modules and functions | Grow, and are searched by a hash | Fixed size, searched one by one | To be done NEos's way, once speed matters. |
+| Tables of modules and functions | Grow, and are searched by a hash | Fixed size. A call goes over a chain of the functions with its name, which is built again after a change | Names are numbers here, so no hash is needed. |
 
 ## Where NEos has already written it down
 

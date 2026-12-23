@@ -112,6 +112,7 @@ static registry_Module modules[MODULES];
 static gate_Place places[MODULES];
 static clamp_Count counts[MODULES];
 static gate_Function functions[FUNCTIONS];
+static uint64_t firsts[64], nexts[FUNCTIONS];   /* the functions of one name, chained */
 static route_Shape shapes[FUNCTIONS];
 static route_Open path[8];
 static memory_Frame frames[FRAMES];
@@ -146,6 +147,7 @@ void kernel_main(void) {
     uint64_t len = demo_run(
         text, SLICE(core_slice_MutSlice_of_registry_Module, modules), SLICE(core_slice_MutSlice_of_gate_Place, places),
         SLICE(core_slice_MutSlice_of_clamp_Count, counts), SLICE(core_slice_MutSlice_of_gate_Function, functions),
+        SLICE(core_slice_MutSlice_of_usize, firsts), SLICE(core_slice_MutSlice_of_usize, nexts),
         SLICE(core_slice_MutSlice_of_route_Shape, shapes), SLICE(core_slice_MutSlice_of_route_Open, path),
         SLICE(core_slice_MutSlice_of_memory_Frame, frames), SLICE(core_slice_MutSlice_of_u8, bytes), room_of(&asks), room_of(&maths));
     int same = len == (uint64_t)(expected_end - expected);

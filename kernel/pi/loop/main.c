@@ -113,6 +113,7 @@ static whole_Program progs[8];
 static registry_Module modules[8];
 static gate_Place places[8];
 static gate_Function functions[32];
+static uint64_t firsts[64], nexts[32];   /* the functions of one name, chained */
 static route_Shape shapes[32];
 static route_Allow allowed[1];
 static uint64_t numbers[32], pages[8], kinds_at[32], used[8];
@@ -142,7 +143,7 @@ void kernel_main(void) {
     tied_Pools pools = {
         MUT(u8, code), MUT(u32, ends), MUT(u32, elses), MUT(machine_Func, funcs), MUT(machine_Host, hosts), MUT(u32, names),
         MUT(whole_Program, progs), MUT(registry_Module, modules), MUT(gate_Place, places), MUT(gate_Function, functions),
-        MUT(route_Shape, shapes), MUT(route_Allow, allowed), MUT(usize, numbers), MUT(clamp_Count, counts), MUT(usize, pages),
+        MUT(usize, firsts), MUT(usize, nexts), MUT(route_Shape, shapes), MUT(route_Allow, allowed), MUT(usize, numbers), MUT(clamp_Count, counts), MUT(usize, pages),
         MUT(core_option_Option_of_usize, maps), MUT(memory_Frame, frames), MUT(u8, bytes), MUT(u32, globals), MUT(u32, stack),
         MUT(machine_Running, calls), MUT(u32, locals), MUT(steps_Area, areas), MUT(whole_Act, acts), MUT(route_Open, path),
         MUT(whole_Bridge, bridges), MUT(bridge_Kind, kinds), MUT(usize, kinds_at), MUT(usize, used), MUT(bridge_Piece, pieces),

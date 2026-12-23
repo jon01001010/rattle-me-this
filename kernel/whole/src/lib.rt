@@ -15,7 +15,7 @@
 
 ghost { from native.List use get_elem?, set };
 ghost { from RattleGenerated.Prelude use drop };
-ghost { from Rattle.gate.specs use Reaches };
+ghost { from Rattle.gate.specs use Indexed, Reaches };
 ghost { from Rattle.machine.specs use AllFit };
 ghost { from Rattle.memory.specs use byte };
 ghost { from Rattle.registry.types use Loading };
@@ -27,7 +27,7 @@ use bridge::{collect, give, load, point, Job, Kind, Piece, NOWHERE};
 
 use call::{answer, ask, settle, Asked, REFUSED};
 use clamp::Count;
-use gate::{find, Found, Function, Place};
+use gate::{lookup, Found, Function, Place};
 use machine::{enter, run, Exit, Func, Host, Running};
 use memory::{is_inside, write, Frame, Wrote};
 use registry::{Module, State};
@@ -235,14 +235,17 @@ fn fall(acts: &[Act], n: &mut usize, path: &[Open], depth: &mut u32, bridges: &[
 
 /// The module that a call of `name` by `caller` goes to, if that is what the call has to wait for: it is there, and isn't ready.
 #[total]
-fn waiting(modules: &[Module], places: &[Place], functions: &[Function], caller: usize, name: u32) -> Option<usize>
+fn waiting(
+    modules: &[Module], places: &[Place], functions: &[Function], firsts: &[usize], nexts: &[usize], caller: usize, name: u32,
+) -> Option<usize>
+    requires { Indexed functions.now firsts.now nexts.now }
     ensures some {
         (m : ℕ) → result ≡ Some m →
             (i : ℕ) × (f : _) × (w : _) × Reaches places.now functions.now caller name i × (get_elem? functions.now i ≡ Some f)
                 × (f.owner ≡ m) × (get_elem? modules.now m ≡ Some w) × (w.state ≡ Loading)
     }
 {
-    match find(places, functions, caller, name) {
+    match lookup(places, functions, firsts, nexts, caller, name) {
         Found::One(i) => {
             if i >= functions.len() {
                 return None;
@@ -668,14 +671,14 @@ fn taken_by(funcs: &[Func], p: Program, calls: &[Running], top: Act) -> usize
 #[total]
 fn out(
     funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module], places: &[Place], functions: &[Function],
-    shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count], second: u32,
+    firsts: &[usize], nexts: &[usize], shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count], second: u32,
     bridges: &[Bridge], kinds: &[Kind], kinds_at: &[usize], pages: &[usize], maps: &mut [Option<usize>], frames: &mut [Frame],
     bytes: &mut [u8], used: &mut [usize], pieces: &mut [Piece], jobs: &mut [Carried], stage: &mut [u8], stack: &mut [u32],
     calls: &mut [Running], locals: &mut [u32], acts: &mut [Act], n: &mut usize, path: &mut [Open], depth: &mut u32, h: usize,
 ) -> Turn
     requires tables {
-        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now shapes.now numbers.now
-            (length counts.old)
+        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now firsts.now nexts.now shapes.now
+            numbers.now (length counts.old)
     }
     requires good {
         specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.old (length stack.old)
@@ -728,8 +731,8 @@ fn out(
     let mut sp = top.sp;
     let sb = top.sb;
     let asked = ask(
-        &hosts[first..last], &names[first..last], h, &mut stack[sb..], &mut sp, modules, places, functions, shapes, allowed, counts,
-        second, path, depth, top.who,
+        &hosts[first..last], &names[first..last], h, &mut stack[sb..], &mut sp, modules, places, functions, firsts, nexts, shapes,
+        allowed, counts, second, path, depth, top.who,
     );
     match asked {
         Asked::Refused => {
@@ -741,7 +744,7 @@ fn out(
         }
         Asked::Stop(refusal) => {
             if let Refusal::NotReady = refusal {
-                if let Some(who) = waiting(modules, places, functions, top.who, names[first..last][h]) {
+                if let Some(who) = waiting(modules, places, functions, firsts, nexts, top.who, names[first..last][h]) {
                     acts[*n - 1] = Act {
                         who: top.who, func: top.func, to: top.to, sb: top.sb, sp: top.sp, cb: top.cb, cd: top.cd, lb: top.lb, h,
                         is_service: top.is_service, is_asking: true,
@@ -892,15 +895,15 @@ fn lay(stack: &mut [u32], args: &[u32], is_text: &[bool], start: usize)
 #[total]
 pub fn call_in(
     funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module], places: &[Place], functions: &[Function],
-    shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count], second: u32,
+    firsts: &[usize], nexts: &[usize], shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count], second: u32,
     bridges: &[Bridge], pages: &[usize], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], used: &mut [usize],
     pieces: &[Piece], jobs: &mut [Carried], stage: &[u8], stack: &mut [u32], calls: &mut [Running], locals: &mut [u32],
     acts: &mut [Act], n: &mut usize, path: &mut [Open], depth: &mut u32,
     own: Option<usize>, name: u32, args: &[u32], is_text: &[bool], total: usize,
 ) -> Called
     requires tables {
-        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now shapes.now numbers.now
-            (length counts.old)
+        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now firsts.now nexts.now shapes.now
+            numbers.now (length counts.old)
     }
     requires good {
         specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.old (length stack.old)
@@ -989,11 +992,13 @@ pub fn call_in(
     if *n >= acts.len() {
         return Called::No(Refusal::TooDeep);
     }
-    let i = match send(modules, places, functions, shapes, allowed, counts, second, path, depth, caller, name, given as u32) {
+    let i = match send(
+        modules, places, functions, firsts, nexts, shapes, allowed, counts, second, path, depth, caller, name, given as u32,
+    ) {
         Routed::To(i) => i,
         Routed::No(refusal) => {
             if let Refusal::NotReady = refusal {
-                if let Some(who) = waiting(modules, places, functions, caller, name) {
+                if let Some(who) = waiting(modules, places, functions, firsts, nexts, caller, name) {
                     return Called::Wake(who);
                 }
             }
@@ -1034,15 +1039,15 @@ pub fn call_in(
 #[total]
 pub fn turn(
     code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module],
-    places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count],
-    second: u32, bridges: &[Bridge], kinds: &[Kind], kinds_at: &[usize], pages: &mut [usize], maps: &mut [Option<usize>],
+    places: &[Place], functions: &[Function], firsts: &[usize], nexts: &[usize], shapes: &[Shape], allowed: &[Allow], numbers: &[usize],
+    counts: &mut [Count], second: u32, bridges: &[Bridge], kinds: &[Kind], kinds_at: &[usize], pages: &mut [usize], maps: &mut [Option<usize>],
     frames: &mut [Frame], bytes: &mut [u8], used: &mut [usize], pieces: &mut [Piece], jobs: &mut [Carried], stage: &mut [u8],
     globals: &mut [u32], stack: &mut [u32], calls: &mut [Running], locals: &mut [u32], areas: &mut [Area], acts: &mut [Act],
     n: &mut usize, path: &mut [Open], depth: &mut u32, left: &mut usize,
 ) -> Turn
     requires tables {
-        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now shapes.now numbers.now
-            (length counts.old)
+        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now firsts.now nexts.now shapes.now
+            numbers.now (length counts.old)
     }
     requires pools {
         specs.Pools progs.now (length code.now) (length ends.now) (length elses.now) (length globals.old) (length maps.old)
@@ -1106,7 +1111,7 @@ pub fn turn(
     *left -= 1;
     if top.is_asking {
         return out(
-            funcs, hosts, names, progs, modules, places, functions, shapes, allowed, numbers, counts, second, bridges, kinds,
+            funcs, hosts, names, progs, modules, places, functions, firsts, nexts, shapes, allowed, numbers, counts, second, bridges, kinds,
             kinds_at, pages, maps, frames, bytes, used, pieces, jobs, stage, stack, calls, locals, acts, n, path, depth, top.h,
         );
     }
@@ -1149,7 +1154,7 @@ pub fn turn(
             stack, calls, locals, acts, n, path, depth, value,
         ),
         Exit::Out(h) => out(
-            funcs, hosts, names, progs, modules, places, functions, shapes, allowed, numbers, counts, second, bridges, kinds,
+            funcs, hosts, names, progs, modules, places, functions, firsts, nexts, shapes, allowed, numbers, counts, second, bridges, kinds,
             kinds_at, pages, maps, frames, bytes, used, pieces, jobs, stage, stack, calls, locals, acts, n, path, depth, h,
         ),
     };
@@ -1218,15 +1223,15 @@ pub fn resume(
 #[total]
 pub fn drive(
     code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module],
-    places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count],
-    second: u32, bridges: &[Bridge], kinds: &[Kind], kinds_at: &[usize], pages: &mut [usize], maps: &mut [Option<usize>],
+    places: &[Place], functions: &[Function], firsts: &[usize], nexts: &[usize], shapes: &[Shape], allowed: &[Allow], numbers: &[usize],
+    counts: &mut [Count], second: u32, bridges: &[Bridge], kinds: &[Kind], kinds_at: &[usize], pages: &mut [usize], maps: &mut [Option<usize>],
     frames: &mut [Frame], bytes: &mut [u8], used: &mut [usize], pieces: &mut [Piece], jobs: &mut [Carried], stage: &mut [u8],
     globals: &mut [u32], stack: &mut [u32], calls: &mut [Running], locals: &mut [u32], areas: &mut [Area], acts: &mut [Act],
     n: &mut usize, path: &mut [Open], depth: &mut u32, left: &mut usize,
 ) -> Turn
     requires tables {
-        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now shapes.now numbers.now
-            (length counts.old)
+        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now firsts.now nexts.now shapes.now
+            numbers.now (length counts.old)
     }
     requires pools {
         specs.Pools progs.now (length code.now) (length ends.now) (length elses.now) (length globals.old) (length maps.old)
@@ -1262,7 +1267,7 @@ pub fn drive(
 {
     'turns: loop {
         let ended = turn(
-            code, ends, elses, funcs, hosts, names, progs, modules, places, functions, shapes, allowed, numbers, counts, second,
+            code, ends, elses, funcs, hosts, names, progs, modules, places, functions, firsts, nexts, shapes, allowed, numbers, counts, second,
             bridges, kinds, kinds_at, pages, maps, frames, bytes, used, pieces, jobs, stage, globals, stack, calls, locals, areas, acts,
             n, path, depth, left,
         );

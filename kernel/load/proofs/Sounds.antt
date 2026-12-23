@@ -13,7 +13,7 @@ from Rattle.whole.specs use AllSound, MapsApart, part
 from Rattle.whole.types use Program
 
 -- The part that came back is the part.
-part_whole : {A : Type 0} (xs new ys : List A) (a n : ℕ) → a + n ≤ length xs → length new ≡ n →
+pub part_whole : {A : Type 0} (xs new ys : List A) (a n : ℕ) → a + n ≤ length xs → length new ≡ n →
     ys ≡ (take a (take (a + n) xs) ++ new) ++ drop (a + n) xs → part ys a n ≡ new
 part_whole xs new ys a n inside len is = same_elements (part ys a n) new (λ i.
     let cases : (i < n) ⊎ (n ≤ i) = omega only in

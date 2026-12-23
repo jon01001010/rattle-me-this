@@ -2,14 +2,15 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
     ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
 from native.List use get_elem?, set
-from Rattle.bridge.types use Kind
+from Rattle.bridge.types use Bytes, Kind, Plain, Room as Writable, Text as Words
+from Rattle.clamp.types use Open
 from Rattle.built.types use Built, Extern, Piece, Site, Text, Function as BuiltFunction
 from Rattle.gate.types use Domain, Function, Place
 from Rattle.load.types use Known, Name, Nobody, Offer, One, Part, Several, Used
 from Rattle.machine.types use Func, Host
-from Rattle.memory.specs use Sound
+from Rattle.memory.specs use Sound, byte
 from Rattle.memory.types use Frame, Free
-from Rattle.registry.types use Module
+from Rattle.registry.types use Module, Ready
 from Rattle.route.types use Shape
 from Rattle.whole.specs use part
 from Rattle.whole.types use Bridge, Program
@@ -139,6 +140,13 @@ abbrev pub Slots : Used → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ 
 Slots u nprogs nparts npages nbridges nmodules nplaces ncounts = (0 < u.mods) × (u.mods ≤ nprogs) × (nparts ≡ nprogs) × (npages ≡ nprogs)
     × (nbridges ≡ nprogs) × (nmodules ≡ nprogs) × (nplaces ≡ nprogs) × (ncounts ≡ nprogs)
 
+-- A module that anyone may call and that may call anyone, as each is at first.
+abbrev pub ready : ℕ → Module
+ready name = record { name = name; state = Ready; clamp = record { level = Open; budget = 0 }; pending = 0 }
+
+abbrev pub shape : ℕ → Bool → Shape
+shape params returns = record { params = params; returns = returns; writes = false }
+
 -- What a new module gets, and what is used then.
 abbrev pub prog_of : Used → ℕ → Built → ℕ → Program
 prog_of u len b map_len = record {
@@ -169,6 +177,10 @@ abbrev pub EntriesKept : Used → List Func → List BuiltFunction → List Exte
 EntriesKept u funcs bfuncs externs sites pieces funcs' bfuncs' externs' sites' pieces' =
     Kept u.funcs funcs funcs' × Kept u.funcs bfuncs bfuncs' × Kept u.externs externs externs' × Kept u.sites sites sites'
     × Kept u.pieces pieces pieces'
+
+-- The number of a kind, for comparing two of them.
+abbrev pub Ranked : Kind → ℕ → Type 0
+Ranked kind r = (r ≡ 0 → kind ≡ Plain) × (r ≡ 1 → kind ≡ Words) × (r ≡ 2 → kind ≡ Bytes) × (2 < r → kind ≡ Writable)
 
 -- WHAT IS OFFERED BY NAME.
 
@@ -202,6 +214,21 @@ SameBut u u' = u' ≡ record u { offers = u'.offers; kinds = u'.kinds; natives =
 abbrev pub IsOffer : List Function → List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
 IsOffer functions numbers i owner name number =
     (get_elem? functions i ≡ Some (record { owner = owner; name = name })) × (get_elem? numbers i ≡ Some number)
+
+-- WHAT A MODULE OFFERS. Function `i` of module `who` is offered under its own name, with the numbers that it takes and whether it gives
+-- one, at some place from `lo` to `hi`.
+abbrev pub Offered : ℕ → Program → ℕ → BuiltFunction → ℕ → ℕ → List ℕ → List Function → List Shape → List ℕ → Known → List ℕ → List Name → Type 0
+Offered who p i g lo hi code functions shapes numbers known texts names = (k name : ℕ) × (lo ≤ k) × (k < hi) × IsOffer functions numbers k who name i
+    × (get_elem? shapes k ≡ Some (record { params = g.params; returns = g.returns; writes = false }))
+    × (0 < name) × (name < known.names) × Named texts names name (part code (p.code_at + g.name.at) g.name.len)
+
+-- Of the first `n` functions, each that is exported is offered from `lo` to `hi`, and what is offered there is one of them.
+abbrev pub Exports : ℕ → Program → ℕ → List BuiltFunction → ℕ → ℕ → List ℕ → List Function → List Shape → List ℕ → Known → List ℕ → List Name → Type 0
+Exports who p n bfuncs lo hi code functions shapes numbers known texts names =
+    ((i : ℕ) (g : BuiltFunction) → i < n → get_elem? bfuncs (p.funcs_at + i) ≡ Some g → g.is_exported ≡ true →
+        Offered who p i g lo hi code functions shapes numbers known texts names)
+    × ((k : ℕ) → lo ≤ k → k < hi → (i : ℕ) × (g : BuiltFunction) × (name : ℕ) × (i < n) × (get_elem? bfuncs (p.funcs_at + i) ≡ Some g)
+        × (g.is_exported ≡ true) × IsOffer functions numbers k who name i)
 
 -- WHERE A NAME IS IN A LIST. `at` was made for the `n` names from `first` on.
 abbrev pub Marked : List ℕ → ℕ → ℕ → List ℕ → Type 0
@@ -254,6 +281,25 @@ first_used = record {
 abbrev pub Filling : Program → Part → List Piece → ℕ → Type 0
 Filling p q pieces ncode = (p.code_at + p.code_len ≤ ncode) × (q.pieces_at + q.pieces_len ≤ length pieces)
     × ((i : ℕ) (d : Piece) → i < q.pieces_len → get_elem? pieces (q.pieces_at + i) ≡ Some d → d.at + d.len ≤ p.code_len)
+
+-- Address `a` is in none of the pieces from `i` to `n`, whose entries begin at `first`.
+abbrev pub Clear : List Piece → ℕ → ℕ → ℕ → ℕ → Type 0
+Clear pieces first i n a = (j : ℕ) (e : Piece) → i ≤ j → j < n → get_elem? pieces (first + j) ≡ Some e → (a < e.to) ⊎ (e.to + e.len ≤ a)
+
+-- The module's memory holds its first `n` pieces of data. Where two of them overlap, the later one's bytes are there.
+abbrev pub Filled : Program → Part → ℕ → List Piece → List ℕ → List (Option ℕ) → List ℕ → Type 0
+Filled p q n pieces code map bytes = (i x : ℕ) (d : Piece) → i < n → get_elem? pieces (q.pieces_at + i) ≡ Some d → x < d.len →
+    Clear pieces q.pieces_at (i + 1) n (d.to + x) → byte map bytes (d.to + x) ≡ get_elem? code (p.code_at + d.at + x)
+
+-- The data of module `who` is in its own memory, and the rest of its memory is as it was.
+abbrev pub DataIn : Program → Part → ℕ → List Piece → List ℕ → List (Option ℕ) → List ℕ → List (Option ℕ) → List ℕ → Type 0
+DataIn p q n pieces code map bytes map' bytes' = Filled p q n pieces code map' bytes'
+    × ((a : ℕ) → Clear pieces q.pieces_at 0 n a → byte map' bytes' a ≡ byte map bytes a)
+
+-- Each of the first `n` modules but the native one has its data in its memory.
+abbrev pub AllFilled : ℕ → List Program → List Part → List Piece → List ℕ → List (Option ℕ) → List ℕ → Type 0
+AllFilled n progs parts pieces code maps bytes = (m : ℕ) (p : Program) (q : Part) → 0 < m → m < n → get_elem? progs m ≡ Some p →
+    get_elem? parts m ≡ Some q → Filled p q q.pieces_len pieces code (part maps p.map_at p.map_len) bytes
 
 -- THE CALLS.
 

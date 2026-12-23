@@ -22,3 +22,28 @@ Settled places functions caller name n Nothing = (j : ℕ) → j < n → ¬ Reac
 Settled places functions caller name n (One i) =
     (i < n) × Reaches places functions caller name i × ((j : ℕ) → j < n → Reaches places functions caller name j → j ≡ i)
 Settled places functions caller name n Several = ⊥
+
+-- THE CHAINS. `v` is where the chain of `name` goes on, from place `n` down. It is 0 at the end, and else the place after a function
+-- with that name. From place `v` up to `n` there is none with it. So a chain passes no function of its name, and only goes down.
+abbrev pub Points : List Function → ℕ → ℕ → ℕ → Type 0
+Points functions name v n = (v ≤ n)
+    × ((j : ℕ) (f : Function) → v ≡ j + 1 → get_elem? functions j ≡ Some f → f.name ≡ name)
+    × ((j : ℕ) (f : Function) → v ≤ j → j < n → get_elem? functions j ≡ Some f → f.name ≢ name)
+
+-- The first `n` functions are chained: `first` has the head of each name's chain, and `next` where it goes on from each function.
+pub record Chained (n : ℕ) (functions : List Function) (first next : List ℕ) : Type 0 where
+  pub heads : (name v : ℕ) → get_elem? first name ≡ Some v → Points functions name v n
+  pub links : (i v : ℕ) (f : Function) → i < n → get_elem? next i ≡ Some v → get_elem? functions i ≡ Some f → Points functions f.name v i
+  pub inside : (i : ℕ) (f : Function) → i < n → get_elem? functions i ≡ Some f → f.name < length first
+  pub room : n ≤ length next
+
+-- All are. This is what `lookup` asks of the two tables.
+abbrev pub Indexed : List Function → List ℕ → List ℕ → Type 0
+Indexed functions = Chained (length functions) functions
+
+-- `found` is right about the functions from place `n` on.
+abbrev pub Seen : List Place → List Function → ℕ → ℕ → ℕ → Found → Type 0
+Seen places functions caller name n Nothing = (j : ℕ) → n ≤ j → ¬ Reaches places functions caller name j
+Seen places functions caller name n (One i) =
+    (n ≤ i) × Reaches places functions caller name i × ((j : ℕ) → n ≤ j → Reaches places functions caller name j → j ≡ i)
+Seen places functions caller name n Several = ⊥

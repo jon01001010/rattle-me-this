@@ -13,14 +13,16 @@
 #![targets("x86_64-linux")]
 
 ghost { from native.List use get_elem?, set };
+ghost { from Rattle.bridge.types use Plain };
+ghost { from Rattle.gate.specs use Chained };
 ghost { from Rattle.gate.types use Domain, Nothing, One };
 ghost { from Rattle.memory.types use Free };
-ghost { from Rattle.whole.specs use AllSound, MapsApart, part };
+ghost { from Rattle.whole.specs use AllSound, MapsApart, Untouched, part };
 
 use bridge::{Kind, Piece as BridgePiece};
 use built::{lay, read, Built, Extern, Function as BuiltFunction, Piece, Piece as BuiltPiece, Site};
 use clamp::{Clamp, Count, Level};
-use gate::{find as find_function, Found, Function, Place};
+use gate::{index as chain, lookup, Found, Function, Place};
 use machine::{Func, Host, Running};
 use memory::{write, Frame, Wrote};
 use registry::{Module, State};
@@ -272,6 +274,7 @@ fn settle(who: usize, name: u32, modules: &mut [Module], places: &mut [Place], c
         (length modules.new ≡ length modules.old) × (length places.new ≡ length places.old) × (length counts.new ≡ length counts.old)
     }
     ensures open { places.new ≡ set places.old who (Domain 1) }
+    ensures settled { modules.new ≡ set modules.old who (specs.ready name) }
 {
     modules[who] = Module { name, state: State::Ready, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 };
     places[who] = Place::Domain(1);
@@ -450,6 +453,7 @@ fn take_in(
     ensures taken {
         (b : _) → result ≡ types.At b → specs.Taken used (length file.now) b funcs.new bfuncs.new externs.new sites.new pieces.new
     }
+    ensures copied { (i : ℕ) → i < length file.now → get_elem? code.new (used.code + i) ≡ get_elem? file.now i }
 {
     let at = used.code;
     let end = at + file.len();
@@ -518,6 +522,15 @@ pub fn add(
             × specs.DataBelow pieces.new used.old.pieces b.pieces end × specs.Placed pg end bridge
     }
     ensures left_out { ((b : _) → result ≢ types.At b) → used.new ≡ used.old }
+    ensures copied {
+        (b : _) → result ≡ types.At b → (i : ℕ) → i < length file.now → get_elem? code.new (used.old.code + i) ≡ get_elem? file.now i
+    }
+    ensures values {
+        (b : _) → result ≡ types.At b → (i v : ℕ) → i < b.globals → get_elem? globals.new (used.old.globals + i) ≡ Some v →
+            specs.Holds file.now (b.globals_at + i * 4) v
+    }
+    ensures theirs { specs.Kept used.old.globals globals.old globals.new }
+    ensures settled { (b : _) → result ≡ types.At b → modules.new ≡ set modules.old used.old.mods (specs.ready name) }
 {
     let old = *used;
     let who = old.mods;
@@ -601,6 +614,7 @@ fn offer(
     ensures is {
         (i : ℕ) → result ≡ Some i → (i ≡ used.old.offers) × (used.new.offers ≡ i + 1)
             × specs.IsOffer functions.new numbers.new i owner name number
+            × (get_elem? shapes.new i ≡ Some (specs.shape params returns))
     }
 {
     let i = used.offers;
@@ -656,6 +670,11 @@ pub fn offer_all(
     ensures long {
         (length texts.new ≡ length texts.old) × (length names.new ≡ length names.old) × (length slots.new ≡ length slots.old)
             × (length functions.new ≡ length functions.old) × (length kinds.new ≡ length kinds.old) × (length offered.new ≡ length offered.old)
+    }
+    ensures exports {
+        result ≡ true → (p : _) → get_elem? progs.now who ≡ Some p →
+            specs.Exports who p p.funcs_len bfuncs.now used.old.offers used.new.offers code.now functions.new shapes.new numbers.new known.new
+                texts.new names.new
     }
 {
     if who >= used.mods {
@@ -806,7 +825,9 @@ fn kind_of(line: Extern, bit: u32) -> Kind
 
 /// As a number, for comparing.
 #[total]
-fn rank(kind: Kind) -> u32 {
+fn rank(kind: Kind) -> u32
+    ensures { specs.Ranked kind result }
+{
     match kind {
         Kind::Plain => 0,
         Kind::Text => 1,
@@ -820,7 +841,8 @@ fn rank(kind: Kind) -> u32 {
 #[total]
 fn set_kinds(line: Extern, kinds: &mut [Kind], first: usize, n: usize) -> bool
     requires { first + n ≤ length kinds.old }
-    ensures { length kinds.new ≡ length kinds.old }
+    ensures long { length kinds.new ≡ length kinds.old }
+    ensures said { (j : ℕ) (k : _) → get_elem? kinds.old j ≡ Some k → k ≢ Plain → get_elem? kinds.new j ≡ Some k }
 {
     let mut is_other = false;
     let mut bit = 1u32;
@@ -1018,7 +1040,7 @@ pub fn place_data(
     who: usize, code: &[u8], pieces: &[Piece], progs: &[Program], parts: &[Part], pages: &[usize], maps: &mut [Option<usize>],
     frames: &mut [Frame], bytes: &mut [u8],
 ) -> bool
-    requires here { (who < length progs.now) × (who < length parts.now) × (who < length pages.now) }
+    requires here { (who < length progs.now) × (who < length parts.now) × (length pages.now ≡ length progs.now) }
     requires mine {
         (p : _) (q : _) → get_elem? progs.now who ≡ Some p → get_elem? parts.now who ≡ Some q → specs.Filling p q pieces.now (length code.now)
     }
@@ -1028,6 +1050,11 @@ pub fn place_data(
     requires sound { AllSound progs.now pages.now maps.old frames.old bytes.old }
     ensures sound { AllSound progs.now pages.now maps.new frames.new bytes.new }
     ensures long { (length maps.new ≡ length maps.old) × (length frames.new ≡ length frames.old) }
+    ensures data {
+        result ≡ true → (p : _) (q : _) → get_elem? progs.now who ≡ Some p → get_elem? parts.now who ≡ Some q →
+            specs.DataIn p q q.pieces_len pieces.now code.now (part maps.old p.map_at p.map_len) bytes.old (part maps.new p.map_at p.map_len) bytes.new
+    }
+    ensures others { Untouched progs.now who pages.now maps.old bytes.old pages.now maps.new bytes.new }
 {
     let p = progs[who];
     let q = parts[who];
@@ -1179,6 +1206,7 @@ pub fn place_all(
     requires blank { specs.Blank maps.old × (length bytes.old ≡ length frames.old * 4096) }
     ensures sound { AllSound (take used.mods progs.now) (take used.mods pages.now) maps.new frames.new bytes.new }
     ensures long { length maps.new ≡ length maps.old }
+    ensures filled { result ≡ true → specs.AllFilled used.mods progs.now parts.now pieces.now code.now maps.new bytes.new }
 {
     let shown = &progs[..used.mods];
     let sizes = &pages[..used.mods];
@@ -1199,8 +1227,8 @@ pub fn run_first(
     code: &[u8], ends: &[u32], elses: &[u32], externs: &[Extern], bfuncs: &[BuiltFunction], sites: &[Site], built_pieces: &[BuiltPiece],
     funcs: &[Func], globals: &mut [u32], progs: &[Program], parts: &[Part], pages: &mut [usize], bridges: &[Bridge], modules: &[Module],
     places: &[Place], counts: &mut [Count], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], texts: &[u8],
-    names: &[Name], slots: &[usize], known: Known, hosts: &[Host], host_names: &[u32], functions: &[Function], shapes: &[Shape],
-    numbers: &[usize], kinds_at: &[usize], kinds: &[Kind], offered: &[Offer], allowed: &[Allow], used: Used, marks: &mut [usize],
+    names: &[Name], slots: &[usize], known: Known, hosts: &[Host], host_names: &[u32], functions: &[Function], firsts: &[usize],
+    nexts: &[usize], shapes: &[Shape], numbers: &[usize], kinds_at: &[usize], kinds: &[Kind], offered: &[Offer], allowed: &[Allow], used: Used, marks: &mut [usize],
     pieces: &mut [BridgePiece], jobs: &mut [Carried], stage: &mut [u8], stack: &mut [u32], calls: &mut [Running], locals: &mut [u32],
     areas: &mut [Area], acts: &mut [Act], path: &mut [Open], who: usize, func: usize, given: usize, second: u32, left: &mut usize,
 ) -> Option<Turn>
@@ -1213,6 +1241,7 @@ pub fn run_first(
         specs.Index used known texts.now names.now slots.now functions.now shapes.now numbers.now kinds_at.now (length kinds.now)
             offered.now (length hosts.now) host_names.now
     }
+    requires chained { Chained used.offers functions.now firsts.now nexts.now }
     requires sound { AllSound (take used.mods progs.now) (take used.mods pages.old) maps.old frames.old bytes.old }
 {
     // The loop's own tables are the caller's, so their sizes are asked for here.
@@ -1235,8 +1264,8 @@ pub fn run_first(
     }
     Some(drive(
         &code[..used.code], &ends[..used.code], &elses[..used.code], &funcs[..used.funcs], &hosts[..used.hosts], &host_names[..used.hosts],
-        &progs[..mods], &modules[..mods], &places[..mods], &functions[..used.offers], &shapes[..used.offers], allowed,
-        &numbers[..used.offers], &mut counts[..mods], second, &bridges[..mods], &kinds[..used.kinds], &kinds_at[..used.offers],
+        &progs[..mods], &modules[..mods], &places[..mods], &functions[..used.offers], firsts, &nexts[..used.offers],
+        &shapes[..used.offers], allowed, &numbers[..used.offers], &mut counts[..mods], second, &bridges[..mods], &kinds[..used.kinds], &kinds_at[..used.offers],
         &mut pages[..mods], &mut maps[..used.maps], frames, bytes, &mut marks[..mods], pieces, jobs, stage, &mut globals[..used.globals],
         stack, calls, locals, areas, acts, &mut n, path, &mut depth, left,
     ))
@@ -1252,8 +1281,8 @@ pub fn load_all(
     pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module], places: &mut [Place], counts: &mut [Count],
     func_names: &mut [u32], extern_names: &mut [u32], site_names: &mut [u32], texts: &mut [u8], names: &mut [Name], slots: &mut [usize],
     known: &mut Known, func_at: &mut [usize], extern_at: &mut [usize], host_at: &mut [usize], hosts: &mut [Host], host_names: &mut [u32],
-    functions: &mut [Function], shapes: &mut [Shape], numbers: &mut [usize], kinds_at: &mut [usize], kinds: &mut [Kind],
-    offered: &mut [Offer], notes: &mut [Note], notes_n: &mut usize,
+    functions: &mut [Function], firsts: &mut [usize], nexts: &mut [usize], shapes: &mut [Shape], numbers: &mut [usize],
+    kinds_at: &mut [usize], kinds: &mut [Kind], offered: &mut [Offer], notes: &mut [Note], notes_n: &mut usize,
 ) -> Option<Used>
     requires names { specs.Names known.old texts.old names.old slots.old }
     ensures shelf {
@@ -1267,6 +1296,7 @@ pub fn load_all(
             specs.Index used known.new texts.new names.new slots.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new)
                 offered.new (length hosts.new) host_names.new
     }
+    ensures chained { (used : _) → result ≡ Some used → Chained used.offers functions.new firsts.new nexts.new }
     ensures patched {
         (used : _) → result ≡ Some used →
             specs.AllPatched used.mods progs.new parts.new sites.new site_names.new func_names.new host_names.new code.new
@@ -1275,6 +1305,7 @@ pub fn load_all(
         (used : _) → result ≡ Some used →
             AllSound (take used.mods progs.new) (take used.mods pages.new) maps.new frames.new bytes.new
     }
+    ensures filled { (used : _) → result ≡ Some used → specs.AllFilled used.mods progs.new parts.new pieces.new code.new maps.new bytes.new }
 {
     if ends.len() != code.len() || elses.len() != code.len() || bfuncs.len() != funcs.len() || offered.len() != names.len() {
         return None;
@@ -1306,6 +1337,10 @@ pub fn load_all(
     ) {
         return None;
     }
+    // The functions are all there, so those of one name can be chained for the gate.
+    if !chain(&functions[..used.offers], firsts, nexts) {
+        return None;
+    }
     if !place_all(
         code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, progs, parts, pages, bridges, modules, places, counts, maps,
         frames, bytes, used,
@@ -1318,17 +1353,20 @@ pub fn load_all(
 /// Where a call of `name` goes, as the gate says. It is what `offered` says: a name that two modules offer goes nowhere. The image asks
 /// the gate itself, at each call. This is here for what it proves.
 #[total]
-pub fn goes_to(caller: usize, name: u32, places: &[Place], functions: &[Function], offered: &[Offer], used: Used) -> Found
+pub fn goes_to(
+    caller: usize, name: u32, places: &[Place], functions: &[Function], firsts: &[usize], nexts: &[usize], offered: &[Offer], used: Used,
+) -> Found
     requires says {
         (name : ℕ) (o : _) → get_elem? offered.now name ≡ Some o → specs.Says functions.now used.offers name o
     }
     requires owned { (i : ℕ) (f : _) → i < used.offers → get_elem? functions.now i ≡ Some f → f.owner < used.mods }
     requires room { (used.mods ≤ length places.now) × (used.offers ≤ length functions.now) × specs.AllOpen used.mods places.now }
+    requires chained { Chained used.offers functions.now firsts.now nexts.now }
     ensures several { get_elem? offered.now name ≡ Some types.Several → (i : ℕ) → result ≢ One i }
     ensures one {
         caller < used.mods → (i : ℕ) → get_elem? offered.now name ≡ Some (types.One i) → result ≡ One i
     }
     ensures nobody { get_elem? offered.now name ≡ Some types.Nobody → result ≡ Nothing }
 {
-    find_function(&places[..used.mods], &functions[..used.offers], caller, name)
+    lookup(&places[..used.mods], &functions[..used.offers], firsts, &nexts[..used.offers], caller, name)
 }

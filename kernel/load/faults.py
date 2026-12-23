@@ -118,25 +118,39 @@ FAULTS = [
     ("the data goes into module 0", "        match write(who, pg,", "        match write(0, pg,"),
     ("the data goes through the map of module 0", "write(who, pg, &mut maps[p.map_at..end]", "write(who, pg, &mut maps[0..p.map_len]"),
     ("module 1 isn't linked", "    let mut who = 1usize;\n    while who < used.mods {\n        if !name_calls", "    let mut who = 2usize;\n    while who < used.mods {\n        if !name_calls"),
+    ("the functions of one name aren't chained", "    if !chain(&functions[..used.offers], firsts, nexts) {\n        return None;\n    }\n", ""),
+    ("it goes on when they can't be chained", "    if !chain(&functions[..used.offers], firsts, nexts) {\n        return None;\n    }\n", "    chain(&functions[..used.offers], firsts, nexts);\n"),
+    ("only the native module's functions are chained", "if !chain(&functions[..used.offers]", "if !chain(&functions[..1]"),
     ("the bridges' marks aren't set", "    rest(&bridges[..mods], &mut marks[..mods]);\n", ""),
-]
-
-UNSEEN = [
+    # What the globals and the memory hold at first.
     ("the globals keep what was there", "    first_values(&code[old.code..old.code + len], b.globals_at, globals, old.globals, b.globals);\n", ""),
     ("nothing is copied of a piece of data", "&code[from..from + piece.len]", "&code[from..from]"),
-    ("a function of module 0 for a name that nobody offers gives nothing", "params, host.returns, functions", "params, false, functions"),
     ("the data is that of the first module", "        let from = p.code_at + piece.at;", "        let from = piece.at;"),
-    # All of it.
-    ("the bridge is never larger than 16 KB", "    if end > top - 24576 && end <= base {", "    if end > top - 8192 && end <= base {"),
-    ("a refused module's numbers aren't said", "            _ => return Linked::Unknown(name),", "            _ => return Linked::Unknown(0),"),
     ("the data goes a byte too far", "bytes, piece.to as usize, &code", "bytes, piece.to as usize + 1, &code"),
-    ("a buffer is said to be a text", "        Kind::Bytes\n    } else if", "        Kind::Text\n    } else if"),
     ("the last caller's line sets the kinds", "        if rank(now) != 0 && rank(now) != rank(kind) {\n            is_other = true;\n        } else if", "        if"),
     ("what a function gives is what it takes", "    shapes[i] = Shape { params, returns, writes: false };", "    shapes[i] = Shape { params, returns: true, writes: false };"),
     ("a function that isn't exported is offered", "        if f.is_exported {", "        {"),
     ("an exported function isn't offered", "        if f.is_exported {", "        if f.is_exported && i > 0 {"),
     ("the module has another name", "    modules[who] = Module { name, state", "    modules[who] = Module { name: 0, state"),
     ("a module may make no call", "level: Level::Open, budget: 0", "level: Level::Hard, budget: 0"),
+    ("the first values are read from the first module's bytes", "first_values(&code[old.code..old.code + len],", "first_values(&code[0..len],"),
+    ("the first values go over those of the first module", "globals, old.globals, b.globals);", "globals, 0, b.globals);"),
+    ("the last global gets no value", "globals, old.globals, b.globals);", "globals, old.globals, if b.globals > 0 { b.globals - 1 } else { 0 });"),
+    ("the first piece of data isn't placed", "    let mut i = 0usize;\n    while i < q.pieces_len {", "    let mut i = 1usize;\n    while i < q.pieces_len {"),
+    ("the last piece of data isn't placed", "while i < q.pieces_len {", "while i + 1 < q.pieces_len {"),
+    ("a piece without room is passed over", "            Wrote::Done => {}\n            _ => return false,", "            _ => {}"),
+    ("the data of module 1 isn't placed", "    let mut who = 1usize;\n    while who < used.mods {\n        if !place_data", "    let mut who = 2usize;\n    while who < used.mods {\n        if !place_data"),
+    ("a function is offered with the number of the first", "match offer(who, id, i,", "match offer(who, id, 0,"),
+    ("a function without a result is offered as one with it", "f.params as u32, f.returns, functions", "f.params as u32, true, functions"),
+    ("a module that can't offer all goes on without the rest", "                None => return false,\n            }\n        }\n        i += 1;", "                None => return true,\n            }\n        }\n        i += 1;"),
+]
+
+UNSEEN = [
+    ("a function of module 0 for a name that nobody offers gives nothing", "params, host.returns, functions", "params, false, functions"),
+    # All of it.
+    ("the bridge is never larger than 16 KB", "    if end > top - 24576 && end <= base {", "    if end > top - 8192 && end <= base {"),
+    ("a refused module's numbers aren't said", "            _ => return Linked::Unknown(name),", "            _ => return Linked::Unknown(0),"),
+    ("a buffer is said to be a text", "        Kind::Bytes\n    } else if", "        Kind::Text\n    } else if"),
 ]
 
 

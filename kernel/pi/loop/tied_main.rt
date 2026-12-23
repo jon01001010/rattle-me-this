@@ -22,6 +22,7 @@ fn main() {
     let mut places = vec![Place::Fenced; 8];
     let mut functions = vec![Function { owner: 0, name: 0 }; 32];
     let mut shapes = vec![Shape { params: 0, returns: false, writes: false }; 32];
+    let (mut firsts, mut nexts) = (vec![0usize; 64], vec![0usize; 32]);
     let mut allowed = vec![Allow { who: 0, name: 0 }; 1];
     let mut numbers = vec![0usize; 32];
     let mut counts = vec![Count { second: 0, calls: 0 }; 8];
@@ -45,7 +46,7 @@ fn main() {
     let mut stage = vec![0u8; 16384];
     let pools = Pools {
         code: &mut code, ends: &mut ends, elses: &mut elses, funcs: &mut funcs, hosts: &mut hosts, names: &mut names, progs: &mut progs,
-        modules: &mut modules, places: &mut places, functions: &mut functions, shapes: &mut shapes, allowed: &mut allowed,
+        modules: &mut modules, places: &mut places, functions: &mut functions, firsts: &mut firsts, nexts: &mut nexts, shapes: &mut shapes, allowed: &mut allowed,
         numbers: &mut numbers, counts: &mut counts, pages: &mut pages, maps: &mut maps, frames: &mut frames, bytes: &mut bytes,
         globals: &mut globals, stack: &mut stack, calls: &mut calls, locals: &mut locals, areas: &mut areas, acts: &mut acts,
         path: &mut path, bridges: &mut bridges, kinds: &mut kinds, kinds_at: &mut kinds_at, used: &mut used, pieces: &mut pieces,

@@ -23,6 +23,7 @@ clamp_Count counts[MODS];
 uint64_t pages[MODS];
 whole_Bridge bridges[MODS];
 gate_Function functions[OFFERS];
+uint64_t name_first[NAMES + 1], name_next[OFFERS];
 route_Shape shapes[OFFERS];
 uint64_t numbers[OFFERS], kinds_at[OFFERS];
 bridge_Kind kinds[KINDS];
@@ -288,6 +289,8 @@ void load_all(void) {
     sync();
     for (uint64_t i = 0; i < carried_count; i++) load_one(&carried[i]);
     for (size_t who = 1; who < mods_n; who++) link_one(who);
+    /* Every function is there now, so those of one name are chained. Whatever adds or removes one later has to do this again. */
+    if (!gate_index(REF(gate_Function, functions, offers_n), MUT(usize, name_first, NAMES + 1), MUT(usize, name_next, OFFERS))) refuse("too many functions or names", NULL, 0);
     for (size_t who = 1; who < mods_n; who++) place_data(who);
     for (size_t who = 1; who < mods_n; who++) {
         struct module* m = &mods[who];

@@ -7,6 +7,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.built.types use Extern, Piece, Site, Function as BuiltFunction
 from Rattle.bridge.types use Kind
 from Rattle.clamp.types use Count
+from Rattle.gate.specs use Chained, Indexed
 from Rattle.gate.types use Function, Place
 from Rattle.load.crate.proofs.Lists use part_at, part_length, part_past, part_same
 from Rattle.load.crate.proofs.Sounds use blank_sound
@@ -28,6 +29,36 @@ in_take n xs i x at =
 -- A part of a pool that is among the first `n` entries is a part of those.
 pub part_take : {A : Type 0} (xs : List A) (n lo m : ℕ) → lo + m ≤ n → part (take n xs) lo m ≡ part xs lo m
 part_take xs n lo m inside = part_same xs (take n xs) lo m (λ i _ high. at_take xs n i (omega only (high, inside)))
+
+-- The first `n` functions are chained in the whole tables, and so in tables that end after them.
+pub chained_first : (n : ℕ) (functions : List Function) (firsts nexts : List ℕ) → n ≤ length functions → Chained n functions firsts nexts →
+    Indexed (take n functions) firsts (take n nexts)
+chained_first n functions firsts nexts room it =
+    subst (λ m. Chained m (take n functions) firsts (take n nexts)) (sym (length-take_of_le n functions room)) (record {
+      heads = λ name v at.
+        let p = it.heads name v at in
+        (p.0, (λ j f is at_j. p.1 j f is (in_take n functions j f at_j).1), λ j f low high at_j. p.2 j f low high (in_take n functions j f at_j).1);
+      links = λ i v f low at at_i.
+        let p = it.links i v f low (in_take n nexts i v at).1 (in_take n functions i f at_i).1 in
+        (p.0, (λ j g is at_j. p.1 j g is (in_take n functions j g at_j).1), λ j g low' high at_j. p.2 j g low' high (in_take n functions j g at_j).1);
+      inside = λ i f low at. it.inside i f low (in_take n functions i f at).1;
+      room = omega only (length-take_of_le n nexts it.room) })
+
+-- And the other way round: what `gate::index` did with the first `n` functions holds of them in the whole table.
+pub chained_whole : (n : ℕ) (functions : List Function) (firsts nexts : List ℕ) → n ≤ length functions →
+    Indexed (take n functions) firsts nexts → Chained n functions firsts nexts
+chained_whole n functions firsts nexts room got =
+    let it = subst (λ m. Chained m (take n functions) firsts nexts) (length-take_of_le n functions room) got in
+    let into = λ (j : ℕ) (low : j < n). at_take functions n j low in
+    record {
+      heads = λ name v at.
+        let p = it.heads name v at in
+        (p.0, (λ j f is at_j. p.1 j f is (into j (omega only (is, p.0)) ∙ at_j)), λ j f low high at_j. p.2 j f low high (into j high ∙ at_j));
+      links = λ i v f low at at_i.
+        let p = it.links i v f low at (into i low ∙ at_i) in
+        (p.0, (λ j g is at_j. p.1 j g is (into j (omega only (is, p.0, low)) ∙ at_j)), λ j g low' high at_j. p.2 j g low' high (into j (omega only (high, low)) ∙ at_j));
+      inside = λ i f low at. it.inside i f low (into i low ∙ at);
+      room = it.room }
 
 mod _ (u : Used) (progs : List Program) (parts : List Part) (pages : List ℕ) (bridges : List Bridge) (places : List Place)
     (fs : List Func) (bs : List BuiltFunction) (es : List Extern) (ss : List Site) (ds : List Piece) (a b c d e f g : ℕ)
@@ -77,11 +108,12 @@ mod _ (u : Used) (progs : List Program) (parts : List Part) (pages : List ℕ) (
 
   -- WHAT THE LOOP ASKS OF THE TABLES IS SO.
   pub tables : (k : Known) (texts : List ℕ) (names : List Name) (slots : List ℕ) (functions : List Function) (shapes : List Shape)
-      (numbers kinds_at : List ℕ) (nkinds : ℕ) (offered : List Offer) (hosts : List Host) (host_names : List ℕ) (modules : List Module) (counts : List Count) →
-      Index u k texts names slots functions shapes numbers kinds_at nkinds offered (length hosts) host_names → f ≡ length modules → g ≡ length counts →
+      (numbers kinds_at : List ℕ) (nkinds : ℕ) (offered : List Offer) (hosts : List Host) (host_names : List ℕ) (modules : List Module) (counts : List Count)
+      (firsts nexts : List ℕ) → Index u k texts names slots functions shapes numbers kinds_at nkinds offered (length hosts) host_names →
+      Chained u.offers functions firsts nexts → f ≡ length modules → g ≡ length counts →
       Tables (take u.funcs fs) (take u.hosts hosts) (take u.hosts host_names) (take u.mods progs) (take u.mods modules) (take u.mods places)
-        (take u.offers functions) (take u.offers shapes) (take u.offers numbers) (length (take u.mods counts))
-  tables k texts names slots functions shapes numbers kinds_at nkinds offered hosts host_names modules counts index lm lc =
+        (take u.offers functions) firsts (take u.offers nexts) (take u.offers shapes) (take u.offers numbers) (length (take u.mods counts))
+  tables k texts names slots functions shapes numbers kinds_at nkinds offered hosts host_names modules counts firsts nexts index chained lm lc =
       let t = index.table.room in
       record {
         named = omega only (length-take u.hosts hosts, length-take u.hosts host_names, index.long.2);
@@ -90,6 +122,7 @@ mod _ (u : Used) (progs : List Program) (parts : List Part) (pages : List ℕ) (
         shaped = omega only (length-take u.offers functions, length-take u.offers shapes, t.1);
         numbered = omega only (length-take u.offers functions, length-take u.offers numbers, t.2);
         loaded = omega only (length-take u.mods progs, length-take u.mods modules, it.slots, lm);
+        indexed = chained_first u.offers functions firsts nexts t.0 chained;
         laid = λ m p at.
           let old = in_take u.mods progs m p at in
           let q = part_of_it m old.0 in

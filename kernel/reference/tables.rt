@@ -1,16 +1,27 @@
 // The checks of NEos's tests/test_ktables.c, with the proven registry and gate. It prints a line for each, and exits with 0 if all pass.
 use clamp::{Clamp, Level};
-use gate::{accept, find, Found, Function, Place};
+use gate::{accept, find, index, lookup, Found, Function, Place};
 use registry::{add_function, add_module, make_ready, remove_module, Added, Module, State, NOBODY};
 use std::process::ExitCode;
 
 const MODULES: usize = 1000;
 const EACH: u32 = 7; // Six of its own, and one that every module has.
-const COMMON: u32 = 4000000;
+const COMMON: u32 = 9999;
 const SYSTEM: u32 = 7;
 
 #[derive(Drop)]
-struct Tables { modules: Vec<Module>, places: Vec<Place>, functions: Vec<Function>, at: Vec<usize> }
+struct Tables { modules: Vec<Module>, places: Vec<Place>, functions: Vec<Function>, at: Vec<usize>, first: Vec<usize>, next: Vec<usize> }
+
+// The plain search, which the lookup over the chain of one name has to agree with.
+fn find_both(t: &Tables, caller: usize, name: u32) -> Found {
+    let plain = find(&t.places, &t.functions, caller, name);
+    match (plain, lookup(&t.places, &t.functions, &t.first, &t.next, caller, name)) {
+        (Found::One(a), Found::One(b)) => assert!(a == b),
+        (Found::Nothing, Found::Nothing) | (Found::Several, Found::Several) => {}
+        _ => panic!("the lookup and the plain search differ"),
+    }
+    plain
+}
 
 fn name(i: usize, j: u32) -> u32 { if j == EACH - 1 { COMMON } else { i as u32 * 10 + j } }
 
@@ -24,7 +35,7 @@ fn add(t: &mut Tables, i: usize, trusted: bool) -> bool {
         j += 1;
     }
     if trusted { accept(&mut t.places, id, SYSTEM); }
-    make_ready(&mut t.modules, id)
+    index(&t.functions, &mut t.first, &mut t.next) && make_ready(&mut t.modules, id)
 }
 
 fn all_found(t: &Tables, from: usize, step: usize) -> bool {
@@ -32,7 +43,7 @@ fn all_found(t: &Tables, from: usize, step: usize) -> bool {
     while i < MODULES {
         let mut j = 0;
         while j < EACH - 1 {
-            match find(&t.places, &t.functions, t.at[from], name(i, j)) {
+            match find_both(t, t.at[from], name(i, j)) {
                 Found::One(f) => if t.functions[f].owner != t.at[i] { return false; },
                 _ => return false,
             }
@@ -45,7 +56,7 @@ fn all_found(t: &Tables, from: usize, step: usize) -> bool {
 
 fn remove(t: &mut Tables, i: usize) -> bool {
     let id = t.at[i];
-    remove_module(&mut t.modules, &mut t.places, &mut t.functions, id)
+    remove_module(&mut t.modules, &mut t.places, &mut t.functions, id) && index(&t.functions, &mut t.first, &mut t.next)
 }
 
 fn check(what: &str, ok: bool, fails: &mut u8) {
@@ -59,13 +70,14 @@ fn main() -> ExitCode {
     let mut t = Tables {
         modules: vec![free; MODULES], places: vec![Place::Fenced; MODULES],
         functions: vec![Function { owner: NOBODY, name: 0 }; MODULES * EACH as usize], at: vec![0; MODULES],
+        first: vec![0; COMMON as usize + 1], next: vec![0; MODULES * EACH as usize],
     };
     let mut ok = true;
     let mut i = 0;
     while i < MODULES { ok = ok && add(&mut t, i, true); i += 1; }
     check("1000 modules and 7000 functions registered, and both tables are full", ok, &mut fails);
     check("every function found", all_found(&t, 0, 1), &mut fails);
-    check("a name that all have is refused", matches!(find(&t.places, &t.functions, 0, COMMON), Found::Several), &mut fails);
+    check("a name that all have is refused", matches!(find_both(&t, 0, COMMON), Found::Several), &mut fails);
     let clamp = Clamp { level: Level::Open, budget: 0 };
     check("a module twice is refused", matches!(add_module(&mut t.modules, &mut t.places, 7, clamp), Added::Taken), &mut fails);
     check("no room for another", matches!(add_module(&mut t.modules, &mut t.places, 99999, clamp), Added::Full), &mut fails);
@@ -78,15 +90,15 @@ fn main() -> ExitCode {
     i = 0;
     while i < MODULES { ok = ok && remove(&mut t, i); i += 2; }
     check("half removed", ok, &mut fails);
-    check("a gone module's function is gone", matches!(find(&t.places, &t.functions, t.at[1], name(0, 0)), Found::Nothing), &mut fails);
+    check("a gone module's function is gone", matches!(find_both(&t, t.at[1], name(0, 0)), Found::Nothing), &mut fails);
     check("a gone module gets no function", matches!(add_function(&t.modules, &mut t.functions, t.at[0], 5), Added::NoSuchModule), &mut fails);
     check("the other half still found", all_found(&t, 1, 2), &mut fails);
     ok = true;
     i = 0;
     while i < MODULES { ok = ok && add(&mut t, i, i != 0); i += 2; }
     check("registered again, in the same slots", ok, &mut fails);
-    check("the one that nobody accepted isn't found", matches!(find(&t.places, &t.functions, t.at[1], name(0, 0)), Found::Nothing), &mut fails);
-    check("and finds nothing, not even its own", matches!(find(&t.places, &t.functions, t.at[0], name(0, 0)), Found::Nothing), &mut fails);
+    check("the one that nobody accepted isn't found", matches!(find_both(&t, t.at[1], name(0, 0)), Found::Nothing), &mut fails);
+    check("and finds nothing, not even its own", matches!(find_both(&t, t.at[0], name(0, 0)), Found::Nothing), &mut fails);
     accept(&mut t.places, t.at[0], SYSTEM);
     check("once accepted, all found again", all_found(&t, 0, 1), &mut fails);
     ok = true;

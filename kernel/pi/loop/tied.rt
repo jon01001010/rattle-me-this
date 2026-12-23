@@ -5,7 +5,7 @@
 // The loop and everything that it decides with are the proven crates. This file is not proven: it fills the tables and reads the answers.
 use bridge::{Kind, Piece};
 use clamp::{Clamp, Count, Level};
-use gate::{Function, Place};
+use gate::{index, Function, Place};
 use machine::{link, Func, Host, Running};
 use memory::{read_byte, Frame};
 use registry::{Module, State};
@@ -39,7 +39,7 @@ fn no(refusal: Refusal) -> &'static [u8] {
 pub struct Pools<'a> {
     pub code: &'a mut [u8], pub ends: &'a mut [u32], pub elses: &'a mut [u32], pub funcs: &'a mut [Func], pub hosts: &'a mut [Host],
     pub names: &'a mut [u32], pub progs: &'a mut [Program], pub modules: &'a mut [Module], pub places: &'a mut [Place],
-    pub functions: &'a mut [Function], pub shapes: &'a mut [Shape], pub allowed: &'a mut [Allow], pub numbers: &'a mut [usize],
+    pub functions: &'a mut [Function], pub firsts: &'a mut [usize], pub nexts: &'a mut [usize], pub shapes: &'a mut [Shape], pub allowed: &'a mut [Allow], pub numbers: &'a mut [usize],
     pub counts: &'a mut [Count], pub pages: &'a mut [usize], pub maps: &'a mut [Option<usize>], pub frames: &'a mut [Frame],
     pub bytes: &'a mut [u8], pub globals: &'a mut [u32], pub stack: &'a mut [u32], pub calls: &'a mut [Running],
     pub locals: &'a mut [u32], pub areas: &'a mut [Area], pub acts: &'a mut [Act], pub path: &'a mut [Open],
@@ -151,6 +151,8 @@ impl<'a> World<'a> {
         }
         self.kinds += params as usize;
         self.offers += 1;
+        // The functions of one name are chained anew.
+        index(&self.p.functions[..self.offers], self.p.firsts, self.p.nexts);
     }
 
     // Says what a number of the function that was offered last is: a text, bytes, or room to write in.
@@ -163,7 +165,8 @@ impl<'a> World<'a> {
         turn(
             &self.p.code[..self.code], &self.p.ends[..self.code], &self.p.elses[..self.code], &self.p.funcs[..self.funcs],
             &self.p.hosts[..self.hosts], &self.p.names[..self.hosts], &self.p.progs[..self.mods], &self.p.modules[..self.mods],
-            &self.p.places[..self.mods], &self.p.functions[..self.offers], &self.p.shapes[..self.offers], &self.p.allowed[..0],
+            &self.p.places[..self.mods], &self.p.functions[..self.offers], self.p.firsts, &self.p.nexts[..self.offers],
+            &self.p.shapes[..self.offers], &self.p.allowed[..0],
             &self.p.numbers[..self.offers], &mut self.p.counts[..self.mods], 7, &self.p.bridges[..self.mods],
             &self.p.kinds[..self.kinds], &self.p.kinds_at[..self.offers], &mut self.p.pages[..self.mods],
             &mut self.p.maps[..self.maps], self.p.frames, self.p.bytes, &mut self.p.used[..self.mods], self.p.pieces, self.p.jobs,
@@ -176,7 +179,8 @@ impl<'a> World<'a> {
         drive(
             &self.p.code[..self.code], &self.p.ends[..self.code], &self.p.elses[..self.code], &self.p.funcs[..self.funcs],
             &self.p.hosts[..self.hosts], &self.p.names[..self.hosts], &self.p.progs[..self.mods], &self.p.modules[..self.mods],
-            &self.p.places[..self.mods], &self.p.functions[..self.offers], &self.p.shapes[..self.offers], &self.p.allowed[..0],
+            &self.p.places[..self.mods], &self.p.functions[..self.offers], self.p.firsts, &self.p.nexts[..self.offers],
+            &self.p.shapes[..self.offers], &self.p.allowed[..0],
             &self.p.numbers[..self.offers], &mut self.p.counts[..self.mods], 7, &self.p.bridges[..self.mods],
             &self.p.kinds[..self.kinds], &self.p.kinds_at[..self.offers], &mut self.p.pages[..self.mods],
             &mut self.p.maps[..self.maps], self.p.frames, self.p.bytes, &mut self.p.used[..self.mods], self.p.pieces, self.p.jobs,
@@ -336,7 +340,7 @@ impl<'a> World<'a> {
             let called = call_in(
                 &self.p.funcs[..self.funcs], &self.p.hosts[..self.hosts], &self.p.names[..self.hosts], &self.p.progs[..self.mods],
                 &self.p.modules[..self.mods], &self.p.places[..self.mods], &self.p.functions[..self.offers],
-                &self.p.shapes[..self.offers], &self.p.allowed[..0], &self.p.numbers[..self.offers], &mut self.p.counts[..self.mods], 7,
+                self.p.firsts, &self.p.nexts[..self.offers], &self.p.shapes[..self.offers], &self.p.allowed[..0], &self.p.numbers[..self.offers], &mut self.p.counts[..self.mods], 7,
                 &self.p.bridges[..self.mods], &self.p.pages[..self.mods], &mut self.p.maps[..self.maps], self.p.frames, self.p.bytes,
                 &mut self.p.used[..self.mods], self.p.pieces, self.p.jobs, self.p.stage, self.p.stack, self.p.calls, self.p.locals,
                 self.p.acts, &mut self.n, self.p.path, &mut self.depth, own, name, args, is_text, total,

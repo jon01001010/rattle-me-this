@@ -11,12 +11,13 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.route.specs use Granted, Involves, Listed
 from Rattle.route.types use Allow, Open, Shape
 
-from Rattle.gate.specs use Reaches, Together
+from Rattle.gate.specs use Indexed, Reaches, Together
 from Rattle.gate.types use Function, Place
+from Rattle.registry.specs use without
 from Rattle.registry.types use Module, Ready
 from Rattle.clamp.types use Count, Go
 from Rattle.route.crate.needs use
-    declare-in_bounds-shapes-goal, is_listed-returns-clause-no-goal, route-in_bounds-functions-goal,
+    declare-in_bounds-shapes-goal, declare-returns-clause-indexed-goal, remove-returns-clause-indexed-goal, is_listed-returns-clause-no-goal, route-in_bounds-functions-goal,
     route-in_bounds-modules-goal, route-in_bounds-shapes-goal, route-returns-clause-others-goal,
     route-returns-clause-to-goal
 
@@ -30,20 +31,20 @@ is_listed-returns-clause-no known _ listed =
 
 pub route-in_bounds-functions {𝓁} : route-in_bounds-functions-goal {𝓁}
 route-in_bounds-functions known =
-    let r = known.find.ensures.one known.in-One.field-0 known.in-One.is in
+    let r = known.lookup.ensures.one known.in-One.field-0 known.in-One.is in
     at_bound known.args.functions.now known.in-One.field-0 r.0.1
 
 pub route-in_bounds-shapes {𝓁} : route-in_bounds-shapes-goal {𝓁}
 route-in_bounds-shapes known =
-    let r = known.find.ensures.one known.in-One.field-0 known.in-One.is in
-    omega only (at_bound known.args.functions.now known.in-One.field-0 r.0.1, known.requires.2)
+    let r = known.lookup.ensures.one known.in-One.field-0 known.in-One.is in
+    omega only (at_bound known.args.functions.now known.in-One.field-0 r.0.1, known.requires.unnamed-1.2)
 
 pub route-in_bounds-modules {𝓁} : route-in_bounds-modules-goal {𝓁}
 route-in_bounds-modules known =
-    let r = known.find.ensures.one known.in-One.field-0 known.in-One.is in
+    let r = known.lookup.ensures.one known.in-One.field-0 known.in-One.is in
     let same : r.0.0 ≡ known.element-functions.value = grind only (r.0.1, known.element-functions.is) in
     let inside : r.0.0.owner < length known.args.places.now = at_bound known.args.places.now r.0.0.owner r.0.3.2 in
-    grind only (same, inside, known.requires.0)
+    grind only (same, inside, known.requires.unnamed-1.0)
 
 pub route-returns-clause-others {𝓁} : route-returns-clause-others-goal {𝓁}
 route-returns-clause-others known j differs =
@@ -56,7 +57,7 @@ declare-in_bounds-shapes known =
 
 pub route-returns-clause-to {𝓁} : route-returns-clause-to-goal {𝓁}
 route-returns-clause-to known i is =
-    let r = known.find.ensures.one known.in-One.field-0 known.in-One.is in
+    let r = known.lookup.ensures.one known.in-One.field-0 known.in-One.is in
     let changes : known.if-writes.changes_another ≡ known.element-shapes.value.writes && not (eqb known.element-functions.value.owner known.args.caller) =
           elim known.if-writes.branch
             [ inl way ↦ elim way.if-owner-caller.branch
@@ -83,3 +84,59 @@ route-returns-clause-to known i is =
       | inr (inl way) ↦ absurd (grind only (is, way.value-is))
       | inr (inr (inl way)) ↦ absurd (grind only (is, way.value-is))
       | inr (inr (inr way)) ↦ absurd (grind only (is, way.value-is)) ]
+
+
+-- Chaining the functions anew can't fail while each has a name that `first` has an entry for.
+again : (chained : Bool) (functions : List Function) (first next first' next' : List ℕ) → length functions ≤ length next →
+    ((i : ℕ) (f : Function) → get_elem? functions i ≡ Some f → f.name < length first) → (chained ≡ true → Indexed functions first' next') →
+    (chained ≡ false → (length next < length functions) ⊎ ((i : ℕ) × (f : Function) × (get_elem? functions i ≡ Some f) × (length first ≤ f.name))) →
+    Indexed functions first' next'
+again true functions first next first' next' room low good bad = good refl
+again false functions first next first' next' room low good bad = elim (bad refl) [
+    | inl short ↦ absurd (omega only (short, room))
+    | inr high ↦ absurd (omega only (high.3, low high.0 high.1 high.2))
+  ]
+
+-- Without a module's functions, each name still has its entry: a free slot has name 0.
+low_without : (id : ℕ) (was now : Option Function) (f : Function) (most : ℕ) → now ≡ without id was → now ≡ Some f →
+    ((g : Function) → was ≡ Some g → g.name < most) → f.name < most
+low_without id None now f most is some low = absurd (grind only (is, some))
+low_without id (Some g) now f most is some low =
+    let small = low g refl in
+    grind only (is, some, small)
+
+-- The same three tables, by other names.
+as_named : {functions functions' : List Function} {first first' next next' : List ℕ} → functions' ≡ functions → first' ≡ first → next' ≡ next →
+    Indexed functions first next → Indexed functions' first' next'
+as_named {functions} {functions'} {first} {first'} {next} {next'} a b c it =
+    subst (λ x. Indexed x first' next') (sym a) (subst (λ x. Indexed functions x next') (sym b) (subst (λ x. Indexed functions first x) (sym c) it))
+
+pub remove-returns-clause-indexed {𝓁} : remove-returns-clause-indexed-goal {𝓁}
+remove-returns-clause-indexed known =
+    let was = known.requires.indexed in
+    let gone = known.remove_module.ensures.gone known.if-not-remove_module.is in
+    as_named known.end-functions known.end-first known.end-next
+      (again known.index.result known.borrow-remove_module.new known.args.first.old known.args.next.old _ _
+        (omega only (known.borrow-remove_module.length, was.room))
+        (λ i f at. low_without known.args.id (get_elem? known.args.functions.old i) (get_elem? known.borrow-remove_module.new i) f _ (gone.3 i) at
+          (λ g at_g. was.inside i g (at_bound known.args.functions.old i at_g) at_g))
+        known.index.ensures.chained known.index.ensures.short)
+
+pub declare-returns-clause-indexed {𝓁} : declare-returns-clause-indexed-goal {𝓁}
+declare-returns-clause-indexed known =
+    let was = known.requires.indexed in
+    elim known.after-match-added.branch [
+      | inl way ↦
+          let a = known.add_function-added.ensures.at way.in-At.field-0 way.in-At.is in
+          as_named known.end-functions (known.end-first ∙ way.first-is) (known.end-next ∙ way.next-is)
+            (again way.index.result known.borrow-add_function.new known.args.first.old known.args.next.old _ _
+              (omega only (known.borrow-add_function.length, was.room))
+              (λ i f at. elim (at_set known.args.functions.old way.in-At.field-0 i _ (subst (λ fs. get_elem? fs i ≡ Some f) a.3 at)) [
+                  | inl new ↦ omega only (ap (λ g. g.name) new.1, known.if-name-len.is, known.len.ensures.value)
+                  | inr old ↦ was.inside i f (at_bound known.args.functions.old i old.1) old.1
+                ])
+              way.index.ensures.chained way.index.ensures.short)
+      | inr way ↦
+          as_named (known.end-functions ∙ known.add_function-added.ensures.refused (λ i at. grind only (at, way.in_default.is)))
+            (known.end-first ∙ way.first-is) (known.end-next ∙ way.next-is) was
+    ]

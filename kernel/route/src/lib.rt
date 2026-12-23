@@ -7,11 +7,12 @@
 #![targets("x86_64-linux")]
 
 ghost { from native.List use get_elem?, set };
+ghost { from Rattle.gate.specs use Indexed };
 ghost { from Rattle.gate.types use Domain };
 ghost { from Rattle.registry.types use At };
 
 use clamp::{admit, enter, leave, Answer, Call, Count};
-use gate::{accept, find, Found, Function, Place};
+use gate::{accept, index, lookup, Found, Function, Place};
 use registry::{add_function, remove_module, Added, Module, State};
 
 /// What a function takes and does. The table of these goes beside the table of functions, slot for slot.
@@ -80,13 +81,14 @@ pub fn is_listed(allowed: &[Allow], who: usize, name: u32) -> bool
 /// Decides where a call goes, and counts it if it may go.
 #[total]
 pub fn route(
-    modules: &[Module], places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], counts: &mut [Count],
-    second: u32, caller: usize, name: u32, given: u32,
+    modules: &[Module], places: &[Place], functions: &[Function], first: &[usize], next: &[usize], shapes: &[Shape],
+    allowed: &[Allow], counts: &mut [Count], second: u32, caller: usize, name: u32, given: u32,
 ) -> Routed
     requires {
         (length modules.now ≡ length places.now) × (length modules.now ≡ length counts.old)
             × (length functions.now ≡ length shapes.now)
     }
+    requires indexed { Indexed functions.now first.now next.now }
     ensures to {
         (i : ℕ) → result ≡ types.To i →
             specs.Granted modules.now places.now functions.now shapes.now allowed.now counts.old second caller name given i
@@ -102,7 +104,7 @@ pub fn route(
     if caller >= modules.len() {
         return Routed::No(Refusal::Nothing);
     }
-    let i = match find(places, functions, caller, name) {
+    let i = match lookup(places, functions, first, next, caller, name) {
         Found::One(i) => i,
         Found::Several => return Routed::No(Refusal::Several),
         Found::Nothing => return Routed::No(Refusal::Nothing),
@@ -140,13 +142,14 @@ pub fn route(
 /// Routes a call, and notes it as open if it may go. The list of open calls grows in no other way.
 #[total]
 pub fn send(
-    modules: &[Module], places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], counts: &mut [Count],
-    second: u32, path: &mut [Open], depth: &mut u32, caller: usize, name: u32, given: u32,
+    modules: &[Module], places: &[Place], functions: &[Function], first: &[usize], next: &[usize], shapes: &[Shape],
+    allowed: &[Allow], counts: &mut [Count], second: u32, path: &mut [Open], depth: &mut u32, caller: usize, name: u32, given: u32,
 ) -> Routed
     requires {
         (length modules.now ≡ length places.now) × (length modules.now ≡ length counts.old)
             × (length functions.now ≡ length shapes.now)
     }
+    requires indexed { Indexed functions.now first.now next.now }
     ensures to {
         (i : ℕ) → result ≡ types.To i →
             specs.Granted modules.now places.now functions.now shapes.now allowed.now counts.old second caller name given i
@@ -158,7 +161,7 @@ pub fn send(
     ensures unready { result ≡ types.No types.NotReady → counts.new ≡ counts.old }
     ensures long { (length counts.new ≡ length counts.old) × (length path.new ≡ length path.old) }
 {
-    let routed = route(modules, places, functions, shapes, allowed, counts, second, caller, name, given);
+    let routed = route(modules, places, functions, first, next, shapes, allowed, counts, second, caller, name, given);
     match routed {
         Routed::To(i) => {
             let at = *depth as usize;
@@ -210,12 +213,15 @@ pub fn is_busy(functions: &[Function], path: &[Open], depth: u32, id: usize) -> 
     false
 }
 
-/// Takes a module out, unless it has a part in a call that is open.
+/// Takes a module out, unless it has a part in a call that is open. The functions that stay are chained anew.
 #[total]
 pub fn remove(
-    modules: &mut [Module], places: &mut [Place], functions: &mut [Function], path: &[Open], depth: u32, id: usize,
+    modules: &mut [Module], places: &mut [Place], functions: &mut [Function], first: &mut [usize], next: &mut [usize], path: &[Open],
+    depth: u32, id: usize,
 ) -> bool
     requires { length modules.old ≡ length places.old }
+    requires indexed { Indexed functions.old first.old next.old }
+    ensures indexed { Indexed functions.new first.new next.new }
     ensures gone {
         result ≡ true → (k : ℕ) (o : types.Open) → k < depth → get_elem? path.now k ≡ Some o → ¬ specs.Involves functions.old o id
     }
@@ -226,22 +232,36 @@ pub fn remove(
     if is_busy(functions, path, depth, id) {
         return false;
     }
-    remove_module(modules, places, functions, id)
+    if !remove_module(modules, places, functions, id) {
+        return false;
+    }
+    index(functions, first, next);
+    true
 }
 
-/// Registers a function of a module, with what it takes and does.
+/// Registers a function of a module, with what it takes and does, and chains the functions anew. A name that `first` has no entry for is
+/// refused, as if the table were full.
 #[total]
-pub fn declare(modules: &[Module], functions: &mut [Function], shapes: &mut [Shape], owner: usize, name: u32, shape: Shape) -> Added
+pub fn declare(
+    modules: &[Module], functions: &mut [Function], first: &mut [usize], next: &mut [usize], shapes: &mut [Shape], owner: usize, name: u32,
+    shape: Shape,
+) -> Added
     requires { length functions.old ≡ length shapes.old }
+    requires indexed { Indexed functions.old first.old next.old }
+    ensures indexed { Indexed functions.new first.new next.new }
     ensures at {
         (i : ℕ) → result ≡ At i → (functions.new ≡ set functions.old i (specs.function owner name)) × (shapes.new ≡ set shapes.old i shape)
     }
     ensures refused { ((i : ℕ) → result ≢ At i) → (functions.new ≡ functions.old) × (shapes.new ≡ shapes.old) }
     ensures long { length functions.new ≡ length shapes.new }
 {
+    if name as usize >= first.len() {
+        return Added::Full;
+    }
     let added = add_function(modules, functions, owner, name);
     if let Added::At(i) = added {
         shapes[i] = shape;
+        index(functions, first, next);
     }
     added
 }

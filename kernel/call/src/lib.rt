@@ -8,6 +8,7 @@
 #![targets("x86_64-linux")]
 
 ghost { from native.List use get_elem?, set };
+ghost { from Rattle.gate.specs use Indexed };
 ghost { from Rattle.machine.specs use CanAsk };
 ghost { from Rattle.route.specs use Granted };
 ghost { from Rattle.route.types use NotReady, To };
@@ -52,14 +53,15 @@ pub fn settle(host: Host, stack: &mut [u32], sp: &mut usize, value: u32)
 #[total]
 pub fn ask(
     hosts: &[Host], names: &[u32], h: usize, stack: &mut [u32], sp: &mut usize,
-    modules: &[Module], places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], counts: &mut [Count],
-    second: u32, path: &mut [Open], depth: &mut u32, caller: usize,
+    modules: &[Module], places: &[Place], functions: &[Function], first: &[usize], next: &[usize], shapes: &[Shape],
+    allowed: &[Allow], counts: &mut [Count], second: u32, path: &mut [Open], depth: &mut u32, caller: usize,
 ) -> Asked
     requires asked { CanAsk hosts.now h sp.old (length stack.old) × (sp.old ≤ length stack.old) × (length names.now ≡ length hosts.now) }
     requires tables {
         (length modules.now ≡ length places.now) × (length modules.now ≡ length counts.old)
             × (length functions.now ≡ length shapes.now)
     }
+    requires indexed { Indexed functions.now first.now next.now }
     ensures go {
         (i : ℕ) (host : _) (name : ℕ) → result ≡ types.Go i → get_elem? hosts.now h ≡ Some host → get_elem? names.now h ≡ Some name →
             Granted modules.now places.now functions.now shapes.now allowed.now counts.old second caller name host.params i
@@ -89,7 +91,9 @@ pub fn ask(
     if host.params > 4294967295 {
         return Asked::Stop(Refusal::BadArgs);
     }
-    let routed = send(modules, places, functions, shapes, allowed, counts, second, path, depth, caller, names[h], host.params as u32);
+    let routed = send(
+        modules, places, functions, first, next, shapes, allowed, counts, second, path, depth, caller, names[h], host.params as u32,
+    );
     match routed {
         Routed::To(i) => Asked::Go(i),
         Routed::No(refusal) => match refusal {

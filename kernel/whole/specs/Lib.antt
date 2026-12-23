@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use
 from native.List use get_elem?, set
 from Rattle.bridge.specs use Covered, Laid as Lined
 from Rattle.bridge.types use Piece
-from Rattle.gate.specs use Reaches
+from Rattle.gate.specs use Indexed, Reaches
 from Rattle.gate.types use Function, Place
 from Rattle.machine.specs use AllFit, AllInside, CanAsk
 from Rattle.machine.types use Func, Host, Running
@@ -130,7 +130,7 @@ Linked progs names places functions numbers acts n path depth =
 
 -- The tables that no call changes go together.
 pub record Tables (funcs : List Func) (hosts : List Host) (names : List ℕ) (progs : List Program) (modules : List Module)
-    (places : List Place) (functions : List Function) (shapes : List Shape) (numbers : List ℕ) (ncounts : ℕ) : Type 0 where
+    (places : List Place) (functions : List Function) (firsts nexts : List ℕ) (shapes : List Shape) (numbers : List ℕ) (ncounts : ℕ) : Type 0 where
   pub named : length names ≡ length hosts
   pub placed : length modules ≡ length places
   pub counted : length modules ≡ ncounts
@@ -138,6 +138,8 @@ pub record Tables (funcs : List Func) (hosts : List Host) (names : List ℕ) (pr
   pub numbered : length numbers ≡ length functions
   pub loaded : length progs ≡ length modules
   pub laid : Laid progs funcs (length hosts)
+  -- The functions of one name are chained, so that the gate goes over those alone.
+  pub indexed : Indexed functions firsts nexts
 
 -- The pools have room for what the modules were given.
 pub record Pools (progs : List Program) (ncode nends nelses nglobals nmaps npages ncalls nareas : ℕ) : Type 0 where
