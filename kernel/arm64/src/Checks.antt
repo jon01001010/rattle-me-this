@@ -1,0 +1,17 @@
+-- The encoder checks of the core and of all pieces, for ../forms.py. A new piece adds its line here too.
+
+from Arm64.Check use Case, Form
+from Arm64.Core.Check use cases, forms
+use Arm64.Float32.Check
+from Prim.Native.String use String
+from std.List use List, [], ◌∷◌
+
+pub record Checked : Type 0 where
+  pub piece : String
+  pub forms : List Form
+  pub cases : List Case
+
+pub value : List Checked
+value =
+  [ record { piece = "core"; forms = forms; cases = cases },
+    record { piece = "f32"; forms = Check.forms; cases = Check.cases } ]

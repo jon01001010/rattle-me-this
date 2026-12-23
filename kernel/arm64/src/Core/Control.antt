@@ -1,0 +1,157 @@
+-- A function's body, with its generic arguments known. It follows the bootstrap backend's
+-- `Control.antt`, whose plans of frames and tests of keys it uses.
+--
+-- The core compiles the statements that the backend's words can say. Any other statement goes to the
+-- pieces, in order. If none takes it, the function's code is invalid, and `Survey` says why.
+
+from Arm64.Core.Calls use function_call, point_of, prologue, return_code, trap_code
+from Arm64.Core.Code use emit, if_else, jump, jump_back, jump_over, jump_size
+from Arm64.Core.Commands use command_code
+from Arm64.Core.Instructions use Trap, X0
+from Arm64.Core.Words use into
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.assembler.specs.Instructions use Bits64
+from RattleDenotation.Context use Context, concrete
+from RattleDenotation.Denotation use context_of
+from RattleDenotation.Tables use late_method
+from RattleLanguage.Options use all, is_some, only_if, ◌>>=◌
+from RattleLanguage.Syntax use
+    Arms, Body, Function, FunctionRef, Operand, Statement, Ty, abort, arm, block, call, exit,
+    label, loop, otherwise, return, skip, switch, unreachable, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Callee
+from RattleMini.Code use Code, given, invalid, nothing, size_of, ◌++◌
+from RattleMini.Control use bits_of, is_one_of, plan_for, storage_at
+from RattleMini.Frames use Plan
+from RattleMini.Item use Places
+from RattleMini.Numbers use Number
+from RattleMini.Objects use alignment, size
+use RattleMini.Operands
+use RattleMini.Simple
+from RattleMini.Statements.Calls use or_invalid
+from RattleMini.Words use below, store
+from native.Bool use leb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- What a piece is: code for one statement, or `none` for a statement that isn't its own.
+--
+-- The code starts at its first instruction and ends after its last, with the statement done. It may
+-- change `X0` to `X11`, the flags, the temporaries, and registers that no other piece uses. Of memory it
+-- changes what the statement says, and it leaves the four registers from `Image` to `Link` alone. The
+-- proof of the core needs no more of a piece than this.
+abbrev pub Lowering : Type 0
+Lowering = Places → Context → Plan → Statement → Option Code
+
+abbrev pub first_of : List Lowering → Lowering
+first_of [] _ _ _ _ = none
+first_of (piece ∷ rest) places context plan statement = elim (piece places context plan statement) [
+  | some code ↦ some code
+  | none ↦ first_of rest places context plan statement
+]
+
+mod _ (pieces : List Lowering) (places : Places) (context : Context) (plan : Plan) (result : Concrete) where
+  unfoldable pub simply : Statement → Code
+  simply statement = elim (Simple.simple context plan places statement) [
+    | some command ↦ command_code places (point_of plan) command
+    | none ↦ or_invalid (first_of pieces places context plan statement)
+  ]
+
+  unfoldable pub call_statement : (to : ℕ) → FunctionRef → List Operand → (top : ℕ) → Option Code
+  call_statement to name arguments top = do
+    home ← plan.home to
+    target ← Operands.callee_code context plan places name
+    function_call context plan places target arguments home top
+
+  -- The code that sets the pointer, and the depth that the storage reaches.
+  unfoldable pub begin_storage : (pointer : ℕ) → Ty → (top : ℕ) → Option (Code × ℕ)
+  begin_storage pointer ty top = do
+    home ← plan.home pointer
+    own ← concrete context ty
+    bytes ← size context.declarations own
+    align ← alignment context.declarations own
+    let at = storage_at context top bytes align
+    only_if (leb at.0 plan.limit && ltb 0 align)
+        (command_code places (point_of plan) (store Bits64 (below home.depth) at.1), at.0)
+
+  -- Where the first branch ends, if the second ends at this position.
+  abbrev pub before : (second : Code) (position : ℕ) → ℕ
+  before second position = position + size_of second + size_of (jump_over (size_of second))
+
+  -- Code is made from the end backward, and every `exit` jumps forward. So a position is the size
+  -- of the code after it. `top` is the depth where the frame's free space starts.
+  unfoldable mutual
+    pub run_statement : Statement → (top : ℕ) (exits : List ℕ) (position : ℕ) → Code
+    run_statement (call to name arguments) top _ _ =
+        or_invalid (call_statement to name arguments top)
+    run_statement (with_storage pointer ty body) top exits position =
+        elim (begin_storage pointer ty top) [
+          | some it ↦ it.0 ++ run_body body it.1 exits position
+          | none ↦ invalid
+        ]
+    run_statement (Statement.with_witness _ _ _ _ _) _ _ _ = invalid
+    run_statement (Statement.cond condition on_true on_false) top exits position =
+        elim (Operands.read context plan places condition) [
+          | some test ↦
+              let later = run_body on_false top exits position in
+              into places (point_of plan) test.low X0 0
+              ++ if_else X0 (run_body on_true top exits (before later position)) later
+          | none ↦ invalid
+        ]
+    run_statement (switch a arms) top exits position =
+        elim (bits_of places context plan result a) [
+          | some bits ↦ run_arms arms bits.0 bits.1 top exits position
+          | none ↦ invalid
+        ]
+    run_statement (block body) top exits position = run_body body top (position ∷ exits) position
+    run_statement (loop body) top exits position =
+        let inner = run_body body top ((position + jump_size) ∷ exits) (position + jump_size) in
+        inner ++ jump_back (size_of inner + jump_size)
+    run_statement (exit depth) _ exits position = elim (get_elem? exits depth) [
+      | some target ↦ given (leb target position) (jump (position - target))
+      | none ↦ invalid
+    ]
+    run_statement (return a) _ _ _ = or_invalid (return_code context plan places result a)
+    run_statement (label _) _ _ _ = nothing
+    run_statement (abort kind) _ _ _ = emit (Trap (trap_code kind))
+    run_statement unreachable _ _ _ = nothing
+    run_statement statement _ _ _ = simply statement
+
+    pub run_body : Body → (top : ℕ) (exits : List ℕ) (position : ℕ) → Code
+    run_body skip _ _ _ = nothing
+    run_body (first ⨾ rest) top exits position = elim (late_method first) [
+      | some _ ↦ invalid
+      | none ↦
+          let later = run_body rest top exits position in
+          run_statement first top exits (position + size_of later) ++ later
+    ]
+
+    pub run_arms :
+        Arms → (is_long : Bool) → Number → (top : ℕ) (exits : List ℕ) (position : ℕ) → Code
+    run_arms (otherwise body) _ _ top exits position = run_body body top exits position
+    run_arms (arm keys body rest) is_long bits top exits position =
+        let later = run_arms rest is_long bits top exits position in
+        into places (point_of plan) (is_one_of is_long bits keys) X0 0
+        ++ if_else X0 (run_body body top exits (before later position)) later
+
+-- ---- Functions
+
+mod _ (pieces : List Lowering) (declarations : Declarations) (places : Places) where
+  unfoldable pub compiled_in : Context → Function → Option Code
+  compiled_in context f = do
+    _ ← only_if (all is_some context.environment) tt
+    result ← concrete context f.result
+    _ ← size declarations result
+    plan ← plan_for context f
+    some (
+        prologue plan places (length f.parameters)
+        ++ run_body pieces places context plan result f.body plan.homes_end [] 0)
+
+  -- The function's own code, which is invalid if something in it can't be compiled.
+  unfoldable pub compiled : Option Function → Callee → Code
+  compiled found callee = or_invalid do
+    f ← found
+    context ← context_of declarations f callee.generic_args
+    compiled_in context f

@@ -1,0 +1,78 @@
+-- This piece's encoder check.
+
+from Arm64.Check use Case, Form, decimal, each, joined
+from Arm64.Core.Instructions use
+    Image, Limit, Link, Register, Stack, X0, X1, X10, X11, X2, X3, X4, X5, X6, X8, X9,
+    number_of
+from Arm64.Float32.Instructions use
+    Calculate, CompareFloats, Equal, FloatAdd, FloatCondition, FloatDiv, FloatInstruction, FloatMul,
+    FloatOp, FloatRegister, FloatSub, FromFloat, FromInteger, Greater, GreaterOrEqual, NotEqual, S0,
+    S1, SetFloat, SquareRoot, ToFloat, ToInteger, encode, float_number
+from Prim.Native.String use String, ◌++◌
+from std.List use List, [], ◌∷◌
+
+w : Register → String
+w r = "w" ++ decimal (number_of r)
+
+s : FloatRegister → String
+s r = "s" ++ decimal (float_number r)
+
+op_name : FloatOp → String
+op_name FloatAdd = "fadd "
+op_name FloatSub = "fsub "
+op_name FloatMul = "fmul "
+op_name FloatDiv = "fdiv "
+
+condition_name : FloatCondition → String
+condition_name Equal = "eq"
+condition_name NotEqual = "ne"
+condition_name Greater = "gt"
+condition_name GreaterOrEqual = "ge"
+
+spelled : FloatInstruction → String
+spelled (ToFloat to from) = joined [ "fmov ", s to, ", ", w from ]
+spelled (FromFloat to from) = joined [ "fmov ", w to, ", ", s from ]
+spelled (Calculate op to a b) = joined [ op_name op, s to, ", ", s a, ", ", s b ]
+spelled (SquareRoot to from) = joined [ "fsqrt ", s to, ", ", s from ]
+spelled (CompareFloats a b) = joined [ "fcmp ", s a, ", ", s b ]
+spelled (SetFloat to condition) =
+    joined [ "cset x", decimal (number_of to), ", ", condition_name condition ]
+spelled (FromInteger to from) = joined [ "scvtf ", s to, ", ", w from ]
+spelled (ToInteger to from) = joined [ "fcvtzs ", w to, ", ", s from ]
+
+floats : List FloatRegister
+floats = [ S0, S1 ]
+
+registers : List Register
+registers = [ X0, X1, X2, X3, X4, X5, X6, X8, X9, X10, X11, Image, Limit, Stack, Link ]
+
+-- All that there are.
+instructions : List (List FloatInstruction)
+instructions =
+  [ each registers λ r. each floats λ f.
+      [ ToFloat f r, FromFloat r f, FromInteger f r, ToInteger r f ],
+    each registers λ r.
+      [ SetFloat r Equal, SetFloat r NotEqual, SetFloat r Greater, SetFloat r GreaterOrEqual ],
+    each floats λ a. each floats λ b. [ SquareRoot a b, CompareFloats a b ],
+    each [ FloatAdd, FloatSub, FloatMul, FloatDiv ] λ op.
+      each floats λ a. each floats λ b. each floats λ c. [ Calculate op a b c ] ]
+
+pub cases : List Case
+cases = each instructions λ row. each row λ it. [ record { text = spelled it; word = encode it } ]
+
+-- `cset eq` is the core's instruction too, with the same meaning.
+pub forms : List Form
+forms =
+  [ record { name = "fmov s, w"; mask = 0xFFFF_FC00; bits = 0x1E27_0000 },
+    record { name = "fmov w, s"; mask = 0xFFFF_FC00; bits = 0x1E26_0000 },
+    record { name = "fadd"; mask = 0xFFE0_FC00; bits = 0x1E20_2800 },
+    record { name = "fsub"; mask = 0xFFE0_FC00; bits = 0x1E20_3800 },
+    record { name = "fmul"; mask = 0xFFE0_FC00; bits = 0x1E20_0800 },
+    record { name = "fdiv"; mask = 0xFFE0_FC00; bits = 0x1E20_1800 },
+    record { name = "fsqrt"; mask = 0xFFFF_FC00; bits = 0x1E21_C000 },
+    record { name = "fcmp"; mask = 0xFFE0_FC1F; bits = 0x1E20_2000 },
+    record { name = "cset ne"; mask = 0xFFFF_FFE0; bits = 0x9A9F_07E0 },
+    record { name = "cset gt"; mask = 0xFFFF_FFE0; bits = 0x9A9F_D7E0 },
+    record { name = "cset ge"; mask = 0xFFFF_FFE0; bits = 0x9A9F_B7E0 },
+    record { name = "scvtf s, w"; mask = 0xFFFF_FC00; bits = 0x1E22_0000 },
+    record { name = "fcvtzs w, s"; mask = 0xFFFF_FC00; bits = 0x1E38_0000 } ]

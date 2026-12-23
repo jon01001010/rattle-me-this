@@ -1,0 +1,59 @@
+-- The instructions of the piece for floats of 32 bits, with their encoding.
+
+from Arm64.Core.Instructions use Register, fields, number_of
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌
+from RattleMini.Code use Code, piece
+
+pub data FloatRegister : Type 0 where
+  S0 S1 : FloatRegister
+
+pub data FloatOp : Type 0 where
+  FloatAdd FloatSub FloatMul FloatDiv : FloatOp
+
+-- After `CompareFloats`. For a NaN only `NotEqual` holds.
+pub data FloatCondition : Type 0 where
+  Equal NotEqual Greater GreaterOrEqual : FloatCondition
+
+pub data FloatInstruction : Type 0 where
+  ToFloat : (to : FloatRegister) (from : Register) → FloatInstruction  -- the same bits
+  FromFloat : (to : Register) (from : FloatRegister) → FloatInstruction
+  Calculate : FloatOp → (to a b : FloatRegister) → FloatInstruction
+  SquareRoot : (to from : FloatRegister) → FloatInstruction
+  CompareFloats : (a b : FloatRegister) → FloatInstruction
+  SetFloat : (to : Register) → FloatCondition → FloatInstruction  -- 1 if it holds, and else 0
+  -- Of a signed number of 32 bits, to the nearest float, and to the even one of two.
+  FromInteger : (to : FloatRegister) (from : Register) → FloatInstruction
+  -- Toward zero. Past the ends it gives the nearest, and 0 for a NaN.
+  ToInteger : (to : Register) (from : FloatRegister) → FloatInstruction
+
+abbrev pub float_number : FloatRegister → ℕ
+float_number S0 = 0
+float_number S1 = 1
+
+abbrev pub float_code : FloatOp → ℕ
+float_code FloatAdd = 0x1E20_2800
+float_code FloatSub = 0x1E20_3800
+float_code FloatMul = 0x1E20_0800
+float_code FloatDiv = 0x1E20_1800
+
+-- As in the core, the number of the opposite condition.
+abbrev pub opposite_code : FloatCondition → ℕ
+opposite_code Equal = 1
+opposite_code NotEqual = 0
+opposite_code Greater = 13
+opposite_code GreaterOrEqual = 11
+
+unfoldable pub encode : FloatInstruction → ℕ
+encode (ToFloat to from) = 0x1E27_0000 + fields (float_number to) (number_of from) 0
+encode (FromFloat to from) = 0x1E26_0000 + fields (number_of to) (float_number from) 0
+encode (Calculate op to a b) =
+    float_code op + fields (float_number to) (float_number a) (float_number b)
+encode (SquareRoot to from) = 0x1E21_C000 + fields (float_number to) (float_number from) 0
+encode (CompareFloats a b) = 0x1E20_2000 + fields 0 (float_number a) (float_number b)
+encode (SetFloat to condition) = 0x9A9F_07E0 + 2 ^ 12 * opposite_code condition + number_of to
+encode (FromInteger to from) = 0x1E22_0000 + fields (float_number to) (number_of from) 0
+encode (ToInteger to from) = 0x1E38_0000 + fields (number_of to) (float_number from) 0
+
+-- Every field always fits.
+unfoldable pub emit_float : FloatInstruction → Code
+emit_float instruction = piece 4 (encode instruction)

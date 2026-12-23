@@ -1,0 +1,168 @@
+-- Code for commands.
+--
+-- A command says nothing of alignment, and with the memory unit off the processor refuses an access
+-- that isn't aligned. So a copy looks at each address, as it runs, of which too little is known here.
+
+from Arm64.Core.Code use
+    assemble, emit, if_else, low_bits, set_number, set_sum, store_anywhere, store_near, until_zero
+from Arm64.Core.Instructions use
+    Add, AddSmall, Apply, Below, Compare, Load, LowBits, Or, Register, Set, Stack, Store, Sub, SubSmall,
+    X0, X1, X2, X3, width_bytes
+from Arm64.Core.Words use Wanted, gather, in_frame, into, is_known, suits, wanted
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from RattleMini.Code use Code, nothing, ◌++◌
+from RattleMini.Item use Places
+from RattleMini.Words use
+    Command, Word, above, below, branch, copy, fill_bytes, move_bytes, skip, spread, store,
+    store_long, ◌⨾◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌ as append, ◌∷◌
+from std.Option use none, some
+
+-- ---- Loops over `X3` bytes, from `X2` to `X1`
+
+unfoldable pub copy_up : Width → Code
+copy_up w =
+    until_zero X3 (
+      assemble
+        [ Load w X0 X2 0, Store w X0 X1 0, AddSmall X2 X2 (width_bytes w),
+          AddSmall X1 X1 (width_bytes w), SubSmall X3 X3 (width_bytes w) ])
+
+unfoldable pub copy_down : Code
+copy_down =
+    assemble [ Apply Add X1 X1 X3, Apply Add X2 X2 X3 ]
+    ++ until_zero X3 (
+      assemble
+        [ SubSmall X2 X2 1, SubSmall X1 X1 1, Load Bits8 X0 X2 0, Store Bits8 X0 X1 0,
+          SubSmall X3 X3 1 ])
+
+unfoldable pub fill_up : Code
+fill_up =
+    until_zero X3 (assemble [ Store Bits8 X0 X1 0, AddSmall X1 X1 1, SubSmall X3 X3 1 ])
+
+-- Forward, unless the target begins among the bytes that are copied.
+unfoldable pub either_way : Code
+either_way =
+    assemble [ Apply Sub X0 X1 X2, Compare X0 X3, Set X0 Below ] ++ if_else X0 copy_down (copy_up Bits8)
+
+-- ---- Copies of a size that is known
+
+-- The widest that divides the size, and that suits each address as far as it is known.
+unfoldable pub unit_for : (size : ℕ) (to from : Word) → Width
+unit_for size to from =
+    let may_suit : ℕ → Word → Bool = λ n address. not (is_known address) || suits n address in
+    let fits_in : ℕ → Bool = λ n. eqb (size % n) 0 && (may_suit n to && may_suit n from) in
+    elim (fits_in 8) [
+      | true ↦ Bits64
+      | false ↦ elim (fits_in 4) [
+        | true ↦ Bits32
+        | false ↦ elim (fits_in 2) [ true ↦ Bits16 | false ↦ Bits8 ]
+      ]
+    ]
+
+-- One side of a copy: a register and an offset, once the wanted words are in place.
+pub record Side : Type 0 where
+  pub wants : List Wanted
+  pub base : Register
+  pub offset : ℕ
+
+abbrev pub moves : (w : Width) (count : ℕ) (to : Register) (at : ℕ) (from : Register) (start : ℕ) → Code
+moves _ zero _ _ _ _ = nothing
+moves w (suc less) to at from start =
+    assemble [ Load w X0 from start, Store w X0 to at ]
+    ++ moves w less to (at + width_bytes w) from (start + width_bytes w)
+
+-- `X3` gets the low bits of those addresses at `X1` and `X2` that aren't known.
+unfoldable pub test_addresses : (is_known_to is_known_from : Bool) → Width → Code
+test_addresses true _ w = emit (LowBits X3 X2 (low_bits w))
+test_addresses false true w = emit (LowBits X3 X1 (low_bits w))
+test_addresses false false w = assemble [ Apply Or X3 X1 X2, LowBits X3 X3 (low_bits w) ]
+
+abbrev pub is_byte : Width → Bool
+is_byte Bits8 = true
+is_byte _ = false
+
+-- Runs the first if the addresses suit the width, and else copies bytes.
+unfoldable pub if_aligned : (to from : Word) → Width → (size : ℕ) (fast get_ready : Code) → Code
+if_aligned to from w size fast get_ready = elim (is_byte w || (is_known to && is_known from)) [
+  | true ↦ fast
+  | false ↦
+      test_addresses (is_known to) (is_known from) w
+      ++ if_else X3 (get_ready ++ set_number X3 size ++ copy_up Bits8) fast
+]
+
+-- So many moves are written out, and more are a loop.
+abbrev pub most_moves : ℕ
+most_moves = 16
+
+mod _ (places : Places) (point : ℕ) where
+  -- An address in the frame needs no register.
+  unfoldable pub side : Register → (size : ℕ) → Width → Word → Side
+  side r size w address =
+      let otherwise : Side = record { wants = [ wanted places point r address ]; base = r; offset = 0 } in
+      elim (in_frame point address) [
+        | some offset ↦ elim (leb (offset + size) (4096 * width_bytes w)) [
+          | true ↦ record { wants = []; base = Stack; offset = offset }
+          | false ↦ otherwise
+        ]
+        | none ↦ otherwise
+      ]
+
+  -- What puts a side's address in its register, if it isn't there yet.
+  abbrev pub address_ready : Register → Side → Code
+  address_ready r it = elim it.wants [ [] ↦ set_sum r it.base it.offset | _ ∷ _ ↦ nothing ]
+
+  unfoldable pub copying : (size : ℕ) (to from : Word) → Code
+  copying size to from =
+      let w = unit_for size to from in
+      let count = size / width_bytes w in
+      elim (leb count most_moves) [
+        | true ↦
+            let target = side X1 size w to in
+            let origin = side X2 size w from in
+            gather (append target.wants origin.wants) 0
+            ++ if_aligned to from w size
+                (moves w count target.base target.offset origin.base origin.offset)
+                (address_ready X1 target ++ address_ready X2 origin)
+        | false ↦
+            gather [ wanted places point X1 to, wanted places point X2 from ] 0
+            ++ if_aligned to from w size (set_number X3 size ++ copy_up w) nothing
+      ]
+
+  -- Copies the first `size` bytes at `X2` onto the bytes just after them, over and over.
+  unfoldable pub spreading : (size count : ℕ) (to : Word) → Code
+  spreading size count to =
+      let w = unit_for size to to in
+      let rest = size * (count - 1) in
+      set_sum X1 X2 size ++ if_aligned to to w rest (set_number X3 rest ++ copy_up w) nothing
+
+  unfoldable pub store_code : Width → (to a : Word) → Code
+  store_code w to a = elim (suits (width_bytes w) to) [
+    | true ↦ elim (in_frame point to) [
+      | some offset ↦ gather [ wanted places point X0 a ] 0 ++ store_near w X0 Stack offset
+      | none ↦
+          gather [ wanted places point X1 to, wanted places point X0 a ] 0 ++ emit (Store w X0 X1 0)
+    ]
+    | false ↦
+        gather [ wanted places point X1 to, wanted places point X0 a ] 0 ++ store_anywhere w X0 X1 0 0
+  ]
+
+  unfoldable pub command_code : Command → Code
+  command_code skip = nothing
+  command_code (first ⨾ rest) = command_code first ++ command_code rest
+  command_code (branch test a b) =
+      into places point test X0 0 ++ if_else X0 (command_code a) (command_code b)
+  command_code (store w to a) = store_code w to a
+  command_code (store_long to a b) =
+      gather [ wanted places point X2 to, wanted places point X1 b, wanted places point X0 a ] 0
+      ++ store_anywhere Bits64 X0 X2 0 0
+      ++ store_anywhere Bits64 X1 X2 8 0
+  command_code (copy zero _ _) = nothing
+  command_code (copy (suc less) to from) = copying (suc less) to from
+  command_code (move_bytes to from count) =
+      gather [ wanted places point X1 to, wanted places point X2 from, wanted places point X3 count ] 0 ++ either_way
+  command_code (fill_bytes to byte count) =
+      gather [ wanted places point X1 to, wanted places point X0 byte, wanted places point X3 count ] 0 ++ fill_up
+  command_code (spread to size count) = gather [ wanted places point X2 to ] 0 ++ spreading size count to

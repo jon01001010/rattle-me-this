@@ -1,0 +1,216 @@
+-- Finds out what an item needs, how large it is, and what in it can't be compiled. The build takes all
+-- of this only as hints: `Program` fails if they are wrong.
+
+from Arm64.Core.Control use compiled, run_statement
+from Arm64.Pieces use pieces
+from Arm64.Program use datum_for
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Context use Context, concrete
+from RattleDenotation.Denotation use context_of
+from RattleIeee.Float use binary32, binary64
+from RattleLanguage.Options use bind, repeat
+from RattleLanguage.Syntax use
+    Arms, Body, Function, Intrinsic, Rvalue, Statement, Ty, arm, assign, atomic_load, atomic_store,
+    block, call, compare_exchange, fence, fetch, loop, map_pages, otherwise, remap_pages, skip,
+    spawn, swap, switch, system_call, unmap_pages, vector, wait, wake, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, Declarations, GenericArgs, from_args, scalar
+from RattleLanguage.Value use Callee
+from RattleMini.Chunks use needs_in, total
+from RattleMini.Code use is_valid, mentions_before, size_of
+from RattleMini.Control use plan_for
+from RattleMini.Frames use Plan
+from RattleMini.Item use Item, Places, function_item
+from RattleMini.Layouts use arrangement, extent
+from RattleMini.Linker.Directory use hash
+from RattleMini.Source use Source
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- What a statement would need that no piece has.
+pub data Group : Type 0 where
+  f32_ f64_ : Group
+  atomics : Group
+  vectors : Group
+  runtime_ : Group  -- pages, threads and system calls
+  run_time_types : Group  -- tables that are only known as the code runs
+  something_else : Group
+
+pub record Refusal : Type 0 where
+  pub group : Group
+  pub statement : Statement
+
+pub data Kind : Type 0 where
+  code data_ : Kind
+  is_writable : Kind  -- which is refused, as nothing in the blob is written
+  is_missing : Kind  -- there is no MIR or layout for it
+  is_refused : List Refusal → Kind  -- for these, or if there are none for a condition or a size
+
+pub record Found : Type 0 where
+  pub item : Item
+  pub key : ℕ
+  pub kind : Kind
+  pub size : ℕ
+  pub align : ℕ
+  pub needs : List Item
+
+abbrev pub anywhere : Places
+anywhere _ = some 0
+
+-- ---- Refusals
+
+abbrev pub float_group : Option Concrete → Option Group
+float_group (some (scalar (Ty.float binary32))) = some f32_
+float_group (some (scalar (Ty.maybe_nan binary32))) = some f32_
+float_group (some (scalar (Ty.float binary64))) = some f64_
+float_group (some (scalar (Ty.maybe_nan binary64))) = some f64_
+float_group _ = none
+
+abbrev pub intrinsic_group : Intrinsic → Group
+intrinsic_group (atomic_load _ _) = atomics
+intrinsic_group (atomic_store _ _) = atomics
+intrinsic_group (swap _ _) = atomics
+intrinsic_group (compare_exchange _ _) = atomics
+intrinsic_group (fetch _ _ _) = atomics
+intrinsic_group fence = atomics
+intrinsic_group map_pages = runtime_
+intrinsic_group unmap_pages = runtime_
+intrinsic_group remap_pages = runtime_
+intrinsic_group spawn = runtime_
+intrinsic_group wait = runtime_
+intrinsic_group wake = runtime_
+intrinsic_group (system_call _) = runtime_
+intrinsic_group _ = something_else
+
+mod _ (context : Context) where
+  -- Of two types, the wider float is what is missing.
+  abbrev pub of_types : (first second : Ty) → Group
+  of_types first second =
+      elim (float_group (concrete context first)) [
+        | some f64_ ↦ f64_
+        | some _ ↦ elim (float_group (concrete context second)) [ some it ↦ it | none ↦ f32_ ]
+        | none ↦ elim (float_group (concrete context second)) [ some it ↦ it | none ↦ something_else ]
+      ]
+
+  abbrev pub group_of : Statement → Group
+  group_of (vector _ _) = vectors
+  group_of (Statement.with_witness _ _ _ _ _) = run_time_types
+  group_of (call _ _ _) = run_time_types
+  group_of (assign _ (Rvalue.intrinsic it _)) = intrinsic_group it
+  group_of (assign _ (Rvalue.thread_local_pointer _)) = runtime_
+  group_of (assign _ (Rvalue.unary _ ty _)) = of_types ty ty
+  group_of (assign _ (Rvalue.binary _ ty _ _)) = of_types ty ty
+  group_of (assign _ (Rvalue.mul_add _ ty _ _ _)) = of_types ty ty
+  group_of (assign _ (Rvalue.cast from to _)) = of_types from to
+  group_of (assign _ (Rvalue.saturating_cast from to _)) = of_types from to
+  group_of (assign _ (Rvalue.rounding_cast _ from to _)) = of_types from to
+  group_of _ = something_else
+
+mod _ (context : Context) (plan : Plan) (result : Concrete) where
+  -- An `exit` always has somewhere to go here.
+  leaf : Statement → List Refusal
+  leaf statement =
+      elim (is_valid (run_statement pieces anywhere context plan result statement plan.homes_end (repeat 200 0) 0)) [
+        | true ↦ []
+        | false ↦ [ record { group = group_of context statement; statement = statement } ]
+      ]
+
+  mutual
+    refused_in : Statement → List Refusal
+    refused_in (with_storage _ _ body) = refused body
+    refused_in (Statement.cond _ first second) = refused first ++ refused second
+    refused_in (switch _ arms) = refused_arms arms
+    refused_in (block body) = refused body
+    refused_in (loop body) = refused body
+    refused_in statement = leaf statement
+
+    refused : Body → List Refusal
+    refused skip = []
+    refused (first ⨾ rest) = refused_in first ++ refused rest
+
+    refused_arms : Arms → List Refusal
+    refused_arms (otherwise body) = refused body
+    refused_arms (arm _ body rest) = refused body ++ refused_arms rest
+
+mod _ (source : Source) where
+  why_not : Function → Callee → List Refusal
+  why_not f it = elim (
+    bind (context_of source.declarations f it.generic_args) λ context.
+      bind (plan_for context f)
+        λ plan. bind (concrete context f.result) λ result. some (refused context plan result f.body)
+  ) [ some them ↦ them | none ↦ [] ]
+
+  pub survey_one : Item → Found
+  survey_one (function_item it) = elim (source.functions it.id) [
+    | some f ↦
+        let made = compiled pieces source.declarations anywhere (some f) it in
+        record {
+          item = function_item it;
+          key = hash (function_item it);
+          kind = elim (is_valid made) [ true ↦ code | false ↦ is_refused (why_not f it) ];
+          size = size_of made;
+          align = 16;
+          needs = mentions_before made [];
+        }
+    | none ↦ record {
+      item = function_item it;
+      key = hash (function_item it);
+      kind = is_missing;
+      size = 0;
+      align = 1;
+      needs = [];
+    }
+  ]
+  survey_one item = elim (datum_for source anywhere item) [
+    | some it ↦ record {
+      item = item;
+      key = hash item;
+      kind = elim it.is_writable [ true ↦ is_writable | false ↦ data_ ];
+      size = total it.chunks;
+      align = it.align;
+      needs = needs_in it.chunks;
+    }
+    | none ↦ record {
+      item = item;
+      key = hash item;
+      kind = is_missing;
+      size = 0;
+      align = 1;
+      needs = [];
+    }
+  ]
+
+  pub survey : List Item → List Found
+  survey [] = []
+  survey (first ∷ rest) = survey_one first ∷ survey rest
+
+pub callee : ℕ → GenericArgs → Item
+callee id arguments = function_item (record { id = id; generic_args = from_args arguments })
+
+-- What C has to know of a struct, an enum or another type.
+pub record Shape : Type 0 where
+  pub size : ℕ
+  pub align : ℕ
+  pub offsets : List (List ℕ)  -- by variant, and then by field
+  pub tag_start : ℕ
+  pub tag_size : ℕ
+  pub tags : List (Option ℕ)
+
+abbrev pub shape_of : Declarations → Concrete → Option Shape
+shape_of declarations ty = bind (extent declarations ty) λ it. elim (arrangement declarations ty) [
+  | some found ↦ some (record {
+    size = it.size;
+    align = it.align;
+    offsets = found.offsets;
+    tag_start = found.tag.start;
+    tag_size = found.tag.size;
+    tags = found.tags;
+  })
+  | none ↦ some (record {
+    size = it.size; align = it.align; offsets = []; tag_start = 0; tag_size = 0; tags = [];
+  })
+]
+
+pub shapes : Source → List Concrete → List (Option Shape)
+shapes _ [] = []
+shapes source (first ∷ rest) = shape_of source.declarations first ∷ shapes source rest

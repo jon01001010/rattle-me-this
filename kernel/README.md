@@ -19,7 +19,7 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 | NB's parser and bytecode maker | Proven safe on any text (`parse/`, `literal/`), and the same bytes as NEos on every case tried |
 | NB's checker | Stays the module `checker.nb`. No proof relies on it. |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
-| A generator of our own from MIR to ARM64, later | To be proven, if [step 10](PLAN.md#step-10-prove-the-arm64-code) works out |
+| Our own way from MIR to ARM64, [`arm64/`](arm64/README.md) | Built and tested, and not the default. To be proven, if [step 10](PLAN.md#step-10-prove-the-arm64-code) works out |
 | Boot, MMU, exceptions, timer, UART | Trusted, and kept small |
 
 Rattle's own theorem about executables covers x86-64 Linux only, and Rattle has no model of ARM64 or of the Pi's hardware.
@@ -337,6 +337,16 @@ real Pi.
 
 `pi/loop/test.sh` boots a second image, which runs the proven loop `whole/` itself: modules that call each other by name and back, a
 clamp refusal, a fenced caller, a trap, 33 deep and a native function, with the same text on the serial line as on x86-64.
+
+### Without C
+
+[`arm64/`](arm64/README.md) takes the same crates to the Pi 3B+ directly, with no C and no gcc: `ROUTE=direct pi/loop/build.sh` and
+`ROUTE=direct pi/screen/build.sh`. It is Rattle's own bootstrap backend, with an ARM64 stage in place of its x86-64 one. It comes in
+pieces: a core of 34 instruction forms, and 13 for f32. What is missing is refused by name.
+
+It gives the same output as the C route in every comparison, but is 3 to 8 times slower in QEMU, since every value goes back to memory. The
+desktop runs on it. The `usb` test passes only if clicks come at a slower pace, so the C route stays the default. **It isn't proven yet,**
+and its README lists what a proof needs.
 
 ## The loop
 

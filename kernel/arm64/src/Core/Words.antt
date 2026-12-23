@@ -1,0 +1,261 @@
+-- Code for words. It uses the registers up to `X11`, and the temporaries.
+--
+-- `RattleMiniProof.Machine.Meaning` says what a word means, and this has to compute just that.
+
+from Arm64.Core.Code use
+    assemble, copy_register, emit, if_else, load_anywhere, load_near, reload, set_number, set_sum,
+    spill, unless_zero, until_zero, width_bits
+from Arm64.Core.Instructions use
+    Add, AddSmall, And, Apply, Below, Compare, Div, Equal, Stack, Image, Less, Load, LowBits,
+    LowBitsSigned, Move, MoveInto, Mul, MulHigh, Or, Register, Set, ShiftLeft, ShiftRight,
+    ShiftRightSigned, Sub, SubSmall, X0, X1, X10, X11, X2, X3, X4, X5, X6, X8, X9, Xor, width_bytes
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits64, Bits8, Width
+from RattleLanguage.Options use bind, is_some, only_if
+from RattleMini.Code use Code, given, invalid, mention, nothing, ◌++◌
+from RattleMini.Frames use first_home
+from RattleMini.Item use Item, Places
+from RattleMini.Statements.Calls use or_invalid
+from RattleMini.Words use
+    Binary, Half, Unary, Word, above, add, address_of, and, below, binary, choose, compare_bytes,
+    count_ones, divide, high, is_below, is_equal, is_less, leading_zeros, load, long_quotient,
+    long_remainder, low, multiply, multiply_high, number, or, remainder, shift_left, shift_right,
+    shift_right_signed, sign_extend_from, subtract, thread_pointer, trailing_zeros, unary, xor,
+    zero_extend
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Several words at once
+
+-- The register has to be `X0`, unless the word is a chain. A chain changes only its own register
+-- and `X9` and `X10`, and the temporaries from this depth on.
+abbrev pub Target : Type 0
+Target = Register → (depth : ℕ) → Code
+
+pub record Wanted : Type 0 where
+  pub to : Register
+  pub is_chain : Bool
+  pub code : Target
+
+abbrev pub take : (to : Register) → Code
+take X0 = nothing
+take to = emit (copy_register to X0)
+
+-- Puts each word in its register. A chain waits for the others.
+unfoldable pub gather : List Wanted → (depth : ℕ) → Code
+gather [] _ = nothing
+gather (first ∷ rest) depth = elim first.is_chain [
+  | true ↦ gather rest depth ++ first.code first.to depth
+  | false ↦ first.code X0 depth ++ elim (length rest) [
+    | zero ↦ take first.to
+    | suc _ ↦ spill depth ++ gather rest (suc depth) ++ reload first.to depth
+  ]
+]
+
+-- ---- Operators
+
+-- For an operand that is part of the instruction.
+unfoldable pub direct : Binary → (b : Word) → Option (Register → Code)
+direct add (number zero) = some λ _. nothing
+direct add (number n) = only_if (ltb n (2 ^ 12)) λ r. emit (AddSmall r r n)
+direct subtract (number n) = only_if (ltb n (2 ^ 12)) λ r. emit (SubSmall r r n)
+direct _ _ = none
+
+-- The operands are in `X0` and `X1`.
+unfoldable pub on_registers : Binary → Code
+on_registers add = emit (Apply Add X0 X0 X1)
+on_registers subtract = emit (Apply Sub X0 X0 X1)
+on_registers multiply = emit (Apply Mul X0 X0 X1)
+on_registers multiply_high = emit (Apply MulHigh X0 X0 X1)
+on_registers divide = emit (Apply Div X0 X0 X1)
+on_registers remainder = assemble [ Apply Div X2 X0 X1, Apply Mul X2 X2 X1, Apply Sub X0 X0 X2 ]
+on_registers and = emit (Apply And X0 X0 X1)
+on_registers or = emit (Apply Or X0 X0 X1)
+on_registers xor = emit (Apply Xor X0 X0 X1)
+on_registers shift_left = emit (Apply ShiftLeft X0 X0 X1)
+on_registers shift_right = emit (Apply ShiftRight X0 X0 X1)
+on_registers shift_right_signed = emit (Apply ShiftRightSigned X0 X0 X1)
+on_registers is_equal = assemble [ Compare X0 X1, Set X0 Equal ]
+on_registers is_below = assemble [ Compare X0 X1, Set X0 Below ]
+on_registers is_less = assemble [ Compare X0 X1, Set X0 Less ]
+
+-- ---- Loops
+
+-- Counts the ones in `X0`.
+unfoldable pub counting : Code
+counting =
+    assemble [ copy_register X1 X0, Move X0 0 0, Move X3 1 0 ]
+    ++ until_zero X1
+        (assemble [ Apply And X2 X1 X3, Apply Add X0 X0 X2, Apply ShiftRight X1 X1 X3 ])
+
+unfoldable pub leading : Code
+leading =
+    assemble [ copy_register X1 X0, Move X0 64 0, Move X3 1 0 ]
+    ++ until_zero X1 (assemble [ Apply ShiftRight X1 X1 X3, SubSmall X0 X0 1 ])
+
+-- One less than the lowest one has ones just where the zeros below it were.
+unfoldable pub trailing : Code
+trailing =
+    assemble [ Move X1 0 0, Apply Sub X1 X1 X0, Apply And X0 X0 X1, SubSmall X0 X0 1 ] ++ counting
+
+unfoldable pub unary_code : Unary → Register → Code
+unary_code (zero_extend w) r = emit (LowBits r r (width_bits w))
+unary_code (sign_extend_from w) r = emit (LowBitsSigned r r (width_bits w))
+unary_code leading_zeros _ = leading
+unary_code trailing_zeros _ = trailing
+unary_code count_ones _ = counting
+
+-- Doubles `X5:X4:X1:X0`. `X8` is 63.
+unfoldable pub double : Code
+double =
+    assemble
+      [ Apply ShiftRight X10 X4 X8, Apply Add X5 X5 X5, Apply Add X5 X5 X10,
+        Apply ShiftRight X10 X1 X8, Apply Add X4 X4 X4, Apply Add X4 X4 X10,
+        Apply ShiftRight X10 X0 X8, Apply Add X1 X1 X1, Apply Add X1 X1 X10, Apply Add X0 X0 X0 ]
+
+-- Whether `X5:X4` is below `X3:X2`, in `X10`, and whether the low words are, in `X11`.
+unfoldable pub compare_long : Code
+compare_long =
+    assemble
+      [ Compare X4 X2, Set X11 Below, Compare X5 X3, Set X10 Equal, Apply And X10 X10 X11,
+        Compare X5 X3, Set X9 Below, Apply Or X10 X10 X9 ]
+
+unfoldable pub take_divisor : Code
+take_divisor =
+    assemble
+      [ Apply Sub X4 X4 X2, Apply Sub X5 X5 X3, Apply Sub X5 X5 X11, AddSmall X0 X0 1 ]
+
+unfoldable pub division_step : Code
+division_step = double ++ compare_long ++ if_else X10 nothing take_divisor ++ emit (SubSmall X6 X6 1)
+
+-- Divides `X1:X0` by `X3:X2`, a bit at a time. The remainder is in `X5:X4`.
+unfoldable pub long_division : Code
+long_division =
+    assemble [ Move X4 0 0, Move X5 0 0, Move X8 63 0, Move X6 128 0 ] ++ until_zero X6 division_step
+
+-- Compares `X3` bytes at `X1` and at `X2`. The first that differ end the loop.
+unfoldable pub comparison : Code
+comparison =
+    emit (Move X0 0 0)
+    ++ until_zero X3 (
+      assemble
+        [ Load Bits8 X4 X1 0, Load Bits8 X5 X2 0, Compare X5 X4, Set X0 Below,
+          Compare X4 X5, Set X4 Below, Apply Sub X0 X0 X4, AddSmall X1 X1 1, AddSmall X2 X2 1,
+          SubSmall X3 X3 1 ]
+      ++ unless_zero X0 (emit (Move X3 0 0)))
+
+abbrev pub in_half : Half → (low_word high_word : Register) → Code
+in_half low r _ = emit (copy_register X0 r)
+in_half high _ r = emit (copy_register X0 r)
+
+-- ---- Words
+
+unfoldable pub is_chain : Word → Bool
+is_chain (load _ address) = is_chain address
+is_chain (unary (zero_extend _) a) = is_chain a
+is_chain (unary (sign_extend_from _) a) = is_chain a
+is_chain (unary _ _) = false
+is_chain (binary op a b) = is_some (direct op b) && is_chain a
+is_chain (choose _ _ _) = false
+is_chain (long_quotient _ _ _ _ _) = false
+is_chain (long_remainder _ _ _ _ _) = false
+is_chain (compare_bytes _ _ _) = false
+is_chain _ = true
+
+-- ---- Addresses
+--
+-- `RattleMini.Frames` counts depths and heights from a point of the frame. That point is `point` bytes
+-- above `Stack`, and both are multiples of 16.
+
+unfoldable pub in_frame : (point : ℕ) → Word → Option ℕ
+in_frame point (below depth) = only_if (leb depth point) (point - depth)
+in_frame point (above height) = some (point + height)
+in_frame _ _ = none
+
+-- What a call passes for a value that isn't a word: the address of one, for an argument or the result.
+-- `Calls` sees to it that all of these are multiples of 8.
+abbrev pub is_passed : Word → Bool
+is_passed (load Bits64 (below depth)) = leb depth first_home
+is_passed (load Bits64 (above _)) = true
+is_passed _ = false
+
+-- Whether an address's low bits are known, and if so whether it is a multiple of this unit, which is 8
+-- at most.
+unfoldable pub is_known : Word → Bool
+is_known (below _) = true
+is_known (above _) = true
+is_known (binary add a (number _)) = is_known a
+is_known a = is_passed a
+
+unfoldable pub suits : (unit : ℕ) → Word → Bool
+suits unit (below depth) = eqb (depth % unit) 0
+suits unit (above height) = eqb (height % unit) 0
+suits unit (binary add a (number n)) = suits unit a && eqb (n % unit) 0
+suits _ a = is_passed a
+
+mod _ (places : Places) (point : ℕ) where
+  -- Always of the same size, so that a function's size doesn't hang on where things are.
+  unfoldable pub item_address : Register → Item → Code
+  item_address r item = mention item ++ elim (places item) [
+    | some offset ↦
+        given (ltb offset (2 ^ 32)) (assemble
+          [ Move r (offset % 2 ^ 16) 0, MoveInto r (offset / 2 ^ 16) 1, Apply Add r Image r ])
+    | none ↦ invalid
+  ]
+
+  unfoldable pub into : Word → Target
+  into (number n) r _ = set_number r (n % 2 ^ 64)
+  into (below depth) r _ = or_invalid (bind (in_frame point (below depth)) λ it. some (set_sum r Stack it))
+  into (above height) r _ = set_sum r Stack (point + height)
+  into (address_of item) r _ = item_address r item
+  into thread_pointer _ _ = invalid
+  into (load w address) r depth = elim (suits (width_bytes w) address) [
+    | true ↦ elim (in_frame point address) [
+      | some offset ↦ load_near w r Stack offset
+      | none ↦ into address r depth ++ emit (Load w r r 0)
+    ]
+    | false ↦ into address r depth ++ load_anywhere w r r depth
+  ]
+  into (unary op a) r depth = into a r depth ++ unary_code op r
+  into (binary op a b) r depth = elim (direct op b) [
+    | some code ↦ into a r depth ++ code r
+    | none ↦
+        gather
+          [ record { to = X1; is_chain = is_chain b; code = into b },
+            record { to = X0; is_chain = is_chain a; code = into a } ]
+          depth
+        ++ on_registers op
+  ]
+  into (choose test a b) _ depth =
+      into test X0 depth ++ if_else X0 (into a X0 depth) (into b X0 depth)
+  into (long_quotient half a b c d) _ depth =
+      gather
+        [ record { to = X3; is_chain = is_chain d; code = into d },
+          record { to = X2; is_chain = is_chain c; code = into c },
+          record { to = X1; is_chain = is_chain b; code = into b },
+          record { to = X0; is_chain = is_chain a; code = into a } ]
+        depth
+      ++ long_division
+      ++ in_half half X0 X1
+  into (long_remainder half a b c d) _ depth =
+      gather
+        [ record { to = X3; is_chain = is_chain d; code = into d },
+          record { to = X2; is_chain = is_chain c; code = into c },
+          record { to = X1; is_chain = is_chain b; code = into b },
+          record { to = X0; is_chain = is_chain a; code = into a } ]
+        depth
+      ++ long_division
+      ++ in_half half X4 X5
+  into (compare_bytes left right count) _ depth =
+      gather
+        [ record { to = X3; is_chain = is_chain count; code = into count },
+          record { to = X2; is_chain = is_chain right; code = into right },
+          record { to = X1; is_chain = is_chain left; code = into left } ]
+        depth
+      ++ comparison
+
+  abbrev pub wanted : Register → Word → Wanted
+  wanted r word = record { to = r; is_chain = is_chain word; code = into word }

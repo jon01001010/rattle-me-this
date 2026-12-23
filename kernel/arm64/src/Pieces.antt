@@ -1,0 +1,9 @@
+-- The pieces that the compiler has beside its core. This list is the one place that names them.
+-- ../README.md says how to add one.
+
+from Arm64.Core.Control use Lowering
+from Arm64.Float32.Lowering use float32
+from std.List use List, [], ◌∷◌
+
+abbrev pub pieces : List Lowering
+pieces = [ float32 ]

@@ -1,0 +1,158 @@
+-- The core's encoder check: how the assembler spells each instruction, and which ones to compare.
+
+from Arm64.Check use Case, Form, decimal, each, joined
+from Arm64.Core.Instructions use
+    Add, AddSmall, And, Apply, Below, Call, Compare, Condition, Div, Equal, Image, Instruction,
+    Jump, JumpBack, JumpIfZero, Less, Limit, Link, Load, LowBits, LowBitsSigned, Move, MoveInto, Mul,
+    MulHigh, Op, Or, Register, Return, Set, ShiftLeft, ShiftRight, ShiftRightSigned, Stack, Store,
+    Sub, SubSmall, Trap, X0, X1, X10, X11, X2, X3, X4, X5, X6, X8, X9, Xor, encode, number_of,
+    width_bytes
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌
+from Prim.Native.String use String, ◌++◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from std.List use List, [], ◌∷◌
+
+x : Register → String
+x r = "x" ++ decimal (number_of r)
+
+w : Register → String
+w r = "w" ++ decimal (number_of r)
+
+op_name : Op → String
+op_name Add = "add "
+op_name Sub = "sub "
+op_name Mul = "mul "
+op_name MulHigh = "umulh "
+op_name Div = "udiv "
+op_name And = "and "
+op_name Or = "orr "
+op_name Xor = "eor "
+op_name ShiftLeft = "lsl "
+op_name ShiftRight = "lsr "
+op_name ShiftRightSigned = "asr "
+
+condition_name : Condition → String
+condition_name Equal = "eq"
+condition_name Below = "lo"
+condition_name Less = "lt"
+
+suffix : Width → String
+suffix Bits8 = "b "
+suffix Bits16 = "h "
+suffix _ = " "
+
+held : Width → Register → String
+held Bits64 r = x r
+held _ r = w r
+
+immediate : ℕ → String
+immediate n = ", #" ++ decimal n
+
+place : Register → ℕ → String
+place base offset = joined [ ", [", x base, ", #", decimal offset, "]" ]
+
+spelled : Instruction → String
+spelled (Move to n part) = joined [ "movz ", x to, immediate n, ", lsl #", decimal (16 * part) ]
+spelled (MoveInto to n part) = joined [ "movk ", x to, immediate n, ", lsl #", decimal (16 * part) ]
+spelled (AddSmall to from n) = joined [ "add ", x to, ", ", x from, immediate n ]
+spelled (SubSmall to from n) = joined [ "sub ", x to, ", ", x from, immediate n ]
+spelled (Apply op to a b) = joined [ op_name op, x to, ", ", x a, ", ", x b ]
+spelled (LowBits to from bits) = joined [ "ubfm ", x to, ", ", x from, ", #0", immediate (bits - 1) ]
+spelled (LowBitsSigned to from bits) =
+    joined [ "sbfm ", x to, ", ", x from, ", #0", immediate (bits - 1) ]
+spelled (Compare a b) = joined [ "cmp ", x a, ", ", x b ]
+spelled (Set to condition) = joined [ "cset ", x to, ", ", condition_name condition ]
+spelled (Load width to base offset) =
+    joined [ "ldr", suffix width, held width to, place base offset ]
+spelled (Store width from base offset) =
+    joined [ "str", suffix width, held width from, place base offset ]
+spelled (JumpIfZero r distance) = joined [ "cbz ", x r, ", .+", decimal (4 * distance) ]
+spelled (Jump distance) = "b .+" ++ decimal (4 * distance)
+spelled (JumpBack distance) = "b .-" ++ decimal (4 * distance)
+spelled (Call r) = "blr " ++ x r
+spelled Return = "ret"
+spelled (Trap code) = "brk #" ++ decimal code
+
+-- ---- What to compare
+
+registers : List Register
+registers = [ X0, X1, X2, X3, X4, X5, X6, X8, X9, X10, X11, Image, Limit, Stack, Link ]
+
+pairs : (Register → Register → List Instruction) → List Instruction
+pairs f = each registers λ a. each registers λ b. f a b
+
+halves : List ℕ
+halves = [ 0, 1, 2, 255, 256, 4660, 32767, 32768, 43690, 65534, 65535 ]
+
+small : List ℕ
+small = [ 0, 1, 7, 8, 16, 255, 256, 1365, 2048, 4095 ]
+
+bit_counts : List ℕ
+bit_counts = [ 1, 2, 3, 8, 16, 31, 32, 33, 63, 64 ]
+
+-- In units of the width.
+offsets : List ℕ
+offsets = [ 0, 1, 2, 7, 64, 255, 256, 1365, 2048, 4094, 4095 ]
+
+ops : List Op
+ops =
+  [ Add, Sub, Mul, MulHigh, Div, And, Or, Xor, ShiftLeft, ShiftRight, ShiftRightSigned ]
+
+-- Every register in every place, and the ends and some of the middle of every number.
+instructions : List (List Instruction)
+instructions =
+  [ each registers λ r. each halves λ n. each [ 0, 1, 2, 3 ] λ part. [ Move r n part, MoveInto r n part ],
+    pairs λ a b. each small λ n. [ AddSmall a b n, SubSmall a b n ],
+    each ops λ op. pairs λ a b. [ Apply op a b X9, Apply op a X3 b, Apply op Stack a b ],
+    pairs λ a b. each bit_counts λ n. [ LowBits a b n, LowBitsSigned a b n ],
+    pairs λ a b. [ Compare a b ],
+    each registers λ r.
+      [ Set r Equal, Set r Below, Set r Less, Call r, JumpIfZero r 1, JumpIfZero r 2,
+        JumpIfZero r 4660, JumpIfZero r 0x3FFFF ],
+    each [ Bits8, Bits16, Bits32, Bits64 ] λ width. pairs λ a b.
+      each offsets λ n. [ Load width a b (n * width_bytes width), Store width a b (n * width_bytes width) ],
+    each [ 1, 2, 3, 255, 4660, 0x100_0000, 0x1FF_FFFF ] λ n. [ Jump n, JumpBack n ],
+    [ JumpBack 0x200_0000, Return ],
+    each halves λ n. [ Trap n ] ]
+
+pub cases : List Case
+cases =
+    each instructions λ row.
+      each row λ it. [ record { text = spelled it; word = encode it } ]
+
+pub forms : List Form
+forms =
+  [ record { name = "movz"; mask = 0xFF80_0000; bits = 0xD280_0000 },
+    record { name = "movk"; mask = 0xFF80_0000; bits = 0xF280_0000 },
+    record { name = "add imm"; mask = 0xFFC0_0000; bits = 0x9100_0000 },
+    record { name = "sub imm"; mask = 0xFFC0_0000; bits = 0xD100_0000 },
+    record { name = "add"; mask = 0xFFE0_FC00; bits = 0x8B00_0000 },
+    record { name = "sub"; mask = 0xFFE0_FC00; bits = 0xCB00_0000 },
+    record { name = "mul"; mask = 0xFFE0_FC00; bits = 0x9B00_7C00 },
+    record { name = "umulh"; mask = 0xFFE0_FC00; bits = 0x9BC0_7C00 },
+    record { name = "udiv"; mask = 0xFFE0_FC00; bits = 0x9AC0_0800 },
+    record { name = "and"; mask = 0xFFE0_FC00; bits = 0x8A00_0000 },
+    record { name = "orr"; mask = 0xFFE0_FC00; bits = 0xAA00_0000 },
+    record { name = "eor"; mask = 0xFFE0_FC00; bits = 0xCA00_0000 },
+    record { name = "lsl"; mask = 0xFFE0_FC00; bits = 0x9AC0_2000 },
+    record { name = "lsr"; mask = 0xFFE0_FC00; bits = 0x9AC0_2400 },
+    record { name = "asr"; mask = 0xFFE0_FC00; bits = 0x9AC0_2800 },
+    record { name = "ubfm #0"; mask = 0xFFFF_0000; bits = 0xD340_0000 },
+    record { name = "sbfm #0"; mask = 0xFFFF_0000; bits = 0x9340_0000 },
+    record { name = "cmp"; mask = 0xFFE0_FC1F; bits = 0xEB00_001F },
+    record { name = "cset eq"; mask = 0xFFFF_FFE0; bits = 0x9A9F_17E0 },
+    record { name = "cset lo"; mask = 0xFFFF_FFE0; bits = 0x9A9F_27E0 },
+    record { name = "cset lt"; mask = 0xFFFF_FFE0; bits = 0x9A9F_A7E0 },
+    record { name = "ldrb"; mask = 0xFFC0_0000; bits = 0x3940_0000 },
+    record { name = "ldrh"; mask = 0xFFC0_0000; bits = 0x7940_0000 },
+    record { name = "ldr w"; mask = 0xFFC0_0000; bits = 0xB940_0000 },
+    record { name = "ldr x"; mask = 0xFFC0_0000; bits = 0xF940_0000 },
+    record { name = "strb"; mask = 0xFFC0_0000; bits = 0x3900_0000 },
+    record { name = "strh"; mask = 0xFFC0_0000; bits = 0x7900_0000 },
+    record { name = "str w"; mask = 0xFFC0_0000; bits = 0xB900_0000 },
+    record { name = "str x"; mask = 0xFFC0_0000; bits = 0xF900_0000 },
+    record { name = "cbz"; mask = 0xFF00_0000; bits = 0xB400_0000 },
+    record { name = "b"; mask = 0xFC00_0000; bits = 0x1400_0000 },
+    record { name = "blr"; mask = 0xFFFF_FC1F; bits = 0xD63F_0000 },
+    record { name = "ret"; mask = 0xFFFF_FFFF; bits = 0xD65F_03C0 },
+    record { name = "brk"; mask = 0xFFE0_001F; bits = 0xD420_0000 } ]

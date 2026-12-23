@@ -3,6 +3,7 @@
 #     build.sh FOLDER [SCRIPT] [COMPILER OPTION]...
 # SCRIPT is scripts/NAME.txt (default: scripts/desktop.txt). Each `module PATH` line of it names a .nb file in this folder. The file's
 # text goes into the image as it is, and beside it the NBW1 bytes that NEos's own parser and bytecode maker (tool/) make of it here.
+# With ROUTE=direct, the crates go to ARM64 without C, by ../../arm64. Its README.md says what differs.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 k=$here/../..
@@ -15,6 +16,8 @@ script=${1:-$here/scripts/desktop.txt}
 tool=${CROSS:-aarch64-linux-gnu-}
 width=${SCREEN_W:-1024}
 height=${SCREEN_H:-768}
+route=${ROUTE:-c}
+[ "$route" = c ] || [ "$route" = direct ] || { echo "build.sh: ROUTE is c or direct" >&2; exit 1; }
 
 # NEos's parser and bytecode maker, unchanged, for this computer.
 if [ ! -x "$out/nbw" ] || [ "$here/tool/nbw.c" -nt "$out/nbw" ]; then
@@ -49,29 +52,49 @@ mkdir -p "$out/built"
     echo "script_end: .byte 0"
 } > "$out/modules.S"
 
-"$arm/mir.sh" "$out/mir" call="$k/call/src/lib.rt,clamp,gate,machine,registry,route" \
-    whole="$k/whole/src/lib.rt,bridge,call,clamp,gate,machine,memory,registry,route,steps" built="$k/built/src/lib.rt,machine" \
-    load="$k/load/src/lib.rt,bridge,built,clamp,gate,machine,memory,registry,route,steps,whole" \
-    hardware="$k/hardware/src/lib.rt" footer="$k/footer/src/lib.rt,hardware" blocks="$k/blocks/src/lib.rt,footer,hardware" input="$k/input/src/lib.rt" > /dev/null
-python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" --root whole::start --root whole::turn --root whole::resume \
-    --root whole::call_in --root whole::give_up --root gate::index \
-    --root memory::write --root load::find --root load::name_of --root load::begin_names --root load::begin --root load::add \
-    --root load::offer_all --root load::name_calls --root load::link --root load::place_data \
-    --root hardware::is_given --root hardware::write --root hardware::wait --root hardware::firmware --root hardware::area_for \
-    --root hardware::may_move --root hardware::take --root hardware::first \
-    --root footer::read --root footer::header --root footer::change --root footer::give_default --root footer::nth --root footer::grants \
-    --root blocks::find --root blocks::size --root blocks::read --root blocks::write \
-    --root input::is_full --root input::put --root input::take --root input::step --root input::follow --root input::report "$out"/mir/*.mir
+crates=(call="$k/call/src/lib.rt,clamp,gate,machine,registry,route"
+    whole="$k/whole/src/lib.rt,bridge,call,clamp,gate,machine,memory,registry,route,steps" built="$k/built/src/lib.rt,machine"
+    load="$k/load/src/lib.rt,bridge,built,clamp,gate,machine,memory,registry,route,steps,whole"
+    hardware="$k/hardware/src/lib.rt" footer="$k/footer/src/lib.rt,hardware" blocks="$k/blocks/src/lib.rt,footer,hardware" input="$k/input/src/lib.rt")
+roots=(whole::start whole::turn whole::resume
+    whole::call_in whole::give_up gate::index
+    memory::write load::find load::name_of load::begin_names load::begin load::add
+    load::offer_all load::name_calls load::link load::place_data
+    hardware::is_given hardware::write hardware::wait hardware::firmware hardware::area_for
+    hardware::may_move hardware::take hardware::first
+    footer::read footer::header footer::change footer::give_default footer::nth footer::grants
+    blocks::find blocks::size blocks::read blocks::write
+    input::is_full input::put input::take input::step input::follow input::report)
+if [ "$route" = direct ]; then
+    python3 "$k/arm64/compile.py" "$out/direct" "${roots[@]}" -- "${crates[@]}"
+    echo '#include "direct.h"' > "$out/kernel.h"
+else
+    "$arm/mir.sh" "$out/mir" "${crates[@]}" > /dev/null
+    named=()
+    for root in "${roots[@]}"; do named+=(--root "$root"); done
+    python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" "${named[@]}" "$out"/mir/*.mir
+fi
 
 # The translated crates are compiled with the flags of ../loop/build.sh. The glue and NEos's drawing code are plain C.
 common=(-std=gnu11 -O2 -mcpu=cortex-a53 -mstrict-align -mno-outline-atomics -mfix-cortex-a53-835769 -mfix-cortex-a53-843419
     -ffp-contract=off -fno-math-errno -fno-strict-aliasing -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -no-pie
     -DSCREEN_W="$width" -DSCREEN_H="$height" -DMMU_ON="${MMU:-1}" -I"$arm" -I"$out" -I"$here")
-"${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused -Wno-unused-parameter -Wno-type-limits -Werror=conversion -Werror=sign-conversion \
-    -Werror=int-conversion -Werror=incompatible-pointer-types -c "$out/kernel.c" -o "$out/kernel.o"
+if [ "$route" = direct ]; then
+    common+=(-I"$out/direct")
+    # Rattle keeps the variant of these two enums among a field's unused values, so they have no `tag` for the glue to read.
+    sed 's/\badded\.tag\b/load_Added_tag(\&added)/g' "$here/load.c" > "$out/direct/load.c"
+    sed 's/\bbegan\.tag\b/whole_Began_tag(\&began)/g' "$here/run.c" > "$out/direct/run.c"
+    glue=$out/direct
+    code=("$k/arm64/direct.S" "$out/direct/image.S")
+else
+    "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused -Wno-unused-parameter -Wno-type-limits -Werror=conversion -Werror=sign-conversion \
+        -Werror=int-conversion -Werror=incompatible-pointer-types -c "$out/kernel.c" -o "$out/kernel.o"
+    code=("$out/kernel.o")
+    glue=$here
+fi
 "${tool}gcc" "${common[@]}" -w -I"$here/libc" -I"$here/neos" -c "$here/neos/draw_shapes.c" -o "$out/draw_shapes.o"
 "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused-parameter -Wno-type-limits -nostdlib -static -Wl,--build-id=none,--no-warn-rwx-segments \
     -Wl,-T,"$here/../link.ld" "$@" "$here/start.S" "$out/modules.S" "$here/base.c" "$here/mmu.c" "$here/fb.c" "$here/libm.c" "$here/canvas.c" \
-    "$here/files.c" "$here/load.c" "$here/run.c" "$here/services.c" "$here/input.c" "$here/usb.c" "$here/loop.c" "$here/main.c" "$out/kernel.o" "$out/draw_shapes.o" -lgcc \
+    "$here/files.c" "$glue/load.c" "$glue/run.c" "$here/services.c" "$here/input.c" "$here/usb.c" "$here/loop.c" "$here/main.c" "${code[@]}" "$out/draw_shapes.o" -lgcc \
     -o "$out/kernel8.elf"
 "${tool}objcopy" -O binary "$out/kernel8.elf" "$out/kernel8.img"

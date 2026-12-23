@@ -1,0 +1,8 @@
+// Runs more_lib.rt as Rattle compiles it, and prints its text.
+use std::io::Write;
+
+fn main() {
+    let mut out = vec![0u8; 65536];
+    let len = more_lib::run(&mut out);
+    std::io::stdout().write_all(&out[..len]).unwrap();
+}

@@ -1,0 +1,21 @@
+{
+  "name": "Arm64",
+  "mounts": {
+    "Rattle.assembler": "../../rattle/build/mounts/assembler",
+    "Rattle.base": "../../rattle/build/mounts/base",
+    "Rattle.object": "../../rattle/build/mounts/object",
+    "Rattle.x64_refinement": "../../rattle/build/mounts/x64_refinement",
+    "RattleDenotation": "../../rattle/logic/semantics/denotation",
+    "RattleIeee": "../../rattle/logic/semantics/ieee",
+    "RattleIntegers": "../../rattle/logic/semantics/integers",
+    "RattleLanguage": "../../rattle/logic/semantics/language",
+    "RattleMini": "../../rattle/bootstrap/backend",
+    "native": "../../rattle/antt/lib/native",
+    "std": "../../rattle/antt/lib"
+  },
+  "native-extensions": [
+    "nat",
+    "char",
+    "string"
+  ]
+}

@@ -239,6 +239,9 @@ proved for every module.
 
 ## Step 9. Rattle straight to ARM64, for the kernel only
 
+**Built, in [`arm64/`](arm64/README.md), but for the run on the board.** It differs from the plan below: it is made of Rattle's own bootstrap
+backend and not of the MIR reader, it has 47 instruction forms, and f32 is a piece of its own.
+
 C gets us running, but then the C compiler has to be trusted. A generator for the kernel's subset removes it. It can be small, since
 kernel code uses little of ARM64. This counts the kinds of instruction in NEos and in our boot test:
 
@@ -258,6 +261,8 @@ kernel code uses little of ARM64. This counts the kinds of instruction in NEos a
 
 ## Step 10. Prove the ARM64 code
 
+Rattle has a proof of the backend that step 9 uses, for x86-64. [`arm64/README.md`](arm64/README.md) says which parts of it can stay.
+
 1. **Model the 40 or so instructions** in AnTT, from Arm's manual. Test the model against QEMU and the Pi with random inputs, since a
    wrong model would prove nothing.
 2. **Prove one of these.** Choose after step 9, by trying both on `visible`:
@@ -272,6 +277,17 @@ kernel code uses little of ARM64. This counts the kinds of instruction in NEos a
 **Done when** a theorem says that the gate's ARM64 instructions do what its MIR says, and a wrong instruction makes it fail.
 
 This is a serious proof project, and the least certain step. If it stalls, step 9 still works as tested code.
+
+## Step 11. WebAssembly, after ARM64
+
+The same first stage, with a WebAssembly stage in place of the ARM64 one. It starts as a subset too: the core first, then f32, and anything
+else is refused by name. NEos's pipeline has a `wasm2nb`, so this is also the way from a Rattle module to a `.nb` file, and nothing here
+makes NB itself.
+
+1. **Read what `wasm2nb` takes** and keep to that: 32-bit addresses, and only the instructions that it knows.
+2. **Compare one small crate** (`clamp` or `gate`) from Rattle's own build, ARM64 and WebAssembly, and as NB through the pipeline.
+
+A proof would end at the WebAssembly. `wasm2nb` is tested and not proven.
 
 ## Atomics on the Pi 3B+
 

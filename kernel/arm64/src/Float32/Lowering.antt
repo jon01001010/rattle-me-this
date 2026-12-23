@@ -1,0 +1,113 @@
+-- The operations on floats of 32 bits that the bootstrap backend's words don't have. Copies, constants
+-- and conversions to and from bits are plain words, and stay in the core.
+--
+-- An operand is a word of the frame, and so is the result. This changes `X0`, `X1`, `S0`, `S1` and the
+-- flags.
+
+from Arm64.Core.Calls use keep_result, put
+from Arm64.Core.Code use assemble
+from Arm64.Core.Instructions use Apply, Move, MoveInto, X0, X1, Xor
+from Arm64.Float32.Instructions use
+    Calculate, CompareFloats, Equal, FloatAdd, FloatCondition, FloatDiv, FloatInstruction,
+    FloatMul, FloatOp, FloatRegister, FloatSub, FromFloat, FromInteger, Greater, GreaterOrEqual,
+    NotEqual, S0, S1, SetFloat, SquareRoot, ToFloat, ToInteger, emit_float
+from RattleDenotation.Context use Context, concrete
+from RattleIeee.Float use binary32
+from RattleLanguage.Options use bind, only_if, ◌>>=◌
+from RattleLanguage.Syntax use
+    BinaryOp, Rvalue, Statement, Ty, UnaryOp, add, assign, div, eq, ge, gt, i32, int, le, lt, mul,
+    ne, neg, sqrt, sub
+from RattleLanguage.Types use Concrete, scalar
+from RattleMini.Code use Code, nothing, ◌++◌
+from RattleMini.Frames use Plan
+from RattleMini.Item use Places
+from RattleMini.Statements.Calls use as_word
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub is_float : Concrete → Bool
+is_float (scalar (Ty.float binary32)) = true
+is_float (scalar (Ty.maybe_nan binary32)) = true
+is_float _ = false
+
+abbrev pub floats : List FloatInstruction → Code
+floats [] = nothing
+floats (first ∷ rest) = emit_float first ++ floats rest
+
+abbrev pub calculate : FloatOp → Code
+calculate op = floats [ Calculate op S0 S0 S1, FromFloat X0 S0 ]
+
+abbrev pub ordered : FloatCondition → (a b : FloatRegister) → Code
+ordered condition a b = floats [ CompareFloats a b, SetFloat X0 condition ]
+
+-- The operands are in `S0` and `S1`, and the result goes in `X0`.
+abbrev pub binary_code : BinaryOp → Option Code
+binary_code (add _) = some (calculate FloatAdd)
+binary_code (sub _) = some (calculate FloatSub)
+binary_code (mul _) = some (calculate FloatMul)
+binary_code (div _) = some (calculate FloatDiv)
+binary_code eq = some (ordered Equal S0 S1)
+binary_code ne = some (ordered NotEqual S0 S1)
+binary_code gt = some (ordered Greater S0 S1)
+binary_code ge = some (ordered GreaterOrEqual S0 S1)
+binary_code lt = some (ordered Greater S1 S0)
+binary_code le = some (ordered GreaterOrEqual S1 S0)
+binary_code _ = none
+
+-- The operand is in `X0`, and so is the result.
+abbrev pub unary_code : UnaryOp → Option Code
+unary_code neg = some (assemble [ Move X1 0 0, MoveInto X1 0x8000 1, Apply Xor X0 X0 X1 ])
+unary_code (sqrt _) = some (floats [ ToFloat S0 X0, SquareRoot S0 S0, FromFloat X0 S0 ])
+unary_code _ = none
+
+abbrev pub rounding_code : (from to : Concrete) → Option Code
+rounding_code (scalar (int i32)) to =
+    only_if (is_float to) (floats [ FromInteger S0 X0, FromFloat X0 S0 ])
+rounding_code from to = bind (only_if (is_float from) tt) λ _. only_if (is_float to) nothing
+
+abbrev pub saturating_code : (from to : Concrete) → Option Code
+saturating_code from (scalar (int i32)) =
+    only_if (is_float from) (floats [ ToFloat S0 X0, ToInteger X0 S0 ])
+saturating_code _ _ = none
+
+mod _ (context : Context) (plan : Plan) where
+  abbrev pub value_code : Rvalue → Option Code
+  value_code (Rvalue.binary op ty a b) = do
+    own ← concrete context ty
+    _ ← only_if (is_float own) tt
+    code ← binary_code op
+    first ← as_word context plan a
+    second ← as_word context plan b
+    some (
+        put plan X0 first
+        ++ emit_float (ToFloat S0 X0)
+        ++ put plan X0 second
+        ++ emit_float (ToFloat S1 X0)
+        ++ code)
+  value_code (Rvalue.unary op ty a) = do
+    own ← concrete context ty
+    _ ← only_if (is_float own) tt
+    code ← unary_code op
+    first ← as_word context plan a
+    some (put plan X0 first ++ code)
+  value_code (Rvalue.rounding_cast _ from to a) = do
+    old ← concrete context from
+    new ← concrete context to
+    code ← rounding_code old new
+    first ← as_word context plan a
+    some (put plan X0 first ++ code)
+  value_code (Rvalue.saturating_cast from to a) = do
+    old ← concrete context from
+    new ← concrete context to
+    code ← saturating_code old new
+    first ← as_word context plan a
+    some (put plan X0 first ++ code)
+  value_code _ = none
+
+-- A `Lowering`, for `Pieces`.
+unfoldable pub float32 : Places → Context → Plan → Statement → Option Code
+float32 _ context plan (assign to value) =
+    bind (plan.home to)
+      λ home. bind (value_code context plan value) λ code. some (code ++ keep_result plan home)
+float32 _ _ _ _ = none

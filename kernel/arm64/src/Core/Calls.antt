@@ -1,0 +1,145 @@
+-- Calls, and the two ends of a function. Every value takes one word: itself, or its address.
+--
+-- From `Stack` up, a frame has:
+--
+--   0        32 words for temporaries. A call that is made overwrites the last one
+--   256      the arguments that go on the stack, and then the rest of the frame as `RattleMini.Frames`
+--            has it, up to its point, which is `size` above this
+--   + 8      the return address
+--   + 16     the caller's frame, from its own 256 on
+--
+-- So a frame's point is just below what the caller passes, as on x86-64, and the bootstrap backend's
+-- own plans fit. Every address that is passed is a multiple of 8.
+
+from Arm64.Core.Code use
+    assemble, copy_register, emit, load_near, set_number, set_sum, store_near, unless_zero
+from Arm64.Core.Commands use command_code
+from Arm64.Core.Instructions use
+    AddSmall, Apply, Call, Compare, Less, Limit, Link, Register, Return, Set, Stack, Store, Sub, Trap, X0, X1,
+    X10, X2, X3, X4, X5, X8, X9
+from Arm64.Core.Words use gather, wanted
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits64
+from RattleDenotation.Context use Context
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use
+    AbortKind, Operand, heap_overflow, stack_overflow, table_overflow, type_overflow, user_abort
+from RattleLanguage.Types use Concrete
+from RattleMini.Code use Code, given, nothing, ◌++◌
+from RattleMini.Frames use Home, Plan, result_depth, spare_depth, temporary_bytes
+from RattleMini.Item use Places
+from RattleMini.Objects use object
+use RattleMini.Operands
+from RattleMini.Statements.Calls use
+    Passed, a_number, address_at, as_word, is_word, lay, or_invalid, receive_all, word_at
+from RattleMini.Words use Word, below, load
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some
+
+-- What stops the processor, by the number that `Trap` carries.
+abbrev pub trap_code : AbortKind → ℕ
+trap_code user_abort = 1
+trap_code stack_overflow = 2
+trap_code heap_overflow = 3
+trap_code type_overflow = 4
+trap_code table_overflow = 5
+
+-- How far a frame's point is above `Stack`.
+abbrev pub point_of : Plan → ℕ
+point_of plan = temporary_bytes + plan.size
+
+abbrev pub passing_register : (index : ℕ) → Register
+passing_register index = get_or [ X0, X1, X2, X3, X4 ] index X5
+
+mod _ (plan : Plan) where
+  -- The address of a depth, and code that uses it if the depth is in the frame and a multiple of 8.
+  abbrev pub at_depth : (depth : ℕ) → (ℕ → Code) → Code
+  at_depth depth code =
+      given (leb depth plan.size && eqb (depth % 8) 0) (code (point_of plan - depth))
+
+  unfoldable pub put : Register → Passed → Code
+  put r (word_at depth) = at_depth depth λ offset. load_near Bits64 r Stack offset
+  put r (address_at depth) = at_depth depth λ offset. set_sum r Stack offset
+  put r (a_number n) = set_number r (n % 2 ^ 64)
+
+  unfoldable pub keep_result : Home → Code
+  keep_result home = elim home.size [
+    | zero ↦ nothing
+    | suc _ ↦ at_depth home.depth λ offset. store_near Bits64 X0 Stack offset
+  ]
+
+  -- The first six go in registers, and the others above the temporaries.
+  unfoldable pub pass : (index : ℕ) → Passed → Code
+  pass index it = elim (ltb index 6) [
+    | true ↦ put (passing_register index) it
+    | false ↦ put X10 it ++ emit (Store Bits64 X10 Stack (temporary_bytes + 8 * (index - 6)))
+  ]
+
+  -- From the last to the first.
+  unfoldable pub pass_all : (index : ℕ) → List Passed → Code
+  pass_all _ [] = nothing
+  pass_all index (first ∷ rest) = pass_all (suc index) rest ++ pass index first
+
+  unfoldable pub leave : Code
+  leave =
+      load_near Bits64 Link Stack (point_of plan + 8)
+      ++ elim (ltb (plan.size + 16) (2 ^ 12)) [
+        | true ↦ emit (AddSmall Stack Stack (plan.size + 16))
+        | false ↦ set_sum X9 Stack (plan.size + 16) ++ emit (copy_register Stack X9)
+      ]
+      ++ emit Return
+
+  -- The target goes in `X9`, which passing the arguments leaves alone.
+  unfoldable pub call_code : Places → (target : Word) → List Passed → (result : Home) → Code
+  call_code places target passed result =
+      given (leb (plan.limit + 8 * (length passed - 6)) plan.size)
+        (gather [ wanted places (point_of plan) X9 target ] 0)
+      ++ pass_all 0 passed
+      ++ at_depth result.depth (λ offset. set_sum X8 Stack offset)
+      ++ emit (Call X9)
+
+  -- ---- Entering
+
+  unfoldable pub spill_registers : (count : ℕ) → Code
+  spill_registers zero = nothing
+  spill_registers (suc index) = spill_registers index ++ elim (ltb index 6) [
+    | true ↦
+        at_depth (spare_depth index)
+          λ offset. store_near Bits64 (passing_register index) Stack offset
+    | false ↦ nothing
+  ]
+
+  -- There has to be room for the frame above the limit, as signed numbers.
+  unfoldable pub prologue : Places → (parameters : ℕ) → Code
+  prologue places parameters =
+      set_number X9 (plan.size + 16)
+      ++ assemble [ Apply Sub X9 Stack X9, Compare X9 Limit, Set X10 Less ]
+      ++ unless_zero X10 (emit (Trap (trap_code stack_overflow)))
+      ++ emit (copy_register Stack X9)
+      ++ given (eqb (plan.size % 16) 0) (store_near Bits64 Link Stack (point_of plan + 8))
+      ++ at_depth result_depth (λ offset. store_near Bits64 X8 Stack offset)
+      ++ spill_registers parameters
+      ++ or_invalid
+          (bind (receive_all plan parameters) λ it. some (command_code places (point_of plan) it))
+
+mod _ (context : Context) (plan : Plan) (places : Places) where
+  unfoldable pub function_call :
+      (target : Word) → List Operand → (result : Home) (top : ℕ) → Option Code
+  function_call target arguments result top = bind (lay context plan places arguments top) λ laid.
+      some (
+        command_code places (point_of plan) laid.command
+        ++ call_code plan places target laid.passed result
+        ++ elim (is_word result.type) [ true ↦ keep_result plan result | false ↦ nothing ])
+
+  -- `result` is the function's result type.
+  unfoldable pub return_code : (result : Concrete) → Operand → Option Code
+  return_code result a = elim (is_word result) [
+    | true ↦ bind (as_word context plan a) λ it. some (put plan X0 it ++ leave plan)
+    | false ↦
+        bind
+          (Operands.write context plan places a (object (load Bits64 (below result_depth)) result))
+          λ writes. some (command_code places (point_of plan) writes ++ leave plan)
+  ]

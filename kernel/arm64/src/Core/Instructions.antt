@@ -1,0 +1,141 @@
+-- The instructions that the core uses, and no others, with their encoding. All work on 64 bits, but
+-- for loads and stores. Every other group of instructions is a piece of its own: see `Pieces`.
+--
+-- The processor's own stack pointer is not here: number 31 is never a register's.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, true, ◌&&◌
+
+pub data Register : Type 0 where
+  X0 X1 X2 X3 X4 X5 : Register  -- the first six words of a call. `X0` has each word that is computed
+  X6 : Register  -- counts in the division of 128 bits
+  X8 : Register  -- where a call's result goes, if it goes by address
+  X9 X10 X11 : Register  -- scratch, which no other code expects to stay the same
+  Image : Register  -- X26: the address of the blob's first byte. Nothing here writes it
+  Limit : Register  -- X27: how low the stack may go. Nothing here writes it
+  Stack : Register  -- X28: the frame's lowest address, always a multiple of 16
+  Link : Register  -- X30
+
+pub data Op : Type 0 where
+  Add Sub Mul MulHigh Div : Op  -- the last two are unsigned. Dividing by zero gives zero
+  And Or Xor : Op
+  ShiftLeft ShiftRight ShiftRightSigned : Op  -- by the amount modulo 64
+
+-- `Below` is of numbers with no sign, and `Less` of numbers with one.
+pub data Condition : Type 0 where
+  Equal Below Less : Condition
+
+pub data Instruction : Type 0 where
+  -- 16 bits at `16 * part`. The first clears the other bits, and the second keeps them.
+  Move MoveInto : Register → (n part : ℕ) → Instruction
+  AddSmall SubSmall : (to from : Register) (n : ℕ) → Instruction
+  Apply : Op → (to a b : Register) → Instruction
+  LowBits LowBitsSigned : (to from : Register) (bits : ℕ) → Instruction  -- extends that many bits
+  Compare : (a b : Register) → Instruction
+  Set : (to : Register) → Condition → Instruction  -- 1 if it holds, and else 0
+  -- The offset is in bytes, and a multiple of the width.
+  Load : Width → (to base : Register) (offset : ℕ) → Instruction
+  Store : Width → (from base : Register) (offset : ℕ) → Instruction
+  -- Distances are in instructions, from this one.
+  JumpIfZero : Register → (distance : ℕ) → Instruction
+  Jump JumpBack : (distance : ℕ) → Instruction
+  Call : Register → Instruction
+  Return : Instruction  -- to `Link`
+  Trap : (code : ℕ) → Instruction
+
+abbrev pub number_of : Register → ℕ
+number_of X0 = 0
+number_of X1 = 1
+number_of X2 = 2
+number_of X3 = 3
+number_of X4 = 4
+number_of X5 = 5
+number_of X6 = 6
+number_of X8 = 8
+number_of X9 = 9
+number_of X10 = 10
+number_of X11 = 11
+number_of Image = 26
+number_of Limit = 27
+number_of Stack = 28
+number_of Link = 30
+
+abbrev pub op_code : Op → ℕ
+op_code Add = 0x8B00_0000
+op_code Sub = 0xCB00_0000
+op_code Mul = 0x9B00_7C00
+op_code MulHigh = 0x9BC0_7C00
+op_code Div = 0x9AC0_0800
+op_code And = 0x8A00_0000
+op_code Or = 0xAA00_0000
+op_code Xor = 0xCA00_0000
+op_code ShiftLeft = 0x9AC0_2000
+op_code ShiftRight = 0x9AC0_2400
+op_code ShiftRightSigned = 0x9AC0_2800
+
+-- `Set` is spelled with the opposite condition, and this is that one's number.
+abbrev pub opposite_code : Condition → ℕ
+opposite_code Equal = 1
+opposite_code Below = 2
+opposite_code Less = 10
+
+-- The size of a load or a store.
+abbrev pub width_code : Width → ℕ
+width_code Bits8 = 0x3900_0000
+width_code Bits16 = 0x7900_0000
+width_code Bits32 = 0xB900_0000
+width_code Bits64 = 0xF900_0000
+
+abbrev pub width_bytes : Width → ℕ
+width_bytes Bits8 = 1
+width_bytes Bits16 = 2
+width_bytes Bits32 = 4
+width_bytes Bits64 = 8
+
+abbrev pub in_reach : Width → (offset : ℕ) → Bool
+in_reach w offset = eqb (offset % width_bytes w) 0 && ltb (offset / width_bytes w) (2 ^ 12)
+
+abbrev pub fields : (to a b : ℕ) → ℕ
+fields to a b = to + 2 ^ 5 * a + 2 ^ 16 * b
+
+unfoldable pub encode : Instruction → ℕ
+encode (Move to n part) = 0xD280_0000 + 2 ^ 21 * part + 2 ^ 5 * n + number_of to
+encode (MoveInto to n part) = 0xF280_0000 + 2 ^ 21 * part + 2 ^ 5 * n + number_of to
+encode (AddSmall to from n) = 0x9100_0000 + 2 ^ 10 * n + fields (number_of to) (number_of from) 0
+encode (SubSmall to from n) = 0xD100_0000 + 2 ^ 10 * n + fields (number_of to) (number_of from) 0
+encode (Apply op to a b) = op_code op + fields (number_of to) (number_of a) (number_of b)
+encode (LowBits to from bits) =
+    0xD340_0000 + 2 ^ 10 * (bits - 1) + fields (number_of to) (number_of from) 0
+encode (LowBitsSigned to from bits) =
+    0x9340_0000 + 2 ^ 10 * (bits - 1) + fields (number_of to) (number_of from) 0
+encode (Compare a b) = 0xEB00_0000 + fields 31 (number_of a) (number_of b)
+encode (Set to condition) = 0x9A9F_07E0 + 2 ^ 12 * opposite_code condition + number_of to
+encode (Load w to base offset) =
+    width_code w + 0x40_0000 + 2 ^ 10 * (offset / width_bytes w)
+    + fields (number_of to) (number_of base) 0
+encode (Store w from base offset) =
+    width_code w + 2 ^ 10 * (offset / width_bytes w) + fields (number_of from) (number_of base) 0
+encode (JumpIfZero r distance) = 0xB400_0000 + 2 ^ 5 * distance + number_of r
+encode (Jump distance) = 0x1400_0000 + distance
+encode (JumpBack distance) = 0x1400_0000 + (2 ^ 26 - distance)
+encode (Call r) = 0xD63F_0000 + 2 ^ 5 * number_of r
+encode Return = 0xD65F_03C0
+encode (Trap code) = 0xD420_0000 + 2 ^ 5 * code
+
+-- Whether each number fits its field.
+abbrev pub fits : Instruction → Bool
+fits (Move _ n part) = ltb n (2 ^ 16) && ltb part 4
+fits (MoveInto _ n part) = ltb n (2 ^ 16) && ltb part 4
+fits (AddSmall _ _ n) = ltb n (2 ^ 12)
+fits (SubSmall _ _ n) = ltb n (2 ^ 12)
+fits (LowBits _ _ bits) = ltb 0 bits && leb bits 64
+fits (LowBitsSigned _ _ bits) = ltb 0 bits && leb bits 64
+fits (Load w _ _ offset) = in_reach w offset
+fits (Store w _ _ offset) = in_reach w offset
+fits (JumpIfZero _ distance) = ltb distance (2 ^ 18)
+fits (Jump distance) = ltb distance (2 ^ 25)
+fits (JumpBack distance) = ltb 0 distance && leb distance (2 ^ 25)
+fits (Trap code) = ltb code (2 ^ 16)
+fits _ = true

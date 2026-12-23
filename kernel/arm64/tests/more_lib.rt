@@ -1,0 +1,183 @@
+// What the kernel's crates don't use, but the core of the compiler has: bits, long numbers, copies of all sizes, calls through a pointer
+// and through a table. Rattle's own build of this has to print the same.
+use text::Text;
+
+// `as` may not change the number, and this may.
+trait Cut<T> { fn cut(self) -> T; }
+impl Cut<u8> for u64 { fn cut(self) -> u8 { (self & 0xFF) as u8 } }
+impl Cut<u16> for u64 { fn cut(self) -> u16 { (self & 0xFFFF) as u16 } }
+impl Cut<u32> for u64 { fn cut(self) -> u32 { (self & 0xFFFFFFFF) as u32 } }
+impl Cut<i8> for u64 { fn cut(self) -> i8 { ((self & 0xFF) as u8).cast_signed() } }
+impl Cut<i16> for u64 { fn cut(self) -> i16 { ((self & 0xFFFF) as u16).cast_signed() } }
+impl Cut<i32> for u64 { fn cut(self) -> i32 { ((self & 0xFFFFFFFF) as u32).cast_signed() } }
+impl Cut<i64> for u64 { fn cut(self) -> i64 { self.cast_signed() } }
+impl Cut<u64> for i8 { fn cut(self) -> u64 { (self as i64).cast_unsigned() } }
+impl Cut<u64> for i16 { fn cut(self) -> u64 { (self as i64).cast_unsigned() } }
+impl Cut<u64> for i32 { fn cut(self) -> u64 { (self as i64).cast_unsigned() } }
+impl Cut<u64> for i64 { fn cut(self) -> u64 { self.cast_unsigned() } }
+impl Cut<u8> for u16 { fn cut(self) -> u8 { (self & 0xFF) as u8 } }
+impl Cut<u64> for u128 { fn cut(self) -> u64 { (self & 0xFFFFFFFFFFFFFFFF) as u64 } }
+impl Cut<i128> for u128 { fn cut(self) -> i128 { self.cast_signed() } }
+impl Cut<u128> for i128 { fn cut(self) -> u128 { self.cast_unsigned() } }
+fn cut<T, A: Cut<T>>(a: A) -> T { a.cut() }
+
+#[derive(Copy, Clone)]
+struct Mix { state: u64, sum: u64 }
+impl Mix {
+    fn next(&mut self) -> u64 {
+        self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let v = self.state ^ (self.state >> 29);
+        // Often a number near one of the ends, or one with few bits.
+        match self.state >> 60 {
+            0 => v & 3,
+            1 => 0u64.wrapping_sub(v & 3),
+            2 => 0x8000000000000000u64.wrapping_add(v & 3).wrapping_sub(2),
+            3 => 1u64 << (v & 63) as u32,
+            4 => v & 0xFFFFFFFF,
+            5 => v & 0xFF,
+            _ => v,
+        }
+    }
+    fn add(&mut self, v: u64) {
+        self.sum = (self.sum ^ v).wrapping_mul(1099511628211);
+        self.sum = self.sum ^ (self.sum >> 32);
+    }
+}
+
+trait Shape {
+    fn area(&self, by: u64) -> u64;
+    fn part(&self) -> Part;
+}
+#[derive(Copy, Clone)]
+struct Part { a: u8, b: [u8; 2], c: u32 }
+#[derive(Copy, Clone)]
+struct Square { side: u64 }
+#[derive(Copy, Clone)]
+struct Bar { a: u32, b: u16 }
+impl Shape for Square {
+    fn area(&self, by: u64) -> u64 { self.side.wrapping_mul(self.side).wrapping_add(by) }
+    fn part(&self) -> Part { Part { a: cut(self.side), b: [1, 2], c: 3 } }
+}
+impl Shape for Bar {
+    fn area(&self, by: u64) -> u64 { self.a as u64 * self.b as u64 ^ by }
+    fn part(&self) -> Part { Part { a: 9, b: [cut(self.b), 8], c: self.a } }
+}
+fn through_a_table(mix: &mut Mix, shape: &dyn Shape) {
+    let by = mix.next();
+    let area = shape.area(by);
+    let part = shape.part();
+    mix.add(area);
+    mix.add(part.a as u64 + part.b[0] as u64 * 256 + part.b[1] as u64 * 65536 + part.c as u64 * 16777216);
+}
+
+fn first(a: u64, b: u64) -> u64 { a ^ b }
+fn second(a: u64, b: u64) -> u64 { a.wrapping_mul(b) }
+fn pick(which: u64) -> fn(u64, u64) -> u64 { if which % 2 == 0 { first } else { second } }
+
+fn many(a: u8, b: u16, c: u32, d: u64, e: i8, f: Part, g: u64, h: u8, i: i32, j: Part, k: &u64) -> [u64; 5] {
+    [a as u64 + b as u64, c as u64 ^ d, cut(e), f.c as u64 + j.c as u64 + g, (h as u64 + (cut::<u64, i32>(i) & 0xFFFFF)) ^ *k]
+}
+
+fn copies<const N: usize>(mix: &mut Mix) {
+    let mut from = [0u8; N];
+    let mut i = 0;
+    while i < N { from[i] = cut(mix.next()); i += 1; }
+    // The same at the four places of a larger value, of which three have odd addresses.
+    let all = [(1u8, from), (2u8, from), (3u8, [7u8; N]), (4u8, from)];
+    let again = all;
+    let mut k = 0;
+    while k < 4 {
+        let one = again[k];
+        mix.add(one.0 as u64);
+        let mut i = 0;
+        while i < N { mix.add(one.1[i] as u64); i += 1; }
+        k += 1;
+    }
+}
+
+fn line(text: &mut Text, name: &[u8], mix: &mut Mix) {
+    text.word(name);
+    text.byte(32);
+    text.number(mix.sum);
+    text.byte(10);
+    mix.sum = 14695981039346656037;
+}
+
+pub fn run(out: &mut [u8]) -> usize {
+    let mut text = Text { bytes: out, len: 0 };
+    let mut mix = Mix { state: 1, sum: 14695981039346656037 };
+    for _ in 0u32..5000 {
+        let v = mix.next();
+        mix.add(v.count_ones() as u64);
+        mix.add(v.leading_zeros() as u64);
+        mix.add(v.trailing_zeros() as u64);
+        mix.add(cut::<u32, u64>(v).count_ones() as u64 * 10000 + cut::<u32, u64>(v).leading_zeros() as u64 * 100 + cut::<u32, u64>(v).trailing_zeros() as u64);
+        mix.add(cut::<u8, u64>(v).leading_zeros() as u64 * 100 + cut::<u16, u64>(v).trailing_zeros() as u64);
+    }
+    line(&mut text, b"bits", &mut mix);
+    for _ in 0u32..5000 {
+        let v = mix.next();
+        let by = (mix.next() & 63) as u32;
+        mix.add(cut(cut::<i64, u64>(v) >> by));
+        mix.add(v >> by);
+        mix.add(v << by);
+        mix.add(cut(cut::<i32, u64>(v) >> (by & 31)));
+        mix.add(cut(cut::<i16, u64>(v) >> (by & 15)));
+        mix.add(cut(cut::<i8, u64>(v) >> (by & 7)));
+        mix.add(cut::<u8, u64>(v) as u64);
+        mix.add(cut(cut::<i8, u64>(v) as i32));
+        mix.add(cut(cut::<i16, u64>(v) as i64));
+    }
+    line(&mut text, b"shifts", &mut mix);
+    for _ in 0u32..5000 {
+        let a = mix.next();
+        let b = mix.next() | 1;
+        mix.add(a / b);
+        mix.add(a % b);
+        // The least number divided by -1 doesn't fit.
+        let (sa, sb): (i64, i64) = (cut(a), cut(b));
+        let (wa, wb): (i32, i32) = (cut(a), cut(b));
+        let (ba, bb): (i8, i8) = (cut(a), cut(b));
+        if sb != -1 {
+            mix.add(cut(sa / sb));
+            mix.add(cut(sa % sb));
+        }
+        if wb != -1 { mix.add(cut(wa / wb)); }
+        if bb != -1 { mix.add(cut(ba % bb)); }
+        mix.add((a < b) as u64 * 4 + (sa < sb) as u64 * 2 + (ba < bb) as u64);
+    }
+    line(&mut text, b"dividing", &mut mix);
+    for _ in 0u32..1000 {
+        let a = (mix.next() as u128) << 64 | mix.next() as u128;
+        let b = (mix.next() as u128) << 64 | mix.next() as u128 | 1;
+        let c = mix.next() as u128 | 1;
+        let by = (mix.next() & 127) as u32;
+        let (sa, sb, sc): (i128, i128, i128) = (cut(a), cut(b), cut(c));
+        for v in [a.wrapping_mul(b), a / b, a % b, a / c, a % c, a.wrapping_add(b), a.wrapping_sub(b), a >> by, a << by, cut(sa >> by),
+            if sb == -1 { 0 } else { cut(sa / sb) }, cut(sa % sc), a & b, a ^ b] {
+            mix.add(cut(v));
+            mix.add((v >> 64) as u64);
+        }
+        mix.add((a < b) as u64 * 4 + (sa < sb) as u64 * 2 + (a == b) as u64);
+    }
+    line(&mut text, b"long", &mut mix);
+    copies::<0>(&mut mix); copies::<1>(&mut mix); copies::<2>(&mut mix); copies::<3>(&mut mix); copies::<4>(&mut mix); copies::<5>(&mut mix);
+    copies::<6>(&mut mix); copies::<7>(&mut mix); copies::<8>(&mut mix); copies::<9>(&mut mix); copies::<12>(&mut mix); copies::<15>(&mut mix);
+    copies::<16>(&mut mix); copies::<17>(&mut mix); copies::<24>(&mut mix); copies::<31>(&mut mix); copies::<63>(&mut mix); copies::<64>(&mut mix);
+    copies::<127>(&mut mix); copies::<128>(&mut mix); copies::<129>(&mut mix); copies::<255>(&mut mix); copies::<1000>(&mut mix); copies::<5001>(&mut mix);
+    line(&mut text, b"copies", &mut mix);
+    for _ in 0u32..1000 {
+        let square = Square { side: mix.next() };
+        let bar = Bar { a: cut(mix.next()), b: cut(mix.next()) };
+        through_a_table(&mut mix, &square);
+        through_a_table(&mut mix, &bar);
+        let (a, b) = (mix.next(), mix.next());
+        let f = pick(a >> 3);
+        mix.add(f(a, b));
+        let part = bar.part();
+        let all = many(cut(a), cut(a), cut(a), a, cut(a), part, b, cut(b), cut(b), part, &a);
+        for v in all { mix.add(v); }
+    }
+    line(&mut text, b"calls", &mut mix);
+    text.len
+}

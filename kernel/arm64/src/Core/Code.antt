@@ -1,0 +1,144 @@
+-- Pieces of ARM64 code that the other modules are made of. The tree that holds them is the bootstrap
+-- backend's own, which knows nothing of a processor.
+
+from Arm64.Core.Instructions use
+    Add, AddSmall, Apply, Instruction, Jump, JumpBack, JumpIfZero, Load, LowBits, Move, MoveInto,
+    Register, Stack, Store, X0, X10, X9, encode, fits, in_reach, width_bytes
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from RattleMini.Code use Code, given, nothing, piece, size_of, ◌++◌
+from RattleMini.Frames use temporary_bytes
+from native.Bool use eqb, leb, ltb
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+
+unfoldable pub emit : Instruction → Code
+emit instruction = given (fits instruction) (piece 4 (encode instruction))
+
+abbrev pub assemble : List Instruction → Code
+assemble [] = nothing
+assemble (first ∷ rest) = emit first ++ assemble rest
+
+abbrev pub width_bits : Width → ℕ
+width_bits w = 8 * width_bytes w
+
+-- ---- Registers
+
+abbrev pub copy_register : (to from : Register) → Instruction
+copy_register to from = AddSmall to from 0
+
+-- The part of a number that is above the first 16 bits.
+unfoldable pub more_parts : Register → (fuel part n : ℕ) → Code
+more_parts _ zero _ _ = nothing
+more_parts r (suc fuel) part n = elim (n % 2 ^ 16) [
+  | zero ↦ more_parts r fuel (part + 1) (n / 2 ^ 16)
+  | suc less ↦ emit (MoveInto r (suc less) part) ++ more_parts r fuel (part + 1) (n / 2 ^ 16)
+]
+
+-- It takes the number modulo 2 ^ 64.
+unfoldable pub set_number : Register → ℕ → Code
+set_number r n = emit (Move r (n % 2 ^ 16) 0) ++ more_parts r 3 1 (n / 2 ^ 16)
+
+-- Changes no other register. The base isn't `to`.
+unfoldable pub set_sum : (to base : Register) (offset : ℕ) → Code
+set_sum to base n = elim (ltb n (2 ^ 12)) [
+  | true ↦ emit (AddSmall to base n)
+  | false ↦ set_number to n ++ emit (Apply Add to base to)
+]
+
+-- ---- Memory whose alignment is known: at a register and an offset that both suit the width
+
+unfoldable pub load_near : Width → (to base : Register) (offset : ℕ) → Code
+load_near w to base offset = elim (in_reach w offset) [
+  | true ↦ emit (Load w to base offset)
+  | false ↦ set_sum to base offset ++ emit (Load w to to 0)
+]
+
+-- It may change `X9`.
+unfoldable pub store_near : Width → (from base : Register) (offset : ℕ) → Code
+store_near w from base offset = elim (in_reach w offset) [
+  | true ↦ emit (Store w from base offset)
+  | false ↦ set_sum X9 base offset ++ emit (Store w from X9 0)
+]
+
+-- ---- Temporaries, each a word at the frame's low end
+
+-- A call that is made overwrites the last of the 32 words, and none is in use then.
+unfoldable pub temporary : (depth : ℕ) → Code → Code
+temporary depth = given (ltb depth (temporary_bytes / 8 - 1))
+
+unfoldable pub spill : (depth : ℕ) → Code
+spill depth = temporary depth (emit (Store Bits64 X0 Stack (8 * depth)))
+
+unfoldable pub reload : Register → (depth : ℕ) → Code
+reload r depth = emit (Load Bits64 r Stack (8 * depth))
+
+-- ---- Jumps over whole pieces of code
+
+abbrev pub jump_size : ℕ
+jump_size = 4
+
+-- Each counts bytes from its own end.
+unfoldable pub jump : (distance : ℕ) → Code
+jump distance = given (eqb (distance % 4) 0) (emit (Jump (distance / 4 + 1)))
+
+unfoldable pub jump_if_zero : Register → (distance : ℕ) → Code
+jump_if_zero r distance = given (eqb (distance % 4) 0) (emit (JumpIfZero r (distance / 4 + 1)))
+
+-- To this many bytes before its own end.
+unfoldable pub jump_back : (distance : ℕ) → Code
+jump_back distance = given (eqb (distance % 4) 0) (emit (JumpBack (distance / 4 - 1)))
+
+unfoldable pub jump_over : (distance : ℕ) → Code
+jump_over zero = nothing
+jump_over (suc less) = jump (suc less)
+
+unfoldable pub unless_zero : Register → Code → Code
+unless_zero r code = jump_if_zero r (size_of code) ++ code
+
+unfoldable pub if_else : (test : Register) (if_nonzero if_zero : Code) → Code
+if_else test first second =
+    let skips = first ++ jump_over (size_of second) in unless_zero test skips ++ second
+
+-- Runs the body until the register is zero.
+unfoldable pub until_zero : Register → (body : Code) → Code
+until_zero r body =
+    jump_if_zero r (size_of body + jump_size)
+    ++ body
+    ++ jump_back (jump_size + size_of body + jump_size)
+
+-- ---- Memory at any address
+
+-- How many low bits of an address have to be zero.
+abbrev pub low_bits : Width → ℕ
+low_bits Bits8 = 0
+low_bits Bits16 = 1
+low_bits Bits32 = 2
+low_bits Bits64 = 3
+
+-- Moves this many bytes, one at a time.
+unfoldable pub move_each : (count : ℕ) (to : Register) (at : ℕ) (from : Register) (start : ℕ) → Code
+move_each zero _ _ _ _ = nothing
+move_each (suc less) to at from start =
+    assemble [ Load Bits8 X9 from start, Store Bits8 X9 to at ]
+    ++ move_each less to (at + 1) from (start + 1)
+
+-- If the address doesn't suit the width, the bytes go by a temporary. Both of these change `X9` and
+-- `X10`.
+unfoldable pub load_anywhere : Width → (to base : Register) (depth : ℕ) → Code
+load_anywhere Bits8 to base _ = emit (Load Bits8 to base 0)
+load_anywhere w to base depth =
+    emit (LowBits X10 base (low_bits w))
+    ++ if_else X10
+        (temporary depth
+          (move_each (width_bytes w) Stack (8 * depth) base 0 ++ emit (Load w to Stack (8 * depth))))
+        (emit (Load w to base 0))
+
+unfoldable pub store_anywhere : Width → (from base : Register) (at depth : ℕ) → Code
+store_anywhere Bits8 from base at _ = emit (Store Bits8 from base at)
+store_anywhere w from base at depth =
+    emit (LowBits X10 base (low_bits w))
+    ++ if_else X10
+        (temporary depth
+          (emit (Store w from Stack (8 * depth)) ++ move_each (width_bytes w) base at Stack (8 * depth)))
+        (emit (Store w from base at))

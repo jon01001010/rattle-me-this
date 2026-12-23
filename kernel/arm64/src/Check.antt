@@ -1,0 +1,35 @@
+-- What a piece's encoder check is made of. ../test.sh gives the texts to the GNU assembler, whose words
+-- have to be the same. Nothing in the compiler uses this.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from Prim.Native.String use String, slice, ◌++◌
+from native.Bool use ltb
+from std.Bool use false, true
+from std.List use List, [], ◌++◌ as append, ◌∷◌
+
+pub record Case : Type 0 where
+  pub text : String
+  pub word : ℕ
+
+-- Of a form's words, the bits in the mask are always these. No word is of two forms, in any pieces.
+pub record Form : Type 0 where
+  pub name : String
+  pub mask : ℕ
+  pub bits : ℕ
+
+digits : (fuel n : ℕ) → String
+digits zero _ = ""
+digits (suc fuel) n =
+    let last = slice "0123456789" (n % 10) (n % 10 + 1) in
+    elim (ltb n 10) [ true ↦ last | false ↦ digits fuel (n / 10) ++ last ]
+
+pub decimal : ℕ → String
+decimal = digits 20
+
+pub joined : List String → String
+joined [] = ""
+joined (first ∷ rest) = first ++ joined rest
+
+pub each : {A B : Type 0} → List A → (A → List B) → List B
+each [] _ = []
+each (first ∷ rest) f = append (f first) (each rest f)

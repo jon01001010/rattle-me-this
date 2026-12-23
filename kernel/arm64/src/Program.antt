@@ -1,0 +1,77 @@
+-- The whole blob: where each item is, and what is in it.
+--
+-- There is no linker behind this. An item's address is that of the blob's first byte and its offset.
+
+from Arm64.Core.Control use compiled
+from Arm64.Pieces use pieces
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌
+from RattleLanguage.Options use bind, only_if
+from RattleMini.Chunks use Chunk, Datum, literal, pointer, total, zeros
+from RattleMini.Code use Code, bytes_of, is_valid, size_of
+from RattleMini.Data use descriptor_datum, static_datum, table_datum
+from RattleMini.Item use Item, Places, descriptor_item, function_item, static_item, table_item
+from RattleMini.Linker.Directory use Entries, hash, same_item, search_entries
+from RattleMini.Source use Source
+from native.Bool use eqb
+from std.Bool use not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- A row of what the blob holds. Of an address, the offset of what it is of.
+pub data Cell : Type 0 where
+  bytes : List ℕ → Cell
+  empty : (size : ℕ) → Cell
+  address : (offset : ℕ) → Cell
+
+-- An item, whose cells lie from this offset on.
+pub record Placed : Type 0 where
+  pub offset : ℕ
+  pub size : ℕ
+  pub cells : List Cell
+
+unfoldable pub places_in : Entries → Places
+places_in entries item = bind (search_entries (λ key _. key) (hash item) entries) λ it.
+    bind (only_if (same_item it.item item) it) λ found. some found.offset
+
+abbrev pub cells_of : Places → List Chunk → Option (List Cell)
+cells_of _ [] = some []
+cells_of places (literal numbers ∷ rest) =
+    bind (cells_of places rest) λ later. some (bytes numbers ∷ later)
+cells_of places (zeros size ∷ rest) =
+    bind (cells_of places rest) λ later. some (empty size ∷ later)
+cells_of places (pointer item addend ∷ rest) =
+    bind (places item)
+      λ offset. bind (cells_of places rest) λ later. some (address (offset + addend) ∷ later)
+
+-- The blob starts at a multiple of 16, and nothing in it is written.
+abbrev pub place_datum : Places → (offset : ℕ) → Datum → Option Placed
+place_datum places offset it =
+    bind (cells_of places it.chunks) λ cells.
+      only_if (not it.is_writable && (eqb (16 % it.align) 0 && eqb (offset % it.align) 0))
+        (record { offset = offset; size = total it.chunks; cells = cells })
+
+abbrev pub place_code : (offset : ℕ) → Code → Option Placed
+place_code offset code =
+    only_if (is_valid code && eqb (offset % 4) 0)
+      (record { offset = offset; size = size_of code; cells = [ bytes (bytes_of code) ] })
+
+mod _ (source : Source) where
+  abbrev pub datum_for : Places → Item → Option Datum
+  datum_for places (descriptor_item it) = some (descriptor_datum it)
+  datum_for places (table_item it) = table_datum source.declarations it
+  datum_for places (static_item id) =
+      bind (source.statics id) (static_datum source.declarations (λ _. true) places)
+  datum_for _ _ = none
+
+  mod _ (entries : Entries) where
+    unfoldable pub place : Item → Option Placed
+    place item = bind (places_in entries item) λ offset. elim item [
+      | function_item it ↦
+          place_code offset
+            (compiled pieces source.declarations (places_in entries) (source.functions it.id) it)
+      | other ↦ bind (datum_for (places_in entries) other) (place_datum (places_in entries) offset)
+    ]
+
+    pub place_all : List Item → List (Option Placed)
+    place_all [] = []
+    place_all (first ∷ rest) = place first ∷ place_all rest
