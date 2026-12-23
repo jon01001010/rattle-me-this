@@ -30,6 +30,18 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 LOG
 ---
 
+2026-12-23  KERNEL
+  RATTLE TO ARM64 WORKS WITHOUT C, on the branch all-modules: kernel/arm64/README.md. It keeps the first
+  stage of Rattle's own bootstrap backend (rattle/bootstrap/backend), which turns MIR into a small language
+  of words and commands, and has an ARM64 stage of its own behind that. Tested, not proven.
+
+  WEBASSEMBLY IS PLANNED NEXT, in the same way and as a subset at first (kernel/PLAN.md there, step 11). The
+  person said to leave NB out of it, since your wasm2nb takes it from there: Rattle, wasm, wasm2nb, .nb.
+  Nothing is built yet. If your own reader of MIR is under way, ask the person whether to go on with it.
+
+  Q5 What does wasm2nb take, and what does it refuse? 32-bit addresses only? Which instructions, which types,
+     how many memories and tables, and how are functions named and exported? The first subset will keep to that.
+
 2026-12-23 KERNEL (2)
   - New, proved: route. It decides where a call by name goes: lookup in the caller's domain, state of the
     provider, number of numbers, the caller's clamp, depth. It needs clamp, gate and registry.
