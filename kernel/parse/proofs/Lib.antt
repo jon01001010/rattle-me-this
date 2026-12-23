@@ -1,0 +1,48 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, length, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from native.List use get_elem?, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.parse.crate.needs use
+    first_mark-returns-clause-kept-goal, first_mark-returns-clause-mark-goal, put-returns-clause-kept-goal, put-returns-clause-set-goal
+
+pub ruleset default_tactic = (auto)
+
+-- The byte that `put` wrote is there.
+pub put-returns-clause-set {𝓁} : put-returns-clause-set-goal {𝓁}
+put-returns-clause-set known = λ _.
+    ap (λ l. get_elem? l known.args.place.old.at) known.end-out
+        ∙ at_set_same known.args.out.old known.args.place.old.at known.args.b (omega only (known.if-at-len.is, known.len.ensures.value))
+
+-- `put` leaves the bytes before it as they were.
+pub put-returns-clause-kept {𝓁} : put-returns-clause-kept-goal {𝓁}
+put-returns-clause-kept known = λ k below.
+    ap (λ l. get_elem? l k) known.end-out
+        ∙ at_set_other known.args.out.old known.args.place.old.at k known.args.b (λ e. omega only (e, below))
+
+-- The four letters that `first_mark` set are there.
+pub first_mark-returns-clause-mark {𝓁} : first_mark-returns-clause-mark-goal {𝓁}
+first_mark-returns-clause-mark known = λ _.
+    let o = known.args.out.old in
+    let a = set o 0 78 in
+    let b = set a 1 66 in
+    let c = set b 2 87 in
+    ( ap (λ l. get_elem? l 0) known.end-out ∙ at_set_other c 3 0 49 (λ e. omega only (e)) ∙ at_set_other b 2 0 87 (λ e. omega only (e))
+        ∙ at_set_other a 1 0 66 (λ e. omega only (e)) ∙ at_set_same o 0 78 (at_bound o 0 known.element-out.is)
+    , ap (λ l. get_elem? l 1) known.end-out ∙ at_set_other c 3 1 49 (λ e. omega only (e)) ∙ at_set_other b 2 1 87 (λ e. omega only (e))
+        ∙ at_set_same a 1 66 (at_bound a 1 known.element-out-2.is)
+    , ap (λ l. get_elem? l 2) known.end-out ∙ at_set_other c 3 2 49 (λ e. omega only (e)) ∙ at_set_same b 2 87 (at_bound b 2 known.element-out-3.is)
+    , ap (λ l. get_elem? l 3) known.end-out ∙ at_set_same c 3 49 (at_bound c 3 known.element-out-4.is) )
+
+-- `first_mark` leaves every other byte as it was.
+pub first_mark-returns-clause-kept {𝓁} : first_mark-returns-clause-kept-goal {𝓁}
+first_mark-returns-clause-kept known = λ k high.
+    let o = known.args.out.old in
+    let a = set o 0 78 in
+    let b = set a 1 66 in
+    let c = set b 2 87 in
+    ap (λ l. get_elem? l k) known.end-out ∙ at_set_other c 3 k 49 (λ e. omega only (e, high)) ∙ at_set_other b 2 k 87 (λ e. omega only (e, high))
+        ∙ at_set_other a 1 k 66 (λ e. omega only (e, high)) ∙ at_set_other o 0 k 78 (λ e. omega only (e, high))

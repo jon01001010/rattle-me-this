@@ -1,0 +1,1336 @@
+//! Makes a built module (`NBW1`, the bytes that `built/` reads) from NB text: NEos's parser and its bytecode maker in one.
+//!
+//! The text can be anything at all. `build` always ends, reads nothing outside the text, writes nothing outside the room and the
+//! tables that it is given, and refuses with a reason and a line when a table or the room is too small.
+//!
+//! It goes through the text twice, and keeps no tree. `gather` takes what the module declares into the caller's tables: constants,
+//! globals, `extern` lines, strings, and each function with its `param` and `local` lines. It finds every fault that NEos's parser
+//! (`nb_parse.c`) finds, in the same order. `write` then goes through the lines again and writes the bytes as NEos's bytecode maker
+//! does (`nb_emit_bytecode.c`, strict, then `nb_bytecode_write`), which needs the tables, since a function may use a name that is
+//! declared after it.
+//!
+//! A name in a table is a place in the text, so the text has to stay while the tables are used. A place taken from a table is
+//! held against the text again each time it is used, so no proof has to carry what the tables hold.
+
+#![targets("x86_64-linux")]
+
+use literal::{byte, integer, is_float, is_int, real};
+
+ghost { from native.List use get_elem? };
+ghost { from Rattle.built.specs use Mark };
+
+/// The most bytes that a built module can have: `built/` reads no more.
+pub const MOST: usize = 2147483647;
+
+/// The most words that count on one line, as in NEos. Any more are left out.
+pub const WORDS: usize = 64;
+
+/// A piece of the text: from `at` up to `end`.
+#[derive(Clone, Copy)]
+pub struct Span { pub at: usize, pub end: usize }
+
+/// A constant. `has_len`: its name is the text and then `_len`, as a `string` line makes it.
+#[derive(Clone, Copy)]
+pub struct Const { pub name: Span, pub has_len: bool, pub value: u32 }
+
+#[derive(Clone, Copy)]
+pub struct Global { pub name: Span, pub first: u32 }
+
+/// A function outside that the module asks for, as its `extern` line said.
+#[derive(Clone, Copy)]
+pub struct Extern { pub name: Span, pub ret: u32, pub params: u32, pub strs: u32, pub bufs: u32, pub outs: u32, pub line: u32 }
+
+/// A function. Its `param` and `local` lines are `params + locals` entries of the table of those, from `first` on, as they came.
+#[derive(Clone, Copy)]
+pub struct Func {
+    pub name: Span,
+    pub is_exported: bool,
+    pub returns: bool,
+    pub ret: u32,
+    pub first: usize,
+    pub params: usize,
+    pub locals: usize,
+}
+
+/// A `param` or `local` line.
+#[derive(Clone, Copy)]
+pub struct Var { pub name: Span, pub kind: u8, pub is_local: bool }
+
+/// A string to put into the module's memory at `to`, with a 0 after it.
+#[derive(Clone, Copy)]
+pub struct Data { pub to: u32, pub text: Span }
+
+/// A call in the function that is being written: where in its code the 4 bytes are, and the name of what it calls.
+#[derive(Clone, Copy)]
+pub struct Site { pub offset: u32, pub name: Span }
+
+/// Why a text is refused. The first group are NEos's parser's, the second its bytecode maker's, the third ours.
+#[derive(Clone, Copy)]
+pub enum Why {
+    VarOutside, VarNoName, NoOperand, BadReal, FuncNoName, StringShape, StringOpen, Twice, StringsFull, ConstShape, GlobalNoName,
+    StructNoName, FieldOutside, FieldNoName, TopLevel,
+    UnknownWord, UnknownGlobal, UnknownName, UnknownConst,
+    ManyConsts, ManyGlobals, ManyExterns, ManyFuncs, ManyVars, ManyStrings, ManySites, NoRoom, Lost,
+}
+
+#[derive(Clone, Copy)]
+pub struct Refused { pub line: u32, pub why: Why }
+
+/// What the header's comments said. A text that isn't there has `at` after `end`.
+#[derive(Clone, Copy)]
+pub struct Head { pub format: Span, pub decoder: Span, pub init: Span, pub memory: u32 }
+
+/// How far `gather` has come: how many entries of each table are taken, and where it is.
+#[derive(Clone, Copy)]
+pub struct Tally {
+    pub consts: usize,
+    pub globals: usize,
+    pub externs: usize,
+    pub funcs: usize,
+    pub vars: usize,
+    pub strings: usize,
+    /// A declaration has been seen, so comments no longer say anything about the module.
+    pub is_past: bool,
+    pub has_struct: bool,
+    /// A function is open, and it is entry `func`.
+    pub is_inside: bool,
+    pub func: usize,
+    /// Where the next string goes in the module's memory. 0: no string yet.
+    pub next_string: u32,
+}
+
+/// How far `write` has come.
+#[derive(Clone, Copy)]
+pub struct Place {
+    /// How many bytes are written.
+    pub at: usize,
+    /// A function is open: its code begins at `code_at`, the code's length is to be written at `len_at`, and it has `sites` calls.
+    pub is_inside: bool,
+    pub len_at: usize,
+    pub code_at: usize,
+    pub sites: usize,
+    /// How many functions have begun.
+    pub funcs: usize,
+}
+
+const NO_TEXT: Span = Span { at: 1, end: 0 };
+
+/// One more, but never past 32 bits.
+#[total]
+fn up(n: usize) -> usize
+    ensures { (result ≤ 4294967295) ⊎ (result ≡ n) }
+{
+    if n < 4294967295 { n + 1 } else { n }
+}
+
+/// The low 32 bits.
+#[total]
+fn low(n: usize) -> u32 {
+    (n % 4294967296) as u32
+}
+
+/// How far it is from `a` to `b`, and 0 if `b` comes first.
+#[total]
+fn span(a: usize, b: usize) -> usize
+    ensures { result ≤ b }
+{
+    if b >= a { b - a } else { 0 }
+}
+
+/// Where the text ends: at its first 0, as in C, or at its end.
+#[total]
+fn ending(text: &[u8]) -> usize
+    ensures { result ≤ length text.now }
+{
+    let mut i = 0usize;
+    while i < text.len() {
+        if text[i] == 0 {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// Whether the byte is one of a set: 0 space or tab, 1 space, 2 `/`, 3 space, tab or `"`, 4 `"`, 5 space or `(`, 6 space or
+/// comma, 7 comma, `)` or space, 8 `:`, 9 what ends a line's value, 10 C's `isspace`, 11 the end of a line.
+#[total]
+fn is_of(c: u8, set: u8) -> bool {
+    match set {
+        0 => c == 32 || c == 9,
+        1 => c == 32,
+        2 => c == 47,
+        3 => c == 32 || c == 9 || c == 34,
+        4 => c == 34,
+        5 => c == 32 || c == 40,
+        6 => c == 32 || c == 44,
+        7 => c == 44 || c == 41 || c == 32,
+        8 => c == 58,
+        9 => c == 32 || c == 9 || c == 10 || c == 13,
+        10 => c == 32 || (c >= 9 && c <= 13),
+        _ => c == 10,
+    }
+}
+
+/// The first place from `at` on, before `end`, whose byte is not of the set.
+#[total]
+fn skip(text: &[u8], at: usize, end: usize, set: u8) -> usize
+    ensures { at ≤ result }
+{
+    let mut p = at;
+    while p < end {
+        if !is_of(byte(text, p), set) {
+            return p;
+        }
+        p += 1;
+    }
+    p
+}
+
+/// The first place from `at` on, before `end` and at most `most` further, whose byte is of the set.
+#[total]
+fn seek(text: &[u8], at: usize, end: usize, set: u8, most: usize) -> usize
+    ensures { at ≤ result }
+{
+    let mut p = at;
+    let mut left = most;
+    while p < end && left > 0 {
+        if is_of(byte(text, p), set) {
+            return p;
+        }
+        p += 1;
+        left -= 1;
+    }
+    p
+}
+
+/// Where the bytes before `end`, back to `at`, stop being of the set.
+#[total]
+fn back(text: &[u8], at: usize, end: usize, set: u8) -> usize {
+    let mut e = end;
+    while e > at {
+        if !is_of(byte(text, e - 1), set) {
+            return e;
+        }
+        e -= 1;
+    }
+    e
+}
+
+/// Where the comment of the line begins: at its first `//`, or at `end` if it has none.
+#[total]
+fn comment(text: &[u8], at: usize, end: usize) -> usize
+    ensures { at ≤ result }
+{
+    let mut p = at;
+    while p < end {
+        if byte(text, p) == 47 && end - p >= 2 && byte(text, p + 1) == 47 {
+            return p;
+        }
+        p += 1;
+    }
+    p
+}
+
+/// Whether the piece of the text is this word.
+#[total]
+fn is_word(text: &[u8], s: Span, word: &[u8]) -> bool {
+    if s.end < s.at || s.end - s.at != word.len() {
+        return false;
+    }
+    let mut k = 0usize;
+    while k < word.len() {
+        if byte(text, s.at + k) != word[k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether the first `n` bytes of two pieces are the same.
+#[total]
+fn is_same_start(text: &[u8], a: usize, b: usize, n: usize) -> bool {
+    let mut k = 0usize;
+    while k < n {
+        if k >= text.len() || a >= text.len() - k || b >= text.len() - k {
+            return false;
+        }
+        if text[a + k] != text[b + k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether two pieces of the text are the same bytes. With `has_len`, whether `a` is `b` and then `_len`.
+#[total]
+fn is_same(text: &[u8], a: Span, b: Span, has_len: bool) -> bool {
+    if a.end < a.at || b.end < b.at {
+        return false;
+    }
+    let n = b.end - b.at;
+    if !has_len {
+        return a.end - a.at == n && is_same_start(text, a.at, b.at, n);
+    }
+    if a.end - a.at < 4 || a.end - a.at - 4 != n {
+        return false;
+    }
+    is_same_start(text, a.at, b.at, n) && is_word(text, Span { at: a.end - 4, end: a.end }, b"_len")
+}
+
+/// The type that a word names: 1 `i32`, 2 `i64`, 3 `f32`, 4 `f64`, and 0 for anything else.
+#[total]
+fn kind_of(text: &[u8], s: Span) -> u8
+    ensures { result ≤ 4 }
+{
+    if is_word(text, s, b"i32") {
+        1
+    } else if is_word(text, s, b"i64") {
+        2
+    } else if is_word(text, s, b"f32") {
+        3
+    } else if is_word(text, s, b"f64") {
+        4
+    } else {
+        0
+    }
+}
+
+/// The words of a line, up to its comment: at most as many as NEos counts, and as the table holds.
+#[total]
+fn words(text: &[u8], at: usize, end: usize, toks: &mut [Span]) -> usize
+    ensures { (result ≤ length toks.new) × (length toks.new ≡ length toks.old) × (result ≤ 64) }
+{
+    let mut n = 0usize;
+    let mut start = at;
+    let mut is_inside = false;
+    let mut p = at;
+    while p < end {
+        let is_blank = is_of(byte(text, p), 10);
+        if is_inside {
+            if is_blank {
+                if n < toks.len() && n < WORDS {
+                    toks[n] = Span { at: start, end: p };
+                    n += 1;
+                }
+                is_inside = false;
+            }
+        } else if !is_blank {
+            if n >= toks.len() || n >= WORDS {
+                return n;
+            }
+            start = p;
+            is_inside = true;
+        }
+        p += 1;
+    }
+    if is_inside && n < toks.len() && n < WORDS {
+        toks[n] = Span { at: start, end: end };
+        n += 1;
+    }
+    n
+}
+
+/// Word `i` of the line, or an empty piece if there is none.
+#[total]
+fn word(toks: &[Span], i: usize) -> Span {
+    if i < toks.len() { toks[i] } else { Span { at: 0, end: 0 } }
+}
+
+/// The number of a word of bytecode, as NEos's table has it.
+#[total]
+fn code_of(text: &[u8], s: Span) -> Option<u8> {
+    if s.end < s.at {
+        return None;
+    }
+    let n = s.end - s.at;
+    let c = byte(text, s.at);
+    Some(if n == 2 {
+        if is_word(text, s, b"eq") { 20 } else if is_word(text, s, b"ne") { 21 } else if is_word(text, s, b"lt") { 22 }
+        else if is_word(text, s, b"gt") { 23 } else if is_word(text, s, b"le") { 24 } else if is_word(text, s, b"ge") { 25 }
+        else if is_word(text, s, b"or") { 31 } else if is_word(text, s, b"if") { 50 } else { return None; }
+    } else if n == 3 {
+        if is_word(text, s, b"get") { 3 } else if is_word(text, s, b"set") { 4 } else if is_word(text, s, b"tee") { 5 }
+        else if is_word(text, s, b"add") { 10 } else if is_word(text, s, b"sub") { 11 } else if is_word(text, s, b"mul") { 12 }
+        else if is_word(text, s, b"and") { 30 } else if is_word(text, s, b"end") { 52 } else if is_word(text, s, b"dup") { 7 }
+        else if is_word(text, s, b"div") { 13 } else if is_word(text, s, b"mod") { 14 } else if is_word(text, s, b"eqz") { 26 }
+        else if is_word(text, s, b"xor") { 32 } else if is_word(text, s, b"shl") { 33 } else if is_word(text, s, b"shr") { 34 }
+        else if is_word(text, s, b"i2f") { 65 } else if is_word(text, s, b"f2i") { 66 } else if is_word(text, s, b"feq") { 70 }
+        else if is_word(text, s, b"fne") { 71 } else if is_word(text, s, b"flt") { 72 } else if is_word(text, s, b"fgt") { 73 }
+        else if is_word(text, s, b"fle") { 74 } else if is_word(text, s, b"fge") { 75 } else if is_word(text, s, b"nop") { 0 }
+        else { return None; }
+    } else if n == 4 {
+        if is_word(text, s, b"push") { 1 } else if is_word(text, s, b"call") { 57 } else if is_word(text, s, b"load") { 40 }
+        else if is_word(text, s, b"drop") { 6 } else if is_word(text, s, b"else") { 51 } else if is_word(text, s, b"loop") { 54 }
+        else if is_word(text, s, b"jump") { 56 } else if is_word(text, s, b"lt_u") { 27 } else if is_word(text, s, b"gt_u") { 28 }
+        else if is_word(text, s, b"le_u") { 29 } else if is_word(text, s, b"ge_u") { 36 } else if is_word(text, s, b"fadd") { 60 }
+        else if is_word(text, s, b"fsub") { 61 } else if is_word(text, s, b"fmul") { 62 } else if is_word(text, s, b"fdiv") { 63 }
+        else if is_word(text, s, b"fneg") { 64 } else if is_word(text, s, b"fabs") { 69 } else if is_word(text, s, b"fmin") { 77 }
+        else if is_word(text, s, b"fmax") { 78 } else { return None; }
+    } else if n == 5 {
+        if is_word(text, s, b"store") { 41 } else if is_word(text, s, b"load8") { 42 } else if is_word(text, s, b"block") { 53 }
+        else if is_word(text, s, b"pushf") { 2 } else if is_word(text, s, b"div_u") { 15 } else if is_word(text, s, b"mod_u") { 16 }
+        else if is_word(text, s, b"rem_u") { 16 } else if is_word(text, s, b"shr_u") { 35 } else if is_word(text, s, b"fload") { 67 }
+        else if is_word(text, s, b"fsqrt") { 76 } else { return None; }
+    } else if n == 6 {
+        if is_word(text, s, b"store8") { 43 } else if is_word(text, s, b"load16") { 44 } else if is_word(text, s, b"branch") { 55 }
+        else if is_word(text, s, b"return") { 58 } else if is_word(text, s, b"select") { 59 } else if is_word(text, s, b"fstore") { 68 }
+        else { return None; }
+    } else if n == 7 {
+        if is_word(text, s, b"store16") { 45 } else { return None; }
+    } else if n == 8 {
+        if is_word(text, s, b"mem_size") { 79 } else if is_word(text, s, b"mem_grow") { 80 } else { return None; }
+    } else if n == 10 && c == 103 {
+        if is_word(text, s, b"global_get") { 8 } else if is_word(text, s, b"global_set") { 9 } else { return None; }
+    } else {
+        return None;
+    })
+}
+
+/// What comes after a word of bytecode in the text: 0 nothing, 1 a number or a name, 2 an `f32`, 3 a name, 4 a number or nothing.
+#[total]
+fn shape_of(code: u8) -> u8 {
+    if code == 1 || code == 55 || code == 56 {
+        1
+    } else if code == 2 {
+        2
+    } else if code == 3 || code == 4 || code == 5 || code == 8 || code == 9 || code == 57 {
+        3
+    } else if (code >= 40 && code <= 45) || code == 67 || code == 68 {
+        4
+    } else {
+        0
+    }
+}
+
+/// The value of the constant with this name: the first one, as in NEos.
+#[total]
+fn find_const(text: &[u8], consts: &[Const], n: usize, name: Span) -> Option<u32> {
+    let mut i = 0usize;
+    while i < n && i < consts.len() {
+        let c = consts[i];
+        if is_same(text, name, c.name, c.has_len) {
+            return Some(c.value);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The number of the global with this name: the first one.
+#[total]
+fn find_global(text: &[u8], globals: &[Global], n: usize, name: Span) -> Option<usize> {
+    let mut i = 0usize;
+    while i < n && i < globals.len() {
+        if is_same(text, name, globals[i].name, false) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The number of the function's local with this name. The numbers that it takes come first, and then its locals.
+#[total]
+fn find_var(text: &[u8], vars: &[Var], func: Func, name: Span) -> Option<usize> {
+    let mut i = func.first;
+    let mut left = func.params;
+    let mut more = func.locals;
+    let mut params = 0usize;
+    let mut locals = 0usize;
+    let mut found = 0usize;
+    let mut is_found = false;
+    while i < vars.len() && (left > 0 || more > 0) {
+        let v = vars[i];
+        if v.is_local {
+            if !is_found && is_same(text, name, v.name, false) {
+                found = locals;
+                is_found = true;
+            }
+            locals = up(locals);
+            if more > 0 {
+                more -= 1;
+            } else {
+                left -= 1;
+            }
+        } else {
+            if is_same(text, name, v.name, false) {
+                return Some(params);
+            }
+            params = up(params);
+            if left > 0 {
+                left -= 1;
+            } else {
+                more -= 1;
+            }
+        }
+        i += 1;
+    }
+    if is_found && found <= 4294967295 && params <= 4294967295 { Some(params + found) } else { None }
+}
+
+// ---------------------------------------------------------------- the first time through: what the module declares
+
+/// An `extern` line in a comment: `extern TYPE NAME(TYPE, ...)`, where `p` is after `extern` and its space.
+#[total]
+fn extern_in(text: &[u8], p: usize, end: usize, line: u32, externs: &mut [Extern], tally: &mut Tally) -> Option<Why>
+    ensures { length externs.new ≡ length externs.old }
+{
+    let mut q = skip(text, p, end, 1);
+    let ret_end = seek(text, q, end, 1, 15);
+    let ret = kind_of(text, Span { at: q, end: ret_end });
+    q = skip(text, ret_end, end, 1);
+    let name_end = seek(text, q, end, 5, 127);
+    if name_end <= q {
+        return None;
+    }
+    let name = Span { at: q, end: name_end };
+    q = name_end;
+    let mut params = 0usize;
+    let mut strs = 0u32;
+    let mut bufs = 0u32;
+    let mut outs = 0u32;
+    if q < end && byte(text, q) == 40 {
+        q += 1;
+        while q < end && byte(text, q) != 41 {
+            let from = skip(text, q, end, 6);
+            let to = seek(text, from, end, 7, 15);
+            if to <= from {
+                break;
+            }
+            let kind = Span { at: from, end: to };
+            if params < 32 {
+                if is_word(text, kind, b"str") {
+                    strs = strs | (1u32 << params);
+                } else if is_word(text, kind, b"buf") {
+                    bufs = bufs | (1u32 << params);
+                } else if is_word(text, kind, b"out") {
+                    outs = outs | (1u32 << params);
+                }
+            }
+            params = up(params);
+            q = to;
+        }
+    }
+    if tally.externs >= externs.len() {
+        return Some(Why::ManyExterns);
+    }
+    externs[tally.externs] = Extern { name, ret: ret as u32, params: low(params), strs, bufs, outs, line };
+    tally.externs += 1;
+    None
+}
+
+/// What a comment says about the module, while no declaration has come: an `extern` line, or `KEY: VALUE` for the memory, the
+/// format, the decoder and the function to begin with.
+#[total]
+fn comment_in(text: &[u8], at: usize, end: usize, line: u32, externs: &mut [Extern], tally: &mut Tally, head: &mut Head) -> Option<Why>
+    ensures { length externs.new ≡ length externs.old }
+{
+    let p = skip(text, skip(text, at, end, 2), end, 0);
+    if p >= end {
+        return None;
+    }
+    if end - p >= 7 && is_word(text, Span { at: p, end: p + 7 }, b"extern ") {
+        return extern_in(text, p + 7, end, line, externs, tally);
+    }
+    let colon = seek(text, p, end, 8, end);
+    if colon >= end {
+        return None;
+    }
+    let key = Span { at: p, end: back(text, p, colon, 0) };
+    let from = skip(text, colon + 1, end, 0);
+    let to = back(text, from, end, 9);
+    if is_word(text, key, b"memory") {
+        head.memory = integer(text, skip(text, from, end, 10), end, false);
+    } else if is_word(text, key, b"init") {
+        head.init = if to > from { Span { at: from, end: to } } else { NO_TEXT };
+    } else if is_word(text, key, b"format") {
+        head.format = Span { at: from, end: to };
+    } else if is_word(text, key, b"decoder") {
+        head.decoder = Span { at: from, end: to };
+    }
+    None
+}
+
+/// Puts a constant into the table.
+#[total]
+fn const_in(consts: &mut [Const], tally: &mut Tally, c: Const) -> Option<Why>
+    ensures { length consts.new ≡ length consts.old }
+{
+    if tally.consts >= consts.len() {
+        return Some(Why::ManyConsts);
+    }
+    consts[tally.consts] = c;
+    tally.consts += 1;
+    None
+}
+
+/// Whether the line begins as a `string` line does: blanks or none, `string`, a blank. `Some`: where its name begins.
+#[total]
+fn string_at(text: &[u8], at: usize, end: usize) -> Option<usize> {
+    let i = skip(text, at, end, 0);
+    if i >= end || end - i < 7 || !is_word(text, Span { at: i, end: i + 6 }, b"string") || !is_of(byte(text, i + 6), 0) {
+        return None;
+    }
+    Some(skip(text, i + 6, end, 0))
+}
+
+/// A `string NAME "text"` line, whose name begins at `from`: the text gets a place in the module's memory, under the top 16 KB
+/// and in the 8 KB below that, and `NAME` and `NAME_len` become constants.
+#[total]
+fn string_in(
+    text: &[u8], from: usize, end: usize, consts: &mut [Const], strings: &mut [Data], tally: &mut Tally, memory: u32,
+) -> Option<Why>
+    ensures { (length consts.new ≡ length consts.old) × (length strings.new ≡ length strings.old) }
+{
+    let name_end = seek(text, from, end, 3, end);
+    let open = seek(text, name_end, end, 4, end);
+    let name_len = span(from, name_end);
+    if name_len == 0 || name_len > 60 || open >= end {
+        return Some(Why::StringShape);
+    }
+    let close = seek(text, open + 1, end, 4, end);
+    if close >= end {
+        return Some(Why::StringOpen);
+    }
+    let value = Span { at: open + 1, end: close };
+    let len = span(open + 1, close);
+    let name = Span { at: from, end: name_end };
+    tally.is_past = true;
+    match find_const(text, consts, tally.consts, name) {
+        Some(_) => return Some(Why::Twice),
+        None => {}
+    }
+    let pages = if memory > 0 && memory < 2147483648 { memory } else { 1 };
+    let top = pages.wrapping_mul(65536).wrapping_sub(16384);
+    if tally.next_string == 0 {
+        tally.next_string = top.wrapping_sub(8192);
+    }
+    if len >= 4294967295 || tally.next_string as usize + len + 1 > top as usize {
+        return Some(Why::StringsFull);
+    }
+    if tally.strings >= strings.len() {
+        return Some(Why::ManyStrings);
+    }
+    let to = tally.next_string;
+    strings[tally.strings] = Data { to, text: value };
+    tally.strings += 1;
+    tally.next_string = to.wrapping_add(low(len + 1));
+    match const_in(consts, tally, Const { name, has_len: false, value: to }) {
+        Some(why) => return Some(why),
+        None => {}
+    }
+    const_in(consts, tally, Const { name, has_len: true, value: low(len) })
+}
+
+/// A `const NAME VALUE` line.
+#[total]
+fn const_line(text: &[u8], toks: &[Span], n: usize, consts: &mut [Const], tally: &mut Tally) -> Option<Why>
+    ensures { length consts.new ≡ length consts.old }
+{
+    if n < 3 {
+        return Some(Why::ConstShape);
+    }
+    let name = word(toks, 1);
+    match find_const(text, consts, tally.consts, name) {
+        Some(_) => return Some(Why::Twice),
+        None => {}
+    }
+    let v = word(toks, 2);
+    let value = integer(text, v.at, v.end, is_int(text, v.at, v.end));
+    const_in(consts, tally, Const { name, has_len: false, value })
+}
+
+/// A `global NAME`, `global NAME VALUE` or `global NAME TYPE VALUE` line.
+#[total]
+fn global_line(text: &[u8], toks: &[Span], n: usize, globals: &mut [Global], tally: &mut Tally) -> Option<Why>
+    ensures { length globals.new ≡ length globals.old }
+{
+    if n < 2 {
+        return Some(Why::GlobalNoName);
+    }
+    let mut first = 0u32;
+    if n >= 3 {
+        let kind = kind_of(text, word(toks, 2));
+        let at = if kind != 0 { 3 } else { 2 };
+        if at < n {
+            let v = word(toks, at);
+            first = if kind == 3 && is_float(text, v.at, v.end) { real(text, v.at, v.end) } else { integer(text, v.at, v.end, true) };
+        }
+    }
+    if tally.globals >= globals.len() {
+        return Some(Why::ManyGlobals);
+    }
+    globals[tally.globals] = Global { name: word(toks, 1), first };
+    tally.globals += 1;
+    None
+}
+
+/// A `func NAME` or `func NAME -> TYPE` line, whose name is word `at`.
+#[total]
+fn func_line(text: &[u8], toks: &[Span], n: usize, at: usize, funcs: &mut [Func], tally: &mut Tally) -> Option<Why>
+    requires { at ≤ 2 }
+    ensures { length funcs.new ≡ length funcs.old }
+{
+    tally.is_inside = false;
+    if n <= at {
+        return Some(Why::FuncNoName);
+    }
+    let mut ret = 0u32;
+    let mut returns = false;
+    if n >= at + 2 && is_word(text, word(toks, at + 1), b"->") {
+        returns = true;
+        ret = if n >= at + 3 { kind_of(text, word(toks, at + 2)) as u32 } else { 1 };
+        if ret == 0 {
+            ret = 1;
+        }
+    }
+    if tally.funcs >= funcs.len() {
+        return Some(Why::ManyFuncs);
+    }
+    funcs[tally.funcs] = Func { name: word(toks, at), is_exported: at == 2, returns, ret, first: tally.vars, params: 0, locals: 0 };
+    tally.is_inside = true;
+    tally.func = tally.funcs;
+    tally.funcs += 1;
+    None
+}
+
+/// A `param NAME` or `local NAME` line, with a type or none.
+#[total]
+fn var_line(text: &[u8], toks: &[Span], n: usize, is_local: bool, funcs: &mut [Func], vars: &mut [Var], tally: &mut Tally) -> Option<Why>
+    ensures { (length funcs.new ≡ length funcs.old) × (length vars.new ≡ length vars.old) }
+{
+    if !tally.is_inside {
+        return Some(Why::VarOutside);
+    }
+    if n < 2 {
+        return Some(Why::VarNoName);
+    }
+    let mut kind = if n >= 3 { kind_of(text, word(toks, 2)) } else { 1 };
+    if kind == 0 {
+        kind = 1;
+    }
+    if tally.vars >= vars.len() {
+        return Some(Why::ManyVars);
+    }
+    if tally.func >= funcs.len() {
+        return Some(Why::Lost);
+    }
+    vars[tally.vars] = Var { name: word(toks, 1), kind, is_local };
+    tally.vars += 1;
+    let mut func = funcs[tally.func];
+    if is_local {
+        func.locals = up(func.locals);
+    } else {
+        func.params = up(func.params);
+    }
+    funcs[tally.func] = func;
+    None
+}
+
+/// The words of bytecode on a line: each has what has to come after it.
+#[total]
+fn code_line(text: &[u8], toks: &[Span], n: usize) -> Option<Why> {
+    let mut i = 0usize;
+    while i < n {
+        let shape = match code_of(text, word(toks, i)) {
+            Some(code) => shape_of(code),
+            None => 0,
+        };
+        let after = word(toks, i + 1);
+        let has_more = i + 1 < n;
+        if shape == 1 || shape == 3 {
+            if !has_more {
+                return Some(Why::NoOperand);
+            }
+            i += 2;
+        } else if shape == 2 {
+            if !has_more || !(is_float(text, after.at, after.end) || is_int(text, after.at, after.end)) {
+                return Some(Why::BadReal);
+            }
+            i += 2;
+        } else if shape == 4 && has_more && is_int(text, after.at, after.end) {
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// One line, the first time through.
+#[total]
+fn line_in(
+    text: &[u8], at: usize, end: usize, line: u32, toks: &mut [Span], consts: &mut [Const], globals: &mut [Global],
+    externs: &mut [Extern], funcs: &mut [Func], vars: &mut [Var], strings: &mut [Data], tally: &mut Tally, head: &mut Head,
+) -> Option<Why>
+    ensures {
+        (length toks.new ≡ length toks.old) × (length consts.new ≡ length consts.old) × (length globals.new ≡ length globals.old)
+            × (length externs.new ≡ length externs.old) × (length funcs.new ≡ length funcs.old)
+            × (length vars.new ≡ length vars.old) × (length strings.new ≡ length strings.old)
+    }
+{
+    match string_at(text, at, end) {
+        Some(from) => return string_in(text, from, end, consts, strings, tally, head.memory),
+        None => {}
+    }
+    let cut = comment(text, at, end);
+    if cut < end && !tally.is_past {
+        match comment_in(text, cut, end, line, externs, tally, head) {
+            Some(why) => return Some(why),
+            None => {}
+        }
+    }
+    let n = words(text, at, cut, toks);
+    if n == 0 {
+        return None;
+    }
+    let first = word(toks, 0);
+    let is_const = is_word(text, first, b"const");
+    let is_global = is_word(text, first, b"global");
+    let is_struct = is_word(text, first, b"struct");
+    let is_field = is_word(text, first, b"field");
+    let is_func = is_word(text, first, b"func");
+    let is_export = is_word(text, first, b"export");
+    if is_const || is_global || is_struct || is_field || is_func || is_export {
+        tally.is_past = true;
+    }
+    if is_const {
+        return const_line(text, toks, n, consts, tally);
+    }
+    if is_global {
+        return global_line(text, toks, n, globals, tally);
+    }
+    if is_struct {
+        if n < 2 {
+            return Some(Why::StructNoName);
+        }
+        tally.has_struct = true;
+        return None;
+    }
+    if is_field {
+        if !tally.has_struct {
+            return Some(Why::FieldOutside);
+        }
+        if n < 2 {
+            return Some(Why::FieldNoName);
+        }
+        return None;
+    }
+    if is_func {
+        return func_line(text, toks, n, 1, funcs, tally);
+    }
+    if is_export && n >= 2 && is_word(text, word(toks, 1), b"func") {
+        return func_line(text, toks, n, 2, funcs, tally);
+    }
+    if is_word(text, first, b"param") {
+        return var_line(text, toks, n, false, funcs, vars, tally);
+    }
+    if is_word(text, first, b"local") {
+        return var_line(text, toks, n, true, funcs, vars, tally);
+    }
+    if !tally.is_inside {
+        return Some(Why::TopLevel);
+    }
+    code_line(text, toks, n)
+}
+
+/// Takes what the module declares into the tables, and finds what NEos's parser would refuse.
+#[total]
+pub fn gather(
+    text: &[u8], stop: usize, toks: &mut [Span], consts: &mut [Const], globals: &mut [Global], externs: &mut [Extern],
+    funcs: &mut [Func], vars: &mut [Var], strings: &mut [Data], tally: &mut Tally, head: &mut Head,
+) -> Option<Refused>
+    ensures {
+        (length toks.new ≡ length toks.old) × (length consts.new ≡ length consts.old) × (length globals.new ≡ length globals.old)
+            × (length externs.new ≡ length externs.old) × (length funcs.new ≡ length funcs.old)
+            × (length vars.new ≡ length vars.old) × (length strings.new ≡ length strings.old)
+    }
+{
+    let mut at = 0usize;
+    let mut line = 1u32;
+    while at < stop {
+        let end = seek(text, at, stop, 11, stop);
+        match line_in(text, at, end, line, toks, consts, globals, externs, funcs, vars, strings, tally, head) {
+            Some(why) => return Some(Refused { line, why }),
+            None => {}
+        }
+        if end >= stop {
+            return None;
+        }
+        at = end + 1;
+        line = low(up(line as usize));
+    }
+    None
+}
+
+// ---------------------------------------------------------------- the second time through: the bytes
+
+/// Writes a byte. `false`: no room.
+#[total]
+fn put(out: &mut [u8], place: &mut Place, b: u8) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+    ensures more { result ≡ true → place.new.at ≡ place.old.at + 1 }
+    ensures set { result ≡ true → get_elem? out.new place.old.at ≡ Some b }
+    ensures kept { (k : ℕ) → k < place.old.at → get_elem? out.new k ≡ get_elem? out.old k }
+{
+    if place.at >= out.len() {
+        return false;
+    }
+    out[place.at] = b;
+    place.at += 1;
+    true
+}
+
+/// Sets the 4 bytes at `at` to a number, lowest byte first. `false`: they aren't in the room.
+#[total]
+fn set_number(out: &mut [u8], at: usize, v: u32) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures inside { result ≡ true → at + 4 ≤ length out.old }
+{
+    if out.len() < 4 || at > out.len() - 4 {
+        return false;
+    }
+    out[at] = (v % 256) as u8;
+    out[at + 1] = (v / 256 % 256) as u8;
+    out[at + 2] = (v / 65536 % 256) as u8;
+    out[at + 3] = (v / 16777216) as u8;
+    true
+}
+
+/// Writes a number.
+#[total]
+fn put_number(out: &mut [u8], place: &mut Place, v: u32) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+{
+    if !set_number(out, place.at, v) {
+        return false;
+    }
+    place.at += 4;
+    true
+}
+
+/// Writes the bytes of a piece of the text.
+#[total]
+fn put_bytes(out: &mut [u8], place: &mut Place, text: &[u8], s: Span) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+{
+    let mut p = s.at;
+    while p < s.end {
+        if !put(out, place, byte(text, p)) {
+            return false;
+        }
+        p += 1;
+    }
+    true
+}
+
+/// Writes a text: its length and its bytes, or the length 4294967295 for one that isn't there.
+#[total]
+fn put_text(out: &mut [u8], place: &mut Place, text: &[u8], s: Span) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+{
+    if s.end < s.at {
+        return put_number(out, place, 4294967295);
+    }
+    put_number(out, place, low(s.end - s.at)) && put_bytes(out, place, text, s)
+}
+
+/// Writes the four letters of a mark: `NBW` and `last`.
+#[total]
+fn put_mark(out: &mut [u8], place: &mut Place, last: u8) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+    ensures more { result ≡ true → place.new.at ≡ place.old.at + 4 }
+    ensures mark {
+        result ≡ true → (get_elem? out.new place.old.at ≡ Some 78) × (get_elem? out.new (place.old.at + 1) ≡ Some 66)
+            × (get_elem? out.new (place.old.at + 2) ≡ Some 87) × (get_elem? out.new (place.old.at + 3) ≡ Some last)
+    }
+{
+    if !put(out, place, 78) {
+        return false;
+    }
+    if !put(out, place, 66) {
+        return false;
+    }
+    if !put(out, place, 87) {
+        return false;
+    }
+    put(out, place, last)
+}
+
+/// Sets the first four bytes to the mark `NBW1`. `begin` wrote it there already: this is so that it is known to be there at the
+/// end, without following every write between.
+#[total]
+fn first_mark(out: &mut [u8]) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures mark { result ≡ true → Mark out.new 0 49 }
+    ensures kept { (k : ℕ) → 4 ≤ k → get_elem? out.new k ≡ get_elem? out.old k }
+{
+    if out.len() < 4 {
+        return false;
+    }
+    out[0] = 78;
+    out[1] = 66;
+    out[2] = 87;
+    out[3] = 49;
+    true
+}
+
+/// Writes the beginning: the mark, what the header said, the `extern` lines, and how many functions come.
+#[total]
+fn begin(out: &mut [u8], place: &mut Place, text: &[u8], head: Head, externs: &[Extern], tally: Tally) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+    ensures more { result ≡ true → place.old.at + 4 ≤ place.new.at }
+{
+    if !put_mark(out, place, 49) {
+        return false;
+    }
+    if !(put_text(out, place, text, head.format) && put_text(out, place, text, head.decoder)
+        && put_text(out, place, text, head.init) && put_number(out, place, head.memory) && put_number(out, place, low(tally.externs)))
+    {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < tally.externs && i < externs.len() {
+        let e = externs[i];
+        if !(put_text(out, place, text, e.name) && put_number(out, place, e.ret) && put_number(out, place, e.params)
+            && put_number(out, place, e.strs) && put_number(out, place, e.bufs) && put_number(out, place, e.outs)
+            && put_number(out, place, e.line))
+        {
+            return false;
+        }
+        i += 1;
+    }
+    put_number(out, place, low(tally.funcs))
+}
+
+/// Writes a byte for the type of each number that the function takes, or of each of its locals.
+#[total]
+fn put_kinds(out: &mut [u8], place: &mut Place, vars: &[Var], func: Func, is_local: bool) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+{
+    let mut i = func.first;
+    let mut left = func.params;
+    let mut more = func.locals;
+    while i < vars.len() && (left > 0 || more > 0) {
+        let v = vars[i];
+        if v.is_local == is_local {
+            if !put(out, place, v.kind) {
+                return false;
+            }
+        }
+        if left > 0 {
+            left -= 1;
+        } else {
+            more -= 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Ends the function that is open: sets the length of its code, and writes its calls.
+#[total]
+fn close(out: &mut [u8], place: &mut Place, text: &[u8], sites: &[Site]) -> Option<Why>
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+{
+    if !place.is_inside {
+        return None;
+    }
+    place.is_inside = false;
+    if !set_number(out, place.len_at, low(span(place.code_at, place.at))) {
+        return Some(Why::Lost);
+    }
+    if !put_number(out, place, low(place.sites)) {
+        return Some(Why::NoRoom);
+    }
+    let count = place.sites;
+    let mut j = 0usize;
+    while j < count && j < sites.len() {
+        let s = sites[j];
+        if !(put_number(out, place, s.offset) && put_text(out, place, text, s.name)) {
+            return Some(Why::NoRoom);
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Begins the next function: ends the one before, and writes its name, what it takes and gives, and the types.
+#[total]
+fn open(out: &mut [u8], place: &mut Place, text: &[u8], funcs: &[Func], vars: &[Var], sites: &[Site], tally: Tally) -> Option<Why>
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+{
+    match close(out, place, text, sites) {
+        Some(why) => return Some(why),
+        None => {}
+    }
+    if place.funcs >= funcs.len() || place.funcs >= tally.funcs {
+        return Some(Why::Lost);
+    }
+    let func = funcs[place.funcs];
+    place.funcs += 1;
+    if !(put_text(out, place, text, func.name) && put_number(out, place, if func.is_exported { 1 } else { 0 })
+        && put_number(out, place, low(func.params)) && put_number(out, place, low(func.locals))
+        && put_number(out, place, if func.returns { 1 } else { 0 }) && put_number(out, place, func.ret)
+        && put_kinds(out, place, vars, func, false) && put_kinds(out, place, vars, func, true))
+    {
+        return Some(Why::NoRoom);
+    }
+    place.len_at = place.at;
+    if !put_number(out, place, 0) {
+        return Some(Why::NoRoom);
+    }
+    place.code_at = place.at;
+    place.sites = 0;
+    place.is_inside = true;
+    None
+}
+
+/// Writes a word of bytecode and the number that goes with it.
+#[total]
+fn put_both(out: &mut [u8], place: &mut Place, code: u8, v: u32) -> Option<Why>
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+{
+    if put(out, place, code) && put_number(out, place, v) { None } else { Some(Why::NoRoom) }
+}
+
+/// Writes one word of bytecode, which is word `i` of the line. `Ok`: the next word to look at.
+#[total]
+fn code_out(
+    out: &mut [u8], place: &mut Place, text: &[u8], toks: &[Span], n: usize, i: usize, consts: &[Const], globals: &[Global],
+    vars: &[Var], func: Func, sites: &mut [Site], tally: Tally,
+) -> Result<usize, Why>
+    requires { i < n }
+    ensures long { (length out.new ≡ length out.old) × (length sites.new ≡ length sites.old) }
+    ensures on { (next : ℕ) → result ≡ Ok next → i < next }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+{
+    let code = match code_of(text, word(toks, i)) {
+        Some(code) => code,
+        None => return Err(Why::UnknownWord),
+    };
+    let shape = shape_of(code);
+    let has_more = i + 1 < n;
+    let after = word(toks, i + 1);
+    if shape == 0 {
+        return if put(out, place, code) { Ok(i + 1) } else { Err(Why::NoRoom) };
+    }
+    if shape == 4 {
+        let mut next = i + 1;
+        if has_more && is_int(text, after.at, after.end) {
+            let offset = integer(text, after.at, after.end, true);
+            next = i + 2;
+            if offset != 0 {
+                match put_both(out, place, 46, offset) {
+                    Some(why) => return Err(why),
+                    None => {}
+                }
+            }
+        }
+        return if put(out, place, code) { Ok(next) } else { Err(Why::NoRoom) };
+    }
+    if !has_more {
+        return Err(Why::NoOperand);
+    }
+    let mut wrote = code;
+    let mut v = 0u32;
+    if shape == 2 {
+        v = real(text, after.at, after.end);
+    } else if shape == 1 {
+        if is_int(text, after.at, after.end) {
+            v = integer(text, after.at, after.end, true);
+        } else if code == 1 {
+            v = match find_const(text, consts, tally.consts, after) {
+                Some(value) => value,
+                None => return Err(Why::UnknownConst),
+            };
+        }
+    } else if code == 57 {
+        if place.sites >= sites.len() {
+            return Err(Why::ManySites);
+        }
+        sites[place.sites] = Site { offset: low(span(place.code_at, place.at)).wrapping_add(1), name: after };
+        place.sites += 1;
+    } else if code == 8 || code == 9 {
+        match find_global(text, globals, tally.globals, after) {
+            Some(g) => v = low(g),
+            None => {
+                wrote = if code == 8 { 3 } else { 4 };
+                v = match find_var(text, vars, func, after) {
+                    Some(l) => low(l),
+                    None => return Err(Why::UnknownGlobal),
+                };
+            }
+        }
+    } else {
+        v = match find_var(text, vars, func, after) {
+            Some(l) => low(l),
+            None => return Err(Why::UnknownName),
+        };
+    }
+    match put_both(out, place, wrote, v) {
+        Some(why) => Err(why),
+        None => Ok(i + 2),
+    }
+}
+
+/// One line, the second time through.
+#[total]
+fn line_out(
+    out: &mut [u8], place: &mut Place, text: &[u8], at: usize, end: usize, toks: &mut [Span], consts: &[Const], globals: &[Global],
+    funcs: &[Func], vars: &[Var], sites: &mut [Site], tally: Tally,
+) -> Option<Why>
+    ensures { (length out.new ≡ length out.old) × (length toks.new ≡ length toks.old) × (length sites.new ≡ length sites.old) }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+{
+    match string_at(text, at, end) {
+        Some(_) => return None,
+        None => {}
+    }
+    let n = words(text, at, comment(text, at, end), toks);
+    if n == 0 {
+        return None;
+    }
+    let first = word(toks, 0);
+    if is_word(text, first, b"const") || is_word(text, first, b"global") || is_word(text, first, b"struct")
+        || is_word(text, first, b"field") || is_word(text, first, b"param") || is_word(text, first, b"local")
+    {
+        return None;
+    }
+    if is_word(text, first, b"func") || (is_word(text, first, b"export") && n >= 2 && is_word(text, word(toks, 1), b"func")) {
+        return open(out, place, text, funcs, vars, sites, tally);
+    }
+    if !place.is_inside || place.funcs == 0 || place.funcs > funcs.len() {
+        return Some(Why::Lost);
+    }
+    let func = funcs[place.funcs - 1];
+    let mut i = 0usize;
+    while i < n {
+        i = match code_out(out, place, text, toks, n, i, consts, globals, vars, func, sites, tally) {
+            Ok(next) => next,
+            Err(why) => return Some(why),
+        };
+    }
+    None
+}
+
+/// Writes the end: the globals' first values, the strings, and the mark.
+#[total]
+fn end(out: &mut [u8], place: &mut Place, text: &[u8], globals: &[Global], strings: &[Data], tally: Tally) -> bool
+    ensures { length out.new ≡ length out.old }
+    ensures room { (place.old.at ≤ place.new.at) × (place.old.at ≤ length out.old → place.new.at ≤ length out.old) }
+    ensures more { result ≡ true → place.old.at + 4 ≤ place.new.at }
+    ensures mark { result ≡ true → (4 ≤ place.new.at) × Mark out.new (place.new.at - 4) 69 }
+{
+    if !put_number(out, place, low(tally.globals)) {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < tally.globals && i < globals.len() {
+        if !put_number(out, place, globals[i].first) {
+            return false;
+        }
+        i += 1;
+    }
+    if !put_number(out, place, low(tally.strings)) {
+        return false;
+    }
+    let mut j = 0usize;
+    while j < tally.strings && j < strings.len() {
+        let s = strings[j];
+        if !(put_number(out, place, s.to) && put_number(out, place, low(span(s.text.at, s.text.end)).wrapping_add(1))
+            && put_bytes(out, place, text, s.text) && put(out, place, 0))
+        {
+            return false;
+        }
+        j += 1;
+    }
+    put_mark(out, place, 69)
+}
+
+/// Writes the built module from the text and the tables that `gather` filled.
+#[total]
+pub fn write(
+    out: &mut [u8], text: &[u8], stop: usize, toks: &mut [Span], consts: &[Const], globals: &[Global], externs: &[Extern],
+    funcs: &[Func], vars: &[Var], strings: &[Data], sites: &mut [Site], tally: Tally, head: Head,
+) -> Result<usize, Refused>
+    ensures long { (length out.new ≡ length out.old) × (length toks.new ≡ length toks.old) × (length sites.new ≡ length sites.old) }
+    ensures inside { (n : ℕ) → result ≡ Ok n → (8 ≤ n) × (n ≤ length out.old) × (n ≤ 2147483647) }
+    ensures mark { (n : ℕ) → result ≡ Ok n → Mark out.new 0 49 × Mark out.new (n - 4) 69 }
+{
+    let mut place = Place { at: 0, is_inside: false, len_at: 0, code_at: 0, sites: 0, funcs: 0 };
+    if !begin(out, &mut place, text, head, externs, tally) {
+        return Err(Refused { line: 0, why: Why::NoRoom });
+    }
+    let mut at = 0usize;
+    let mut line = 1u32;
+    while at < stop {
+        let end = seek(text, at, stop, 11, stop);
+        match line_out(out, &mut place, text, at, end, toks, consts, globals, funcs, vars, sites, tally) {
+            Some(why) => return Err(Refused { line, why }),
+            None => {}
+        }
+        if end >= stop {
+            break;
+        }
+        at = end + 1;
+        line = low(up(line as usize));
+    }
+    match close(out, &mut place, text, sites) {
+        Some(why) => return Err(Refused { line, why }),
+        None => {}
+    }
+    if place.funcs != tally.funcs {
+        return Err(Refused { line, why: Why::Lost });
+    }
+    if !end(out, &mut place, text, globals, strings, tally) || place.at > MOST {
+        return Err(Refused { line, why: Why::NoRoom });
+    }
+    if !first_mark(out) {
+        return Err(Refused { line, why: Why::Lost });
+    }
+    Ok(place.at)
+}
+
+/// Makes a built module from NB text. `Ok`: how many bytes of `out` it is. `Err`: why not, and on which line.
+///
+/// The tables are the caller's, and are only for the work. `toks` needs 64 entries for a line to count as in NEos.
+#[total]
+pub fn build(
+    text: &[u8], out: &mut [u8], toks: &mut [Span], consts: &mut [Const], globals: &mut [Global], externs: &mut [Extern],
+    funcs: &mut [Func], vars: &mut [Var], strings: &mut [Data], sites: &mut [Site],
+) -> Result<usize, Refused>
+    ensures long {
+        (length out.new ≡ length out.old) × (length toks.new ≡ length toks.old) × (length consts.new ≡ length consts.old)
+            × (length globals.new ≡ length globals.old) × (length externs.new ≡ length externs.old)
+            × (length funcs.new ≡ length funcs.old) × (length vars.new ≡ length vars.old)
+            × (length strings.new ≡ length strings.old) × (length sites.new ≡ length sites.old)
+    }
+    ensures inside { (n : ℕ) → result ≡ Ok n → (8 ≤ n) × (n ≤ length out.old) × (n ≤ 2147483647) }
+    ensures mark { (n : ℕ) → result ≡ Ok n → Mark out.new 0 49 × Mark out.new (n - 4) 69 }
+{
+    let stop = ending(text);
+    let mut tally = Tally {
+        consts: 0, globals: 0, externs: 0, funcs: 0, vars: 0, strings: 0, is_past: false, has_struct: false, is_inside: false, func: 0,
+        next_string: 0,
+    };
+    let mut head = Head { format: NO_TEXT, decoder: NO_TEXT, init: NO_TEXT, memory: 0 };
+    match gather(text, stop, toks, consts, globals, externs, funcs, vars, strings, &mut tally, &mut head) {
+        Some(refused) => return Err(refused),
+        None => {}
+    }
+    write(out, text, stop, toks, consts, globals, externs, funcs, vars, strings, sites, tally, head)
+}

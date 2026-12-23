@@ -203,7 +203,7 @@ Do these in order, each with NEos's own rules from [the architecture](ARCHITECTU
 | 5c | ✅ The loop (`whole/`): run the provider between the two, without recursion | A module's function starts only as the first call or after `ask` said so. No module's memory changes while another runs, but for the bridge of a call that begins or ends. Texts and buffers go across |
 | 6 | ✅ The reader of built modules (`NBW1`, `built/`) | Any bytes at all give a module within its limits, or nothing |
 | 7 | ✅ The hardware check (`hardware/`) | A module reaches only the registers that it was given, and a controller only that module's transfer area |
-| 8 | The parser and bytecode maker | Any text at all gives a module or an error. What they make needs no trust, since part 4 takes any bytecode. |
+| 8 | ✅ The parser and bytecode maker (`parse/`, `literal/`); not yet in a loader | Any text at all gives a module or an error. What they make needs no trust, since part 4 takes any bytecode. |
 | 9 | Placement and queues between cores. ✅ the ring (`queue/`), in order under any interleaving of one writer and one reader; requests and placement to come | A queued call runs once, for the caller who made it, and no call is lost. NEos ships with four cores on, so this has to come before we can replace it. |
 
 **Why the reader comes before the parser:** it is much smaller, and NEos's own tools on a PC can make the bytes. So real modules can run on the

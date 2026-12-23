@@ -1,0 +1,141 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, length, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.parse.crate.given use
+    back-given, begin-given, close-given, code_line-given, comment-given, end-given, ending-given, extern_in-given,
+    find_const-given, find_global-given, find_var-given, gather-given, is_same_start-given, is_word-given, line_out-given,
+    put_bytes-given, put_kinds-given, seek-given, skip-given, words-given, write-given
+
+abbrev pub ending {𝓁} : ending-given {𝓁, _}
+ending = record {
+  loop-i = λ now. now.i ≤ length now.text.now;
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub skip {𝓁} : skip-given {𝓁, _}
+skip = record {
+  loop-p = λ now. now.at ≤ now.p;
+  loop-p-measure = λ now. now.end - now.p;
+}
+
+abbrev pub seek {𝓁} : seek-given {𝓁, _}
+seek = record {
+  loop-p = λ now. now.at ≤ now.p;
+  loop-p-measure = λ now. now.end - now.p;
+}
+
+abbrev pub back {𝓁} : back-given {𝓁, _}
+back = record {
+  loop-e = λ now. ⊤;
+  loop-e-measure = λ now. now.e;
+}
+
+abbrev pub comment {𝓁} : comment-given {𝓁, _}
+comment = record {
+  loop-p = λ now. now.at ≤ now.p;
+  loop-p-measure = λ now. now.end - now.p;
+}
+
+abbrev pub is_word {𝓁} : is_word-given {𝓁, _}
+is_word = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.word - now.k;
+}
+
+abbrev pub is_same_start {𝓁} : is_same_start-given {𝓁, _}
+is_same_start = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub words {𝓁} : words-given {𝓁, _}
+words = record {
+  loop-p = λ now. (now.n ≤ length now.toks.old) × (length now.toks.old ≡ length now.args.toks.old) × (now.n ≤ 64);
+  loop-p-measure = λ now. now.end - now.p;
+}
+
+abbrev pub find_const {𝓁} : find_const-given {𝓁, _}
+find_const = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub find_global {𝓁} : find_global-given {𝓁, _}
+find_global = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub find_var {𝓁} : find_var-given {𝓁, _}
+find_var = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.left + now.more;
+}
+
+abbrev pub extern_in {𝓁} : extern_in-given {𝓁, _}
+extern_in = record {
+  loop-q = λ now. ⊤;
+  loop-q-measure = λ now. now.end - now.q;
+}
+
+abbrev pub code_line {𝓁} : code_line-given {𝓁, _}
+code_line = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub gather {𝓁} : gather-given {𝓁, _}
+gather = record {
+  loop-at = λ now. (length now.toks.old ≡ length now.args.toks.old) × (length now.consts.old ≡ length now.args.consts.old)
+      × (length now.globals.old ≡ length now.args.globals.old) × (length now.externs.old ≡ length now.args.externs.old)
+      × (length now.funcs.old ≡ length now.args.funcs.old) × (length now.vars.old ≡ length now.args.vars.old)
+      × (length now.strings.old ≡ length now.args.strings.old);
+  loop-at-measure = λ now. now.stop - now.at;
+}
+
+abbrev pub put_bytes {𝓁} : put_bytes-given {𝓁, _}
+put_bytes = record {
+  loop-p = λ now. (now.args.place.old.at ≤ now.place.old.at) × (now.args.place.old.at ≤ length now.args.out.old → now.place.old.at ≤ length now.args.out.old) × length now.out.old ≡ length now.args.out.old;
+  loop-p-measure = λ now. now.s.end - now.p;
+}
+
+abbrev pub begin {𝓁} : begin-given {𝓁, _}
+begin = record {
+  loop-i = λ now. (now.args.place.old.at + 4 ≤ now.place.old.at) × (now.args.place.old.at ≤ now.place.old.at) × (now.args.place.old.at ≤ length now.args.out.old → now.place.old.at ≤ length now.args.out.old) × length now.out.old ≡ length now.args.out.old;
+  loop-i-measure = λ now. now.tally.externs - now.i;
+}
+
+abbrev pub put_kinds {𝓁} : put_kinds-given {𝓁, _}
+put_kinds = record {
+  loop-i = λ now. (now.args.place.old.at ≤ now.place.old.at) × (now.args.place.old.at ≤ length now.args.out.old → now.place.old.at ≤ length now.args.out.old) × length now.out.old ≡ length now.args.out.old;
+  loop-i-measure = λ now. now.left + now.more;
+}
+
+abbrev pub close {𝓁} : close-given {𝓁, _}
+close = record {
+  loop-j = λ now. (now.args.place.old.at ≤ now.place.old.at) × (now.args.place.old.at ≤ length now.args.out.old → now.place.old.at ≤ length now.args.out.old) × length now.out.old ≡ length now.args.out.old;
+  loop-j-measure = λ now. now.count - now.j;
+}
+
+abbrev pub line_out {𝓁} : line_out-given {𝓁, _}
+line_out = record {
+  loop-i = λ now. (now.args.place.old.at ≤ now.place.old.at) × (now.args.place.old.at ≤ length now.args.out.old → now.place.old.at ≤ length now.args.out.old) × (length now.out.old ≡ length now.args.out.old) × (length now.toks.old ≡ length now.args.toks.old)
+      × (length now.sites.old ≡ length now.args.sites.old);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub end {𝓁} : end-given {𝓁, _}
+end = record {
+  loop-i = λ now. (now.args.place.old.at ≤ now.place.old.at) × (now.args.place.old.at ≤ length now.args.out.old → now.place.old.at ≤ length now.args.out.old) × length now.out.old ≡ length now.args.out.old;
+  loop-i-measure = λ now. now.tally.globals - now.i;
+  loop-j = λ now. (now.args.place.old.at ≤ now.place.old.at) × (now.args.place.old.at ≤ length now.args.out.old → now.place.old.at ≤ length now.args.out.old) × length now.out.old ≡ length now.args.out.old;
+  loop-j-measure = λ now. now.tally.strings - now.j;
+}
+
+abbrev pub write {𝓁} : write-given {𝓁, _}
+write = record {
+  loop-at = λ now. (4 ≤ now.place.at) × (now.place.at ≤ length now.args.out.old) × (length now.out.old ≡ length now.args.out.old) × (length now.toks.old ≡ length now.args.toks.old)
+      × (length now.sites.old ≡ length now.args.sites.old);
+  loop-at-measure = λ now. now.stop - now.at;
+}

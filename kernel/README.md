@@ -16,7 +16,7 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 | Queues between cores | The ring is proven (`queue/`). Requests, placement and the loop's use of it are to come |
 | Each module's memory, apart from all others | **Proven** |
 | NB's interpreter: whatever bytecode it gets, a module reaches memory only through that | **Proven** |
-| NB's parser and bytecode maker | To be written |
+| NB's parser and bytecode maker | Proven safe on any text (`parse/`, `literal/`), and the same bytes as NEos on every case tried |
 | NB's checker | Stays the module `checker.nb`. No proof relies on it. |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
 | A generator of our own from MIR to ARM64, later | To be proven, if [step 10](PLAN.md#step-10-prove-the-arm64-code) works out |
@@ -195,6 +195,36 @@ the steps together. The bytecode can be anything, also broken or hostile: no pro
 - `reference/edges.nb` has two cases that such runs hardly reach: asking outside with a full stack, and a call with too few numbers. NEos's
   prover found both in its interpreter on 2026-12-23. Ours took the numbers of the caller's caller too, and didn't check for room before
   it asked. Both are now in the contracts. Neither let a module reach another's memory.
+
+## The parser and bytecode maker
+
+`parse/` turns NB text into an `NBW1` module, as NEos's `nb_parse` and `nb_emit_bytecode` do together. `build` goes through the text
+twice, keeps no tree and uses no heap: every table is the caller's. `literal/` reads the numbers.
+
+| In words | Where it is proven |
+|---|---|
+| On any bytes at all, every function ends, and reads and writes only inside what it was given | Both crates are total, with every index and sum checked |
+| A table or the room that is full gives a refusal with the line and the reason | `Refused`, `Why` |
+| What it gives is at least 8 bytes, lies in the room, and begins and ends with the marks of an `NBW1` file | `build`: `inside`, `mark` |
+
+**Compared with NEos** (`reference/parses.c` runs NEos's own code, unchanged, and `reference/parses.rt` ours): the same yes or no and
+the same bytes on all 580 `.nb` files, on 85,000 damaged copies of them, and on 950,000 made-up texts and damaged copies of those.
+Numbers were compared with `strtoll`, `atol` and `strtof` on 254,707 cases. No case differed.
+
+`python3 parse/faults.py` plants 27 faults that are refused. Two more pass, and are listed there to show what the proof doesn't reach:
+a number with its bytes in the wrong order, and a negative real that loses its sign. Only the comparison finds those.
+
+**Not proven:**
+
+- That the bytes mean what the text says, and that `literal/` gives what C's `strtof` gives. Both are compared only.
+- The rest of what the reader checks: the counts, the functions' places, the call sites. The reader checks them again at loading.
+- That jumps are linked.
+
+**Unlike NEos:** the tables are fixed and the caller's, so a text can be refused for being too large. It stops at the first error,
+where NEos lists them all. The checker isn't part of it.
+
+**Two kinds of text build here as in NEos, and the proven reader then refuses the module:** a negative `// memory:`, and an `extern`
+with more than 32 numbers.
 
 ## The queue between cores
 

@@ -1,0 +1,89 @@
+// The cases of parses.c, to `parse/`: it builds the texts that parses.c wrote. The two have to print the same. Each module that is
+// built is also given to the proven reader, `built/`, which has to take it.
+use built::read;
+use parse::{build, Const, Data, Extern, Func, Global, Site, Span, Var};
+
+fn sum(bytes: &[u8]) -> u32 {
+    let mut s = 2166136261u32;
+    for i in 0..bytes.len() { s = (s ^ bytes[i] as u32).wrapping_mul(16777619); }
+    s
+}
+
+fn number(b: &[u8], at: usize) -> usize {
+    b[at] as usize + b[at + 1] as usize * 256 + b[at + 2] as usize * 65536 + b[at + 3] as usize * 16777216
+}
+
+fn after_text(b: &[u8], at: usize) -> usize {
+    let n = number(b, at);
+    if n == 4294967295 { at + 4 } else { at + 4 + n }
+}
+
+/// Why `built::read` wouldn't take a module: 1 it asks for 2^31 pages or more (NEos writes a negative `memory` so), 2 an `extern`
+/// takes more than 32 numbers, 0 something else.
+fn why_not(b: &[u8]) -> usize {
+    let mut at = after_text(b, after_text(b, after_text(b, 4)));
+    if number(b, at) > 2147483647 { return 1; }
+    let count = number(b, at + 4);
+    at += 8;
+    for _ in 0..count {
+        at = after_text(b, at);
+        if number(b, at + 4) > 32 { return 2; }
+        at += 24;
+    }
+    0
+}
+
+fn main() {
+    let path = std::env::args().nth(1).unwrap();
+    let want: usize = match std::env::args().nth(2) { Some(w) => w.parse().unwrap(), None => usize::MAX };
+    let all = std::fs::read(path).unwrap();
+    let no = Span { at: 0, end: 0 };
+    let none = built::Text { at: 0, len: 0, is_there: false };
+    let mut at = 0usize;
+    let mut case = 0usize;
+    let mut refused = [0usize; 40];
+    let (mut made, mut taken) = (0usize, 0usize);
+    let mut not_taken = [0usize; 3];
+    while at < all.len() {
+        let len = all[at] as usize + all[at + 1] as usize * 256 + all[at + 2] as usize * 65536 + all[at + 3] as usize * 16777216;
+        at += 4;
+        let text = &all[at..at + len];
+        at += len;
+        // No text needs more of each than these, since each one takes at least so many bytes of it.
+        let mut out = vec![0u8; 8 * len + 1024];
+        let mut toks = vec![no; 64];
+        let mut consts = vec![Const { name: no, has_len: false, value: 0 }; len / 4 + 2];
+        let mut globals = vec![Global { name: no, first: 0 }; len / 8 + 1];
+        let mut externs = vec![Extern { name: no, ret: 0, params: 0, strs: 0, bufs: 0, outs: 0, line: 0 }; len / 10 + 1];
+        let mut funcs = vec![Func { name: no, is_exported: false, returns: false, ret: 0, first: 0, params: 0, locals: 0 }; len / 7 + 1];
+        let mut vars = vec![Var { name: no, kind: 0, is_local: false }; len / 8 + 1];
+        let mut strings = vec![Data { to: 0, text: no }; len / 10 + 1];
+        let mut sites = vec![Site { offset: 0, name: no }; len / 7 + 1];
+        match build(text, &mut out, &mut toks, &mut consts, &mut globals, &mut externs, &mut funcs, &mut vars, &mut strings, &mut sites) {
+            Ok(n) => {
+                println!("{} {} ok {} {}", case, len, n, sum(&out[..n]));
+                made += 1;
+                if case == want { std::fs::write(std::env::args().nth(3).unwrap(), &out[..n]).unwrap(); }
+                let mut xs = vec![built::Extern { name: none, ret: 0, params: 0, strs: 0, bufs: 0, outs: 0, line: 0 }; n / 28];
+                let mut fs = vec![built::Function {
+                    name: none, is_exported: false, params: 0, locals: 0, returns: false, ret: 0, types_at: 0, code_at: 0, code_len: 0,
+                    first_site: 0, sites: 0,
+                }; n / 32];
+                let mut ss = vec![built::Site { at: 0, name: none }; n / 8];
+                let mut ps = vec![built::Piece { to: 0, at: 0, len: 0 }; n / 8];
+                if read(&out[..n], &mut xs, &mut fs, &mut ss, &mut ps).is_some() { taken += 1; } else { not_taken[why_not(&out[..n])] += 1; }
+            }
+            Err(r) => {
+                println!("{} {} no", case, len);
+                refused[r.why as usize] += 1;
+                if case == want { eprintln!("case {}: refused on line {} for reason {}", case, r.line, r.why as usize); }
+            }
+        }
+        case += 1;
+    }
+    eprintln!("{} cases, {} built, {} of those taken by built::read", case, made, taken);
+    eprintln!("not taken: {} for a negative memory, {} for an extern with more than 32 params, {} for another reason", not_taken[1], not_taken[2], not_taken[0]);
+    eprint!("refused, by reason:");
+    for i in 0..40 { if refused[i] > 0 { eprint!(" {}:{}", i, refused[i]); } }
+    eprintln!();
+}

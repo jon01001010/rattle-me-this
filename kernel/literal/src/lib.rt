@@ -1,0 +1,486 @@
+//! Numbers as NB text writes them: what a token is worth, as its 32 bits.
+//!
+//! The text can be anything at all. A token is the bytes from `at` up to `end`; whatever those two are, nothing outside the text is
+//! read, and a byte outside it counts as 0.
+//!
+//! The answers are those of the C library's `strtoll`, `atol` and `strtof`, as NEos's parser calls them (`nb_parse.c`): `integer`
+//! for the first two, `real` for the third. That they are the same numbers is tested, not proven.
+
+#![targets("x86_64-linux")]
+
+/// The byte at `i`, or 0 outside the text.
+#[total]
+pub fn byte(text: &[u8], i: usize) -> u8 {
+    if i < text.len() { text[i] } else { 0 }
+}
+
+#[total]
+pub fn is_digit(c: u8) -> bool
+    ensures { result ≡ true → (48 ≤ c) × (c ≤ 57) }
+{
+    c >= 48 && c <= 57
+}
+
+/// What a digit or letter is worth: 0 to 9, then 10 for `a` or `A` and so on. Anything else gives 255.
+#[total]
+pub fn worth(c: u8) -> u8
+    ensures { (result ≤ 35) ⊎ (result ≡ 255) }
+{
+    if c >= 48 && c <= 57 {
+        c - 48
+    } else if c >= 97 && c <= 122 {
+        c - 87
+    } else if c >= 65 && c <= 90 {
+        c - 55
+    } else {
+        255
+    }
+}
+
+#[total]
+fn is_hex(c: u8) -> bool {
+    worth(c) < 16
+}
+
+/// Whether the token is a whole number as NEos reads one: a sign or none, then digits, or `0x` and hex digits.
+#[total]
+pub fn is_int(text: &[u8], at: usize, end: usize) -> bool {
+    if at >= end {
+        return false;
+    }
+    let mut p = at;
+    let first = byte(text, p);
+    if first == 45 || first == 43 {
+        p += 1;
+    }
+    if end - p >= 2 && byte(text, p) == 48 && (byte(text, p + 1) == 120 || byte(text, p + 1) == 88) {
+        p += 2;
+        if p >= end {
+            return false;
+        }
+        while p < end {
+            if !is_hex(byte(text, p)) {
+                return false;
+            }
+            p += 1;
+        }
+        return true;
+    }
+    if p >= end {
+        return false;
+    }
+    while p < end {
+        if !is_digit(byte(text, p)) {
+            return false;
+        }
+        p += 1;
+    }
+    true
+}
+
+/// Whether the token is a number with a point or an exponent, as NEos reads one.
+#[total]
+pub fn is_float(text: &[u8], at: usize, end: usize) -> bool {
+    if at >= end {
+        return false;
+    }
+    let mut p = at;
+    let first = byte(text, p);
+    if first == 45 || first == 43 {
+        p += 1;
+    }
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+    let mut saw_e = false;
+    while p < end {
+        let c = byte(text, p);
+        if is_digit(c) {
+            saw_digit = true;
+        } else if c == 46 && !saw_dot && !saw_e {
+            saw_dot = true;
+        } else if (c == 101 || c == 69) && saw_digit && !saw_e {
+            saw_e = true;
+            if end - p >= 2 && (byte(text, p + 1) == 43 || byte(text, p + 1) == 45) {
+                p += 1;
+            }
+        } else {
+            return false;
+        }
+        p += 1;
+    }
+    saw_digit && (saw_dot || saw_e)
+}
+
+/// The low 32 bits of the whole number that the token begins with, as `strtoll` gives it: in base 10, or with `any_base` in the
+/// base that its beginning says (`0x` for 16, `0` for 8). Too large a number counts as the largest of 64 bits with a sign.
+#[total]
+pub fn integer(text: &[u8], at: usize, end: usize, any_base: bool) -> u32 {
+    let mut p = at;
+    let mut is_below = false;
+    if p < end {
+        let first = byte(text, p);
+        if first == 45 {
+            is_below = true;
+            p += 1;
+        } else if first == 43 {
+            p += 1;
+        }
+    }
+    let mut base = 10u8;
+    if any_base && p < end && byte(text, p) == 48 {
+        if end - p >= 3 && (byte(text, p + 1) == 120 || byte(text, p + 1) == 88) && is_hex(byte(text, p + 2)) {
+            base = 16;
+            p += 2;
+        } else {
+            base = 8;
+        }
+    }
+    let mut size = 0u64;
+    let mut is_over = false;
+    while p < end {
+        let d = worth(byte(text, p));
+        if d >= base {
+            break;
+        }
+        if base == 16 {
+            if size > 1152921504606846974 { is_over = true; } else { size = size * 16 + d as u64; }
+        } else if base == 10 {
+            if size > 1844674407370955160 { is_over = true; } else { size = size * 10 + d as u64; }
+        } else {
+            if size > 2305843009213693950 { is_over = true; } else { size = size * 8 + d as u64; }
+        }
+        p += 1;
+    }
+    let low = (size % 4294967296) as u32;
+    if is_below {
+        if is_over || size > 9223372036854775808 { 0 } else { 0u32.wrapping_sub(low) }
+    } else if is_over || size > 9223372036854775807 {
+        4294967295
+    } else {
+        low
+    }
+}
+
+/// How many 32-bit pieces a long number has here: enough for 128 digits times ten to the 39th, and for ten to the 174th.
+pub const PIECES: usize = 21;
+
+/// The most digits that are kept. A number between two `f32` that is as near to one as to the other has at most 113.
+pub const DIGITS: usize = 128;
+
+/// Ten times the long number, plus `more`.
+#[total]
+fn times_ten(n: &mut [u32; 21], more: u8)
+    requires { more ≤ 9 }
+{
+    let mut carry = more as u64;
+    for i in 0..21usize {
+        let t = n[i] as u64 * 10 + carry;
+        n[i] = (t % 4294967296) as u32;
+        carry = t / 4294967296;
+    }
+}
+
+/// Twice the long number.
+#[total]
+fn twice(n: &mut [u32; 21]) {
+    let mut carry = 0u32;
+    for i in 0..21usize {
+        let v = n[i];
+        n[i] = (v % 2147483648) * 2 + carry;
+        carry = v / 2147483648;
+    }
+}
+
+/// Whether `a` is less than `b`.
+#[total]
+fn is_less(a: &[u32; 21], b: &[u32; 21]) -> bool {
+    let mut i = 21usize;
+    while i > 0 {
+        i -= 1;
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+    }
+    false
+}
+
+/// Takes `b` from `a`, which has to be at least as much.
+#[total]
+fn take(a: &mut [u32; 21], b: &[u32; 21]) {
+    let mut borrow = 0u64;
+    for i in 0..21usize {
+        let t = a[i] as u64 + 4294967296 - b[i] as u64 - borrow;
+        a[i] = (t % 4294967296) as u32;
+        borrow = if t < 4294967296 { 1 } else { 0 };
+    }
+}
+
+#[total]
+fn is_zero(a: &[u32; 21]) -> bool {
+    let mut i = 0usize;
+    while i < 21 {
+        if a[i] != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The next bit of `n / d`, where `n` is less than twice `d`. It leaves twice the rest in `n`.
+#[total]
+fn next_bit(n: &mut [u32; 21], d: &[u32; 21]) -> u32
+    ensures { result ≤ 1 }
+{
+    let mut bit = 0u32;
+    if !is_less(n, d) {
+        take(n, d);
+        bit = 1;
+    }
+    twice(n);
+    bit
+}
+
+/// The 32 bits of the `f32` nearest to `n / d` (the even one of two that are as near), where neither is 0. `is_more`: the real
+/// number is a little more than `n / d`.
+#[total]
+fn nearest(n: &mut [u32; 21], d: &mut [u32; 21], is_more: bool) -> u32
+    ensures { result ≤ 2139095040 }
+{
+    // `n / d` times 2 to the power `power - 1000` is the number, and `d ≤ n < 2 d` in the end.
+    let mut power = 1000usize;
+    for _i in 0..700usize {
+        if is_less(n, d) {
+            twice(n);
+            power -= 1;
+        }
+    }
+    for _j in 0..700usize {
+        let mut double = *d;
+        twice(&mut double);
+        if !is_less(n, &double) {
+            *d = double;
+            power += 1;
+        }
+    }
+    // Below 2 to the power -150, it is nearest to 0.
+    if power < 850 {
+        return 0;
+    }
+    let bits = if power >= 874 { 24 } else { power - 850 };
+    let mut found = 0u32;
+    for _k in 0..bits {
+        let bit = next_bit(n, d);
+        if found < 16777216 {
+            found = found * 2 + bit;
+        }
+    }
+    let half = next_bit(n, d);
+    let is_above = is_more || !is_zero(n);
+    if half == 1 && (is_above || found % 2 == 1) {
+        found += 1;
+    }
+    if power < 874 {
+        // Smaller than the numbers with all 24 bits: the bits are the number.
+        return if found > 8388608 { 8388608 } else { found };
+    }
+    let mut exponent = power - 873;
+    if found >= 16777216 {
+        found = 8388608;
+        exponent += 1;
+    }
+    if exponent > 254 || found < 8388608 {
+        return 2139095040;
+    }
+    exponent as u32 * 8388608 + (found - 8388608)
+}
+
+/// One more bit of a hex number, highest first. `found` keeps the first 25, and `left` counts the others.
+#[total]
+fn hex_bit(found: &mut u32, left: &mut usize, is_more: &mut bool, bit: u8)
+    requires { (found.old < 33554432) × (left.old ≤ 1000000) × (bit ≤ 1) }
+    ensures { (found.new < 33554432) × (left.new ≤ 1000000) }
+{
+    if *found < 16777216 {
+        *found = *found * 2 + bit as u32;
+    } else {
+        if bit == 1 {
+            *is_more = true;
+        }
+        if *left < 1000000 {
+            *left += 1;
+        }
+    }
+}
+
+/// The 32 bits of the `f32` nearest to a hex number, whose digits begin at `p`.
+#[total]
+fn hex_real(text: &[u8], at: usize, end: usize) -> u32
+    ensures { result ≤ 2139095040 }
+{
+    let mut found = 0u32;
+    let mut left = 0usize;
+    let mut is_more = false;
+    let mut p = at;
+    while p < end {
+        let d = worth(byte(text, p));
+        if d >= 16 {
+            break;
+        }
+        hex_bit(&mut found, &mut left, &mut is_more, d / 8);
+        hex_bit(&mut found, &mut left, &mut is_more, d / 4 % 2);
+        hex_bit(&mut found, &mut left, &mut is_more, d / 2 % 2);
+        hex_bit(&mut found, &mut left, &mut is_more, d % 2);
+        p += 1;
+    }
+    if found == 0 {
+        return 0;
+    }
+    if found < 16777216 {
+        // All of it fits: move it up until it has 24 bits.
+        let mut exponent = 150u32;
+        for _i in 0..24usize {
+            if found < 8388608 {
+                found *= 2;
+                exponent -= 1;
+            }
+        }
+        if found < 8388608 {
+            return 0;
+        }
+        return exponent * 8388608 + (found - 8388608);
+    }
+    let half = found % 2;
+    let mut kept = found / 2;
+    let mut exponent = 151 + left;
+    if half == 1 && (is_more || kept % 2 == 1) {
+        kept += 1;
+    }
+    if kept >= 16777216 {
+        kept = 8388608;
+        exponent += 1;
+    }
+    if exponent > 254 {
+        return 2139095040;
+    }
+    exponent as u32 * 8388608 + (kept - 8388608)
+}
+
+/// The bits of an `f32` with its sign put on.
+#[total]
+fn with_sign(is_below: bool, bits: u32) -> u32
+    requires { bits ≤ 2139095040 }
+{
+    if is_below { 2147483648 + bits } else { bits }
+}
+
+/// The 32 bits of the `f32` that the token is nearest to, as `strtof` gives it for a token that `is_int` or `is_float`: a sign or
+/// none, then a hex number, or digits with a point or none and an exponent or none.
+#[total]
+pub fn real(text: &[u8], at: usize, end: usize) -> u32 {
+    let mut p = at;
+    let mut is_below = false;
+    if p < end {
+        let first = byte(text, p);
+        if first == 45 {
+            is_below = true;
+            p += 1;
+        } else if first == 43 {
+            p += 1;
+        }
+    }
+    if end > p && end - p >= 3 && byte(text, p) == 48 && (byte(text, p + 1) == 120 || byte(text, p + 1) == 88)
+        && is_hex(byte(text, p + 2))
+    {
+        return with_sign(is_below, hex_real(text, p + 2, end));
+    }
+    // The digits that count, without the zeros in front. The number is 0.DIGITS times ten to the power `up - down`.
+    let mut digits = [0u8; 128];
+    let mut count = 0usize;
+    let mut is_more = false;
+    let mut up = 0usize;
+    let mut down = 0usize;
+    let mut saw_dot = false;
+    while p < end {
+        let c = byte(text, p);
+        if c == 46 {
+            if saw_dot {
+                break;
+            }
+            saw_dot = true;
+        } else if is_digit(c) {
+            let d = c - 48;
+            if count == 0 && d == 0 {
+                if saw_dot && down < 1000000000000 {
+                    down += 1;
+                }
+            } else {
+                if count < 128 {
+                    digits[count] = d;
+                    count += 1;
+                } else if d != 0 {
+                    is_more = true;
+                }
+                if !saw_dot && up < 1000000000000 {
+                    up += 1;
+                }
+            }
+        } else {
+            break;
+        }
+        p += 1;
+    }
+    if count == 0 {
+        return with_sign(is_below, 0);
+    }
+    if p < end && (byte(text, p) == 101 || byte(text, p) == 69) {
+        let mut q = p + 1;
+        let mut is_down = false;
+        if q < end && byte(text, q) == 45 {
+            is_down = true;
+            q += 1;
+        } else if q < end && byte(text, q) == 43 {
+            q += 1;
+        }
+        let mut power = 0usize;
+        while q < end {
+            let c = byte(text, q);
+            if !is_digit(c) {
+                break;
+            }
+            if power < 1000000000000 {
+                power = power * 10 + (c - 48) as usize;
+            }
+            q += 1;
+        }
+        if is_down {
+            down += power;
+        } else {
+            up += power;
+        }
+    }
+    // Ten to the 39th and more is past the largest `f32`, and under ten to the -46th is nearest to 0.
+    if up > down + 39 {
+        return with_sign(is_below, 2139095040);
+    }
+    if down > up + 46 {
+        return with_sign(is_below, 0);
+    }
+    let mut n = [0u32; 21];
+    let mut d = [0u32; 21];
+    d[0] = 1;
+    for i in 0..count {
+        let digit = digits[i];
+        times_ten(&mut n, if digit <= 9 { digit } else { 9 });
+    }
+    if up >= down + count {
+        for _j in 0..up - down - count {
+            times_ten(&mut n, 0);
+        }
+    } else {
+        for _k in 0..down + count - up {
+            times_ten(&mut d, 0);
+        }
+    }
+    with_sign(is_below, nearest(&mut n, &mut d, is_more))
+}

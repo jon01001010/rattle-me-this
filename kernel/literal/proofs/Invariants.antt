@@ -1,0 +1,80 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, length, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.literal.crate.given use
+    hex_real-given, integer-given, is_float-given, is_int-given, is_less-given, is_zero-given, nearest-given, real-given,
+    take-given, times_ten-given, twice-given
+
+abbrev pub is_int {𝓁} : is_int-given {𝓁, _}
+is_int = record {
+  loop-p = λ now. now.p ≤ now.end;
+  loop-p-measure = λ now. now.end - now.p;
+  loop-p-2 = λ now. now.p ≤ now.end;
+  loop-p-2-measure = λ now. now.end - now.p;
+}
+
+abbrev pub is_float {𝓁} : is_float-given {𝓁, _}
+is_float = record {
+  loop-p = λ now. now.p ≤ now.end;
+  loop-p-measure = λ now. now.end - now.p;
+}
+
+abbrev pub integer {𝓁} : integer-given {𝓁, _}
+integer = record {
+  loop-p = λ now. now.base ≤ 16;
+  loop-p-measure = λ now. now.end - now.p;
+}
+
+abbrev pub times_ten {𝓁} : times_ten-given {𝓁, _}
+times_ten = record {
+  loop-i = λ now. (now.carry ≤ 9) × (length now.n.old ≡ 21);
+}
+
+abbrev pub twice {𝓁} : twice-given {𝓁, _}
+twice = record {
+  loop-i = λ now. (now.carry ≤ 1) × (length now.n.old ≡ 21);
+}
+
+abbrev pub is_less {𝓁} : is_less-given {𝓁, _}
+is_less = record {
+  loop-i = λ now. now.i ≤ 21;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub take {𝓁} : take-given {𝓁, _}
+take = record {
+  loop-i = λ now. (now.borrow ≤ 1) × (length now.a.old ≡ 21);
+}
+
+abbrev pub is_zero {𝓁} : is_zero-given {𝓁, _}
+is_zero = record {
+  loop-i = λ now. now.i ≤ 21;
+  loop-i-measure = λ now. 21 - now.i;
+}
+
+abbrev pub nearest {𝓁} : nearest-given {𝓁, _}
+nearest = record {
+  loop-_i = λ now. (1000 ≤ now.power + now._i) × (now.power ≤ 1000);
+  loop-_j = λ now. (300 ≤ now.power) × (now.power ≤ 1000 + now._j);
+  loop-_k = λ now. now.found < 33554432;
+}
+
+abbrev pub hex_real {𝓁} : hex_real-given {𝓁, _}
+hex_real = record {
+  loop-p = λ now. (now.found < 33554432) × (now.left ≤ 1000000);
+  loop-p-measure = λ now. now.end - now.p;
+  loop-_i = λ now. (now.found < 16777216) × (150 ≤ now.exponent + now._i) × (now.exponent ≤ 150);
+}
+
+abbrev pub real {𝓁} : real-given {𝓁, _}
+real = record {
+  loop-p = λ now. (now.count ≤ 128) × (now.up ≤ 1000000000000) × (now.down ≤ 1000000000000)
+      × (length now.digits ≡ 128);
+  loop-p-measure = λ now. now.end - now.p;
+  loop-q = λ now. now.power ≤ 10000000000009;
+  loop-q-measure = λ now. now.end - now.q;
+  loop-i = λ now. length now.n ≡ 21;
+  loop-_j = λ now. length now.n ≡ 21;
+  loop-_k = λ now. length now.d ≡ 21;
+}
