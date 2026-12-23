@@ -136,6 +136,15 @@ accept a module so its attack surface is usb in a parking lot".) So:
 - The IDE stays trusted, as decided on 2026-11-29: what it makes joins the system at once.
 - The main way to attack it is to get the person to accept something bad, like a USB stick found in a parking lot.
 
+**Security in proportion.** (The person, 2026-12-23: "be security aware. But when the only ways in are browser and maybe open ports.
+Lay off the gass a bit".) The ways in are the browser and perhaps an open port. So:
+
+- Proofs go where data from outside arrives, and to the walls between modules. A new wall inside the system needs the person's yes first.
+- The footer stays as in NEos: any system module may change any key, also the ones that the kernel acts on (`mmio`, `fw_tags`, `dma`,
+  `dma_regs`, `native`, `level`). Asked on 2026-12-23, and not locked.
+- `hardware/` went further than NEos in three places before this was said (the kernel's list of address registers, the check of a
+  transfer's length, the reset of a pair). They are kept unless the person says otherwise, and no more are added.
+
 **So nothing is shared between domains.** NEos has a list of shares and decided not to use it. The new gate doesn't have one.
 
 **NEos's way is the default, also for how a thing is done.** (The person, 2026-12-22: "maybe defer to the already working kernel for how
