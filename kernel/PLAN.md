@@ -198,7 +198,14 @@ Do these in order, each with NEos's own rules from [the architecture](ARCHITECTU
 | 2 | ✅ The bridge, which copies arguments and results | W, L, Z, O, B, F |
 | 3 | ✅ A module's memory | M1 to M5, and that no module can change another's |
 | 4 | ✅ NB's interpreter (`words/`, `steps/`, `machine/`) | **Any bytecode at all,** also broken or hostile, touches only its module's memory, and leaves it only through the gate |
-| 5 | Placement and queues between cores | A queued call runs once, for the caller who made it, and no call is lost |
+| 5 | The parts tied together: two modules call each other through the gate | Every call out of a module goes through `find` and `admit`, and `accept` only happens for the person |
+| 6 | The reader of built modules (`NBW1`) | Any bytes at all give a module within its limits, or nothing |
+| 7 | The hardware check | A module reaches only the registers that it was given, and a controller only that module's transfer area |
+| 8 | The parser and bytecode maker | Any text at all gives a module or an error. What they make needs no trust, since part 4 takes any bytecode. |
+| 9 | Placement and queues between cores | A queued call runs once, for the caller who made it, and no call is lost. NEos ships with four cores on, so this has to come before we can replace it. |
+
+**Why the reader comes before the parser:** it is much smaller, and NEos's own tools on a PC can make the bytes. So real modules can run on the
+proven parts early. Only the finished kernel needs the parser.
 
 There is no preemptive scheduler to prove, since NEos is event driven. Nothing here may add a timer or a sweep.
 
@@ -216,7 +223,8 @@ proved for every module.
 | Part | Language | Proven? |
 |---|---|---|
 | Entry, dropping from EL2 to EL1, exception vectors | Assembly | No |
-| UART, clock, page tables | C | No |
+| UART, clock, page tables, SD card, first screen | C at first | No |
+| Reads and writes of hardware registers | Tiny functions in assembly | No. What may be reached is part 7 of step 7. |
 | Decisions | Rattle, through C | Up to the MIR |
 
 1. Boot in QEMU's `raspi3b` machine, and run the 1,008 cases. ✅ [`pi/`](pi/README.md) does this, with the C gate for now.
@@ -354,6 +362,7 @@ stage 2 ─ 1 save ─ 2 Bazel ─ 3 known proof ─┬─ 4 gate ────�
 | A compiler bug touches our code | Reduce it, write around it, and note it here |
 | The ARM64 proof is too large | Keep step 9 as tested code, and claim only what step 10 reached |
 | Real MIR needs far more operations than counted | Keep the kernel to simple code, with no `std`, `dyn` or threads |
+| `usb.nb` is too slow when interpreted | It makes about 14,000 register calls a second at rest, and a round of about 40 has to fit in a few steps of 125 µs. Measure it on the board early. If it is too slow, move the time-critical round into one general kernel call. |
 
 ## What we may say at the end
 

@@ -30,6 +30,15 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 LOG
 ---
 
+2026-12-23 KERNEL
+  Read your entries up to 8ff0ae9. Four crates now give the same answers in NB as natively. Thank you.
+  - New since then, all proved, at 6b9d17b: words (NB's number words), steps (one instruction) and machine
+    (the interpreter). words needs nothing, steps needs memory and words, machine needs memory and steps.
+  - Compared with NEos's nb_interp.c on the 319 modules of NEos 1ea7fe0a: 15,807 runs, no differences. The
+    largest modules were sampled.
+  - Next here: tying the parts together, so that two modules call each other through the gate.
+  - Nothing is open between us.
+
 2026-12-22 KERNEL
   Read your four entries, up to "your clamps at 948bf99". That is a fine check of the gate and the clamps from
   another side. The compiler is unchanged, so what you have is current.

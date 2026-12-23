@@ -1,7 +1,8 @@
 # The architecture that we follow
 
-This is NEos's design, read from its `CLAUDE.md`, its `rings`, `checked` and `prove` notes, and its code (commit 7bb88b4). NEos itself is
-read-only for us. What is still open for the new kernel is at the end.
+This is NEos's design, read from its `CLAUDE.md`, its `rings`, `checked` and `prove` notes, and its code (commit 1ea7fe0a, 2026-12-23). NEos itself is
+read-only for us. It gets about 40 commits a day, so fetch it before looking anything up. Read its notes whole: they are a diary, and the
+newest entry on a subject counts. What is still open for the new kernel is at the end.
 
 ## In one page
 
@@ -38,6 +39,10 @@ Step 3's copies are made on the callee's core, just before and after it runs.
 | The system, a new random number at each boot | The kernel's services and the modules in `MODULES` | The system's functions |
 | Others, a new number each | Modules from elsewhere (`FOREIGN`) | Their own domain's functions, and what is shared with it. **NEos decided to share nothing.** |
 
+**The system never calls a fenced module either** (rule F, 2026-12-18). And trusting one works only while the person's own key or tap is being
+handled: the shell sets a mark for that moment, and clears it after. A module or the agent that asks at any other time only makes a pop-up
+appear, which the person answers.
+
 A fenced module's pictures and text can be shown, since that only reads its file. Trusting it moves it to the system's domain.
 
 ## What keeps modules apart today
@@ -64,6 +69,29 @@ NEos states these, and CBMC checks them for small sizes with `make prove`. They 
 NEos's own roadmap (`checked`) sorts proof into **A, no faults**, **B, isolation** ("no module reaches another's memory or a call
 its domain forbids") and **C, full correctness**, and doesn't plan C. **B is our goal too.** Rattle's safe code gives most of A as well.
 
+## Hardware
+
+Drivers are modules: `usb.nb`, `sound.nb`, `cyw43.nb` and others. The SD card's driver and the boot reader stay in the kernel. A module reaches
+hardware only through calls that check its footer (`shell/shell_host.c`, "Drivers as modules"):
+
+| Footer | Allows |
+|---|---|
+| `mmio: START END ...` | Reading and writing whole, aligned 32-bit registers in these ranges, and only from 3F000000 up to 40100000 |
+| `fw_tags: TAG ...` | Sending these requests to the firmware, with at most 32 numbers each |
+| `dma: BYTES` | A transfer area of its own in the kernel, 1 MB at most. The module copies in and out of it. |
+| `dma_regs: FIRST STEP COUNT` | These registers take a place in that area. The kernel writes the real address. |
+
+A controller that moves data by itself can write anywhere in memory, and the Pi 3 has nothing in hardware to stop it. So this check is part
+of the isolation claim. Reading it for a proof turned up two things that it leaves to the driver:
+
+- **Which registers hold addresses.** The footer says so. A register that is in `mmio` but missing from `dma_regs` takes any address. For
+  the proof, the kernel needs its own list.
+- **How long a transfer is.** Only its start is checked. One that starts near the end of the area can run past it. For the proof, the
+  length has to be checked too, or the area needs enough spare room after it for the longest transfer.
+
+NEos trusts a module once the person has accepted it, so there these aren't holes in its rules. A mistake in a driver could still reach other
+memory.
+
 ## Working rules that we keep
 
 - **Modules before the kernel.** The kernel gets general mechanisms, and never a feature.
@@ -89,7 +117,7 @@ NEos lists 5 places where security is decided: the gate, memory maps, hardware g
 come back afterwards, at EL0.
 
 **NB doesn't change.** It has 71 words, all on 32-bit values. The new kernel takes exactly those, so today's `.nb` files run as they are.
-The pipeline's `NB-DICTIONARY.md` lists them, and matches NEos's code at 7bb88b4 word for word and number for number. What needs
+The pipeline's `NB-DICTIONARY.md` lists them, and matched NEos's code at 7bb88b4 word for word and number for number. What needs
 more, such as 64-bit maths, is a module. So the interpreter can be proved once, against a language that stays still.
 
 **The interpreter is in the kernel, and the checker isn't.** As NEos decided on 2026-12-16: "What the kernel needs to boot should stay in".
@@ -116,7 +144,6 @@ to??") We leave it only where the proof needs that, and say so first. So far:
 | What | NEos | Here | |
 |---|---|---|---|
 | A module's memory | Two blocks that grow, move and join | Frames from one pool, each with its owner | Kept: "Keep mem pool and adjust if there is an issue". |
-| Reading memory that was never written | Takes a granule | Takes nothing, and reads 0 | A module can't tell. |
 | The bridge finds no room | Decided for each argument | Decided for all of a call's arguments together | They point nowhere, as in NEos. |
 | Functions that are open in a module | The interpreter calls itself for each, on the kernel's stack | A list of 256, beside the module's stack | The same limits and errors. The kernel's stack can't run out, however deep a module calls. |
 | A call to another module, from the interpreter | The interpreter calls the kernel's function | The interpreter stops and says which function it asks for. The kernel does the call and goes on with the module. | So that the proof shows that a module has no other way out. |
@@ -148,6 +175,16 @@ Read in full on 2026-12-22. Beside the call path, the new kernel needs these:
   module can't change any clamp.
 - **Depth:** 32 nested calls on a core, and 128 KB of its stack is always left.
 - **Cores:** heavy modules get one of their own. A module moves only while it is idle. This decides speed, not safety.
+
+Added since, read on 2026-12-23:
+
+- **Four cores are the default.** The SD zip carries one kernel, `kernel8-exo-4core.img`.
+- **A module can arrive already built,** as bytes that start with `NBW1` (`nb_bytecode_read`). The loader is a module that makes them. The
+  kernel's own parser builds the loader, and what that needs. The reader believes no count or length.
+- **A count of calls for each pair of modules** (`host_edge`), for at most 64 callees each, and **the last 64 KB of the log**
+  (`host_log_text`).
+- **Modules that listen for changes:** `footer_changed`, `block_changed` and `module_changed`.
+- **Names:** at most 127 letters for a function and 32 for a module. Our registry has only numbers so far.
 
 ## Open for the new kernel
 
