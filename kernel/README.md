@@ -53,7 +53,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, `words`, in 27, `steps`, in 25, and `machine`, in 17.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, `words`, in 27, `steps`, in 25, and `machine`, in 20.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
