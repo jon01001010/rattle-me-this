@@ -275,7 +275,6 @@ functions by name. The loop asks for much of its tables, and this is what makes 
 | After any list of files, the tables are what the loop asks for. No two modules share memory maps or globals | `load_all`: `shelf`, `index`, `sound`; `run_first` calls `whole::start` and `whole::drive` with them |
 | A call in the bytes became a function of the same module with that name, or a place in that module's own list, with that name | `patched`, `only` |
 | A name that two modules offer goes nowhere | `goes_to`: `several` |
-
 | Each global begins with the 4 bytes that the module's file gives it | `add`: `values`, `theirs` |
 | Each piece of data is in the module's own memory at its address, and no other module's memory changed | `place_data`: `data`, `others`; `load_all`: `filled` |
 | Exactly the exported functions are offered, with their name, number, parameters and result | `offer_all`: `exports` |
