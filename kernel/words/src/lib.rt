@@ -1,0 +1,153 @@
+//! NB's number words: what each makes of the top of the stack. Every value is 32 bits.
+//!
+//! `specs.answer` says what each word means, from NB's dictionary, for whole numbers without a sign and with one.
+
+#![targets("x86_64-linux")]
+
+/// The words that take two numbers, `a` and then `b` from the top, and leave one.
+#[derive(Clone, Copy)]
+pub enum Word {
+    Add, Sub, Mul, Div, Mod, DivU, ModU,
+    Eq, Ne, Lt, Gt, Le, Ge, LtU, GtU, LeU, GeU,
+    And, Or, Xor, Shl, Shr, ShrU,
+}
+
+#[derive(Clone, Copy)]
+pub enum Answer {
+    Is(u32),
+    /// A division by 0.
+    ByZero,
+    /// The smallest number divided by -1.
+    TooLarge,
+}
+
+/// The word with this number in the bytecode.
+#[total]
+pub fn word_of(code: u8) -> Option<Word>
+    ensures found { (w : types.Word) → result ≡ Some w → specs.code_of w ≡ code }
+    ensures unknown { result ≡ None → (w : types.Word) → specs.code_of w ≢ code }
+{
+    Some(match code {
+        10 => Word::Add,
+        11 => Word::Sub,
+        12 => Word::Mul,
+        13 => Word::Div,
+        14 => Word::Mod,
+        15 => Word::DivU,
+        16 => Word::ModU,
+        20 => Word::Eq,
+        21 => Word::Ne,
+        22 => Word::Lt,
+        23 => Word::Gt,
+        24 => Word::Le,
+        25 => Word::Ge,
+        27 => Word::LtU,
+        28 => Word::GtU,
+        29 => Word::LeU,
+        30 => Word::And,
+        31 => Word::Or,
+        32 => Word::Xor,
+        33 => Word::Shl,
+        34 => Word::Shr,
+        35 => Word::ShrU,
+        36 => Word::GeU,
+        _ => return None,
+    })
+}
+
+const HALF: u32 = 2147483648;
+
+#[total]
+fn truth(is: bool) -> u32
+    ensures { result ≡ specs.truth is }
+{
+    if is { 1 } else { 0 }
+}
+
+/// The number without its sign.
+#[total]
+fn size(a: u32) -> u32
+    ensures { result ≡ specs.size a }
+{
+    if a < HALF { a } else { 4294967295 - a + 1 }
+}
+
+/// The number with this size, below 0 or not.
+#[total]
+fn with_sign(is_below: bool, size: u32) -> u32
+    requires { size ≤ 2147483648 }
+    ensures { result ≡ specs.with_sign is_below size }
+{
+    if is_below && size != 0 { 4294967295 - size + 1 } else { size }
+}
+
+/// Whether `a` is less than `b`, both with a sign.
+#[total]
+fn is_less(a: u32, b: u32) -> bool
+    ensures { result ≡ specs.is_less a b }
+{
+    if (a < HALF) == (b < HALF) { a < b } else { b < HALF }
+}
+
+/// What the word makes of `a` and `b`.
+#[total]
+pub fn work(word: Word, a: u32, b: u32) -> Answer
+    ensures { result ≡ specs.answer word a b }
+{
+    Answer::Is(match word {
+        Word::Add => a.wrapping_add(b),
+        Word::Sub => a.wrapping_sub(b),
+        Word::Mul => a.wrapping_mul(b),
+        Word::Div => {
+            if b == 0 {
+                return Answer::ByZero;
+            }
+            if a == HALF && b == 4294967295 {
+                return Answer::TooLarge;
+            }
+            with_sign((a < HALF) != (b < HALF), size(a) / size(b))
+        }
+        Word::Mod => {
+            if b == 0 {
+                return Answer::ByZero;
+            }
+            with_sign(a >= HALF, size(a) % size(b))
+        }
+        Word::DivU => {
+            if b == 0 {
+                return Answer::ByZero;
+            }
+            a / b
+        }
+        Word::ModU => {
+            if b == 0 {
+                return Answer::ByZero;
+            }
+            a % b
+        }
+        Word::Eq => truth(a == b),
+        Word::Ne => truth(a != b),
+        Word::Lt => truth(is_less(a, b)),
+        Word::Gt => truth(is_less(b, a)),
+        Word::Le => truth(!is_less(b, a)),
+        Word::Ge => truth(!is_less(a, b)),
+        Word::LtU => truth(a < b),
+        Word::GtU => truth(a > b),
+        Word::LeU => truth(a <= b),
+        Word::GeU => truth(a >= b),
+        Word::And => a & b,
+        Word::Or => a | b,
+        Word::Xor => a ^ b,
+        Word::Shl => a << (b % 32),
+        Word::Shr => if a < HALF { a >> (b % 32) } else { !(!a >> (b % 32)) },
+        Word::ShrU => a >> (b % 32),
+    })
+}
+
+/// `eqz`.
+#[total]
+pub fn is_zero(a: u32) -> u32
+    ensures { result ≡ specs.truth (eqb a 0) }
+{
+    truth(a == 0)
+}

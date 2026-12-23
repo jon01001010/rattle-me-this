@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Breaks the proven crates on purpose, in a copy, and checks that the prover refuses each broken one.
 
-    break.py gate|clamp|registry|bridge|memory [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
+    break.py gate|clamp|registry|bridge|memory|words [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
 
 It uses the quick check (`gate.dev`). Prove the crate itself first, as by `bazel build //gate`.
 """
@@ -118,6 +118,28 @@ FAULTS = {"gate": [
     ("it leaves its frames behind", "            frames[f] = Frame::Free;\n", ""),
     ("it takes all frames along", "        if is_held_by(frames[f], me) {", "        if !is_free(frames[f]) {"),
     ("its map stays", "        map[g] = None;\n", ""),
+], "words": [
+    ("nothing changed", None, None),
+    ("two words change places", "10 => Word::Add,\n        11 => Word::Sub,", "10 => Word::Sub,\n        11 => Word::Add,"),
+    ("a word isn't known", "        36 => Word::GeU,\n", ""),
+    ("an unknown one is", "36 => Word::GeU,", "36 | 37 => Word::GeU,"),
+    ("add stops instead of going round", "a.wrapping_add(b)", "a + b"),
+    ("add stays at the most", "a.wrapping_add(b)", "a.saturating_add(b)"),
+    ("sub the other way", "a.wrapping_sub(b)", "b.wrapping_sub(a)"),
+    ("the smallest by -1 has an answer", "            if a == HALF && b == 4294967295 {\n                return Answer::TooLarge;\n            }\n", ""),
+    ("div forgets the sign", "with_sign((a < HALF) != (b < HALF), size(a) / size(b))", "size(a) / size(b)"),
+    ("div has the sign of a", "with_sign((a < HALF) != (b < HALF)", "with_sign(a >= HALF"),
+    ("mod has the sign of b", "with_sign(a >= HALF, size(a) % size(b))", "with_sign(b >= HALF, size(a) % size(b))"),
+    ("minus 0 isn't 0", "if is_below && size != 0 {", "if is_below && size != 1 {"),
+    ("lt without the sign", "if (a < HALF) == (b < HALF) { a < b } else { b < HALF }", "a < b"),
+    ("lt the wrong way for two signs", "{ a < b } else { b < HALF }", "{ a < b } else { a < HALF }"),
+    ("le is lt", "Word::Le => truth(!is_less(b, a))", "Word::Le => truth(is_less(a, b))"),
+    ("ge_u is gt_u", "truth(a >= b)", "truth(a > b)"),
+    ("or is xor", "a | b", "a ^ b"),
+    ("shifts by 32 and more give 0", "Word::Shl => a << (b % 32)", "Word::Shl => if b < 32 { a << b } else { 0 }"),
+    ("shr lets zeros in", "if a < HALF { a >> (b % 32) } else { !(!a >> (b % 32)) }", "a >> (b % 32)"),
+    ("a division by 0 gives 0", "Word::DivU => {\n            if b == 0 {\n                return Answer::ByZero;", "Word::DivU => {\n            if b == 0 {\n                return Answer::Is(0);"),
+    ("eqz the other way", "truth(a == 0)", "truth(a != 0)"),
 ]}
 
 crate = sys.argv[1]

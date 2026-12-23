@@ -1,0 +1,78 @@
+from RattleGenerated.Prelude use
+    Bool, None, Option, Some, cond, eqb, false, inl, inr, leb, ltb, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Prim.Native.Nat use bit_and, bit_or, bit_xor
+from Rattle.words.types use
+    Answer, ByZero, Is, TooLarge, Word, Add, Sub, Mul, Div, Mod, DivU, ModU, Eq, Ne, Lt, Gt, Le, Ge, LtU, GtU, LeU, GeU,
+    And, Or, Xor, Shl, Shr, ShrU
+
+-- The numbers of the words in the bytecode, from NB's dictionary.
+abbrev pub code_of : Word → ℕ
+code_of Add = 10
+code_of Sub = 11
+code_of Mul = 12
+code_of Div = 13
+code_of Mod = 14
+code_of DivU = 15
+code_of ModU = 16
+code_of Eq = 20
+code_of Ne = 21
+code_of Lt = 22
+code_of Gt = 23
+code_of Le = 24
+code_of Ge = 25
+code_of LtU = 27
+code_of GtU = 28
+code_of LeU = 29
+code_of And = 30
+code_of Or = 31
+code_of Xor = 32
+code_of Shl = 33
+code_of Shr = 34
+code_of ShrU = 35
+code_of GeU = 36
+
+abbrev pub truth : Bool → ℕ
+truth is = cond is 1 0
+
+-- A value from 2^31 on stands for a number below 0: itself less 2^32.
+abbrev pub size : ℕ → ℕ
+size a = cond (ltb a 2147483648) a (4294967296 - a)
+
+abbrev pub with_sign : Bool → ℕ → ℕ
+with_sign is_below n = cond (is_below && not (eqb n 0)) (4294967296 - n) n
+
+abbrev pub is_below : ℕ → Bool
+is_below a = not (ltb a 2147483648)
+
+abbrev pub is_less : ℕ → ℕ → Bool
+is_less a b = cond (is_below a) (cond (is_below b) (ltb a b) true) (cond (is_below b) false (ltb a b))
+
+-- What each word makes of `a` and `b`. The words with U take their values as they are, and the others that differ take the sign.
+abbrev pub answer : Word → ℕ → ℕ → Answer
+answer Add a b = Is ((a + b) % 4294967296)
+answer Sub a b = Is ((a + 4294967296 - b) % 4294967296)
+answer Mul a b = Is ((a * b) % 4294967296)
+answer Div a b = cond (eqb b 0) ByZero (cond (eqb a 2147483648 && eqb b 4294967295) TooLarge
+    (Is (with_sign (cond (is_below a) (not (is_below b)) (is_below b)) (size a / size b))))
+answer Mod a b = cond (eqb b 0) ByZero (Is (with_sign (is_below a) (size a % size b)))
+answer DivU a b = cond (eqb b 0) ByZero (Is (a / b))
+answer ModU a b = cond (eqb b 0) ByZero (Is (a % b))
+answer Eq a b = Is (truth (eqb a b))
+answer Ne a b = Is (truth (not (eqb a b)))
+answer Lt a b = Is (truth (is_less a b))
+answer Gt a b = Is (truth (is_less b a))
+answer Le a b = Is (truth (not (is_less b a)))
+answer Ge a b = Is (truth (not (is_less a b)))
+answer LtU a b = Is (truth (ltb a b))
+answer GtU a b = Is (truth (ltb b a))
+answer LeU a b = Is (truth (not (ltb b a)))
+answer GeU a b = Is (truth (not (ltb a b)))
+answer And a b = Is (bit_and a b)
+answer Or a b = Is (bit_or a b)
+answer Xor a b = Is (bit_xor a b)
+answer Shl a b = Is (a * 2 ^ (b % 32) % 4294967296)
+-- Below 0, ones come in from the left: it divides by 2, 4, 8 .. and rounds down.
+answer Shr a b = Is (cond (is_below a) (4294967295 - (4294967295 - a) / 2 ^ (b % 32)) (a / 2 ^ (b % 32)))
+answer ShrU a b = Is (a / 2 ^ (b % 32))

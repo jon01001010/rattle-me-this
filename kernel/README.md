@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`) and a module's memory (`memory/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`) a module's memory (`memory/`) and NB's whole-number words (`words/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -15,7 +15,10 @@ NEos, whose kernel is a trampoline: everything else is a module, and the kernel 
 | The bridge that copies text and buffers between modules | **Proven** |
 | Queues between cores | To be proven, later |
 | Each module's memory, apart from all others | **Proven** |
-| NB's checker and interpreter: a module reaches memory only through that | To be proven, later |
+| NB's whole-number words | **Proven** |
+| The rest of NB's interpreter: whatever bytecode it gets, a module reaches memory only through that | To be proven, next |
+| NB's parser and bytecode maker | To be written |
+| NB's checker | Stays the module `checker.nb`. No proof relies on it. |
 | Translation from Rattle's MIR through C to ARM64 | Tested, not proven |
 | A generator of our own from MIR to ARM64, later | To be proven, if [step 10](PLAN.md#step-10-prove-the-arm64-code) works out |
 | Boot, MMU, exceptions, timer, UART | Trusted, and kept small |
@@ -52,7 +55,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, and `memory`, in 24.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, and `words`, in 20.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
@@ -163,10 +166,20 @@ NEos's C (`reference/memories.c` and `memories.rt`).
 - Looking for a free frame goes through all of them, and each byte is looked up by itself. Speed comes later.
 - NEos also gives modules outside the system 1,024 pages together. Here they are fenced, and run nothing.
 
+## NB's number words
+
+`words/` has the 23 words that make one whole number of two, such as `add`, `div` and `shr_u`, and `eqz`. `specs.answer` says what each
+means. It was written from NB's dictionary, not from the C code.
+
+- `work` gives exactly that answer, for all values of 32 bits. `word_of` knows exactly these words by their numbers.
+- As in NEos, a division by 0 stops the module, and so does the smallest number divided by -1. `mod` by -1 gives 0. Shifts count modulo 32.
+- NEos's own interpreter, running NB text, gives the same answers to 6,304 pairs of values for each word (`reference/words.c`, `words.rt`).
+- The words for `f32`, such as `fadd`, aren't here yet.
+
 ## Order of work
 
 1. The call gate and domains.
-2. The registry ✅, the bridge ✅, a module's memory ✅, NB's interpreter and the queues, still without hardware.
+2. The registry ✅, the bridge ✅, a module's memory ✅, NB's number words ✅, NB's interpreter and the queues, still without hardware.
 3. A thin layer for the Pi that boots and calls the proven core.
 
 [The architecture](ARCHITECTURE.md) is what we follow, and [the plan](PLAN.md) has the steps, commands and checks.

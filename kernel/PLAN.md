@@ -197,7 +197,7 @@ Do these in order, each with NEos's own rules from [the architecture](ARCHITECTU
 | 1 | ✅ The registry: modules come, go and are trusted | One invariant for the whole state. A busy module isn't removed. Only the person's key or tap moves a fenced one. |
 | 2 | ✅ The bridge, which copies arguments and results | W, L, Z, O, B, F |
 | 3 | ✅ A module's memory | M1 to M5, and that no module can change another's |
-| 4 | NB's checker and interpreter | Any text that the checker accepts touches only its own memory, and leaves it only through the gate |
+| 4 | NB's interpreter. ✅ Its whole-number words | **Any bytecode at all,** also broken or hostile, touches only its module's memory, and leaves it only through the gate |
 | 5 | Placement and queues between cores | A queued call runs once, for the caller who made it, and no call is lost |
 
 There is no preemptive scheduler to prove, since NEos is event driven. Nothing here may add a timer or a sweep.
@@ -206,7 +206,7 @@ There is no preemptive scheduler to prove, since NEos is event driven. Nothing h
 kernel always asks. So the jump into a module should need a value that only the gate can make, for that call alone. Part 4 closes the
 other way around it, which is a module that writes where it shouldn't.
 
-64-bit whole numbers and doubles are the work of modules (`i64.nb`, `f64.nb`), so the interpreter needs only NB's own words. Part 4 is the largest. NEos's parser, checker, bytecode maker and interpreter are about 60 KB of code. The native compiler stays out.
+64-bit whole numbers and doubles are the work of modules (`i64.nb`, `f64.nb`), so the interpreter needs only NB's own words. Part 4 is the largest. NEos's parser, bytecode maker and interpreter are about 126 KB of C source. They stay in the kernel, as decided there on 2026-12-16 ("What the kernel needs to boot should stay in"), and have to be written in Rattle. The checker is the module `checker.nb` and stays one, so the proof can't rely on it. The native compiler stays out.
 
 **Done when** a small `.nb` module, checked and interpreted by Rattle code, calls another through the gate, and the isolation claim is
 proved for every module.

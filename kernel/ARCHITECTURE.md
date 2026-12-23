@@ -79,7 +79,7 @@ NEos lists 5 places where security is decided: the gate, memory maps, hardware g
 | Part | Fit |
 |---|---|
 | Gate, bridge, finding a name, registry, queues | Good. Plain data and decisions. |
-| **NB's checker and interpreter** | **Good, and the most valuable.** Written in Rattle, "a module touches only its own memory" can be proved with no model of the MMU. |
+| **NB's interpreter** | **Good, and the most valuable.** Written in Rattle, "a module touches only its own memory" can be proved with no model of the MMU. |
 | Native compiler | Hard. What it writes is ARM code, so the proof would need the ARM model and more. |
 | Memory maps, grants, events | Thin and trusted. Rattle has no model of the hardware. |
 
@@ -91,6 +91,10 @@ come back afterwards, at EL0.
 **NB doesn't change.** It has 71 words, all on 32-bit values. The new kernel takes exactly those, so today's `.nb` files run as they are.
 The pipeline's `NB-DICTIONARY.md` lists them, and matches NEos's code at 7bb88b4 word for word and number for number. What needs
 more, such as 64-bit maths, is a module. So the interpreter can be proved once, against a language that stays still.
+
+**The interpreter is in the kernel, and the checker isn't.** As NEos decided on 2026-12-16: "What the kernel needs to boot should stay in".
+That is the parser, the bytecode maker and the interpreter. (The person, 2026-12-23: "that was immovable".) The checker is the module
+`checker.nb`. So the interpreter has to be safe for any bytecode at all, and not only for what a checker has passed.
 
 **Every new module is fenced, and only the person can accept it.** Until then it can't do anything. A module is on a domain or it isn't, and
 a name is looked up in the caller's own domain and nowhere else. So a fenced module isn't refused: there is nothing for it to call, and
