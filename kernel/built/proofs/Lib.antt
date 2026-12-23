@@ -1,0 +1,128 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.machine.types use Func
+from Rattle.machine.specs use AllInside
+from Rattle.built.specs use CodeInside, Laid, laid, Same, ExternOk, Externs, FuncOk, Funcs, Mark, Maybe, Name, NoZero, PieceOk, Pieces, SiteOk, Sites, Types, Within
+from Rattle.built.types use Built, Piece, Extern, Function, Site, Text
+from Rattle.built.crate.needs use
+    externs_in-loop-i-preserved-goal, func_in-loop-j-preserved-goal, funcs_in-loop-i-preserved-goal,
+    lay-loop-i-preserved-goal, lay-returns-clause-machine-goal, lay-returns-clause-same-goal, pieces_in-loop-i-preserved-goal
+
+pub ruleset default_tactic = (auto)
+
+-- A table whose first `i` entries are all good gets one more good entry.
+pub one_more : {A : Type 0} (P : A → Type 0) (xs : List A) (i : ℕ) (v : A)
+    → ((j : ℕ) (e : A) → j < i → get_elem? xs j ≡ Some e → P e) → P v
+    → (j : ℕ) (e : A) → j < i + 1 → get_elem? (set xs i v) j ≡ Some e → P e
+one_more P xs i v before new j e below found =
+    elim (at_set xs i j v found)
+      [ inl is ↦ subst P (sym is.1) new
+      | inr other ↦ before j e (omega only (below, other.0)) other.1 ]
+
+pub externs_in-loop-i-preserved {𝓁} : externs_in-loop-i-preserved-goal {𝓁}
+externs_in-loop-i-preserved known =
+    ( omega only (known.loop-i-test.is, known.i.is)
+    , known.word-6.ensures.inside
+    , grind only (lengths, known.loop-i.invariant.2)
+    , λ j e below found. one_more (ExternOk known.args.bytes.now) known.loop-i.externs known.loop-i.i _
+        known.loop-i.invariant.3
+        (known.named.ensures.took _ known.in-Some-named.is, known.if-ret-gt4.is, known.if-params-gt32.is)
+        j e (omega only (below, known.i.is)) found )
+
+pub pieces_in-loop-i-preserved {𝓁} : pieces_in-loop-i-preserved-goal {𝓁}
+pieces_in-loop-i-preserved known =
+    let inside : known.borrow-word-2.new + known.len-2.result ≤ length known.args.bytes.now =
+          omega only (known.if-len-len.is, known.len-2-2.ensures.value, known.word-2.ensures.inside) in
+    ( omega only (known.loop-i-test.is, known.i.is)
+    , inside
+    , grind only (lengths, known.loop-i.invariant.2)
+    , λ j d below found. one_more (PieceOk known.args.bytes.now) known.loop-i.pieces known.loop-i.i _
+        known.loop-i.invariant.3 inside j d (omega only (below, known.i.is)) found )
+
+-- The sites of a function get one more, behind those that it has.
+pub next_site : (bytes : List ℕ) (sites : List Site) (first j code_at code_len : ℕ) (v : Site)
+    → Sites bytes sites first j code_at code_len → SiteOk bytes code_at code_len v
+    → Sites bytes (set sites (first + j) v) first (j + 1) code_at code_len
+next_site bytes sites first j code_at code_len v before new k s low high found =
+    elim (at_set sites (first + j) k v found)
+      [ inl is ↦ subst (SiteOk bytes code_at code_len) (sym is.1) new
+      | inr other ↦ before k s low (omega only (high, other.0)) other.1 ]
+
+pub func_in-loop-j-preserved {𝓁} : func_in-loop-j-preserved-goal {𝓁}
+func_in-loop-j-preserved known =
+    ( omega only (known.loop-j-test.is, known.j.is)
+    , known.named-2.ensures.inside
+    , grind only (lengths, known.loop-j.invariant.2)
+    , (λ k below. at_set_other known.loop-j.sites (known.args.total.old + known.loop-j.j) k _ (λ e. omega only (e, below))
+        ∙ known.loop-j.invariant.3 k below)
+    , λ k s low high found. next_site known.args.bytes.now known.loop-j.sites known.args.total.old known.loop-j.j
+        known.borrow-word-6.new known.code_len.result _ known.loop-j.invariant.4
+        ( known.named-2.ensures.took _ known.in-Some-named.is
+        , omega
+        , omega only (known.if-code_len-lt4.is, known.if-offset-code_len.is) )
+        k s low (omega only (high, known.j.is)) found )
+
+pub funcs_in-loop-i-preserved {𝓁} : funcs_in-loop-i-preserved-goal {𝓁}
+funcs_in-loop-i-preserved known =
+    let good = known.func_in.ensures.good _ known.in-Some-func_in.is in
+    ( omega only (known.loop-i-test.is, known.i.is)
+    , known.func_in.ensures.inside.0
+    , known.func_in.ensures.inside.1
+    , grind only (lengths, known.loop-i.invariant.3)
+    , grind only (known.func_in.ensures.inside.2, known.loop-i.invariant.4)
+    , λ j f below found.
+        elim (at_set known.loop-i.funcs known.loop-i.i j known.in-Some-func_in.field-0 found)
+          [ inl is ↦
+              subst (λ x. FuncOk known.args.bytes.now x × (x.first_site + x.sites ≤ known.borrow-func_in.new)
+                      × Sites known.args.bytes.now known.borrow-func_in-3.new x.first_site x.sites x.code_at x.code_len)
+                (sym is.1) (good.0, omega only (good.2), good.3)
+          | inr other ↦
+              let was = known.loop-i.invariant.5 j f (omega only (below, other.0, known.i.is)) other.1 in
+              ( was.0
+              , omega only (was.1, known.func_in.ensures.inside.3)
+              , λ k s low high at_k. was.2 k s low high
+                  (sym (known.func_in.ensures.kept k (omega only (high, was.1))) ∙ at_k) ) ] )
+
+pub lay-loop-i-preserved {𝓁} : lay-loop-i-preserved-goal {𝓁}
+lay-loop-i-preserved known =
+    ( known.borrow-index.length ∙ known.loop-i.invariant.0
+    , known.borrow-index-2.length ∙ known.loop-i.invariant.1
+    , grind only (lengths, known.loop-i.invariant.2)
+    , (λ j g below found.
+        elim (at_set known.loop-i.out known.loop-i.i j _ found)
+          [ inl is ↦ subst (λ x. x.start + x.len ≤ length known.args.bytes.now) (sym is.1)
+              (known.requires.inside known.loop-i.i _ known.element-funcs.is)
+          | inr other ↦ known.loop-i.invariant.3 j g (omega only (below, other.0, known.i.is)) other.1 ])
+    , λ j f g below at_f found.
+        elim (at_set known.loop-i.out known.loop-i.i j _ found)
+          [ inl is ↦
+              let this : f ≡ known.element-funcs.value = grind only (is.0, at_f, known.element-funcs.is) in
+              subst (λ x. Same f x) (sym is.1) (subst (λ y. Same y (laid known.element-funcs.value known.link-is_linked.result)) (sym this) (refl, refl, refl, refl, refl))
+          | inr other ↦ known.loop-i.invariant.4 j f g (omega only (below, other.0, known.i.is)) at_f other.1 ] )
+
+pub lay-returns-clause-machine {𝓁} : lay-returns-clause-machine-goal {𝓁}
+lay-returns-clause-machine known _ =
+    ( grind only (known.end-out, known.loop-i.out-keeps_length, known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)
+    , omega only (known.if-len-ge4294967295.is, known.len-else-len-len.ensures.value)
+    , λ j g found.
+        let here : get_elem? known.loop-i.out j ≡ Some g = subst (λ l. get_elem? l j ≡ Some g) known.end-out found in
+        known.loop-i.invariant.3 j g
+          (omega only (at_bound known.loop-i.out j here, known.loop-i.out-keeps_length, known.if-len-len.is, known.len.ensures.value,
+                       known.len-2.ensures.value, known.len-3.ensures.value, known.loop-i-test.is))
+          here )
+
+pub lay-returns-clause-same {𝓁} : lay-returns-clause-same-goal {𝓁}
+lay-returns-clause-same known _ j f g at_f found =
+    let here : get_elem? known.loop-i.out j ≡ Some g = subst (λ l. get_elem? l j ≡ Some g) known.end-out found in
+    known.loop-i.invariant.4 j f g
+      (omega only (at_bound known.loop-i.out j here, known.loop-i.out-keeps_length, known.if-len-len.is, known.len.ensures.value,
+                   known.len-2.ensures.value, known.len-3.ensures.value, known.loop-i-test.is))
+      at_f here

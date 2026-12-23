@@ -1,0 +1,68 @@
+// The cases of built.c, to the proven reader: it reads the bytes that built.c wrote. The two have to print the same.
+use built::{lay, number, read, Built, Extern, Function, Piece, Site, Text};
+use machine::Func;
+
+fn sum(bytes: &[u8], at: usize, len: usize) -> u32 {
+    let mut s = 2166136261u32;
+    for i in at..at + len { s = (s ^ bytes[i] as u32).wrapping_mul(16777619); }
+    s
+}
+
+fn text(bytes: &[u8], t: Text) -> String {
+    if t.is_there { format!("{}:{}", t.len, sum(bytes, t.at, t.len)) } else { String::from("-") }
+}
+
+fn main() {
+    let path = std::env::args().nth(1).unwrap();
+    let all = std::fs::read(path).unwrap();
+    let no = Text { at: 0, len: 0, is_there: false };
+    let mut at = 0usize;
+    let mut case = 0usize;
+    let mut laid = 0usize;
+    while at < all.len() {
+        let len = number(&all, at) as usize;
+        at += 4;
+        let bytes = &all[at..at + len];
+        at += len;
+        // No module has more of each than these, since each one takes at least so many bytes.
+        let mut externs = vec![Extern { name: no, ret: 0, params: 0, strs: 0, bufs: 0, outs: 0, line: 0 }; len / 28];
+        let mut funcs = vec![Function {
+            name: no, is_exported: false, params: 0, locals: 0, returns: false, ret: 0, types_at: 0, code_at: 0, code_len: 0, first_site: 0,
+            sites: 0,
+        }; len / 32];
+        let mut sites = vec![Site { at: 0, name: no }; len / 8];
+        let mut pieces = vec![Piece { to: 0, at: 0, len: 0 }; len / 8];
+        let b: Built = match read(bytes, &mut externs, &mut funcs, &mut sites, &mut pieces) {
+            Some(b) => b,
+            None => {
+                println!("{} {} no", case, len);
+                case += 1;
+                continue;
+            }
+        };
+        println!("{} {} module {} {} {} {} {} {} {} {} {}", case, len, text(bytes, b.format), text(bytes, b.decoder), text(bytes, b.init),
+            b.memory, b.externs, b.funcs, b.sites, b.globals, b.pieces);
+        case += 1;
+        for i in 0..b.externs {
+            let e = externs[i];
+            println!("x {} {} {} {} {} {} {}", text(bytes, e.name), e.ret, e.params, e.strs, e.bufs, e.outs, e.line);
+        }
+        for i in 0..b.funcs {
+            let f = funcs[i];
+            println!("f {} {} {} {} {} {} {} {}:{} {}", text(bytes, f.name), if f.is_exported { 1 } else { 0 }, f.params, f.locals,
+                if f.returns { 1 } else { 0 }, f.ret, sum(bytes, f.types_at, f.params + f.locals), f.code_len,
+                sum(bytes, f.code_at, f.code_len), f.sites);
+            for j in f.first_site..f.first_site + f.sites {
+                println!("s {} {}", sites[j].at - f.code_at, text(bytes, sites[j].name));
+            }
+        }
+        for i in 0..b.globals { println!("g {}", number(bytes, b.globals_at + 4 * i)); }
+        for i in 0..b.pieces { println!("d {} {}:{}", pieces[i].to, pieces[i].len, sum(bytes, pieces[i].at, pieces[i].len)); }
+        // What was read goes on to the machine's table of functions.
+        let mut ends = vec![0u32; len];
+        let mut elses = vec![0u32; len];
+        let mut out = vec![Func { start: 0, len: 0, params: 0, locals: 0, returns: false, is_linked: false }; b.funcs];
+        if lay(bytes, &funcs[..b.funcs], &mut ends, &mut elses, &mut out) { laid += 1; }
+    }
+    eprintln!("{} cases, {} laid out for the machine", case, laid);
+}

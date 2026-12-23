@@ -1,0 +1,93 @@
+from RattleGenerated.Prelude use Bool, List, Some, length, true, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from native.List use get_elem?
+from Rattle.machine.types use Func
+from Rattle.built.types use Built, Piece, Extern, Function, Site, Text
+
+-- No byte of the text is 0.
+abbrev pub NoZero : List ℕ → ℕ → ℕ → Type 0
+NoZero bytes at n = (k : ℕ) → at ≤ k → k < at + n → get_elem? bytes k ≢ Some 0
+
+-- A text that is there, inside the bytes.
+abbrev pub Name : List ℕ → Text → Type 0
+Name bytes t = (t.is_there ≡ true) × (t.at + t.len ≤ length bytes) × NoZero bytes t.at t.len
+
+-- Each of the bytes names a type.
+abbrev pub Types : List ℕ → ℕ → ℕ → Type 0
+Types bytes at n = (k v : ℕ) → at ≤ k → k < at + n → get_elem? bytes k ≡ Some v → v ≤ 4
+
+-- `NBW` and one more letter are at `at`.
+abbrev pub Mark : List ℕ → ℕ → ℕ → Type 0
+Mark bytes at last =
+    (get_elem? bytes at ≡ Some 78) × (get_elem? bytes (at + 1) ≡ Some 66) × (get_elem? bytes (at + 2) ≡ Some 87)
+        × (get_elem? bytes (at + 3) ≡ Some last)
+
+abbrev pub ExternOk : List ℕ → Extern → Type 0
+ExternOk bytes e = Name bytes e.name × (e.ret ≤ 4) × (e.params ≤ 32)
+
+abbrev pub Externs : List ℕ → List Extern → ℕ → Type 0
+Externs bytes externs c = (i : ℕ) (e : Extern) → i < c → get_elem? externs i ≡ Some e → ExternOk bytes e
+
+-- A call site: its target is a name, and its 4 bytes are in the code of its function.
+abbrev pub SiteOk : List ℕ → ℕ → ℕ → Site → Type 0
+SiteOk bytes code_at code_len s = Name bytes s.name × (code_at ≤ s.at) × (s.at + 4 ≤ code_at + code_len)
+
+-- The `n` sites from `first` on are call sites of the code at `code_at`.
+abbrev pub Sites : List ℕ → List Site → ℕ → ℕ → ℕ → ℕ → Type 0
+Sites bytes sites first n code_at code_len =
+    (j : ℕ) (s : Site) → first ≤ j → j < first + n → get_elem? sites j ≡ Some s → SiteOk bytes code_at code_len s
+
+-- A function: it has a name, its types and its code are inside the bytes, and each type is one.
+abbrev pub FuncOk : List ℕ → Function → Type 0
+FuncOk bytes f =
+    Name bytes f.name × (f.types_at + f.params + f.locals ≤ length bytes) × Types bytes f.types_at (f.params + f.locals)
+        × (f.code_at + f.code_len ≤ length bytes) × (f.ret ≤ 4) × (f.sites * 8 ≤ length bytes)
+
+-- The first `c` functions are good, and the call sites of each are its own entries among the first `t` sites.
+abbrev pub Funcs : List ℕ → List Function → List Site → ℕ → ℕ → Type 0
+Funcs bytes funcs sites c t =
+    (i : ℕ) (f : Function) → i < c → get_elem? funcs i ≡ Some f →
+        FuncOk bytes f × (f.first_site + f.sites ≤ t) × Sites bytes sites f.first_site f.sites f.code_at f.code_len
+
+abbrev pub PieceOk : List ℕ → Piece → Type 0
+PieceOk bytes d = d.at + d.len ≤ length bytes
+
+abbrev pub Pieces : List ℕ → List Piece → ℕ → Type 0
+Pieces bytes pieces c = (i : ℕ) (d : Piece) → i < c → get_elem? pieces i ≡ Some d → PieceOk bytes d
+
+-- A text of the header, which may be missing.
+abbrev pub Maybe : List ℕ → Text → Type 0
+Maybe bytes t = (t.at + t.len ≤ length bytes) × NoZero bytes t.at t.len
+
+-- What `read` promises of a module that it gives, for any bytes.
+pub record Within (bytes : List ℕ) (b : Built) (externs : List Extern) (funcs : List Function) (sites : List Site)
+    (pieces : List Piece) : Type 0 where
+  -- The bytes are no more than fit a module, they begin with `NBW1` and end with `NBWE`.
+  pub size : (8 ≤ length bytes) × (length bytes ≤ 2147483647)
+  pub marks : Mark bytes 0 49 × Mark bytes (length bytes - 4) 69
+  -- The header's texts are inside the bytes, and the memory that it asks for is no negative number.
+  pub header : Maybe bytes b.format × Maybe bytes b.decoder × Maybe bytes b.init × (b.memory ≤ 2147483647)
+  -- Each table holds all that the module has of it.
+  pub counts : (b.externs ≤ length externs) × (b.funcs ≤ length funcs) × (b.sites ≤ length sites) × (b.pieces ≤ length pieces)
+  -- No count is more than fit in the bytes, each entry at its least.
+  pub fit : (b.externs * 28 ≤ length bytes) × (b.funcs * 32 ≤ length bytes) × (b.pieces * 8 ≤ length bytes)
+  pub externs_ok : Externs bytes externs b.externs
+  pub funcs_ok : Funcs bytes funcs sites b.funcs b.sites
+  -- The first values of the globals are inside the bytes.
+  pub globals_ok : b.globals_at + b.globals * 4 ≤ length bytes
+  pub pieces_ok : Pieces bytes pieces b.pieces
+
+-- The code of each function is inside the bytes.
+abbrev pub CodeInside : List ℕ → List Function → Type 0
+CodeInside bytes funcs = (i : ℕ) (f : Function) → get_elem? funcs i ≡ Some f → f.code_at + f.code_len ≤ length bytes
+
+-- The machine's function is the module's: the same code, and it takes and gives as many numbers.
+abbrev pub Same : Function → Func → Type 0
+Same f g = (g.start ≡ f.code_at) × (g.len ≡ f.code_len) × (g.params ≡ f.params) × (g.locals ≡ f.locals) × (g.returns ≡ f.returns)
+
+-- The machine's function for one of the module's. `is_linked`: its blocks match up.
+abbrev pub laid : Function → Bool → Func
+laid f is_linked =
+    record { start = f.code_at; len = f.code_len; params = f.params; locals = f.locals; returns = f.returns; is_linked = is_linked }
+
+abbrev pub Laid : List Function → List Func → Type 0
+Laid funcs out = (i : ℕ) (f : Function) (g : Func) → get_elem? funcs i ≡ Some f → get_elem? out i ≡ Some g → Same f g

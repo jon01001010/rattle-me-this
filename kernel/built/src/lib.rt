@@ -1,0 +1,505 @@
+//! Reads a module that arrives already built: bytes that begin with `NBW1`.
+//!
+//! The bytes can be anything at all. `read` believes no count and no length in them: each is held against the bytes that are left.
+//! It copies nothing. What it gives says where each part is in the bytes, and every such place is inside them.
+//!
+//! The form is NEos's (`nb_bytecode_write`). Numbers are 32 bits, lowest byte first. A text is its length and its bytes.
+//!
+//! ```text
+//! "NBW1"
+//! format, decoder, init (texts that may be missing), memory
+//! externs: count; each name, type, params, three masks, line
+//! functions: count; each name, exported, params, locals, returns, type, a byte for each param's type and each local's,
+//!     the code's length and bytes, call sites: count; each offset, target
+//! globals: count; each first value
+//! data: count; each offset, length, bytes
+//! "NBWE"
+//! ```
+
+#![targets("x86_64-linux")]
+
+use machine::{link, Func};
+
+ghost { from native.List use get_elem? };
+ghost { from Rattle.machine.specs use AllInside };
+
+/// The most bytes that a built module can have.
+pub const MOST: usize = 2147483647;
+
+/// A text in the bytes: where it begins, and how long it is. No byte of it is 0. A name is always there.
+#[derive(Clone, Copy)]
+pub struct Text { pub at: usize, pub len: usize, pub is_there: bool }
+
+/// A function outside that the module asks for, as its `extern` line said.
+#[derive(Clone, Copy)]
+pub struct Extern { pub name: Text, pub ret: u32, pub params: u32, pub strs: u32, pub bufs: u32, pub outs: u32, pub line: u32 }
+
+/// A function of the module. Its types are one byte for each number that it takes, then one for each local. Its call sites are
+/// `sites` entries of the table of sites, from `first_site` on.
+#[derive(Clone, Copy)]
+pub struct Function {
+    pub name: Text,
+    pub is_exported: bool,
+    pub params: usize,
+    pub locals: usize,
+    pub returns: bool,
+    pub ret: u32,
+    pub types_at: usize,
+    pub code_at: usize,
+    pub code_len: usize,
+    pub first_site: usize,
+    pub sites: usize,
+}
+
+/// A call in a function's code: where in the bytes its 4 bytes are, and the name of what it calls.
+#[derive(Clone, Copy)]
+pub struct Site { pub at: usize, pub name: Text }
+
+/// Bytes to put into the module's memory at `to`.
+#[derive(Clone, Copy)]
+pub struct Piece { pub to: u32, pub at: usize, pub len: usize }
+
+/// A built module: its header, and how many entries of each table are its own. Each global's first value is 4 bytes, from
+/// `globals_at` on.
+#[derive(Clone, Copy)]
+pub struct Built {
+    pub format: Text,
+    pub decoder: Text,
+    pub init: Text,
+    pub memory: u32,
+    pub externs: usize,
+    pub funcs: usize,
+    pub sites: usize,
+    pub globals: usize,
+    pub globals_at: usize,
+    pub pieces: usize,
+}
+
+/// The number that begins at `at`, lowest byte first.
+#[total]
+pub fn number(bytes: &[u8], at: usize) -> u32
+    requires { at + 4 ≤ length bytes.now }
+{
+    bytes[at] as u32 + bytes[at + 1] as u32 * 256 + bytes[at + 2] as u32 * 65536 + bytes[at + 3] as u32 * 16777216
+}
+
+/// Takes a number from the bytes, if 4 are left.
+#[total]
+fn word(bytes: &[u8], at: &mut usize) -> Option<u32>
+    requires { at.old ≤ length bytes.now }
+    ensures inside { at.new ≤ length bytes.now }
+    ensures took { (v : ℕ) → result ≡ Some v → at.new ≡ at.old + 4 }
+{
+    if bytes.len() - *at < 4 {
+        return None;
+    }
+    let value = number(bytes, *at);
+    *at += 4;
+    Some(value)
+}
+
+/// Takes a text: its length, then its bytes. A length of 4294967295 says that there is no text.
+#[total]
+fn text(bytes: &[u8], at: &mut usize) -> Option<Text>
+    requires { at.old ≤ length bytes.now }
+    ensures inside { at.new ≤ length bytes.now }
+    ensures took {
+        (t : types.Text) → result ≡ Some t → (at.old ≤ at.new) × (t.at + t.len ≤ at.new) × specs.NoZero bytes.now t.at t.len
+    }
+{
+    let n = match word(bytes, at) {
+        Some(n) => n as usize,
+        None => return None,
+    };
+    if n == 4294967295 {
+        return Some(Text { at: 0, len: 0, is_there: false });
+    }
+    if n > bytes.len() - *at {
+        return None;
+    }
+    let start = *at;
+    let mut k = 0usize;
+    while k < n {
+        if bytes[start + k] == 0 {
+            return None;
+        }
+        k += 1;
+    }
+    *at = start + n;
+    Some(Text { at: start, len: n, is_there: true })
+}
+
+/// Takes a text that has to be there.
+#[total]
+fn named(bytes: &[u8], at: &mut usize) -> Option<Text>
+    requires { at.old ≤ length bytes.now }
+    ensures inside { at.new ≤ length bytes.now }
+    ensures took { (t : types.Text) → result ≡ Some t → specs.Name bytes.now t }
+{
+    let found = match text(bytes, at) {
+        Some(found) => found,
+        None => return None,
+    };
+    if !found.is_there {
+        return None;
+    }
+    Some(found)
+}
+
+/// Takes a count of things that are each at least `each` bytes long: no more than fit in what is left.
+#[total]
+fn count(bytes: &[u8], at: &mut usize, each: usize) -> Option<usize>
+    requires { (at.old ≤ length bytes.now) × (0 < each) }
+    ensures inside { at.new ≤ length bytes.now }
+    ensures fits { (c : ℕ) → result ≡ Some c → c * each ≤ length bytes.now - at.new }
+{
+    let n = match word(bytes, at) {
+        Some(n) => n as usize,
+        None => return None,
+    };
+    if n > (bytes.len() - *at) / each {
+        return None;
+    }
+    Some(n)
+}
+
+/// Takes `n` bytes that each name a type.
+#[total]
+fn types(bytes: &[u8], at: &mut usize, n: usize) -> bool
+    requires { at.old ≤ length bytes.now }
+    ensures inside { at.new ≤ length bytes.now }
+    ensures took { result ≡ true → (at.new ≡ at.old + n) × specs.Types bytes.now at.old n }
+{
+    if n > bytes.len() - *at {
+        return false;
+    }
+    let start = *at;
+    let mut k = 0usize;
+    while k < n {
+        if bytes[start + k] > 4 {
+            return false;
+        }
+        k += 1;
+    }
+    *at = start + n;
+    true
+}
+
+/// Whether `NBW` and then `last` are at `at`.
+#[total]
+fn is_mark(bytes: &[u8], at: usize, last: u8) -> bool
+    requires { at + 4 ≤ length bytes.now }
+    ensures { result ≡ true → specs.Mark bytes.now at last }
+{
+    bytes[at] == 78 && bytes[at + 1] == 66 && bytes[at + 2] == 87 && bytes[at + 3] == last
+}
+
+/// Takes the `extern` lines into the table. `None`: the bytes are wrong, or the table is too small.
+#[total]
+fn externs_in(bytes: &[u8], at: &mut usize, externs: &mut [Extern]) -> Option<usize>
+    requires { at.old ≤ length bytes.now }
+    ensures inside { (at.new ≤ length bytes.now) × (length externs.new ≡ length externs.old) }
+    ensures all {
+        (c : ℕ) → result ≡ Some c → (c ≤ length externs.new) × (c * 28 ≤ length bytes.now) × specs.Externs bytes.now externs.new c
+    }
+{
+    let n = match count(bytes, at, 28) {
+        Some(n) => n,
+        None => return None,
+    };
+    if n > externs.len() {
+        return None;
+    }
+    let mut i = 0usize;
+    while i < n {
+        let name = match named(bytes, at) {
+            Some(name) => name,
+            None => return None,
+        };
+        let ret = match word(bytes, at) {
+            Some(ret) => ret,
+            None => return None,
+        };
+        let params = match word(bytes, at) {
+            Some(params) => params,
+            None => return None,
+        };
+        let strs = match word(bytes, at) {
+            Some(strs) => strs,
+            None => return None,
+        };
+        let bufs = match word(bytes, at) {
+            Some(bufs) => bufs,
+            None => return None,
+        };
+        let outs = match word(bytes, at) {
+            Some(outs) => outs,
+            None => return None,
+        };
+        let line = match word(bytes, at) {
+            Some(line) => line,
+            None => return None,
+        };
+        if ret > 4 || params > 32 {
+            return None;
+        }
+        externs[i] = Extern { name, ret, params, strs, bufs, outs, line };
+        i += 1;
+    }
+    Some(n)
+}
+
+/// Takes one function, and puts its call sites into the table from `total` on.
+#[total]
+fn func_in(bytes: &[u8], at: &mut usize, sites: &mut [Site], total: &mut usize) -> Option<Function>
+    requires { (at.old ≤ length bytes.now) × (total.old ≤ length sites.old) }
+    ensures inside {
+        (at.new ≤ length bytes.now) × (total.new ≤ length sites.new) × (length sites.new ≡ length sites.old) × (total.old ≤ total.new)
+    }
+    ensures kept { (j : ℕ) → j < total.old → get_elem? sites.new j ≡ get_elem? sites.old j }
+    ensures good {
+        (f : types.Function) → result ≡ Some f →
+            specs.FuncOk bytes.now f × (f.first_site ≡ total.old) × (f.first_site + f.sites ≡ total.new)
+                × specs.Sites bytes.now sites.new f.first_site f.sites f.code_at f.code_len
+    }
+{
+    let name = match named(bytes, at) {
+        Some(name) => name,
+        None => return None,
+    };
+    let exported = match word(bytes, at) {
+        Some(exported) => exported,
+        None => return None,
+    };
+    let params = match word(bytes, at) {
+        Some(params) => params as usize,
+        None => return None,
+    };
+    let locals = match word(bytes, at) {
+        Some(locals) => locals as usize,
+        None => return None,
+    };
+    let returns = match word(bytes, at) {
+        Some(returns) => returns,
+        None => return None,
+    };
+    let ret = match word(bytes, at) {
+        Some(ret) => ret,
+        None => return None,
+    };
+    let rest = bytes.len() - *at;
+    if ret > 4 || returns > 1 || params > rest || locals > rest {
+        return None;
+    }
+    let types_at = *at;
+    if !types(bytes, at, params) {
+        return None;
+    }
+    if !types(bytes, at, locals) {
+        return None;
+    }
+    let code_len = match word(bytes, at) {
+        Some(code_len) => code_len as usize,
+        None => return None,
+    };
+    if code_len > bytes.len() - *at {
+        return None;
+    }
+    let code_at = *at;
+    *at += code_len;
+    let n = match count(bytes, at, 8) {
+        Some(n) => n,
+        None => return None,
+    };
+    let first = *total;
+    if n > sites.len() - first {
+        return None;
+    }
+    let mut j = 0usize;
+    while j < n {
+        let offset = match word(bytes, at) {
+            Some(offset) => offset as usize,
+            None => return None,
+        };
+        // The 4 bytes that a call site names have to be in the code.
+        if code_len < 4 || offset > code_len - 4 {
+            return None;
+        }
+        let target = match named(bytes, at) {
+            Some(target) => target,
+            None => return None,
+        };
+        sites[first + j] = Site { at: code_at + offset, name: target };
+        j += 1;
+    }
+    *total = first + n;
+    Some(Function {
+        name, is_exported: exported != 0, params, locals, returns: returns == 1, ret, types_at, code_at, code_len, first_site: first,
+        sites: n,
+    })
+}
+
+/// Takes the functions into their table, and their call sites into the table of sites. `total` becomes the number of sites.
+#[total]
+fn funcs_in(bytes: &[u8], at: &mut usize, funcs: &mut [Function], sites: &mut [Site], total: &mut usize) -> Option<usize>
+    requires { (at.old ≤ length bytes.now) × (total.old ≡ 0) }
+    ensures inside {
+        (at.new ≤ length bytes.now) × (length funcs.new ≡ length funcs.old) × (length sites.new ≡ length sites.old)
+    }
+    ensures all {
+        (c : ℕ) → result ≡ Some c →
+            (c ≤ length funcs.new) × (c * 32 ≤ length bytes.now) × (total.new ≤ length sites.new)
+                × specs.Funcs bytes.now funcs.new sites.new c total.new
+    }
+{
+    let n = match count(bytes, at, 32) {
+        Some(n) => n,
+        None => return None,
+    };
+    if n > funcs.len() {
+        return None;
+    }
+    let mut i = 0usize;
+    while i < n {
+        let func = match func_in(bytes, at, sites, total) {
+            Some(func) => func,
+            None => return None,
+        };
+        funcs[i] = func;
+        i += 1;
+    }
+    Some(n)
+}
+
+/// Takes the pieces of data into their table.
+#[total]
+fn pieces_in(bytes: &[u8], at: &mut usize, pieces: &mut [Piece]) -> Option<usize>
+    requires { at.old ≤ length bytes.now }
+    ensures inside { (at.new ≤ length bytes.now) × (length pieces.new ≡ length pieces.old) }
+    ensures all {
+        (c : ℕ) → result ≡ Some c → (c ≤ length pieces.new) × (c * 8 ≤ length bytes.now) × specs.Pieces bytes.now pieces.new c
+    }
+{
+    let n = match count(bytes, at, 8) {
+        Some(n) => n,
+        None => return None,
+    };
+    if n > pieces.len() {
+        return None;
+    }
+    let mut i = 0usize;
+    while i < n {
+        let to = match word(bytes, at) {
+            Some(to) => to,
+            None => return None,
+        };
+        let len = match word(bytes, at) {
+            Some(len) => len as usize,
+            None => return None,
+        };
+        if len > bytes.len() - *at {
+            return None;
+        }
+        pieces[i] = Piece { to, at: *at, len };
+        *at += len;
+        i += 1;
+    }
+    Some(n)
+}
+
+/// Reads a built module. `None`: the bytes aren't one, or a table is too small for it.
+///
+/// The tables are the caller's. On `Some`, the first entries of each are the module's, as many as the answer says.
+#[total]
+pub fn read(bytes: &[u8], externs: &mut [Extern], funcs: &mut [Function], sites: &mut [Site], pieces: &mut [Piece]) -> Option<Built>
+    ensures long {
+        (length externs.new ≡ length externs.old) × (length funcs.new ≡ length funcs.old) × (length sites.new ≡ length sites.old)
+            × (length pieces.new ≡ length pieces.old)
+    }
+    ensures within { (b : types.Built) → result ≡ Some b → specs.Within bytes.now b externs.new funcs.new sites.new pieces.new }
+{
+    let n = bytes.len();
+    if n < 8 || n > MOST {
+        return None;
+    }
+    if !is_mark(bytes, 0, 49) {
+        return None;
+    }
+    let mut at = 4usize;
+    let format = match text(bytes, &mut at) {
+        Some(format) => format,
+        None => return None,
+    };
+    let decoder = match text(bytes, &mut at) {
+        Some(decoder) => decoder,
+        None => return None,
+    };
+    let init = match text(bytes, &mut at) {
+        Some(init) => init,
+        None => return None,
+    };
+    let memory = match word(bytes, &mut at) {
+        Some(memory) => memory,
+        None => return None,
+    };
+    if memory > 2147483647 {
+        return None;
+    }
+    let externs_n = match externs_in(bytes, &mut at, externs) {
+        Some(externs_n) => externs_n,
+        None => return None,
+    };
+    let mut total = 0usize;
+    let funcs_n = match funcs_in(bytes, &mut at, funcs, sites, &mut total) {
+        Some(funcs_n) => funcs_n,
+        None => return None,
+    };
+    let globals = match count(bytes, &mut at, 4) {
+        Some(globals) => globals,
+        None => return None,
+    };
+    let globals_at = at;
+    at += globals * 4;
+    let pieces_n = match pieces_in(bytes, &mut at, pieces) {
+        Some(pieces_n) => pieces_n,
+        None => return None,
+    };
+    if n - at != 4 {
+        return None;
+    }
+    if !is_mark(bytes, at, 69) {
+        return None;
+    }
+    Some(Built { format, decoder, init, memory, externs: externs_n, funcs: funcs_n, sites: total, globals, globals_at, pieces: pieces_n })
+}
+
+/// Makes the machine's table of functions from the module's. The bytes of the module are the code, as they are: each function's
+/// code is where `read` found it. `false`: the tables aren't of the same length.
+///
+/// The names of the calls are still to be turned into numbers, by whoever knows the other modules.
+#[total]
+pub fn lay(bytes: &[u8], funcs: &[Function], ends: &mut [u32], elses: &mut [u32], out: &mut [Func]) -> bool
+    requires long { (length bytes.now ≡ length ends.old) × (length bytes.now ≡ length elses.old) }
+    requires inside { specs.CodeInside bytes.now funcs.now }
+    ensures long {
+        (length ends.new ≡ length ends.old) × (length elses.new ≡ length elses.old) × (length out.new ≡ length out.old)
+    }
+    ensures machine {
+        result ≡ true → (length out.new ≡ length funcs.now) × (length bytes.now < 4294967295) × AllInside out.new (length bytes.now)
+    }
+    ensures same { result ≡ true → specs.Laid funcs.now out.new }
+{
+    if out.len() != funcs.len() || bytes.len() >= 4294967295 {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < funcs.len() {
+        let func = funcs[i];
+        let start = func.code_at;
+        let end = start + func.code_len;
+        let is_linked = link(&bytes[start..end], &mut ends[start..end], &mut elses[start..end]);
+        out[i] = Func { start, len: func.code_len, params: func.params, locals: func.locals, returns: func.returns, is_linked };
+        i += 1;
+    }
+    true
+}

@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_elem?, set
+from Rattle.built.crate.given use externs_in-given, lay-given, func_in-given, funcs_in-given, pieces_in-given, text-given, types-given
+from Rattle.machine.types use Func
+from Rattle.built.types use Function
+from Rattle.built.specs use Same, Externs, Funcs, NoZero, Pieces, Sites, Types
+
+abbrev pub text {𝓁} : text-given {𝓁, _}
+text = record {
+  loop-k = λ now. (now.k ≤ now.n) × NoZero now.bytes.now now.start now.k;
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub types {𝓁} : types-given {𝓁, _}
+types = record {
+  loop-k = λ now. (now.k ≤ now.n) × Types now.bytes.now now.start now.k;
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub externs_in {𝓁} : externs_in-given {𝓁, _}
+externs_in = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.at.old ≤ length now.bytes.now) × (length now.externs.old ≡ length now.args.externs.old)
+      × Externs now.bytes.now now.externs.old now.i;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub func_in {𝓁} : func_in-given {𝓁, _}
+func_in = record {
+  loop-j = λ now. (now.j ≤ now.n) × (now.at.old ≤ length now.bytes.now) × (length now.sites.old ≡ length now.args.sites.old)
+      × ((k : ℕ) → k < now.first → get_elem? now.sites.old k ≡ get_elem? now.args.sites.old k)
+      × Sites now.bytes.now now.sites.old now.first now.j now.code_at now.code_len;
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub funcs_in {𝓁} : funcs_in-given {𝓁, _}
+funcs_in = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.at.old ≤ length now.bytes.now) × (now.total.old ≤ length now.sites.old)
+      × (length now.funcs.old ≡ length now.args.funcs.old) × (length now.sites.old ≡ length now.args.sites.old)
+      × Funcs now.bytes.now now.funcs.old now.sites.old now.i now.total.old;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub pieces_in {𝓁} : pieces_in-given {𝓁, _}
+pieces_in = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.at.old ≤ length now.bytes.now) × (length now.pieces.old ≡ length now.args.pieces.old)
+      × Pieces now.bytes.now now.pieces.old now.i;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub lay {𝓁} : lay-given {𝓁, _}
+lay = record {
+  loop-i = λ now. (length now.ends.old ≡ length now.args.ends.old) × (length now.elses.old ≡ length now.args.elses.old)
+      × (length now.out.old ≡ length now.args.out.old)
+      × ((j : ℕ) (g : Func) → j < now.i → get_elem? now.out.old j ≡ Some g → g.start + g.len ≤ length now.bytes.now)
+      × ((j : ℕ) (f : Function) (g : Func) → j < now.i → get_elem? now.funcs.now j ≡ Some f → get_elem? now.out.old j ≡ Some g → Same f g);
+  loop-i-measure = λ now. length now.funcs - now.i;
+}

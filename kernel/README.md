@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) NB's interpreter (`words/`, `steps/`, `machine/`) the routing of a call (`route/`) and one call from request to answer (`call/`) are proven (2026-12-23, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) NB's interpreter (`words/`, `steps/`, `machine/`) the routing of a call (`route/`) one call from request to answer (`call/`) and the reader of built modules (`built/`) are proven (2026-12-23, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -195,6 +195,27 @@ the steps together. The bytecode can be anything, also broken or hostile: no pro
 - `reference/edges.nb` has two cases that such runs hardly reach: asking outside with a full stack, and a call with too few numbers. NEos's
   prover found both in its interpreter on 2026-12-23. Ours took the numbers of the caller's caller too, and didn't check for room before
   it asked. Both are now in the contracts. Neither let a module reach another's memory.
+
+## The reader of built modules
+
+`built/` reads an `NBW1` file, which is a module as NEos's bytecode maker writes it. It copies nothing and uses no heap: what it gives
+are places in the input.
+
+| In words | Where it is proven |
+|---|---|
+| Any bytes at all give a description or a refusal. It always ends, and never reads outside the input | `read` is total, has no `requires`, and each index is a goal |
+| In a description, every name, type list, piece of code, call site, global and data piece lies inside the input, and each count fits its table | `read`: `within` |
+| A call site lies inside its own function's code | `Within.funcs_ok` |
+| What `lay` makes of the functions is what `machine::run` asks of a program | `lay`: `machine` |
+
+`python3 built/faults.py` plants 53 faults, and each is refused.
+
+**Not proven:** that the numbers it gives are the ones at the right places (two fields swapped would pass), and that every well-formed
+file is read. The comparison covers both: on 578 of NEos's modules built with NEos's own tools, and 71,094 whole and damaged files in
+all, `built/` and NEos's `nb_bytecode_read` say the same, down to the contents (`reference/built.c`, `built.rt`). Turning a call
+site's name into a number isn't written.
+
+**Unlike NEos:** no copies, so the input has to stay; the caller gives the tables; a file over 2 GB is refused.
 
 ## Routing a call
 
