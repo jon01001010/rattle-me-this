@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) NB's interpreter (`words/`, `steps/`, `machine/`) the routing of a call (`route/`) one call from request to answer (`call/`) the reader of built modules (`built/`) and the hardware check (`hardware/`) are proven (2026-12-23, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) NB's interpreter (`words/`, `steps/`, `machine/`) the routing of a call (`route/`) one call from request to answer (`call/`) the reader of built modules (`built/`) the hardware check (`hardware/`) and the loop that ties them together (`whole/`) are proven (2026-12-23, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -196,6 +196,36 @@ the steps together. The bytecode can be anything, also broken or hostile: no pro
   prover found both in its interpreter on 2026-12-23. Ours took the numbers of the caller's caller too, and didn't check for room before
   it asked. Both are now in the contracts. Neither let a module reach another's memory.
 
+## The loop
+
+`whole/` is the kernel's main loop. It runs a module's function in the interpreter, and each time the module calls a function by
+name it asks `call::ask`, runs the provider, and brings the answer back. It doesn't call itself: the calls that are open are a list,
+and they share one stack, as on a processor.
+
+| In words | Where it is proven |
+|---|---|
+| Every function that is running is the first one, given to `start`, or was reached through the gate for exactly that function, with its call open in `route/` | `Linked`, which `start`, `turn`, `resume` and `drive` all keep |
+| While one module runs, every other module has the same pages, the same map, the same bytes and the same globals | `turn`: `untouched`, `globals`, `apart` |
+| Every module's memory stays as it should be | `AllSound`, kept by `turn` and `drive` |
+| The calls that are open stay inside their part of the shared stack, and don't overlap | `Fit` |
+| When it ends, with a result, a trap or a refusal, no call is left open | `ended` |
+| It ends: `drive` takes at most the steps that it is given | `drive` is total, `steps` |
+
+`python3 whole/faults.py` plants 39 faults, and each is refused. It runs (`reference/whole.rt`, with the output expected in
+`whole.txt`): A calls B, which calls back into A; a clamp refusal; a fenced caller; a trap in the provider; 33 deep; a native function.
+
+**Not proven:**
+
+- That a caller's open blocks stay as they were while the provider runs. A fault there passes the prover, because `machine::run`
+  says nothing of the blocks below. It would harm only that module's own flow, not another module.
+- That the interpreter's frame is the function that the loop noted. `machine::enter` doesn't say so yet.
+- Two checks at run time that should never fail give `Broken`, and close everything.
+- Separation is stated for each turn, and not yet as one sentence about a whole `drive`.
+- Only plain numbers go across. Texts and buffers need `bridge/`, and its place in the loop is marked.
+
+**Unlike NEos:** a caller that is fenced, too deep or asks for a name that nobody has stops with the reason, where NEos traps it. A
+result that the provider didn't give reads as 0.
+
 ## The reader of built modules
 
 `built/` reads an `NBW1` file, which is a module as NEos's bytecode maker writes it. It copies nothing and uses no heap: what it gives
@@ -263,10 +293,6 @@ where the call goes, in NEos's order: lookup, state, number of numbers, clamp, d
 
 **Not proven, and not written:**
 
-- The loop around it. `call/` has the two ends of one call, proven: `ask` takes `Exit::Out` to `send` and nowhere else, and a caller
-  that its clamp refused finds -1 and goes on, as in NEos; `answer` closes the call and leaves the result on the caller's stack. The
-  loop that runs the provider between the two (`whole/`) is being written. Until it is proven, "no other way to reach a function"
-  holds for `route/` and `call/` only.
 - Who sets `is_person` for `trust`. In NEos that is the mark kept in `host_sys.c`.
 - A second core. NEos sends a call to the provider's core through a queue.
 

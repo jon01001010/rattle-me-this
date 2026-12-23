@@ -1,0 +1,489 @@
+//! The kernel's main loop: it runs a module's function, and makes each call that the module asks for.
+//!
+//! The interpreter can't call anything outside a module. It stops with `Exit::Out(h)`, and `turn` takes that request to `call::ask`.
+//! Only if that says `Go(i)` does `launch` begin function `i`'s own number in its own module, and `launch` is the only place here that
+//! begins a function. When the provider is done, `call::answer` closes the call and gives the caller its result.
+//!
+//! Activations are nested, so all of them share one stack, one list of open functions, one pool of locals and one of blocks, as on a
+//! processor's stack: the newest gets the rest of each. A provider's part of the stack begins at the numbers that its caller gave.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem?, set };
+ghost { from Rattle.machine.specs use CanAsk };
+ghost { from Rattle.memory.specs use Apart };
+
+use call::{answer, ask, Asked};
+use clamp::Count;
+use gate::{Function, Place};
+use machine::{enter, run, Exit, Func, Host, Running};
+use memory::Frame;
+use registry::Module;
+use route::{finish, Allow, Open, Refusal, Shape};
+use steps::{Area, Trap};
+
+/// Where a module's parts are in the pools. A native one has no bytecode: the kernel's own code answers its functions.
+#[derive(Clone, Copy)]
+pub struct Program {
+    pub code_at: usize, pub code_len: usize, pub funcs_at: usize, pub funcs_len: usize, pub hosts_at: usize, pub hosts_len: usize,
+    pub globals_at: usize, pub globals_len: usize, pub map_at: usize, pub map_len: usize, pub is_native: bool,
+}
+
+/// A function of a module that has begun for a call, and isn't done. `to` is the function's place in the kernel's table, and `func`
+/// its number in the module. `sb`, `cb` and `lb` are where its parts of the stack, the open functions and the locals begin, `sp` and
+/// `cd` how much of the first two it uses, and `h` what it last asked for outside.
+#[derive(Clone, Copy)]
+pub struct Act {
+    pub who: usize, pub func: usize, pub to: usize, pub sb: usize, pub sp: usize, pub cb: usize, pub cd: usize, pub lb: usize,
+    pub h: usize, pub is_service: bool,
+}
+
+/// How a turn of the loop ended.
+#[derive(Clone, Copy)]
+pub enum Turn {
+    /// There is more to do.
+    Go,
+    /// The first function is done, with this result.
+    Done(Option<u32>),
+    /// A module stopped. All open calls are closed, and nothing runs.
+    Trapped(Trap),
+    /// A call could not go, for a reason that stops the caller as a trap does.
+    Stopped(Refusal),
+    /// The steps are used up. Everything is as it was left, and another turn goes on.
+    Paused,
+    /// The call went to this function of a native module. Its numbers are on top of the stack, and `resume` goes on with its answer.
+    Service(usize),
+    /// Nothing is running.
+    Idle,
+    /// The list of open calls isn't as the loop left it. Nothing runs.
+    Broken,
+}
+
+#[derive(Clone, Copy)]
+pub enum Began {
+    Yes,
+    /// Something is running already, or a call is still open.
+    Busy,
+    /// No such module, or it is native, or the numbers aren't on the stack.
+    Bad,
+    Stopped(Trap),
+}
+
+/// Closes every open call, and forgets all activations. `false`: the list of open calls is broken.
+#[total]
+fn stop(path: &[Open], depth: &mut u32, n: &mut usize) -> bool
+    ensures { (n.new ≡ 0) × (result ≡ true → depth.new ≡ 0) }
+{
+    *n = 0;
+    while *depth > 0 {
+        match finish(path, depth) {
+            Some(_) => {}
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Begins function `func` of module `who` as the newest activation. Nothing else here begins a function. Its numbers are the first
+/// `given` of its part of the stack, which begins at `sb`.
+#[total]
+fn launch(
+    funcs: &[Func], progs: &[Program], stack: &[u32], calls: &mut [Running], locals: &mut [u32], acts: &mut [Act], n: &mut usize,
+    who: usize, func: usize, to: usize, sb: usize, given: usize, cb: usize, lb: usize,
+) -> Option<Trap>
+    requires fit { specs.Fit progs.now funcs.now calls.old (length stack.now) (length locals.old) acts.old n.old }
+    requires laid { (m : ℕ) (p : _) → get_elem? progs.now m ≡ Some p → p.funcs_at + p.funcs_len ≤ length funcs.now }
+    requires room {
+        (sb + given ≤ length stack.now) × (cb ≤ length calls.old) × (lb ≤ length locals.old)
+            × ((k : ℕ) (a : _) → k < n.old → get_elem? acts.old k ≡ Some a → a.cb + a.cd ≤ cb)
+    }
+    ensures pushed {
+        result ≡ None → (c : _) × (acts.new ≡ set acts.old n.old c) × (c.who ≡ who) × (c.func ≡ func) × (c.to ≡ to)
+            × (n.new ≡ n.old + 1) × (n.old < length acts.old)
+    }
+    ensures fit { result ≡ None → specs.Fit progs.now funcs.now calls.new (length stack.now) (length locals.new) acts.new n.new }
+    ensures stays { (t : _) → result ≡ Some t → n.new ≡ n.old }
+    ensures long {
+        (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old) × (length acts.new ≡ length acts.old)
+    }
+{
+    if who >= progs.len() {
+        return Some(Trap::BadFunction);
+    }
+    if *n >= acts.len() {
+        return Some(Trap::TooDeep);
+    }
+    let p = progs[who];
+    let mut sp = given;
+    let mut cd = 0usize;
+    if !p.is_native {
+        let first = p.funcs_at;
+        let last = first + p.funcs_len;
+        if func < p.funcs_len {
+            if funcs[first + func].params != given {
+                return Some(Trap::BadFunction);
+            }
+        }
+        if let Some(trap) = enter(func, &funcs[first..last], &mut calls[cb..], &mut cd, &stack[sb..], &mut sp, &mut locals[lb..]) {
+            return Some(trap);
+        }
+    }
+    acts[*n] = Act { who, func, to, sb, sp, cb, cd, lb, h: 0, is_service: p.is_native };
+    *n += 1;
+    None
+}
+
+/// Begins the first function: `func` of module `who`, with the first `given` numbers of the stack. Only when nothing runs.
+#[total]
+pub fn start(
+    funcs: &[Func], progs: &[Program], stack: &[u32], calls: &mut [Running], locals: &mut [u32], acts: &mut [Act], n: &mut usize,
+    depth: u32, who: usize, func: usize, given: usize,
+) -> Began
+    requires laid { (m : ℕ) (p : _) → get_elem? progs.now m ≡ Some p → p.funcs_at + p.funcs_len ≤ length funcs.now }
+    ensures yes {
+        result ≡ types.Yes → (n.old ≡ 0) × (n.new ≡ 1) × (depth ≡ 0)
+            × specs.Fit progs.now funcs.now calls.new (length stack.now) (length locals.new) acts.new n.new
+            × ((a : _) × (get_elem? acts.new 0 ≡ Some a) × (a.who ≡ who) × (a.func ≡ func))
+    }
+    ensures no { result ≢ types.Yes → n.new ≡ n.old }
+    ensures long {
+        (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old) × (length acts.new ≡ length acts.old)
+    }
+{
+    if *n != 0 || depth != 0 {
+        return Began::Busy;
+    }
+    if who >= progs.len() || given > stack.len() {
+        return Began::Bad;
+    }
+    if progs[who].is_native {
+        return Began::Bad;
+    }
+    match launch(funcs, progs, stack, calls, locals, acts, n, who, func, 0, 0, given, 0, 0) {
+        Some(trap) => Began::Stopped(trap),
+        None => Began::Yes,
+    }
+}
+
+/// The newest activation is done, or a native function has its answer: closes its call, and gives the one below it the result.
+#[total]
+fn back(
+    funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], places: &[Place], functions: &[Function], numbers: &[usize],
+    stack: &mut [u32], calls: &[Running], locals: &[u32], acts: &mut [Act], n: &mut usize, path: &[Open], depth: &mut u32,
+    value: Option<u32>,
+) -> Turn
+    requires good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.now (length stack.old)
+            (length locals.now) acts.old n.old path.now depth.old
+    }
+    requires laid { specs.Laid progs.now funcs.now (length hosts.now) }
+    requires some { 0 < n.old }
+    ensures good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.now (length stack.new)
+            (length locals.now) acts.new n.new path.now depth.new
+    }
+    ensures done { (v : _) → result ≡ types.Done v → (n.new ≡ 0) × (depth.new ≡ 0) × (v ≡ value) × (n.old ≡ 1) }
+    ensures ended {
+        ((v : _) → result ≡ types.Done v → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((t : _) → result ≡ types.Trapped t → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((r : _) → result ≡ types.Stopped r → (n.new ≡ 0) × (depth.new ≡ 0))
+    }
+    ensures go { result ≡ types.Go → (n.new + 1 ≡ n.old) × (depth.new + 1 ≡ depth.old) }
+    ensures long { (length stack.new ≡ length stack.old) × (length acts.new ≡ length acts.old) }
+{
+    if *n == 1 {
+        *n = 0;
+        return Turn::Done(value);
+    }
+    *n -= 1;
+    let caller = acts[*n - 1];
+    let p = progs[caller.who];
+    let first = p.hosts_at;
+    let last = first + p.hosts_len;
+    let mut sp = caller.sp;
+    let sb = caller.sb;
+    match answer(&hosts[first..last], caller.h, &mut stack[sb..], &mut sp, value, path, depth) {
+        Some(_) => {
+            acts[*n - 1] = Act {
+                who: caller.who, func: caller.func, to: caller.to, sb: caller.sb, sp, cb: caller.cb, cd: caller.cd, lb: caller.lb,
+                h: caller.h, is_service: caller.is_service,
+            };
+            Turn::Go
+        }
+        None => {
+            stop(path, depth, n);
+            Turn::Broken
+        }
+    }
+}
+
+/// The newest activation asks for the function that it knows as `h`. If the call may go, its provider begins: function `i`'s own
+/// module, at that function's own number.
+#[total]
+fn out(
+    funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module], places: &[Place], functions: &[Function],
+    shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count], second: u32, stack: &mut [u32],
+    calls: &mut [Running], locals: &mut [u32], acts: &mut [Act], n: &mut usize, path: &mut [Open], depth: &mut u32, h: usize,
+) -> Turn
+    requires tables {
+        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now shapes.now numbers.now
+            (length counts.old)
+    }
+    requires good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.old (length stack.old)
+            (length locals.old) acts.old n.old path.old depth.old
+    }
+    requires asks {
+        (0 < n.old) × ((a : _) (p : _) → get_elem? acts.old (n.old - 1) ≡ Some a → get_elem? progs.now a.who ≡ Some p →
+            CanAsk (specs.part hosts.now p.hosts_at p.hosts_len) h a.sp (length stack.old - a.sb))
+    }
+    ensures good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.new (length stack.new)
+            (length locals.new) acts.new n.new path.new depth.new
+    }
+    ensures ended {
+        ((v : _) → result ≡ types.Done v → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((t : _) → result ≡ types.Trapped t → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((r : _) → result ≡ types.Stopped r → (n.new ≡ 0) × (depth.new ≡ 0))
+    }
+    ensures others { (j : ℕ) (a : _) → get_elem? acts.old (n.old - 1) ≡ Some a → j ≢ a.who → get_elem? counts.new j ≡ get_elem? counts.old j }
+    ensures long {
+        (length counts.new ≡ length counts.old) × (length stack.new ≡ length stack.old) × (length calls.new ≡ length calls.old)
+            × (length locals.new ≡ length locals.old) × (length acts.new ≡ length acts.old) × (length path.new ≡ length path.old)
+    }
+{
+    let top = acts[*n - 1];
+    let p = progs[top.who];
+    let first = p.hosts_at;
+    let last = first + p.hosts_len;
+    let mut sp = top.sp;
+    let sb = top.sb;
+    let asked = ask(
+        &hosts[first..last], &names[first..last], h, &mut stack[sb..], &mut sp, modules, places, functions, shapes, allowed, counts,
+        second, path, depth, top.who,
+    );
+    match asked {
+        Asked::Refused => {
+            acts[*n - 1] = Act {
+                who: top.who, func: top.func, to: top.to, sb: top.sb, sp, cb: top.cb, cd: top.cd, lb: top.lb, h: top.h,
+                is_service: top.is_service,
+            };
+            Turn::Go
+        }
+        Asked::Stop(refusal) => {
+            if stop(path, depth, n) { Turn::Stopped(refusal) } else { Turn::Broken }
+        }
+        Asked::Go(i) => {
+            if *depth as usize > path.len() {
+                stop(path, depth, n);
+                return Turn::Broken;
+            }
+            let given = hosts[first..last][h].params;
+            let function = functions[i];
+            let number = numbers[i];
+            let mut used = 0usize;
+            if top.cd > 0 {
+                let newest = calls[top.cb..][top.cd - 1];
+                let f = funcs[p.funcs_at..p.funcs_at + p.funcs_len][newest.func];
+                used = newest.first + f.params + f.locals;
+            }
+            acts[*n - 1] = Act {
+                who: top.who, func: top.func, to: top.to, sb: top.sb, sp: top.sp, cb: top.cb, cd: top.cd, lb: top.lb, h,
+                is_service: top.is_service,
+            };
+            // The provider's part of the stack begins at the numbers that the caller gave. Stage 2: `bridge::collect` and `put` go
+            // here, for what `str`, `buf` and `out` numbers point at, and `give` goes into `back`.
+            match launch(
+                funcs, progs, stack, calls, locals, acts, n, function.owner, number, i, top.sb + top.sp - given, given, top.cb + top.cd,
+                top.lb + used,
+            ) {
+                None => Turn::Go,
+                Some(trap) => {
+                    if stop(path, depth, n) { Turn::Trapped(trap) } else { Turn::Broken }
+                }
+            }
+        }
+    }
+}
+
+/// One turn of the loop: the newest activation goes on, in its own module's memory and with what is left of the steps, until it
+/// is done, stops, or asks for a function outside. A turn takes one step itself.
+#[total]
+pub fn turn(
+    code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module],
+    places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count],
+    second: u32, pages: &mut [usize], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], globals: &mut [u32],
+    stack: &mut [u32], calls: &mut [Running], locals: &mut [u32], areas: &mut [Area], acts: &mut [Act], n: &mut usize,
+    path: &mut [Open], depth: &mut u32, left: &mut usize,
+) -> Turn
+    requires tables {
+        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now shapes.now numbers.now
+            (length counts.old)
+    }
+    requires pools {
+        specs.Pools progs.now (length code.now) (length ends.now) (length elses.now) (length globals.old) (length maps.old)
+            (length pages.old) (length calls.old) (length areas.old)
+    }
+    requires good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.old (length stack.old)
+            (length locals.old) acts.old n.old path.old depth.old
+    }
+    requires sound { specs.AllSound progs.now pages.old maps.old frames.old bytes.old }
+    ensures good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.new (length stack.new)
+            (length locals.new) acts.new n.new path.new depth.new
+    }
+    ensures sound { specs.AllSound progs.now pages.new maps.new frames.new bytes.new }
+    ensures apart { (a : _) → get_elem? acts.old (n.old - 1) ≡ Some a → Apart a.who frames.old bytes.old frames.new bytes.new }
+    ensures untouched {
+        (a : _) → get_elem? acts.old (n.old - 1) ≡ Some a →
+            specs.Untouched progs.now a.who pages.old maps.old bytes.old pages.new maps.new bytes.new
+    }
+    ensures globals { (a : _) → get_elem? acts.old (n.old - 1) ≡ Some a → specs.SameGlobals progs.now a.who globals.old globals.new }
+    ensures ended {
+        ((v : _) → result ≡ types.Done v → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((t : _) → result ≡ types.Trapped t → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((r : _) → result ≡ types.Stopped r → (n.new ≡ 0) × (depth.new ≡ 0))
+    }
+    ensures steps { (left.new ≤ left.old) × (result ≡ types.Go → left.new < left.old) }
+    ensures long {
+        (length counts.new ≡ length counts.old) × (length pages.new ≡ length pages.old) × (length maps.new ≡ length maps.old)
+            × (length frames.new ≡ length frames.old) × (length globals.new ≡ length globals.old)
+            × (length stack.new ≡ length stack.old) × (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old)
+            × (length areas.new ≡ length areas.old) × (length acts.new ≡ length acts.old) × (length path.new ≡ length path.old)
+    }
+{
+    if *n == 0 {
+        return Turn::Idle;
+    }
+    let top = acts[*n - 1];
+    if top.is_service {
+        return Turn::Service(top.to);
+    }
+    if *left == 0 {
+        return Turn::Paused;
+    }
+    *left -= 1;
+    let p = progs[top.who];
+    let mut sp = top.sp;
+    let mut cd = top.cd;
+    let mut pg = pages[top.who];
+    let code_end = p.code_at + p.code_len;
+    let funcs_end = p.funcs_at + p.funcs_len;
+    let hosts_end = p.hosts_at + p.hosts_len;
+    let map_end = p.map_at + p.map_len;
+    let globals_end = p.globals_at + p.globals_len;
+    let exit = run(
+        &code[p.code_at..code_end], &ends[p.code_at..code_end], &elses[p.code_at..code_end], &funcs[p.funcs_at..funcs_end],
+        &hosts[p.hosts_at..hosts_end], top.who, &mut pg, &mut maps[p.map_at..map_end], frames, bytes, &mut calls[top.cb..], &mut cd,
+        &mut stack[top.sb..], &mut sp, &mut locals[top.lb..], &mut globals[p.globals_at..globals_end], &mut areas[top.cb * 32..],
+        left,
+    );
+    pages[top.who] = pg;
+    acts[*n - 1] = Act {
+        who: top.who, func: top.func, to: top.to, sb: top.sb, sp, cb: top.cb, cd, lb: top.lb, h: top.h, is_service: top.is_service,
+    };
+    prove! {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.old (length stack.old)
+            (length locals.old) acts.old n.old path.old depth.old
+    };
+    prove! { specs.AllSound progs.now pages.old maps.old frames.old bytes.old };
+    prove! { specs.Untouched progs.now top.who args.pages.old args.maps.old args.bytes.old pages.old maps.old bytes.old };
+    prove! { specs.SameGlobals progs.now top.who args.globals.old globals.old };
+    match exit {
+        Exit::Paused => Turn::Paused,
+        Exit::Stopped(trap) => {
+            if stop(path, depth, n) { Turn::Trapped(trap) } else { Turn::Broken }
+        }
+        Exit::Done(value) => back(funcs, hosts, names, progs, places, functions, numbers, stack, calls, locals, acts, n, path, depth, value),
+        Exit::Out(h) => out(
+            funcs, hosts, names, progs, modules, places, functions, shapes, allowed, numbers, counts, second, stack, calls, locals, acts,
+            n, path, depth, h,
+        ),
+    }
+}
+
+/// Goes on after `Turn::Service`, with the native function's answer.
+#[total]
+pub fn resume(
+    funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], places: &[Place], functions: &[Function], numbers: &[usize],
+    stack: &mut [u32], calls: &[Running], locals: &[u32], acts: &mut [Act], n: &mut usize, path: &[Open], depth: &mut u32,
+    value: Option<u32>,
+) -> Turn
+    requires good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.now (length stack.old)
+            (length locals.now) acts.old n.old path.now depth.old
+    }
+    requires laid { specs.Laid progs.now funcs.now (length hosts.now) }
+    ensures good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.now (length stack.new)
+            (length locals.now) acts.new n.new path.now depth.new
+    }
+    ensures ended {
+        ((v : _) → result ≡ types.Done v → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((t : _) → result ≡ types.Trapped t → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((r : _) → result ≡ types.Stopped r → (n.new ≡ 0) × (depth.new ≡ 0))
+    }
+    ensures long { (length stack.new ≡ length stack.old) × (length acts.new ≡ length acts.old) }
+{
+    if *n == 0 {
+        return Turn::Idle;
+    }
+    if !acts[*n - 1].is_service {
+        return Turn::Idle;
+    }
+    back(funcs, hosts, names, progs, places, functions, numbers, stack, calls, locals, acts, n, path, depth, value)
+}
+
+/// The loop: turn after turn, until the first function is done, a module stops, the steps are used up, or a native function is asked
+/// for. It ends, since each turn takes a step.
+#[total]
+pub fn drive(
+    code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module],
+    places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count],
+    second: u32, pages: &mut [usize], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], globals: &mut [u32],
+    stack: &mut [u32], calls: &mut [Running], locals: &mut [u32], areas: &mut [Area], acts: &mut [Act], n: &mut usize,
+    path: &mut [Open], depth: &mut u32, left: &mut usize,
+) -> Turn
+    requires tables {
+        specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now shapes.now numbers.now
+            (length counts.old)
+    }
+    requires pools {
+        specs.Pools progs.now (length code.now) (length ends.now) (length elses.now) (length globals.old) (length maps.old)
+            (length pages.old) (length calls.old) (length areas.old)
+    }
+    requires good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.old (length stack.old)
+            (length locals.old) acts.old n.old path.old depth.old
+    }
+    requires sound { specs.AllSound progs.now pages.old maps.old frames.old bytes.old }
+    ensures good {
+        specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.new (length stack.new)
+            (length locals.new) acts.new n.new path.new depth.new
+    }
+    ensures sound { specs.AllSound progs.now pages.new maps.new frames.new bytes.new }
+    ensures ended {
+        ((v : _) → result ≡ types.Done v → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((t : _) → result ≡ types.Trapped t → (n.new ≡ 0) × (depth.new ≡ 0))
+            × ((r : _) → result ≡ types.Stopped r → (n.new ≡ 0) × (depth.new ≡ 0))
+    }
+    ensures steps { (left.new ≤ left.old) × (result ≢ types.Go) }
+    ensures long {
+        (length counts.new ≡ length counts.old) × (length pages.new ≡ length pages.old) × (length maps.new ≡ length maps.old)
+            × (length frames.new ≡ length frames.old) × (length globals.new ≡ length globals.old)
+            × (length stack.new ≡ length stack.old) × (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old)
+            × (length areas.new ≡ length areas.old) × (length acts.new ≡ length acts.old) × (length path.new ≡ length path.old)
+    }
+{
+    'turns: loop {
+        let ended = turn(
+            code, ends, elses, funcs, hosts, names, progs, modules, places, functions, shapes, allowed, numbers, counts, second, pages,
+            maps, frames, bytes, globals, stack, calls, locals, areas, acts, n, path, depth, left,
+        );
+        match ended {
+            Turn::Go => {}
+            other => return other,
+        }
+    }
+}

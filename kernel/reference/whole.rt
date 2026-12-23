@@ -1,0 +1,251 @@
+// The loop of `whole/`, on four small modules: A and B call each other by name, C is fenced, and the fourth is native.
+// It prints how each run ended. `whole.txt` has what it should print.
+use clamp::{Clamp, Count, Level};
+use gate::{Function, Place};
+use machine::{link, Func, Host, Running};
+use memory::{read_byte, Frame};
+use registry::{Module, State};
+use route::{Allow, Open, Refusal, Shape};
+use steps::{Area, Trap};
+use whole::{drive, resume, start, turn, Act, Began, Program, Turn};
+
+const OUT: u32 = 2147483648;
+
+fn why(trap: Trap) -> &'static str {
+    match trap {
+        Trap::Underflow => "Underflow", Trap::Overflow => "Overflow", Trap::BadLocal => "BadLocal", Trap::BadGlobal => "BadGlobal",
+        Trap::ByZero => "ByZero", Trap::TooLarge => "TooLarge", Trap::OutOfBounds => "OutOfBounds", Trap::OutOfMemory => "OutOfMemory",
+        Trap::TooNested => "TooNested", Trap::StrayElse => "StrayElse", Trap::BadLabel => "BadLabel", Trap::Unknown => "Unknown",
+        Trap::Truncated => "Truncated", Trap::TooLong => "TooLong", Trap::TooDeep => "TooDeep", Trap::BadFunction => "BadFunction",
+        Trap::NoResult => "NoResult", Trap::Malformed => "Malformed",
+    }
+}
+
+fn no(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::Nothing => "Nothing", Refusal::Several => "Several", Refusal::NotReady => "NotReady", Refusal::Dead => "Dead",
+        Refusal::BadArgs => "BadArgs", Refusal::OverBudget => "OverBudget", Refusal::ChangesAnother => "ChangesAnother",
+        Refusal::NotListed => "NotListed", Refusal::TooDeep => "TooDeep",
+    }
+}
+
+#[derive(Drop)]
+struct World {
+    code: Vec<u8>, ends: Vec<u32>, elses: Vec<u32>, funcs: Vec<Func>, hosts: Vec<Host>, names: Vec<u32>, progs: Vec<Program>,
+    modules: Vec<Module>, places: Vec<Place>, functions: Vec<Function>, shapes: Vec<Shape>, allowed: Vec<Allow>, numbers: Vec<usize>,
+    counts: Vec<Count>, pages: Vec<usize>, maps: Vec<Option<usize>>, frames: Vec<Frame>, bytes: Vec<u8>, globals: Vec<u32>,
+    stack: Vec<u32>, calls: Vec<Running>, locals: Vec<u32>, areas: Vec<Area>, acts: Vec<Act>, n: usize, path: Vec<Open>, depth: u32,
+    left: usize,
+}
+
+impl World {
+    // A word with a number after it.
+    fn with(body: &mut Vec<u8>, word: u8, number: u32) {
+        body.push(word);
+        body.push((number % 256) as u8);
+        body.push((number / 256 % 256) as u8);
+        body.push((number / 65536 % 256) as u8);
+        body.push((number / 16777216) as u8);
+    }
+
+    // Adds a module: the functions that it asks for (name, numbers, whether it gives one), and its own (numbers, whether it gives
+    // one, bytecode).
+    fn load(&mut self, asks: Vec<(u32, usize, bool)>, own: Vec<(usize, bool, Vec<u8>)>, is_native: bool, place: Place) {
+        let who = self.progs.len();
+        let (code_at, funcs_at, hosts_at, map_at) = (self.code.len(), self.funcs.len(), self.hosts.len(), self.maps.len());
+        for (name, params, returns) in asks {
+            self.hosts.push(Host { params, returns });
+            self.names.push(name);
+        }
+        for (params, returns, body) in own {
+            let start = self.code.len() - code_at;
+            let len = body.len();
+            for b in body {
+                self.code.push(b);
+                self.ends.push(0);
+                self.elses.push(0);
+            }
+            let at = code_at + start;
+            let is_linked = link(&self.code[at..at + len], &mut self.ends[at..at + len], &mut self.elses[at..at + len]);
+            self.funcs.push(Func { start, len, params, locals: 0, returns, is_linked });
+        }
+        for _ in 0..16 {
+            self.maps.push(None);
+        }
+        self.progs.push(Program {
+            code_at, code_len: self.code.len() - code_at, funcs_at, funcs_len: self.funcs.len() - funcs_at, hosts_at,
+            hosts_len: self.hosts.len() - hosts_at, globals_at: 0, globals_len: 0, map_at, map_len: 16, is_native,
+        });
+        self.modules.push(Module { name: who as u32, state: State::Ready, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 });
+        self.places.push(place);
+        self.counts.push(Count { second: 0, calls: 0 });
+        self.pages.push(1);
+    }
+
+    // Registers function `number` of module `owner` under a name.
+    fn offer(&mut self, owner: usize, name: u32, number: usize, params: u32, returns: bool) {
+        self.functions.push(Function { owner, name });
+        self.shapes.push(Shape { params, returns, writes: false });
+        self.numbers.push(number);
+    }
+
+    fn turn(&mut self) -> Turn {
+        turn(
+            &self.code, &self.ends, &self.elses, &self.funcs, &self.hosts, &self.names, &self.progs, &self.modules, &self.places,
+            &self.functions, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &mut self.pages, &mut self.maps,
+            &mut self.frames, &mut self.bytes, &mut self.globals, &mut self.stack, &mut self.calls, &mut self.locals, &mut self.areas,
+            &mut self.acts, &mut self.n, &mut self.path, &mut self.depth, &mut self.left,
+        )
+    }
+
+    fn drive(&mut self) -> Turn {
+        drive(
+            &self.code, &self.ends, &self.elses, &self.funcs, &self.hosts, &self.names, &self.progs, &self.modules, &self.places,
+            &self.functions, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &mut self.pages, &mut self.maps,
+            &mut self.frames, &mut self.bytes, &mut self.globals, &mut self.stack, &mut self.calls, &mut self.locals, &mut self.areas,
+            &mut self.acts, &mut self.n, &mut self.path, &mut self.depth, &mut self.left,
+        )
+    }
+
+    fn byte(&self, who: usize, address: usize) -> u8 {
+        let at = self.progs[who].map_at;
+        read_byte(who, self.pages[who], &self.maps[at..at + 16], &self.frames, &self.bytes, address)
+    }
+
+    // Runs function `func` of module `who` with one number or none, for at most `steps`, and says how it ended.
+    fn go(&mut self, what: &str, who: usize, func: usize, given: Option<u32>, steps: usize) {
+        let mut sp = 0;
+        if let Some(value) = given {
+            self.stack[0] = value;
+            sp = 1;
+        }
+        self.left = steps;
+        let mut most = 0;
+        let mut turns = 0;
+        let mut end = String::new();
+        match start(&self.funcs, &self.progs, &self.stack, &mut self.calls, &mut self.locals, &mut self.acts, &mut self.n, self.depth, who, func, sp) {
+            Began::Yes => {}
+            Began::Busy => end = "Busy".to_string(),
+            Began::Bad => end = "Bad".to_string(),
+            Began::Stopped(trap) => end = format!("can't begin, {}", why(trap)),
+        }
+        while end.len() == 0 {
+            if self.n > most {
+                most = self.n;
+            }
+            turns += 1;
+            match self.turn() {
+                Turn::Go => {}
+                Turn::Done(Some(value)) => end = format!("Done {}", value),
+                Turn::Done(None) => end = "Done".to_string(),
+                Turn::Trapped(trap) => end = format!("Trapped {}", why(trap)),
+                Turn::Stopped(refusal) => end = format!("Stopped {}", no(refusal)),
+                Turn::Paused => {
+                    println!("{}: Paused with {} open, goes on", what, self.depth);
+                    self.left = 1000;
+                }
+                Turn::Service(function) => {
+                    let top = self.acts[self.n - 1];
+                    println!("{}: asks native function {} with {}", what, function, self.stack[top.sb]);
+                    resume(
+                        &self.funcs, &self.hosts, &self.names, &self.progs, &self.places, &self.functions, &self.numbers, &mut self.stack,
+                        &self.calls, &self.locals, &mut self.acts, &mut self.n, &self.path, &mut self.depth, None,
+                    );
+                }
+                Turn::Idle => end = "Idle".to_string(),
+                Turn::Broken => end = "Broken".to_string(),
+            }
+        }
+        println!("{}: {}, at most {} activations, {} left and {} calls open, {} turns", what, end, most, self.n, self.depth, turns);
+    }
+}
+
+fn main() {
+    let mut w = World {
+        code: Vec::new(), ends: Vec::new(), elses: Vec::new(), funcs: Vec::new(), hosts: Vec::new(), names: Vec::new(),
+        progs: Vec::new(), modules: Vec::new(), places: Vec::new(), functions: Vec::new(), shapes: Vec::new(), allowed: Vec::new(),
+        numbers: Vec::new(), counts: Vec::new(), pages: Vec::new(), maps: Vec::new(), frames: vec![Frame::Free; 16],
+        bytes: vec![0u8; 16 * 4096], globals: Vec::new(), stack: vec![0u32; 1024], calls: vec![Running { func: 0, at: 0, base: 0, first: 0, areas: 0, offset: 0 }; 256],
+        locals: vec![0u32; 4096], areas: vec![Area { again: false, start: 0, end: 0 }; 256 * 32],
+        acts: vec![Act { who: 0, func: 0, to: 0, sb: 0, sp: 0, cb: 0, cd: 0, lb: 0, h: 0, is_service: false }; 40], n: 0,
+        path: vec![Open { caller: 0, function: 0 }; 32], depth: 0, left: 0,
+    };
+    // The names: 10 b_double, 11 a_inc, 12 b_trap, 13 a_deep, 14 b_deep, 15 print, 16 b_store.
+    // Words: 1 push, 3 get, 10 add, 12 mul, 13 div, 40 load, 41 store, 52 end, 57 call.
+    let (push, get, call) = (1u8, 3u8, 57u8);
+
+    // Module 0, A.
+    let mut a_main = Vec::new(); // b_double(x) + 1
+    World::with(&mut a_main, get, 0); World::with(&mut a_main, call, OUT); World::with(&mut a_main, push, 1); a_main.push(10); a_main.push(52);
+    let mut a_inc = Vec::new(); // x + 1
+    World::with(&mut a_inc, get, 0); World::with(&mut a_inc, push, 1); a_inc.push(10); a_inc.push(52);
+    let mut a_trapcall = Vec::new(); // b_trap()
+    World::with(&mut a_trapcall, call, OUT + 1); a_trapcall.push(52);
+    let mut a_deep = Vec::new(); // b_deep(x + 1)
+    World::with(&mut a_deep, get, 0); World::with(&mut a_deep, push, 1); a_deep.push(10); World::with(&mut a_deep, call, OUT + 2); a_deep.push(52);
+    let mut a_print = Vec::new(); // print(x); x
+    World::with(&mut a_print, get, 0); World::with(&mut a_print, call, OUT + 3); World::with(&mut a_print, get, 0); a_print.push(52);
+    let mut a_mem = Vec::new(); // [16] = x; b_store(x + 100); [16]
+    World::with(&mut a_mem, push, 16); World::with(&mut a_mem, get, 0); a_mem.push(41);
+    World::with(&mut a_mem, get, 0); World::with(&mut a_mem, push, 100); a_mem.push(10); World::with(&mut a_mem, call, OUT + 4);
+    World::with(&mut a_mem, push, 16); a_mem.push(40); a_mem.push(52);
+    let mut a_budget = Vec::new(); // b_double(1) + b_double(1)
+    World::with(&mut a_budget, push, 1); World::with(&mut a_budget, call, OUT); World::with(&mut a_budget, push, 1);
+    World::with(&mut a_budget, call, OUT); a_budget.push(10); a_budget.push(52);
+    w.load(
+        vec![(10, 1, true), (12, 0, true), (14, 1, true), (15, 1, false), (16, 1, false)],
+        vec![(1, true, a_main), (1, true, a_inc), (0, true, a_trapcall), (1, true, a_deep), (1, true, a_print), (1, true, a_mem), (0, true, a_budget)],
+        false, Place::Domain(1),
+    );
+
+    // Module 1, B.
+    let mut b_double = Vec::new(); // a_inc(x) * 2
+    World::with(&mut b_double, get, 0); World::with(&mut b_double, call, OUT); World::with(&mut b_double, push, 2); b_double.push(12); b_double.push(52);
+    let mut b_trap = Vec::new(); // 1 / 0
+    World::with(&mut b_trap, push, 1); World::with(&mut b_trap, push, 0); b_trap.push(13); b_trap.push(52);
+    let mut b_deep = Vec::new(); // a_deep(x)
+    World::with(&mut b_deep, get, 0); World::with(&mut b_deep, call, OUT + 1); b_deep.push(52);
+    let mut b_store = Vec::new(); // [16] = x
+    World::with(&mut b_store, push, 16); World::with(&mut b_store, get, 0); b_store.push(41); b_store.push(52);
+    w.load(
+        vec![(11, 1, true), (13, 1, true)],
+        vec![(1, true, b_double), (0, true, b_trap), (1, true, b_deep), (1, false, b_store)],
+        false, Place::Domain(1),
+    );
+
+    // Module 2, C, which nobody has accepted.
+    let mut c_try = Vec::new(); // b_double(x)
+    World::with(&mut c_try, get, 0); World::with(&mut c_try, call, OUT); c_try.push(52);
+    w.load(vec![(10, 1, true)], vec![(1, true, c_try)], false, Place::Fenced);
+
+    // Module 3, the kernel's own printing.
+    w.load(Vec::new(), Vec::new(), true, Place::Domain(1));
+
+    w.offer(1, 10, 0, 1, true);
+    w.offer(0, 11, 1, 1, true);
+    w.offer(1, 12, 1, 0, true);
+    w.offer(0, 13, 3, 1, true);
+    w.offer(1, 14, 2, 1, true);
+    w.offer(3, 15, 0, 1, false);
+    w.offer(1, 16, 3, 1, false);
+
+    w.go("A calls B, which calls back into A", 0, 0, Some(5), 1000);
+    w.go("the same with 12 steps at a time", 0, 0, Some(5), 12);
+    w.go("each writes its own memory", 0, 5, Some(7), 1000);
+    println!("A has {} at 16, B has {}, C has {}", w.byte(0, 16), w.byte(1, 16), w.byte(2, 16));
+    w.counts[0] = Count { second: 7, calls: 0 };
+    w.modules[0].clamp = Clamp { level: Level::Limited, budget: 1 };
+    w.go("A may make one call a second, and makes two", 0, 6, None, 1000);
+    w.modules[0].clamp = Clamp { level: Level::Open, budget: 0 };
+    w.go("C is fenced, and calls B", 2, 0, Some(1), 1000);
+    w.go("B's function divides by 0", 0, 2, None, 1000);
+    w.go("A and B call each other without end", 0, 3, Some(0), 100000);
+    w.go("A asks the native module", 0, 4, Some(42), 1000);
+    w.go("the native module can't be the first", 3, 0, None, 1000);
+    w.go("A calls B again, after all that", 0, 0, Some(20), 1000);
+    w.left = 1000;
+    match w.drive() {
+        Turn::Idle => println!("and then nothing runs"),
+        _ => println!("and then something runs"),
+    }
+}

@@ -200,7 +200,7 @@ Do these in order, each with NEos's own rules from [the architecture](ARCHITECTU
 | 4 | ✅ NB's interpreter (`words/`, `steps/`, `machine/`) | **Any bytecode at all,** also broken or hostile, touches only its module's memory, and leaves it only through the gate |
 | 5a | ✅ Routing (`route/`): a module calls a function by name, and the kernel decides where it goes | The module never names or learns the provider. A call opens only after `find` and `admit`, and `trust` only for the person |
 | 5b | ✅ One call (`call/`): the interpreter's request goes to `send`, and the answer comes back onto the caller's stack | A refused caller finds -1 and goes on. Nothing else opens a call |
-| 5c | The loop (`whole/`): run the provider between the two, without recursion | A module's function starts only as the first call or after `ask` said so. No module's memory changes while another runs |
+| 5c | ✅ The loop (`whole/`): run the provider between the two, without recursion | A module's function starts only as the first call or after `ask` said so. No module's memory changes while another runs |
 | 6 | ✅ The reader of built modules (`NBW1`, `built/`) | Any bytes at all give a module within its limits, or nothing |
 | 7 | ✅ The hardware check (`hardware/`) | A module reaches only the registers that it was given, and a controller only that module's transfer area |
 | 8 | The parser and bytecode maker | Any text at all gives a module or an error. What they make needs no trust, since part 4 takes any bytecode. |

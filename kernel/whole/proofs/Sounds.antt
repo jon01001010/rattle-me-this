@@ -1,0 +1,85 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, same_or_not
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.memory.specs use Apart, Sound, byte, inside
+from Rattle.memory.types use Frame
+from Rattle.whole.crate.proofs.Lists use between_splice, part_apart
+from Rattle.whole.specs use AllSound, MapsApart, Untouched, part
+from Rattle.whole.types use Act, Program
+
+-- Whatever module `me` did, another module is as sound as it was: its frames are still its own.
+pub sound_other : (me you pg : ℕ) (map : List (Option ℕ)) (frames frames' : List Frame) (bytes bytes' : List ℕ) →
+    Sound you pg map frames bytes → Apart me frames bytes frames' bytes' → you ≢ me → length bytes' ≡ length frames' * 4096 →
+    Sound you pg map frames' bytes'
+sound_other me you pg map frames frames' bytes bytes' sound apart other pool = record {
+    pool = pool; fits = sound.fits; most = sound.most;
+    mine = λ g f at_g. let old = sound.mine g f at_g in (apart.theirs f you g other old.0, old.1) }
+
+-- One module ran, in its own map. Every module is still sound.
+pub all_sound_step : (progs : List Program) (pages : List ℕ) (maps maps' : List (Option ℕ)) (frames frames' : List Frame)
+    (bytes bytes' : List ℕ) (me pg' : ℕ) (p : Program) (new : List (Option ℕ)) →
+    AllSound progs pages maps frames bytes → MapsApart progs → get_elem? progs me ≡ Some p →
+    p.map_at + p.map_len ≤ length maps →
+    maps' ≡ (take p.map_at (take (p.map_at + p.map_len) maps) ++ new) ++ drop (p.map_at + p.map_len) maps →
+    length new ≡ p.map_len →
+    Sound me pg' new frames' bytes' → Apart me frames bytes frames' bytes' →
+    AllSound progs (set pages me pg') maps' frames' bytes'
+all_sound_step progs pages maps maps' frames frames' bytes bytes' me pg' p new all apart at_p inside is len sound moved m pg q at_q at_pg =
+    elim (at_set pages me m pg' at_pg) [
+        inl same ↦
+          let one : q ≡ p = grind only (subst (λ x. get_elem? progs x ≡ Some q) same.0 at_q, at_p) in
+          let mine : part maps' q.map_at q.map_len ≡ new
+                = subst (λ x. part maps' x.map_at x.map_len ≡ new) (sym one)
+                    (ap (λ l. part l p.map_at p.map_len) is ∙ between_splice maps new p.map_at p.map_len inside len) in
+          subst (λ x. Sound x pg (part maps' q.map_at q.map_len) frames' bytes') (sym same.0)
+            (subst (λ x. Sound me x (part maps' q.map_at q.map_len) frames' bytes') (sym same.1)
+              (subst (λ l. Sound me pg' l frames' bytes') (sym mine) sound))
+      | inr other ↦
+          let old = all m pg q at_q other.1 in
+          let theirs : part maps' q.map_at q.map_len ≡ part maps q.map_at q.map_len
+                = ap (λ l. part l q.map_at q.map_len) is
+                    ∙ part_apart maps new p.map_at p.map_len q.map_at q.map_len inside len
+                        (elim (apart m me q p other.0 at_q at_p) [ inl w ↦ inl w | inr w ↦ inr w ]) in
+          subst (λ l. Sound m pg l frames' bytes') (sym theirs)
+            (sound_other me m pg (part maps q.map_at q.map_len) frames frames' bytes bytes' old moved other.0 sound.pool)
+      ]
+
+-- And each of its bytes is as it was.
+pub bytes_stay : (me you pg : ℕ) (map : List (Option ℕ)) (frames frames' : List Frame) (bytes bytes' : List ℕ) →
+    Sound you pg map frames bytes → Apart me frames bytes frames' bytes' → you ≢ me → (x : ℕ) → byte map bytes' x ≡ byte map bytes x
+bytes_stay me you pg map frames frames' bytes bytes' sound apart other x = its (get_elem? map (x / 4096)) refl
+  where
+    its : (m : Option (Option ℕ)) → get_elem? map (x / 4096) ≡ m →
+        inside (get_elem? map (x / 4096)) bytes' (x % 4096) ≡ inside (get_elem? map (x / 4096)) bytes (x % 4096)
+    its None at_x = ap (λ m. inside m bytes' (x % 4096)) at_x ∙ sym (ap (λ m. inside m bytes (x % 4096)) at_x)
+    its (Some None) at_x = ap (λ m. inside m bytes' (x % 4096)) at_x ∙ sym (ap (λ m. inside m bytes (x % 4096)) at_x)
+    its (Some (Some f)) at_x =
+        let held = (sound.mine (x / 4096) f at_x).0 in
+        ap (λ m. inside m bytes' (x % 4096)) at_x ∙ apart.same f you (x / 4096) (x % 4096) other held omega
+          ∙ sym (ap (λ m. inside m bytes (x % 4096)) at_x)
+
+-- One module ran, in its own map. Every other module has the pages, the map and the bytes that it had.
+pub all_untouched_step : (progs : List Program) (pages : List ℕ) (maps maps' : List (Option ℕ)) (frames frames' : List Frame)
+    (bytes bytes' : List ℕ) (me pg' : ℕ) (p : Program) (new : List (Option ℕ)) →
+    AllSound progs pages maps frames bytes → MapsApart progs → get_elem? progs me ≡ Some p → length pages ≡ length progs →
+    p.map_at + p.map_len ≤ length maps →
+    maps' ≡ (take p.map_at (take (p.map_at + p.map_len) maps) ++ new) ++ drop (p.map_at + p.map_len) maps →
+    length new ≡ p.map_len → Apart me frames bytes frames' bytes' →
+    Untouched progs me pages maps bytes (set pages me pg') maps' bytes'
+all_untouched_step progs pages maps maps' frames frames' bytes bytes' me pg' p new all apart at_p paged inside is len moved m q other at_q =
+    let pg = has_some pages m (omega only (at_bound progs m at_q, paged)) in
+    let old = all m pg.0 q at_q pg.1 in
+    let theirs : part maps' q.map_at q.map_len ≡ part maps q.map_at q.map_len
+          = ap (λ l. part l q.map_at q.map_len) is
+              ∙ part_apart maps new p.map_at p.map_len q.map_at q.map_len inside len
+                  (elim (apart m me q p other at_q at_p) [ inl w ↦ inl w | inr w ↦ inr w ]) in
+    ( at_set_other pages me m pg' other
+    , theirs
+    , λ x. ap (λ l. byte l bytes' x) theirs ∙ bytes_stay me m pg.0 (part maps q.map_at q.map_len) frames frames' bytes bytes' old moved other x )
+
+pub untouched_same : (progs : List Program) (me : ℕ) (pages : List ℕ) (maps : List (Option ℕ)) (bytes : List ℕ) →
+    Untouched progs me pages maps bytes pages maps bytes
+untouched_same progs me pages maps bytes m q other at_q = (refl, refl, λ x. refl)

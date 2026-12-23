@@ -1,0 +1,103 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, at_take, at_drop, at_front, at_back
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set, take-append-drop
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.machine.specs use AllFit, AllInside, CanAsk, Fits
+from Rattle.machine.types use Func, Host, Running
+from Rattle.whole.crate.proofs.Lists use at_dropped, splice_drop, splice_low
+from Rattle.whole.specs use Fine, Fit, Wait, part
+from Rattle.whole.types use Act, Program
+
+pub allfit_same : (fs fs' : List Func) (room room' : ℕ) (cs cs' : List Running) (d d' : ℕ) →
+    fs ≡ fs' → room ≡ room' → cs ≡ cs' → d ≡ d' → AllFit fs room cs d → AllFit fs' room' cs' d'
+allfit_same fs fs' room room' cs cs' d d' e1 e2 e3 e4 all =
+    subst (λ x. AllFit fs' room' cs' x) e4 (subst (λ x. AllFit fs' room' x d) e3 (subst (λ x. AllFit fs' x cs d) e2 (subst (λ x. AllFit x room cs d) e1 all)))
+
+-- The newest activation changes the open functions from `cb` on only. One that ends below `cb` stays fine.
+pub fine_keep : (progs : List Program) (funcs : List Func) (calls calls' : List Running) (ns nl cb : ℕ) (a : Act) →
+    Fine progs funcs calls ns nl a → a.cb + a.cd ≤ cb → cb ≤ length calls →
+    (new : List Running) → calls' ≡ take cb calls ++ new → length calls' ≡ length calls → Fine progs funcs calls' ns nl a
+fine_keep progs funcs calls calls' ns nl cb a fine below inside new is long =
+    (fine.0, fine.1, fine.2, omega only (fine.3, long), fine.4,
+     λ i r lt at_i. fine.5 i r lt
+       (at_dropped calls a.cb i ∙ sym (splice_low calls new cb (a.cb + i) inside (omega only (lt, below)))
+          ∙ ap (λ l. get_elem? l (a.cb + i)) (sym is) ∙ sym (at_dropped calls' a.cb i) ∙ at_i))
+
+-- A new activation on top.
+pub fit_push : (progs : List Program) (funcs : List Func) (calls calls' : List Running) (ns nl : ℕ) (acts : List Act) (n cb : ℕ) (c : Act)
+    (new : List Running) →
+    Fit progs funcs calls ns nl acts n → n < length acts → cb ≤ length calls →
+    calls' ≡ take cb calls ++ new → length calls' ≡ length calls →
+    ((k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → a.cb + a.cd ≤ cb) →
+    Fine progs funcs calls' ns nl c → c.cb ≡ cb →
+    Fit progs funcs calls' ns nl (set acts n c) (n + 1)
+fit_push progs funcs calls calls' ns nl acts n cb c new fit room inside is long under fine at_cb =
+    ( grind only (lengths, room)
+    , λ k a lt at_k. elim (at_set acts n k c at_k) [
+          inl p ↦ subst (λ x. Fine progs funcs calls' ns nl x) (sym p.1) fine
+        | inr p ↦ fine_keep progs funcs calls calls' ns nl cb a (fit.1 k a (omega only (lt, p.0)) p.1)
+              (under k a (omega only (lt, p.0)) p.1) inside new is long
+        ]
+    , λ k l a b lt ltn at_k at_l. elim (at_set acts n l c at_l) [
+          inl q ↦ let old : get_elem? acts k ≡ Some a = sym (at_set_other acts n k c (omega only (lt, q.0))) ∙ at_k in
+              omega only (under k a (omega only (lt, q.0)) old, ap (λ x. x.cb) q.1, at_cb)
+        | inr q ↦ let old : get_elem? acts k ≡ Some a = sym (at_set_other acts n k c (omega only (lt, ltn, q.0))) ∙ at_k in
+              fit.2 k l a b lt (omega only (ltn, q.0)) old q.1
+        ]
+    )
+
+-- Fewer activations.
+pub fit_less : (progs : List Program) (funcs : List Func) (calls : List Running) (ns nl : ℕ) (acts : List Act) (n m : ℕ) →
+    Fit progs funcs calls ns nl acts n → m ≤ n → Fit progs funcs calls ns nl acts m
+fit_less progs funcs calls ns nl acts n m fit le =
+    ( omega only (fit.0, le)
+    , λ k a lt at_k. fit.1 k a (omega only (lt, le)) at_k
+    , λ k l a b lt ltm at_k at_l. fit.2 k l a b lt (omega only (ltm, le)) at_k at_l )
+
+-- The newest activation went on, in its own part of the open functions.
+pub fit_top : (progs : List Program) (funcs : List Func) (calls calls' : List Running) (ns nl : ℕ) (acts : List Act) (n : ℕ) (t t' : Act)
+    (new : List Running) →
+    Fit progs funcs calls ns nl acts n → 0 < n → get_elem? acts (n - 1) ≡ Some t →
+    calls' ≡ take t.cb calls ++ new → length calls' ≡ length calls →
+    Fine progs funcs calls' ns nl t' → t'.cb ≡ t.cb →
+    Fit progs funcs calls' ns nl (set acts (n - 1) t') n
+fit_top progs funcs calls calls' ns nl acts n t t' new fit some at_t is long fine at_cb =
+    let inside : t.cb ≤ length calls = omega only ((fit.1 (n - 1) t (omega only (some)) at_t).3) in
+    ( grind only (lengths, fit.0)
+    , λ k a lt at_k. elim (at_set acts (n - 1) k t' at_k) [
+          inl p ↦ subst (λ x. Fine progs funcs calls' ns nl x) (sym p.1) fine
+        | inr p ↦ fine_keep progs funcs calls calls' ns nl t.cb a (fit.1 k a lt p.1)
+              (fit.2 k (n - 1) a t (omega only (lt, p.0)) (omega only (some)) p.1 at_t) inside new is long
+        ]
+    , λ k l a b lt ltn at_k at_l.
+        let old : get_elem? acts k ≡ Some a = sym (at_set_other acts (n - 1) k t' (omega only (lt, ltn))) ∙ at_k in
+        elim (at_set acts (n - 1) l t' at_l) [
+          inl q ↦ omega only (fit.2 k (n - 1) a t (omega only (lt, q.0)) (omega only (some)) old at_t, ap (λ x. x.cb) q.1, at_cb)
+        | inr q ↦ fit.2 k l a b lt ltn old q.1
+        ]
+    )
+
+-- Those that waited still wait, if they are as they were.
+pub wait_keep : (progs : List Program) (hosts : List Host) (ns : ℕ) (acts acts' : List Act) (n m : ℕ) →
+    Wait progs hosts ns acts n → m ≤ n →
+    ((k : ℕ) (a : Act) → k + 1 < m → get_elem? acts' k ≡ Some a → get_elem? acts k ≡ Some a) → Wait progs hosts ns acts' m
+wait_keep progs hosts ns acts acts' n m wait le same k a p lt at_k at_p = wait k a p (omega only (lt, le)) (same k a lt at_k) at_p
+
+-- A call went out: the asker waits too now.
+pub wait_push : (progs : List Program) (hosts : List Host) (ns : ℕ) (acts acts2 : List Act) (n : ℕ) (t1 c : Act) →
+    Wait progs hosts ns acts n → 0 < n → n < length acts → acts2 ≡ set (set acts (n - 1) t1) n c →
+    ((q : Program) → get_elem? progs t1.who ≡ Some q → CanAsk (part hosts q.hosts_at q.hosts_len) t1.h t1.sp (ns - t1.sb)) →
+    Wait progs hosts ns acts2 (n + 1)
+wait_push progs hosts ns acts acts2 n t1 c wait some room is2 can k a q lt at_k at_q =
+    let acts1 = set acts (n - 1) t1 in
+    let a1 : get_elem? acts1 k ≡ Some a = sym (at_set_other acts1 n k c (omega only (lt))) ∙ ap (λ l. get_elem? l k) (sym is2) ∙ at_k in
+    let cases : (k + 1 < n) ⊎ (k ≡ n - 1) = omega only (lt, some) in
+    elim cases [
+        inl low ↦ wait k a q low (sym (at_set_other acts (n - 1) k t1 (omega only (low))) ∙ a1) at_q
+      | inr high ↦
+          let ea : a ≡ t1 = grind only (subst (λ x. get_elem? acts1 x ≡ Some a) high a1, at_set_same acts (n - 1) t1 (omega only (some, room))) in
+          subst (λ x. CanAsk (part hosts q.hosts_at q.hosts_len) x.h x.sp (ns - x.sb)) (sym ea)
+            (can q (subst (λ x. get_elem? progs x.who ≡ Some q) ea at_q))
+      ]

@@ -1,0 +1,127 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_elem?, set
+from Rattle.gate.specs use Reaches
+from Rattle.gate.types use Function, Place
+from Rattle.machine.specs use AllFit, AllInside, CanAsk
+from Rattle.machine.types use Func, Host, Running
+from Rattle.memory.specs use Apart, Sound, byte
+from Rattle.memory.types use Frame
+from Rattle.registry.types use Module
+from Rattle.route.types use Open, Shape
+from Rattle.whole.types use Act, Program
+
+-- The `n` entries of a pool from `lo` on: one module's own part of it.
+abbrev pub part : {A : Type 0} → List A → ℕ → ℕ → List A
+part xs lo n = drop lo (take (lo + n) xs)
+
+abbrev pub opened : ℕ → ℕ → Open
+opened caller function = record { caller = caller; function = function }
+
+-- Each module's functions and asked functions are inside the pools, and each function's bytecode is inside the module's own.
+abbrev pub Laid : List Program → List Func → ℕ → Type 0
+Laid progs funcs nhosts = (m : ℕ) (p : Program) → get_elem? progs m ≡ Some p →
+    (p.funcs_at + p.funcs_len ≤ length funcs) × (p.hosts_at + p.hosts_len ≤ nhosts)
+    × AllInside (part funcs p.funcs_at p.funcs_len) p.code_len
+
+-- Each module's bytecode, globals and map are inside the pools.
+abbrev pub Room : List Program → ℕ → ℕ → ℕ → Type 0
+Room progs ncode nglobals nmaps = (m : ℕ) (p : Program) → get_elem? progs m ≡ Some p →
+    (p.code_at + p.code_len ≤ ncode) × (p.globals_at + p.globals_len ≤ nglobals) × (p.map_at + p.map_len ≤ nmaps)
+
+-- No two modules share a place in the pool of maps.
+abbrev pub MapsApart : List Program → Type 0
+MapsApart progs = (j k : ℕ) (p q : Program) → j ≢ k → get_elem? progs j ≡ Some p → get_elem? progs k ≡ Some q →
+    (p.map_at + p.map_len ≤ q.map_at) ⊎ (q.map_at + q.map_len ≤ p.map_at)
+
+-- Nor in the pool of globals.
+abbrev pub GlobalsApart : List Program → Type 0
+GlobalsApart progs = (j k : ℕ) (p q : Program) → j ≢ k → get_elem? progs j ≡ Some p → get_elem? progs k ≡ Some q →
+    (p.globals_at + p.globals_len ≤ q.globals_at) ⊎ (q.globals_at + q.globals_len ≤ p.globals_at)
+
+-- Every module but `me` has the globals that it had.
+abbrev pub SameGlobals : List Program → ℕ → List ℕ → List ℕ → Type 0
+SameGlobals progs me globals globals' = (m : ℕ) (q : Program) → m ≢ me → get_elem? progs m ≡ Some q →
+    part globals' q.globals_at q.globals_len ≡ part globals q.globals_at q.globals_len
+
+-- Every module's memory is as it should be.
+abbrev pub AllSound : List Program → List ℕ → List (Option ℕ) → List Frame → List ℕ → Type 0
+AllSound progs pages maps frames bytes = (m pg : ℕ) (p : Program) → get_elem? progs m ≡ Some p → get_elem? pages m ≡ Some pg →
+    Sound m pg (part maps p.map_at p.map_len) frames bytes
+
+-- An activation's parts of the pools are inside them, and the functions that are open in it fit, as the machine asks.
+abbrev pub Fine : List Program → List Func → List Running → ℕ → ℕ → Act → Type 0
+Fine progs funcs calls ns nl a = (p : Program) × (get_elem? progs a.who ≡ Some p)
+    × (a.sb + a.sp ≤ ns) × (a.cb + a.cd ≤ length calls) × (a.lb ≤ nl)
+    × AllFit (part funcs p.funcs_at p.funcs_len) (nl - a.lb) (drop a.cb calls) a.cd
+
+-- All `n` activations are fine, and none reaches into the open functions of one below it.
+abbrev pub Fit : List Program → List Func → List Running → ℕ → ℕ → List Act → ℕ → Type 0
+Fit progs funcs calls ns nl acts n = (n ≤ length acts)
+    × ((k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → Fine progs funcs calls ns nl a)
+    × ((k l : ℕ) (a b : Act) → k < l → l < n → get_elem? acts k ≡ Some a → get_elem? acts l ≡ Some b → a.cb + a.cd ≤ b.cb)
+
+-- Each activation but the newest waits for the answer to a call that it could make.
+abbrev pub Wait : List Program → List Host → ℕ → List Act → ℕ → Type 0
+Wait progs hosts ns acts n = (k : ℕ) (a : Act) (p : Program) → k + 1 < n → get_elem? acts k ≡ Some a → get_elem? progs a.who ≡ Some p →
+    CanAsk (part hosts p.hosts_at p.hosts_len) a.h a.sp (ns - a.sb)
+
+-- THE GATE, for one activation `b` and the one below it, `a`. `b` was begun for a call that is open: `a` asked for a name, the call
+-- went to function `b.to`, which that name reaches from `a`'s own domain, and what runs is that function's own module and number.
+pub record Link (progs : List Program) (names : List ℕ) (places : List Place) (functions : List Function) (numbers : List ℕ)
+    (path : List Open) (k : ℕ) (a b : Act) : Type 0 where
+  pub function : Function
+  pub prog : Program
+  pub name : ℕ
+  pub noted : get_elem? path k ≡ Some (opened a.who b.to)
+  pub found : get_elem? functions b.to ≡ Some function
+  pub owned : function.owner ≡ b.who
+  pub number : get_elem? numbers b.to ≡ Some b.func
+  pub asker : get_elem? progs a.who ≡ Some prog
+  pub asked : get_elem? (part names prog.hosts_at prog.hosts_len) a.h ≡ Some name
+  pub reaches : Reaches places functions a.who name b.to
+
+-- Every activation but the first has its link, and there is one open call for each.
+abbrev pub Linked : List Program → List ℕ → List Place → List Function → List ℕ → List Act → ℕ → List Open → ℕ → Type 0
+Linked progs names places functions numbers acts n path depth =
+    (0 < n → depth + 1 ≡ n)
+    × ((k : ℕ) (a b : Act) → k + 1 < n → get_elem? acts k ≡ Some a → get_elem? acts (k + 1) ≡ Some b →
+        Link progs names places functions numbers path k a b)
+
+-- The tables that no call changes go together.
+pub record Tables (funcs : List Func) (hosts : List Host) (names : List ℕ) (progs : List Program) (modules : List Module)
+    (places : List Place) (functions : List Function) (shapes : List Shape) (numbers : List ℕ) (ncounts : ℕ) : Type 0 where
+  pub named : length names ≡ length hosts
+  pub placed : length modules ≡ length places
+  pub counted : length modules ≡ ncounts
+  pub shaped : length functions ≡ length shapes
+  pub numbered : length numbers ≡ length functions
+  pub loaded : length progs ≡ length modules
+  pub laid : Laid progs funcs (length hosts)
+
+-- The pools have room for what the modules were given.
+pub record Pools (progs : List Program) (ncode nends nelses nglobals nmaps npages ncalls nareas : ℕ) : Type 0 where
+  pub ended : nends ≡ ncode
+  pub elsed : nelses ≡ ncode
+  pub small : ncode < 4294967295
+  pub paged : npages ≡ length progs
+  pub nested : ncalls * 32 ≤ nareas
+  pub room : Room progs ncode nglobals nmaps
+  pub apart : MapsApart progs
+  pub own : GlobalsApart progs
+
+-- What holds between any two turns of the loop.
+pub record Good (progs : List Program) (funcs : List Func) (hosts : List Host) (names : List ℕ) (places : List Place)
+    (functions : List Function) (numbers : List ℕ) (calls : List Running) (ns nl : ℕ) (acts : List Act) (n : ℕ) (path : List Open)
+    (depth : ℕ) : Type 0 where
+  pub fit : Fit progs funcs calls ns nl acts n
+  pub wait : Wait progs hosts ns acts n
+  pub linked : Linked progs names places functions numbers acts n path depth
+
+-- Every module but `me` has the pages, the map and the bytes that it had.
+abbrev pub Untouched : List Program → ℕ → List ℕ → List (Option ℕ) → List ℕ → List ℕ → List (Option ℕ) → List ℕ → Type 0
+Untouched progs me pages maps bytes pages' maps' bytes' = (m : ℕ) (q : Program) → m ≢ me → get_elem? progs m ≡ Some q →
+    (get_elem? pages' m ≡ get_elem? pages m)
+    × (part maps' q.map_at q.map_len ≡ part maps q.map_at q.map_len)
+    × ((x : ℕ) → byte (part maps' q.map_at q.map_len) bytes' x ≡ byte (part maps q.map_at q.map_len) bytes x)

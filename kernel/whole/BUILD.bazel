@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "whole",
+    deps = [
+        "//call",
+        "//clamp",
+        "//gate",
+        "//machine",
+        "//memory",
+        "//registry",
+        "//route",
+        "//steps",
+    ],
+)

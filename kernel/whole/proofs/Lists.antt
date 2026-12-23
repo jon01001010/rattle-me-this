@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, at_take, at_drop, at_front, at_back, same_elements
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set, drop-drop, length-take_of_le, drop_left, take-append-drop, length-drop, length-take, length-append, take_left
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What is at `i` after the first `n` are dropped.
+pub at_dropped : {A : Type 0} (xs : List A) (n i : ℕ) → get_elem? (drop n xs) i ≡ get_elem? xs (n + i)
+at_dropped xs n i = sym (at_drop (drop n xs) i) ∙ ap (λ l. get_elem? l 0) (drop-drop i n xs) ∙ at_drop xs (n + i)
+
+-- A pool whose end from `cb` on was lent out and came back: below `cb` it is as it was.
+pub splice_low : {A : Type 0} (xs new : List A) (cb i : ℕ) → cb ≤ length xs → i < cb →
+    get_elem? (take cb xs ++ new) i ≡ get_elem? xs i
+splice_low xs new cb i inside below =
+    at_front (take cb xs) new i (omega only (length-take_of_le cb xs inside, below)) ∙ at_take xs cb i below
+
+-- And from `cb` on it is what came back.
+pub splice_drop : {A : Type 0} (xs new : List A) (cb : ℕ) → cb ≤ length xs → drop cb (take cb xs ++ new) ≡ new
+splice_drop xs new cb inside =
+    ap (λ k. drop k (take cb xs ++ new)) (sym (length-take_of_le cb xs inside)) ∙ drop_left (take cb xs) new
+
+-- Two pools of one length have parts of one length.
+pub part_length_same : {A B : Type 0} (xs : List A) (ys : List B) (lo n : ℕ) → length xs ≡ length ys →
+    length (drop lo (take (lo + n) xs)) ≡ length (drop lo (take (lo + n) ys))
+part_length_same xs ys lo n same =
+    length-drop lo (take (lo + n) xs) ∙ ap (λ k. k - lo) (length-take (lo + n) xs) ∙ ap (λ k. min (lo + n) k - lo) same
+      ∙ sym (length-drop lo (take (lo + n) ys) ∙ ap (λ k. k - lo) (length-take (lo + n) ys))
+
+-- A pool of which the part from `a`, `n` long, was lent out and came back as `new`: that part is now `new`.
+pub between_splice : {A : Type 0} (xs new : List A) (a n : ℕ) → a + n ≤ length xs → length new ≡ n →
+    drop a (take (a + n) ((take a (take (a + n) xs) ++ new) ++ drop (a + n) xs)) ≡ new
+between_splice xs new a n inside len =
+    let front = take a (take (a + n) xs) in
+    let back = drop (a + n) xs in
+    let lf : length front ≡ a = length-take_of_le a (take (a + n) xs) (omega only (length-take_of_le (a + n) xs inside)) in
+    let lfn : length (front ++ new) ≡ a + n = omega only (length-append front new, lf, len) in
+    ap (λ k. drop a (take k ((front ++ new) ++ back))) (sym lfn) ∙ ap (λ l. drop a l) (take_left (front ++ new) back)
+      ∙ ap (λ k. drop k (front ++ new)) (sym lf) ∙ drop_left front new
+
+-- And outside that part, the pool is as it was.
+pub splice_other : {A : Type 0} (xs new : List A) (a n j : ℕ) → a + n ≤ length xs → length new ≡ n → (j < a) ⊎ (a + n ≤ j) →
+    get_elem? ((take a (take (a + n) xs) ++ new) ++ drop (a + n) xs) j ≡ get_elem? xs j
+splice_other xs new a n j inside len side =
+    let front = take a (take (a + n) xs) in
+    let back = drop (a + n) xs in
+    let lf : length front ≡ a = length-take_of_le a (take (a + n) xs) (omega only (length-take_of_le (a + n) xs inside)) in
+    let lfn : length (front ++ new) ≡ a + n = omega only (length-append front new, lf, len) in
+    elim side [
+        inl low ↦ at_front (front ++ new) back j (omega only (lfn, low)) ∙ at_front front new j (omega only (lf, low))
+            ∙ at_take (take (a + n) xs) a j low ∙ at_take xs (a + n) j (omega only (low))
+      | inr high ↦ at_back (front ++ new) back j (j - (a + n)) (omega only (lfn, high)) ∙ at_dropped xs (a + n) (j - (a + n))
+            ∙ ap (λ k. get_elem? xs k) (omega only (high))
+      ]
+
+-- What is at `i` in a part of a pool.
+pub part_at : {A : Type 0} (xs : List A) (lo n i : ℕ) → i < n → get_elem? (drop lo (take (lo + n) xs)) i ≡ get_elem? xs (lo + i)
+part_at xs lo n i lt = at_dropped (take (lo + n) xs) lo i ∙ at_take xs (lo + n) (lo + i) (omega only (lt))
+
+pub part_past : {A : Type 0} (xs : List A) (lo n i : ℕ) → n ≤ i → get_elem? (drop lo (take (lo + n) xs)) i ≡ None
+part_past xs lo n i le = at_dropped (take (lo + n) xs) lo i ∙ get_elem?-eq-none (take (lo + n) xs) (omega only (length-take (lo + n) xs, le))
+
+-- So a part that lies elsewhere is as it was.
+pub part_apart : {A : Type 0} (xs new : List A) (a n lo m : ℕ) → a + n ≤ length xs → length new ≡ n → (lo + m ≤ a) ⊎ (a + n ≤ lo) →
+    drop lo (take (lo + m) ((take a (take (a + n) xs) ++ new) ++ drop (a + n) xs)) ≡ drop lo (take (lo + m) xs)
+part_apart xs new a n lo m inside len side =
+    let ys = (take a (take (a + n) xs) ++ new) ++ drop (a + n) xs in
+    same_elements (drop lo (take (lo + m) ys)) (drop lo (take (lo + m) xs)) (λ i.
+      let cases : (i < m) ⊎ (m ≤ i) = omega only in
+      elim cases [
+          inl lt ↦ part_at ys lo m i lt ∙ splice_other xs new a n (lo + i) inside len (elim side [ inl w ↦ inl (omega only (w, lt)) | inr w ↦ inr (omega only (w)) ])
+              ∙ sym (part_at xs lo m i lt)
+        | inr ge ↦ part_past ys lo m i ge ∙ sym (part_past xs lo m i ge)
+        ])
+
+pub part_length : {A : Type 0} (xs : List A) (lo n : ℕ) → lo + n ≤ length xs → length (drop lo (take (lo + n) xs)) ≡ n
+part_length xs lo n inside = omega only (length-drop lo (take (lo + n) xs), length-take_of_le (lo + n) xs inside)
