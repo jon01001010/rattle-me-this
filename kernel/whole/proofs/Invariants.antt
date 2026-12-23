@@ -1,15 +1,28 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, Some, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use List, Some, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
 from native.List use get_elem?
-from Rattle.whole.crate.given use drive-given, stop-given
-from Rattle.whole.specs use AllSound, Good, Pools, Tables
+from Rattle.whole.crate.given use drive-given, is_running-given, rest-given, stop-given
+from Rattle.whole.specs use AllSound, Carrying, Good, Kinded, Pools, Tables
 
 abbrev pub stop {𝓁} : stop-given {𝓁, _}
 stop = record {
-  loop-depth = λ now. now.n.old ≡ 0;
+  loop-depth = λ now. (now.n.old ≡ 0) × (now.depth.old ≤ length now.path.now);
   loop-depth-measure = λ now. now.depth;
+}
+
+abbrev pub rest {𝓁} : rest-given {𝓁, _}
+rest = record {
+  loop-m = λ now. (length now.used.old ≡ length now.args.used.old)
+    × ((m : ℕ) (b : _) → m < now.m → get_elem? now.bridges.now m ≡ Some b → get_elem? now.used.old m ≡ Some b.base);
+  loop-m-measure = λ now. length now.used - now.m;
+}
+
+abbrev pub is_running {𝓁} : is_running-given {𝓁, _}
+is_running = record {
+  loop-k = λ now. (now.k ≤ now.n) × ((k : ℕ) (a : _) → k < now.k → get_elem? now.acts.now k ≡ Some a → a.who ≢ now.who);
+  loop-k-measure = λ now. now.n - now.k;
 }
 
 abbrev pub drive {𝓁} : drive-given {𝓁, _}
@@ -22,6 +35,11 @@ drive = record {
     × Good now.progs.now now.funcs.now now.hosts.now now.names.now now.places.now now.functions.now now.numbers.now now.calls.old
         (length now.stack.old) (length now.locals.old) now.acts.old now.n.old now.path.old now.depth.old
     × AllSound now.progs.now now.pages.old now.maps.old now.frames.old now.bytes.old
+    × Kinded now.kinds_at.now now.shapes.now (length now.functions.now) (length now.kinds.now)
+    × Carrying now.acts.old now.n.old now.pieces.old now.jobs.old now.bridges.now now.used.old
+    × (16384 ≤ length now.stage.old)
+    × (length now.used.old ≡ length now.args.used.old) × (length now.pieces.old ≡ length now.args.pieces.old)
+    × (length now.jobs.old ≡ length now.args.jobs.old) × (length now.stage.old ≡ length now.args.stage.old)
     × (length now.counts.old ≡ length now.args.counts.old) × (length now.pages.old ≡ length now.args.pages.old)
     × (length now.maps.old ≡ length now.args.maps.old) × (length now.frames.old ≡ length now.args.frames.old)
     × (length now.globals.old ≡ length now.args.globals.old) × (length now.stack.old ≡ length now.args.stack.old)

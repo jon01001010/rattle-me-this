@@ -57,12 +57,18 @@ alike_top acts n t t' some at_t who func to k c lt at_k = elim (at_set acts (n -
 
 -- With nothing running, all of it holds.
 pub good_none : (progs : List Program) (funcs : List Func) (hosts : List Host) (names : List ℕ) (places : List Place)
-    (functions : List Function) (numbers : List ℕ) (calls : List Running) (ns nl : ℕ) (acts : List Act) (path : List Open) (depth : ℕ) →
-    Good progs funcs hosts names places functions numbers calls ns nl acts 0 path depth
-good_none progs funcs hosts names places functions numbers calls ns nl acts path depth = record {
+    (functions : List Function) (numbers : List ℕ) (calls : List Running) (ns nl : ℕ) (acts : List Act) (path : List Open) →
+    Good progs funcs hosts names places functions numbers calls ns nl acts 0 path 0
+good_none progs funcs hosts names places functions numbers calls ns nl acts path = record {
     fit = (omega only, λ k a lt at_k. absurd (omega only (lt)), λ k l a b lt ltn at_k at_l. absurd (omega only (ltn)));
     wait = λ k a p lt at_k at_p. absurd (omega only (lt));
-    linked = (λ some. absurd (omega only (some)), λ k a b lt at_a at_b. absurd (omega only (lt))) }
+    linked = (λ some. absurd (omega only (some)), λ k a b lt at_a at_b. absurd (omega only (lt)));
+    deep = omega only }
+
+-- What can't be nothing is something.
+pub is_some : {A : Type 0} (r : Option A) → (r ≡ None → ⊥) → (o : A) × (r ≡ Some o)
+is_some None never = absurd (never refl)
+is_some (Some o) never = (o, refl)
 
 pub link_make : (progs : List Program) (names : List ℕ) (places : List Place) (functions : List Function) (numbers : List ℕ)
     (path : List Open) (k : ℕ) (a b : Act) (f : Function) (p : Program) (name i : ℕ) →

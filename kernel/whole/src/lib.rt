@@ -4,6 +4,10 @@
 //! Only if that says `Go(i)` does `launch` begin function `i`'s own number in its own module, and `launch` is the only place here that
 //! begins a function. When the provider is done, `call::answer` closes the call and gives the caller its result.
 //!
+//! What a `str`, `buf` or `out` number points at doesn't go across by itself, since modules share no memory. After the routing has
+//! said `Go`, `carry` copies it from the caller into the provider's bridge and makes the numbers point there, and when the provider
+//! is done `hand` copies what it wrote in `out` room back to the caller. Both use `bridge/`, and reach memory through `memory/` alone.
+//!
 //! Activations are nested, so all of them share one stack, one list of open functions, one pool of locals and one of blocks, as on a
 //! processor's stack: the newest gets the rest of each. A provider's part of the stack begins at the numbers that its caller gave.
 
@@ -12,12 +16,15 @@
 ghost { from native.List use get_elem?, set };
 ghost { from Rattle.machine.specs use CanAsk };
 ghost { from Rattle.memory.specs use Apart };
+ghost { from Rattle.bridge.specs use Laid as Lined };
 
-use call::{answer, ask, Asked};
+use bridge::{collect, give, load, point, Job, Kind, Piece};
+
+use call::{answer, ask, settle, Asked, REFUSED};
 use clamp::Count;
 use gate::{Function, Place};
 use machine::{enter, run, Exit, Func, Host, Running};
-use memory::Frame;
+use memory::{is_inside, write, Frame, Wrote};
 use registry::Module;
 use route::{finish, Allow, Open, Refusal, Shape};
 use steps::{Area, Trap};
@@ -38,6 +45,14 @@ pub struct Act {
     pub h: usize, pub is_service: bool,
 }
 
+/// Where a module's bridge is in its memory: from `base` up to `top`. A module with `top` 0 has none.
+#[derive(Clone, Copy)]
+pub struct Bridge { pub base: usize, pub top: usize }
+
+/// What a call carried across: so many pieces of so many bytes, and whether they were placed in the provider's bridge, from `start`.
+#[derive(Clone, Copy)]
+pub struct Carried { pub count: usize, pub total: usize, pub start: usize, pub is_placed: bool }
+
 /// How a turn of the loop ended.
 #[derive(Clone, Copy)]
 pub enum Turn {
@@ -55,8 +70,6 @@ pub enum Turn {
     Service(usize),
     /// Nothing is running.
     Idle,
-    /// The list of open calls isn't as the loop left it. Nothing runs.
-    Broken,
 }
 
 #[derive(Clone, Copy)]
@@ -69,19 +82,165 @@ pub enum Began {
     Stopped(Trap),
 }
 
-/// Closes every open call, and forgets all activations. `false`: the list of open calls is broken.
+/// Every module's bridge starts again at its base.
 #[total]
-fn stop(path: &[Open], depth: &mut u32, n: &mut usize) -> bool
-    ensures { (n.new ≡ 0) × (result ≡ true → depth.new ≡ 0) }
+fn rest(bridges: &[Bridge], used: &mut [usize])
+    ensures all { (m : ℕ) (b : _) → m < length used.old → get_elem? bridges.now m ≡ Some b → get_elem? used.new m ≡ Some b.base }
+    ensures long { length used.new ≡ length used.old }
+{
+    let mut m = 0;
+    while m < used.len() {
+        if m < bridges.len() {
+            used[m] = bridges[m].base;
+        }
+        m += 1;
+    }
+}
+
+/// Whether one of the first `n` activations is of module `who`.
+#[total]
+fn is_running(acts: &[Act], n: usize, who: usize) -> bool
+    requires { n ≤ length acts.now }
+    ensures yes { result ≡ true → (k : ℕ) × (a : _) × (k < n) × (get_elem? acts.now k ≡ Some a) × (a.who ≡ who) }
+    ensures no { result ≡ false → (k : ℕ) (a : _) → k < n → get_elem? acts.now k ≡ Some a → a.who ≢ who }
+{
+    let mut k = 0;
+    while k < n {
+        if acts[k].who == who {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Closes every open call, and forgets all activations. No call is under way then, so every bridge starts again at its base.
+#[total]
+fn stop(path: &[Open], depth: &mut u32, n: &mut usize, bridges: &[Bridge], used: &mut [usize])
+    requires { depth.old ≤ length path.now }
+    ensures { (n.new ≡ 0) × (depth.new ≡ 0) }
+    ensures all { (m : ℕ) (b : _) → m < length used.old → get_elem? bridges.now m ≡ Some b → get_elem? used.new m ≡ Some b.base }
+    ensures long { length used.new ≡ length used.old }
 {
     *n = 0;
     while *depth > 0 {
-        match finish(path, depth) {
-            Some(_) => {}
-            None => return false,
+        finish(path, depth);
+    }
+    rest(bridges, used);
+}
+
+/// Before a call that the routing let go: what the caller's `str`, `buf` and `out` numbers point at is copied from module `from`
+/// into the bridge of the provider, module `to`, and the numbers are made to point there. `None` refuses the call: a number
+/// points outside the caller's memory, there are more than 4 such numbers, or the provider is in a call already and its bridge
+/// has no room above what that call was given.
+///
+/// A module's call to a function of its own, and one to a native module, carry nothing: the numbers stay as they are. A provider
+/// without a bridge, or with no frame free, gets numbers that point nowhere.
+#[total]
+fn carry(
+    progs: &[Program], bridges: &[Bridge], kinds: &[Kind], pages: &[usize], maps: &mut [Option<usize>], frames: &mut [Frame],
+    bytes: &mut [u8], used: &mut [usize], values: &mut [u32], pieces: &mut [Piece], stage: &mut [u8], from: usize, to: usize,
+) -> Option<Carried>
+    requires mapped { specs.Mapped progs.now (length maps.old) (length pages.now) }
+    requires sound { specs.AllSound progs.now pages.now maps.old frames.old bytes.old }
+    requires room {
+        (from < length progs.now) × (length kinds.now ≡ length values.old) × (length pieces.old ≡ 4) × (16384 ≤ length stage.old)
+    }
+    ensures sound { specs.AllSound progs.now pages.now maps.new frames.new bytes.new }
+    ensures moved {
+        specs.Moved progs.now to pages.now maps.old frames.old bytes.old maps.new frames.new bytes.new (specs.InBridge bridges.now to)
+    }
+    ensures laid {
+        (c : _) → result ≡ Some c → c.is_placed ≡ true → Lined pieces.new c.count c.total × (c.total ≤ 16384)
+    }
+    ensures above {
+        (c : _) → result ≡ Some c → c.is_placed ≡ true →
+            (b : _) × (get_elem? bridges.now to ≡ Some b) × (get_elem? used.old to ≡ Some c.start) × (b.base ≤ c.start)
+                × (c.start + c.total ≤ b.top) × (used.new ≡ set used.old to (c.start + c.total))
+    }
+    ensures idle {
+        (result ≡ None → used.new ≡ used.old) × ((c : _) → result ≡ Some c → c.is_placed ≡ false → used.new ≡ used.old)
+    }
+    ensures long {
+        (length maps.new ≡ length maps.old) × (length frames.new ≡ length frames.old) × (length used.new ≡ length used.old)
+            × (length values.new ≡ length values.old) × (length pieces.new ≡ length pieces.old) × (length stage.new ≡ length stage.old)
+    }
+{
+    let nothing = Carried { count: 0, total: 0, start: 0, is_placed: false };
+    if to >= progs.len() || to == from {
+        return Some(nothing);
+    }
+    let p = progs[from];
+    let q = progs[to];
+    if q.is_native {
+        return Some(nothing);
+    }
+    let from_end = p.map_at + p.map_len;
+    let job = match collect(from, pages[from], &maps[p.map_at..from_end], frames, bytes, kinds, values, pieces, stage) {
+        Some(job) => job,
+        None => return None,
+    };
+    let unplaced = Carried { count: job.count, total: job.total, start: 0, is_placed: false };
+    let pg = pages[to];
+    if to >= bridges.len() || to >= used.len() {
+        point(pieces, job, values, false, 0);
+        return Some(unplaced);
+    }
+    let b = bridges[to];
+    if b.top < 16384 || b.base > b.top - 16384 {
+        point(pieces, job, values, false, 0);
+        return Some(unplaced);
+    }
+    let start = used[to];
+    if start < b.base || start > b.top || job.total > b.top - start {
+        return None;
+    }
+    let to_end = q.map_at + q.map_len;
+    match write(to, pg, &mut maps[q.map_at..to_end], frames, bytes, start, &stage[0..job.total]) {
+        Wrote::Done => {
+            used[to] = start + job.total;
+            point(pieces, job, values, true, start);
+            Some(Carried { count: job.count, total: job.total, start, is_placed: true })
+        }
+        _ => {
+            point(pieces, job, values, false, 0);
+            Some(unplaced)
         }
     }
-    true
+}
+
+/// After a call: what the provider, module `from`, wrote in the `out` room of its bridge goes into the memory of the caller,
+/// module `to`, where the caller's own numbers pointed.
+#[total]
+fn hand(
+    progs: &[Program], pages: &[usize], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], pieces: &[Piece],
+    stage: &mut [u8], job: Carried, from: usize, to: usize,
+)
+    requires mapped { specs.Mapped progs.now (length maps.old) (length pages.now) }
+    requires sound { specs.AllSound progs.now pages.now maps.old frames.old bytes.old }
+    requires laid { (job.is_placed ≡ true → Lined pieces.now job.count job.total × (job.total ≤ 16384)) × (16384 ≤ length stage.old) }
+    ensures sound { specs.AllSound progs.now pages.now maps.new frames.new bytes.new }
+    ensures moved {
+        specs.Moved progs.now to pages.now maps.old frames.old bytes.old maps.new frames.new bytes.new
+            (specs.Named pieces.now job pages.now to)
+    }
+    ensures long {
+        (length maps.new ≡ length maps.old) × (length frames.new ≡ length frames.old) × (length stage.new ≡ length stage.old)
+    }
+{
+    if !job.is_placed || from >= progs.len() || to >= progs.len() {
+        return;
+    }
+    let q = progs[from];
+    let from_pages = pages[from];
+    if !is_inside(from_pages, job.start, job.total) {
+        return;
+    }
+    let from_end = q.map_at + q.map_len;
+    load(from, from_pages, &maps[q.map_at..from_end], frames, bytes, job.start, stage, 0, job.total);
+    let p = progs[to];
+    let to_end = p.map_at + p.map_len;
+    give(to, pages[to], &mut maps[p.map_at..to_end], frames, bytes, pieces, Job { count: job.count, total: job.total }, stage);
 }
 
 /// Begins function `func` of module `who` as the newest activation. Nothing else here begins a function. Its numbers are the first
@@ -137,7 +296,7 @@ fn launch(
 #[total]
 pub fn start(
     funcs: &[Func], progs: &[Program], stack: &[u32], calls: &mut [Running], locals: &mut [u32], acts: &mut [Act], n: &mut usize,
-    depth: u32, who: usize, func: usize, given: usize,
+    jobs: &mut [Carried], depth: u32, who: usize, func: usize, given: usize,
 ) -> Began
     requires laid { (m : ℕ) (p : _) → get_elem? progs.now m ≡ Some p → p.funcs_at + p.funcs_len ≤ length funcs.now }
     ensures yes {
@@ -146,8 +305,10 @@ pub fn start(
             × ((a : _) × (get_elem? acts.new 0 ≡ Some a) × (a.who ≡ who) × (a.func ≡ func))
     }
     ensures no { result ≢ types.Yes → n.new ≡ n.old }
+    ensures fresh { result ≡ types.Yes → (j : _) → get_elem? jobs.new 0 ≡ Some j → j.is_placed ≡ false }
     ensures long {
         (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old) × (length acts.new ≡ length acts.old)
+            × (length jobs.new ≡ length jobs.old)
     }
 {
     if *n != 0 || depth != 0 {
@@ -159,6 +320,10 @@ pub fn start(
     if progs[who].is_native {
         return Began::Bad;
     }
+    // The first function was called by nobody, and carries nothing.
+    if jobs.len() > 0 {
+        jobs[0] = Carried { count: 0, total: 0, start: 0, is_placed: false };
+    }
     match launch(funcs, progs, stack, calls, locals, acts, n, who, func, 0, 0, given, 0, 0) {
         Some(trap) => Began::Stopped(trap),
         None => Began::Yes,
@@ -169,6 +334,8 @@ pub fn start(
 #[total]
 fn back(
     funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], places: &[Place], functions: &[Function], numbers: &[usize],
+    bridges: &[Bridge], pages: &[usize], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], used: &mut [usize],
+    pieces: &[Piece], jobs: &[Carried], stage: &mut [u8],
     stack: &mut [u32], calls: &[Running], locals: &[u32], acts: &mut [Act], n: &mut usize, path: &[Open], depth: &mut u32,
     value: Option<u32>,
 ) -> Turn
@@ -178,6 +345,9 @@ fn back(
     }
     requires laid { specs.Laid progs.now funcs.now (length hosts.now) }
     requires some { 0 < n.old }
+    requires mapped { specs.Mapped progs.now (length maps.old) (length pages.now) }
+    requires sound { specs.AllSound progs.now pages.now maps.old frames.old bytes.old }
+    requires carrying { specs.Carrying acts.old n.old pieces.now jobs.now bridges.now used.old × (16384 ≤ length stage.old) }
     ensures good {
         specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.now (length stack.new)
             (length locals.now) acts.new n.new path.now depth.new
@@ -189,32 +359,47 @@ fn back(
             × ((r : _) → result ≡ types.Stopped r → (n.new ≡ 0) × (depth.new ≡ 0))
     }
     ensures go { result ≡ types.Go → (n.new + 1 ≡ n.old) × (depth.new + 1 ≡ depth.old) }
-    ensures long { (length stack.new ≡ length stack.old) × (length acts.new ≡ length acts.old) }
+    ensures sound { specs.AllSound progs.now pages.now maps.new frames.new bytes.new }
+    ensures carrying { specs.Carrying acts.new n.new pieces.now jobs.now bridges.now used.new }
+    ensures moved {
+        (o : ℕ) × specs.Moved progs.now o pages.now maps.old frames.old bytes.old maps.new frames.new bytes.new
+            (specs.NamedAt pieces.now jobs.now (n.old - 1) pages.now o)
+            × ((c : _) → 1 < n.old → get_elem? acts.old (n.old - 2) ≡ Some c → o ≡ c.who)
+    }
+    ensures fewer { n.new < n.old }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length acts.new ≡ length acts.old) × (length maps.new ≡ length maps.old)
+            × (length frames.new ≡ length frames.old) × (length used.new ≡ length used.old) × (length stage.new ≡ length stage.old)
+    }
 {
     if *n == 1 {
         *n = 0;
+        rest(bridges, used);
         return Turn::Done(value);
     }
     *n -= 1;
+    let done = acts[*n];
     let caller = acts[*n - 1];
     let p = progs[caller.who];
     let first = p.hosts_at;
     let last = first + p.hosts_len;
     let mut sp = caller.sp;
     let sb = caller.sb;
-    match answer(&hosts[first..last], caller.h, &mut stack[sb..], &mut sp, value, path, depth) {
-        Some(_) => {
-            acts[*n - 1] = Act {
-                who: caller.who, func: caller.func, to: caller.to, sb: caller.sb, sp, cb: caller.cb, cd: caller.cd, lb: caller.lb,
-                h: caller.h, is_service: caller.is_service,
-            };
-            Turn::Go
-        }
-        None => {
-            stop(path, depth, n);
-            Turn::Broken
+    answer(&hosts[first..last], caller.h, &mut stack[sb..], &mut sp, value, path, depth);
+    // What the provider wrote in `out` room goes to the caller, where the caller's own numbers pointed.
+    let slot = *n * 4;
+    hand(progs, pages, maps, frames, bytes, &pieces[slot..slot + 4], stage, jobs[*n], done.who, caller.who);
+    // With no call into the provider under way, its bridge starts again at its base.
+    if !is_running(acts, *n, done.who) {
+        if done.who < bridges.len() {
+            used[done.who] = bridges[done.who].base;
         }
     }
+    acts[*n - 1] = Act {
+        who: caller.who, func: caller.func, to: caller.to, sb: caller.sb, sp, cb: caller.cb, cd: caller.cd, lb: caller.lb,
+        h: caller.h, is_service: caller.is_service,
+    };
+    Turn::Go
 }
 
 /// The newest activation asks for the function that it knows as `h`. If the call may go, its provider begins: function `i`'s own
@@ -222,7 +407,9 @@ fn back(
 #[total]
 fn out(
     funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module], places: &[Place], functions: &[Function],
-    shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count], second: u32, stack: &mut [u32],
+    shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count], second: u32,
+    bridges: &[Bridge], kinds: &[Kind], kinds_at: &[usize], pages: &[usize], maps: &mut [Option<usize>], frames: &mut [Frame],
+    bytes: &mut [u8], used: &mut [usize], pieces: &mut [Piece], jobs: &mut [Carried], stage: &mut [u8], stack: &mut [u32],
     calls: &mut [Running], locals: &mut [u32], acts: &mut [Act], n: &mut usize, path: &mut [Open], depth: &mut u32, h: usize,
 ) -> Turn
     requires tables {
@@ -237,6 +424,10 @@ fn out(
         (0 < n.old) × ((a : _) (p : _) → get_elem? acts.old (n.old - 1) ≡ Some a → get_elem? progs.now a.who ≡ Some p →
             CanAsk (specs.part hosts.now p.hosts_at p.hosts_len) h a.sp (length stack.old - a.sb))
     }
+    requires kinded { specs.Kinded kinds_at.now shapes.now (length functions.now) (length kinds.now) }
+    requires mapped { specs.Mapped progs.now (length maps.old) (length pages.now) }
+    requires sound { specs.AllSound progs.now pages.now maps.old frames.old bytes.old }
+    requires carrying { specs.Carrying acts.old n.old pieces.old jobs.old bridges.now used.old × (16384 ≤ length stage.old) }
     ensures good {
         specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.new (length stack.new)
             (length locals.new) acts.new n.new path.new depth.new
@@ -247,9 +438,19 @@ fn out(
             × ((r : _) → result ≡ types.Stopped r → (n.new ≡ 0) × (depth.new ≡ 0))
     }
     ensures others { (j : ℕ) (a : _) → get_elem? acts.old (n.old - 1) ≡ Some a → j ≢ a.who → get_elem? counts.new j ≡ get_elem? counts.old j }
+    ensures sound { specs.AllSound progs.now pages.now maps.new frames.new bytes.new }
+    ensures carrying { specs.Carrying acts.new n.new pieces.new jobs.new bridges.now used.new }
+    ensures moved {
+        (o : ℕ) × specs.Moved progs.now o pages.now maps.old frames.old bytes.old maps.new frames.new bytes.new
+            (specs.InBridge bridges.now o)
+            × ((c : _) → n.new ≡ n.old + 1 → get_elem? acts.new n.old ≡ Some c → o ≡ c.who)
+    }
+    ensures more { (n.new ≡ 0) ⊎ (n.old ≤ n.new) }
     ensures long {
         (length counts.new ≡ length counts.old) × (length stack.new ≡ length stack.old) × (length calls.new ≡ length calls.old)
             × (length locals.new ≡ length locals.old) × (length acts.new ≡ length acts.old) × (length path.new ≡ length path.old)
+            × (length maps.new ≡ length maps.old) × (length frames.new ≡ length frames.old) × (length used.new ≡ length used.old)
+            × (length pieces.new ≡ length pieces.old) × (length jobs.new ≡ length jobs.old) × (length stage.new ≡ length stage.old)
     }
 {
     let top = acts[*n - 1];
@@ -271,35 +472,60 @@ fn out(
             Turn::Go
         }
         Asked::Stop(refusal) => {
-            if stop(path, depth, n) { Turn::Stopped(refusal) } else { Turn::Broken }
+            stop(path, depth, n, bridges, used);
+            Turn::Stopped(refusal)
         }
         Asked::Go(i) => {
-            if *depth as usize > path.len() {
-                stop(path, depth, n);
-                return Turn::Broken;
-            }
-            let given = hosts[first..last][h].params;
+            let host = hosts[first..last][h];
+            let given = host.params;
             let function = functions[i];
             let number = numbers[i];
-            let mut used = 0usize;
+            let mut taken = 0usize;
             if top.cd > 0 {
                 let newest = calls[top.cb..][top.cd - 1];
                 let f = funcs[p.funcs_at..p.funcs_at + p.funcs_len][newest.func];
-                used = newest.first + f.params + f.locals;
+                taken = newest.first + f.params + f.locals;
             }
-            acts[*n - 1] = Act {
-                who: top.who, func: top.func, to: top.to, sb: top.sb, sp: top.sp, cb: top.cb, cd: top.cd, lb: top.lb, h,
-                is_service: top.is_service,
-            };
-            // The provider's part of the stack begins at the numbers that the caller gave. Stage 2: `bridge::collect` and `put` go
-            // here, for what `str`, `buf` and `out` numbers point at, and `give` goes into `back`.
-            match launch(
-                funcs, progs, stack, calls, locals, acts, n, function.owner, number, i, top.sb + top.sp - given, given, top.cb + top.cd,
-                top.lb + used,
-            ) {
-                None => Turn::Go,
-                Some(trap) => {
-                    if stop(path, depth, n) { Turn::Trapped(trap) } else { Turn::Broken }
+            if *n >= acts.len() {
+                stop(path, depth, n, bridges, used);
+                return Turn::Trapped(Trap::TooDeep);
+            }
+            // The provider's part of the stack begins at the numbers that the caller gave. What its `str`, `buf` and `out` numbers
+            // point at is carried into the provider's bridge first, and the numbers are made to point there.
+            let begin = top.sb + top.sp - given;
+            let at = kinds_at[i];
+            let slot = *n * 4;
+            let carried = carry(
+                progs, bridges, &kinds[at..at + given], pages, maps, frames, bytes, used, &mut stack[begin..begin + given],
+                &mut pieces[slot..slot + 4], stage, top.who, function.owner,
+            );
+            match carried {
+                None => {
+                    // The bridge refused: the call is closed again, and the caller finds -1 and goes on.
+                    finish(path, depth);
+                    settle(host, &mut stack[sb..], &mut sp, REFUSED);
+                    acts[*n - 1] = Act {
+                        who: top.who, func: top.func, to: top.to, sb: top.sb, sp, cb: top.cb, cd: top.cd, lb: top.lb, h: top.h,
+                        is_service: top.is_service,
+                    };
+                    Turn::Go
+                }
+                Some(job) => {
+                    jobs[*n] = job;
+                    acts[*n - 1] = Act {
+                        who: top.who, func: top.func, to: top.to, sb: top.sb, sp: top.sp, cb: top.cb, cd: top.cd, lb: top.lb, h,
+                        is_service: top.is_service,
+                    };
+                    match launch(
+                        funcs, progs, stack, calls, locals, acts, n, function.owner, number, i, begin, given, top.cb + top.cd,
+                        top.lb + taken,
+                    ) {
+                        None => Turn::Go,
+                        Some(trap) => {
+                            stop(path, depth, n, bridges, used);
+                            Turn::Trapped(trap)
+                        }
+                    }
                 }
             }
         }
@@ -312,9 +538,10 @@ fn out(
 pub fn turn(
     code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module],
     places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count],
-    second: u32, pages: &mut [usize], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], globals: &mut [u32],
-    stack: &mut [u32], calls: &mut [Running], locals: &mut [u32], areas: &mut [Area], acts: &mut [Act], n: &mut usize,
-    path: &mut [Open], depth: &mut u32, left: &mut usize,
+    second: u32, bridges: &[Bridge], kinds: &[Kind], kinds_at: &[usize], pages: &mut [usize], maps: &mut [Option<usize>],
+    frames: &mut [Frame], bytes: &mut [u8], used: &mut [usize], pieces: &mut [Piece], jobs: &mut [Carried], stage: &mut [u8],
+    globals: &mut [u32], stack: &mut [u32], calls: &mut [Running], locals: &mut [u32], areas: &mut [Area], acts: &mut [Act],
+    n: &mut usize, path: &mut [Open], depth: &mut u32, left: &mut usize,
 ) -> Turn
     requires tables {
         specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now shapes.now numbers.now
@@ -329,17 +556,25 @@ pub fn turn(
             (length locals.old) acts.old n.old path.old depth.old
     }
     requires sound { specs.AllSound progs.now pages.old maps.old frames.old bytes.old }
+    requires kinded { specs.Kinded kinds_at.now shapes.now (length functions.now) (length kinds.now) }
+    requires carrying { specs.Carrying acts.old n.old pieces.old jobs.old bridges.now used.old × (16384 ≤ length stage.old) }
     ensures good {
         specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.new (length stack.new)
             (length locals.new) acts.new n.new path.new depth.new
     }
     ensures sound { specs.AllSound progs.now pages.new maps.new frames.new bytes.new }
-    ensures apart { (a : _) → get_elem? acts.old (n.old - 1) ≡ Some a → Apart a.who frames.old bytes.old frames.new bytes.new }
+    ensures carrying { specs.Carrying acts.new n.new pieces.new jobs.new bridges.now used.new }
     ensures untouched {
         (a : _) → get_elem? acts.old (n.old - 1) ≡ Some a →
-            specs.Untouched progs.now a.who pages.old maps.old bytes.old pages.new maps.new bytes.new
+            (o : ℕ) × specs.Shifted progs.now bridges.now a.who o pages.old maps.old frames.old bytes.old pages.new maps.new
+                frames.new bytes.new (specs.NamedAt pieces.old jobs.old (n.old - 1) pages.old o)
+                × ((c : _) → n.new ≡ n.old + 1 → get_elem? acts.new n.old ≡ Some c → o ≡ c.who)
+                × ((c : _) → n.new + 1 ≡ n.old → 1 < n.old → get_elem? acts.old (n.old - 2) ≡ Some c → o ≡ c.who)
     }
     ensures globals { (a : _) → get_elem? acts.old (n.old - 1) ≡ Some a → specs.SameGlobals progs.now a.who globals.old globals.new }
+    ensures blocks {
+        (a : _) (i : ℕ) → get_elem? acts.old (n.old - 1) ≡ Some a → i < a.cb * 32 → get_elem? areas.new i ≡ get_elem? areas.old i
+    }
     ensures ended {
         ((v : _) → result ≡ types.Done v → (n.new ≡ 0) × (depth.new ≡ 0))
             × ((t : _) → result ≡ types.Trapped t → (n.new ≡ 0) × (depth.new ≡ 0))
@@ -351,6 +586,8 @@ pub fn turn(
             × (length frames.new ≡ length frames.old) × (length globals.new ≡ length globals.old)
             × (length stack.new ≡ length stack.old) × (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old)
             × (length areas.new ≡ length areas.old) × (length acts.new ≡ length acts.old) × (length path.new ≡ length path.old)
+            × (length used.new ≡ length used.old) × (length pieces.new ≡ length pieces.old) × (length jobs.new ≡ length jobs.old)
+            × (length stage.new ≡ length stage.old)
     }
 {
     if *n == 0 {
@@ -390,23 +627,39 @@ pub fn turn(
     prove! { specs.AllSound progs.now pages.old maps.old frames.old bytes.old };
     prove! { specs.Untouched progs.now top.who args.pages.old args.maps.old args.bytes.old pages.old maps.old bytes.old };
     prove! { specs.SameGlobals progs.now top.who args.globals.old globals.old };
-    match exit {
+    prove! { (i : ℕ) → i < top.cb * 32 → get_elem? areas.old i ≡ get_elem? args.areas.old i };
+    prove! { specs.Carrying acts.old n.old pieces.old jobs.old bridges.now used.old };
+    let ended = match exit {
         Exit::Paused => Turn::Paused,
         Exit::Stopped(trap) => {
-            if stop(path, depth, n) { Turn::Trapped(trap) } else { Turn::Broken }
+            stop(path, depth, n, bridges, used);
+            Turn::Trapped(trap)
         }
-        Exit::Done(value) => back(funcs, hosts, names, progs, places, functions, numbers, stack, calls, locals, acts, n, path, depth, value),
-        Exit::Out(h) => out(
-            funcs, hosts, names, progs, modules, places, functions, shapes, allowed, numbers, counts, second, stack, calls, locals, acts,
-            n, path, depth, h,
+        Exit::Done(value) => back(
+            funcs, hosts, names, progs, places, functions, numbers, bridges, pages, maps, frames, bytes, used, pieces, jobs, stage,
+            stack, calls, locals, acts, n, path, depth, value,
         ),
-    }
+        Exit::Out(h) => out(
+            funcs, hosts, names, progs, modules, places, functions, shapes, allowed, numbers, counts, second, bridges, kinds,
+            kinds_at, pages, maps, frames, bytes, used, pieces, jobs, stage, stack, calls, locals, acts, n, path, depth, h,
+        ),
+    };
+    let after = *n;
+    prove! {
+        (o : ℕ) × specs.Shifted progs.now bridges.now top.who o args.pages.old args.maps.old args.frames.old args.bytes.old
+            pages.old maps.old frames.old bytes.old (specs.NamedAt args.pieces.old args.jobs.old (args.n.old - 1) args.pages.old o)
+            × ((c : _) → after ≡ args.n.old + 1 → get_elem? acts.old args.n.old ≡ Some c → o ≡ c.who)
+            × ((c : _) → after + 1 ≡ args.n.old → 1 < args.n.old → get_elem? args.acts.old (args.n.old - 2) ≡ Some c → o ≡ c.who)
+    };
+    ended
 }
 
 /// Goes on after `Turn::Service`, with the native function's answer.
 #[total]
 pub fn resume(
     funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], places: &[Place], functions: &[Function], numbers: &[usize],
+    bridges: &[Bridge], pages: &[usize], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], used: &mut [usize],
+    pieces: &[Piece], jobs: &[Carried], stage: &mut [u8],
     stack: &mut [u32], calls: &[Running], locals: &[u32], acts: &mut [Act], n: &mut usize, path: &[Open], depth: &mut u32,
     value: Option<u32>,
 ) -> Turn
@@ -415,16 +668,28 @@ pub fn resume(
             (length locals.now) acts.old n.old path.now depth.old
     }
     requires laid { specs.Laid progs.now funcs.now (length hosts.now) }
+    requires mapped { specs.Mapped progs.now (length maps.old) (length pages.now) }
+    requires sound { specs.AllSound progs.now pages.now maps.old frames.old bytes.old }
+    requires carrying { specs.Carrying acts.old n.old pieces.now jobs.now bridges.now used.old × (16384 ≤ length stage.old) }
     ensures good {
         specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.now (length stack.new)
             (length locals.now) acts.new n.new path.now depth.new
+    }
+    ensures sound { specs.AllSound progs.now pages.now maps.new frames.new bytes.new }
+    ensures carrying { specs.Carrying acts.new n.new pieces.now jobs.now bridges.now used.new }
+    ensures moved {
+        (o : ℕ) × specs.Moved progs.now o pages.now maps.old frames.old bytes.old maps.new frames.new bytes.new
+            (specs.NamedAt pieces.now jobs.now (n.old - 1) pages.now o)
     }
     ensures ended {
         ((v : _) → result ≡ types.Done v → (n.new ≡ 0) × (depth.new ≡ 0))
             × ((t : _) → result ≡ types.Trapped t → (n.new ≡ 0) × (depth.new ≡ 0))
             × ((r : _) → result ≡ types.Stopped r → (n.new ≡ 0) × (depth.new ≡ 0))
     }
-    ensures long { (length stack.new ≡ length stack.old) × (length acts.new ≡ length acts.old) }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length acts.new ≡ length acts.old) × (length maps.new ≡ length maps.old)
+            × (length frames.new ≡ length frames.old) × (length used.new ≡ length used.old) × (length stage.new ≡ length stage.old)
+    }
 {
     if *n == 0 {
         return Turn::Idle;
@@ -432,7 +697,10 @@ pub fn resume(
     if !acts[*n - 1].is_service {
         return Turn::Idle;
     }
-    back(funcs, hosts, names, progs, places, functions, numbers, stack, calls, locals, acts, n, path, depth, value)
+    back(
+        funcs, hosts, names, progs, places, functions, numbers, bridges, pages, maps, frames, bytes, used, pieces, jobs, stage, stack,
+        calls, locals, acts, n, path, depth, value,
+    )
 }
 
 /// The loop: turn after turn, until the first function is done, a module stops, the steps are used up, or a native function is asked
@@ -441,9 +709,10 @@ pub fn resume(
 pub fn drive(
     code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host], names: &[u32], progs: &[Program], modules: &[Module],
     places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], numbers: &[usize], counts: &mut [Count],
-    second: u32, pages: &mut [usize], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], globals: &mut [u32],
-    stack: &mut [u32], calls: &mut [Running], locals: &mut [u32], areas: &mut [Area], acts: &mut [Act], n: &mut usize,
-    path: &mut [Open], depth: &mut u32, left: &mut usize,
+    second: u32, bridges: &[Bridge], kinds: &[Kind], kinds_at: &[usize], pages: &mut [usize], maps: &mut [Option<usize>],
+    frames: &mut [Frame], bytes: &mut [u8], used: &mut [usize], pieces: &mut [Piece], jobs: &mut [Carried], stage: &mut [u8],
+    globals: &mut [u32], stack: &mut [u32], calls: &mut [Running], locals: &mut [u32], areas: &mut [Area], acts: &mut [Act],
+    n: &mut usize, path: &mut [Open], depth: &mut u32, left: &mut usize,
 ) -> Turn
     requires tables {
         specs.Tables funcs.now hosts.now names.now progs.now modules.now places.now functions.now shapes.now numbers.now
@@ -458,11 +727,14 @@ pub fn drive(
             (length locals.old) acts.old n.old path.old depth.old
     }
     requires sound { specs.AllSound progs.now pages.old maps.old frames.old bytes.old }
+    requires kinded { specs.Kinded kinds_at.now shapes.now (length functions.now) (length kinds.now) }
+    requires carrying { specs.Carrying acts.old n.old pieces.old jobs.old bridges.now used.old × (16384 ≤ length stage.old) }
     ensures good {
         specs.Good progs.now funcs.now hosts.now names.now places.now functions.now numbers.now calls.new (length stack.new)
             (length locals.new) acts.new n.new path.new depth.new
     }
     ensures sound { specs.AllSound progs.now pages.new maps.new frames.new bytes.new }
+    ensures carrying { specs.Carrying acts.new n.new pieces.new jobs.new bridges.now used.new }
     ensures ended {
         ((v : _) → result ≡ types.Done v → (n.new ≡ 0) × (depth.new ≡ 0))
             × ((t : _) → result ≡ types.Trapped t → (n.new ≡ 0) × (depth.new ≡ 0))
@@ -474,12 +746,15 @@ pub fn drive(
             × (length frames.new ≡ length frames.old) × (length globals.new ≡ length globals.old)
             × (length stack.new ≡ length stack.old) × (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old)
             × (length areas.new ≡ length areas.old) × (length acts.new ≡ length acts.old) × (length path.new ≡ length path.old)
+            × (length used.new ≡ length used.old) × (length pieces.new ≡ length pieces.old) × (length jobs.new ≡ length jobs.old)
+            × (length stage.new ≡ length stage.old)
     }
 {
     'turns: loop {
         let ended = turn(
-            code, ends, elses, funcs, hosts, names, progs, modules, places, functions, shapes, allowed, numbers, counts, second, pages,
-            maps, frames, bytes, globals, stack, calls, locals, areas, acts, n, path, depth, left,
+            code, ends, elses, funcs, hosts, names, progs, modules, places, functions, shapes, allowed, numbers, counts, second,
+            bridges, kinds, kinds_at, pages, maps, frames, bytes, used, pieces, jobs, stage, globals, stack, calls, locals, areas, acts,
+            n, path, depth, left,
         );
         match ended {
             Turn::Go => {}

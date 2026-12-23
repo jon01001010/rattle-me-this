@@ -53,7 +53,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, `words`, in 27, `steps`, in 25, `machine`, in 20, `route`, in 31, and `call`, in 17.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, `words`, in 27, `steps`, in 25, `machine`, in 23, `route`, in 31, and `call`, in 17.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
@@ -221,29 +221,48 @@ clamp refusal, a fenced caller, a trap, 33 deep and a native function, with the 
 name it asks `call::ask`, runs the provider, and brings the answer back. It doesn't call itself: the calls that are open are a list,
 and they share one stack, as on a processor.
 
+Texts and buffers go across through `bridge/`. Once the call may go, the loop copies what the caller's numbers point at into the
+provider's bridge, and puts the addresses there in place of the numbers. When the provider is done, it copies room for answers back
+to the caller. A module's bridge starts again from its base when no call into that module is open.
+
 | In words | Where it is proven |
 |---|---|
 | Every function that is running is the first one, given to `start`, or was reached through the gate for exactly that function, with its call open in `route/` | `Linked`, which `start`, `turn`, `resume` and `drive` all keep |
-| While one module runs, every other module has the same pages, the same map, the same bytes and the same globals | `turn`: `untouched`, `globals`, `apart` |
+| In one turn, memory changes in at most two modules: the one that runs, and the other end of a call that begins or ends in that turn. All others keep their pages, map, bytes and globals | `turn`: `untouched`, `globals` |
+| In that other module, a byte changes only inside its own bridge, or inside the room that the call's own arguments cover in the caller | `turn`: `untouched` |
+| What an open call placed in a bridge lies between the bridge's base and its free mark, and a module with no open call has the mark at the base | `Carrying`, kept by `turn` and `drive` |
 | Every module's memory stays as it should be | `AllSound`, kept by `turn` and `drive` |
 | The calls that are open stay inside their part of the shared stack, and don't overlap | `Fit` |
+| A waiting caller's open blocks stay as they were while the provider runs | `turn`: `blocks` |
+| The interpreter's frame for a call is the function that the loop noted | `Fine`, from `machine::enter` and `run` |
 | When it ends, with a result, a trap or a refusal, no call is left open | `ended` |
 | It ends: `drive` takes at most the steps that it is given | `drive` is total, `steps` |
 
-`python3 whole/faults.py` plants 39 faults, and each is refused. It runs (`reference/whole.rt`, with the output expected in
-`whole.txt`): A calls B, which calls back into A; a clamp refusal; a fenced caller; a trap in the provider; 33 deep; a native function.
+`python3 whole/faults.py` plants 69 faults, and each is refused. It runs (`reference/whole.rt`, with the output expected in
+`whole.txt`): A calls B, which calls back into A; a clamp refusal; a fenced caller; a trap in the provider; 33 deep; a native function;
+a text handed over; room that the provider fills; a text outside the caller's memory; a call with texts inside a call with texts; a
+full bridge.
 
 **Not proven:**
 
-- That a caller's open blocks stay as they were while the provider runs. A fault there passes the prover, because `machine::run`
-  says nothing of the blocks below. It would harm only that module's own flow, not another module.
-- That the interpreter's frame is the function that the loop noted. `machine::enter` doesn't say so yet.
-- Two checks at run time that should never fail give `Broken`, and close everything.
+- That the room given back to is what the caller itself named. That holds when the texts are collected, and isn't carried to the turn
+  in which the answer is copied back.
+- That a call inside a call leaves the outer call's bytes in the bridge alone, as one sentence. The ranges are proven apart.
+- Whoever calls `start` has to have every bridge's mark at its base. `start` doesn't say so.
+- That a module without a bridge gets pointers to nowhere and its call goes on. It does so, and no clause says it.
 - Separation is stated for each turn, and not yet as one sentence about a whole `drive`.
-- Only plain numbers go across. Texts and buffers need `bridge/`, and its place in the loop is marked.
+- Inside one module, that an outer function's blocks survive its inner calls.
 
-**Unlike NEos:** a caller that is fenced, too deep or asks for a name that nobody has stops with the reason, where NEos traps it. A
-result that the provider didn't give reads as 0.
+**Unlike NEos:**
+
+- A caller that is fenced, too deep or asks for a name that nobody has stops with the reason, where NEos traps it. A result that the
+  provider didn't give reads as 0.
+- Which arguments are texts or buffers is in the kernel's table for the function, not on the caller's line.
+- The copy is made after the gate said that the call may go, where NEos copies first. So a call that the bridge refuses has been
+  counted against the caller's budget.
+- **A full bridge refuses.** A call whose bytes don't fit above what the open calls placed gets -1. NEos starts again from the base,
+  over the first call's bytes. The proof needs this one.
+- Calls inside one module and calls to a native module aren't bridged, as in NEos.
 
 ## The reader of built modules
 

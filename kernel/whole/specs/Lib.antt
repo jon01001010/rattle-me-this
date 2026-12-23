@@ -2,15 +2,17 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
     ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
 from native.List use get_elem?, set
+from Rattle.bridge.specs use Covered, Laid as Lined
+from Rattle.bridge.types use Piece
 from Rattle.gate.specs use Reaches
 from Rattle.gate.types use Function, Place
 from Rattle.machine.specs use AllFit, AllInside, CanAsk
 from Rattle.machine.types use Func, Host, Running
 from Rattle.memory.specs use Apart, Sound, byte
-from Rattle.memory.types use Frame
+from Rattle.memory.types use Frame, Held
 from Rattle.registry.types use Module
 from Rattle.route.types use Open, Shape
-from Rattle.whole.types use Act, Program
+from Rattle.whole.types use Act, Bridge, Carried, Program
 
 -- The `n` entries of a pool from `lo` on: one module's own part of it.
 abbrev pub part : {A : Type 0} → List A → ℕ → ℕ → List A
@@ -50,11 +52,13 @@ abbrev pub AllSound : List Program → List ℕ → List (Option ℕ) → List F
 AllSound progs pages maps frames bytes = (m pg : ℕ) (p : Program) → get_elem? progs m ≡ Some p → get_elem? pages m ≡ Some pg →
     Sound m pg (part maps p.map_at p.map_len) frames bytes
 
--- An activation's parts of the pools are inside them, and the functions that are open in it fit, as the machine asks.
+-- An activation's parts of the pools are inside them, and the functions that are open in it fit, as the machine asks. The lowest of
+-- them is the function that the activation was begun for.
 abbrev pub Fine : List Program → List Func → List Running → ℕ → ℕ → Act → Type 0
 Fine progs funcs calls ns nl a = (p : Program) × (get_elem? progs a.who ≡ Some p)
     × (a.sb + a.sp ≤ ns) × (a.cb + a.cd ≤ length calls) × (a.lb ≤ nl)
     × AllFit (part funcs p.funcs_at p.funcs_len) (nl - a.lb) (drop a.cb calls) a.cd
+    × (0 < a.cd → (r : Running) → get_elem? (drop a.cb calls) 0 ≡ Some r → r.func ≡ a.func)
 
 -- All `n` activations are fine, and none reaches into the open functions of one below it.
 abbrev pub Fit : List Program → List Func → List Running → ℕ → ℕ → List Act → ℕ → Type 0
@@ -118,6 +122,8 @@ pub record Good (progs : List Program) (funcs : List Func) (hosts : List Host) (
   pub fit : Fit progs funcs calls ns nl acts n
   pub wait : Wait progs hosts ns acts n
   pub linked : Linked progs names places functions numbers acts n path depth
+  -- Every open call has its place in the list of open calls.
+  pub deep : depth ≤ length path
 
 -- Every module but `me` has the pages, the map and the bytes that it had.
 abbrev pub Untouched : List Program → ℕ → List ℕ → List (Option ℕ) → List ℕ → List ℕ → List (Option ℕ) → List ℕ → Type 0
@@ -125,3 +131,75 @@ Untouched progs me pages maps bytes pages' maps' bytes' = (m : ℕ) (q : Program
     (get_elem? pages' m ≡ get_elem? pages m)
     × (part maps' q.map_at q.map_len ≡ part maps q.map_at q.map_len)
     × ((x : ℕ) → byte (part maps' q.map_at q.map_len) bytes' x ≡ byte (part maps q.map_at q.map_len) bytes x)
+
+-- THE BRIDGE IN THE LOOP.
+
+-- What `carry` and `hand` ask of the pools: each module has its pages, and its own part of the pool of maps.
+abbrev pub Mapped : List Program → ℕ → ℕ → Type 0
+Mapped progs nmaps npages = (npages ≡ length progs)
+    × ((m : ℕ) (p : Program) → get_elem? progs m ≡ Some p → p.map_at + p.map_len ≤ nmaps)
+    × MapsApart progs
+
+-- Address `x` is in the bridge of module `o`.
+abbrev pub InBridge : List Bridge → ℕ → ℕ → Type 0
+InBridge bridges o x = (b : Bridge) × (get_elem? bridges o ≡ Some b) × (b.base ≤ x) × (x < b.top)
+
+-- Address `x` of module `o` is in `out` room of these pieces: room that the caller's own numbers pointed at.
+abbrev pub Named : List Piece → Carried → List ℕ → ℕ → ℕ → Type 0
+Named pieces job pages o x = (pg : ℕ) × (get_elem? pages o ≡ Some pg) × Covered pieces job.count (pg * 65536) x
+
+-- The same, for the pieces that the call of activation `k` carried.
+abbrev pub NamedAt : List Piece → List Carried → ℕ → List ℕ → ℕ → ℕ → Type 0
+NamedAt pieces jobs k pages o x = (j : Carried) × (get_elem? jobs k ≡ Some j) × Named (part pieces (k * 4) 4) j pages o x
+
+-- What a copy into or out of module `o` did. Every other module is untouched, `o` has the pages that it had, and its bytes are as
+-- they were except at the addresses of `spot`.
+pub record Moved (progs : List Program) (o : ℕ) (pages : List ℕ) (maps : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ)
+    (maps' : List (Option ℕ)) (frames' : List Frame) (bytes' : List ℕ) (spot : ℕ → Type 0) : Type 0 where
+  pub apart : Apart o frames bytes frames' bytes'
+  pub others : Untouched progs o pages maps bytes pages maps' bytes'
+  pub own : (q : Program) → get_elem? progs o ≡ Some q → (x : ℕ) →
+      (byte (part maps' q.map_at q.map_len) bytes' x ≡ byte (part maps q.map_at q.map_len) bytes x) ⊎ spot x
+
+-- Nothing of any module but `me` and `o` has changed, and neither got anything.
+pub record Apart2 (me o : ℕ) (frames : List Frame) (bytes : List ℕ) (frames' : List Frame) (bytes' : List ℕ) : Type 0 where
+  pub theirs : (f owner g : ℕ) → owner ≢ me → owner ≢ o → get_elem? frames f ≡ Some (Held owner g) → get_elem? frames' f ≡ Some (Held owner g)
+  pub no_more : (f owner g : ℕ) → owner ≢ me → owner ≢ o → get_elem? frames' f ≡ Some (Held owner g) → get_elem? frames f ≡ Some (Held owner g)
+  pub same : (f owner g i : ℕ) → owner ≢ me → owner ≢ o → get_elem? frames f ≡ Some (Held owner g) → i < 4096 →
+      get_elem? bytes' (f * 4096 + i) ≡ get_elem? bytes (f * 4096 + i)
+
+-- WHAT A TURN DOES TO MEMORY. Module `me` ran. Besides it, at most one module `o` has changed: the provider of a call that `me`
+-- made, or the caller that `me` answers. Every module but those two has the pages, the map and the bytes that it had. `o` has the
+-- pages that it had, and each of its bytes is as it was, unless it is in `o`'s own bridge, or in `out` room (`named`).
+pub record Shifted (progs : List Program) (bridges : List Bridge) (me o : ℕ) (pages : List ℕ) (maps : List (Option ℕ))
+    (frames : List Frame) (bytes : List ℕ) (pages' : List ℕ) (maps' : List (Option ℕ)) (frames' : List Frame) (bytes' : List ℕ)
+    (named : ℕ → Type 0) : Type 0 where
+  pub apart : Apart2 me o frames bytes frames' bytes'
+  pub others : (m : ℕ) (q : Program) → m ≢ me → m ≢ o → get_elem? progs m ≡ Some q →
+      (get_elem? pages' m ≡ get_elem? pages m)
+      × (part maps' q.map_at q.map_len ≡ part maps q.map_at q.map_len)
+      × ((x : ℕ) → byte (part maps' q.map_at q.map_len) bytes' x ≡ byte (part maps q.map_at q.map_len) bytes x)
+  pub other : (q : Program) → o ≢ me → get_elem? progs o ≡ Some q →
+      (get_elem? pages' o ≡ get_elem? pages o)
+      × ((x : ℕ) → (byte (part maps' q.map_at q.map_len) bytes' x ≡ byte (part maps q.map_at q.map_len) bytes x)
+          ⊎ (InBridge bridges o x ⊎ named x))
+
+-- WHAT THE LOOP KEEPS OF THE CALLS THAT CARRIED SOMETHING. Activation `k` has the 4 pieces from `k * 4` on, and its entry in `jobs`.
+pub record Carrying (acts : List Act) (n : ℕ) (pieces : List Piece) (jobs : List Carried) (bridges : List Bridge) (used : List ℕ) : Type 0 where
+  -- The pieces of a call lie one after the other, as `bridge::give` asks.
+  pub carried : (k : ℕ) (j : Carried) → k < n → get_elem? jobs k ≡ Some j → j.is_placed ≡ true →
+      Lined (part pieces (k * 4) 4) j.count j.total × (j.total ≤ 16384)
+  -- What an open call placed in its provider's bridge lies below what is free there. So a later call into that module, which
+  -- takes from what is free, leaves it alone.
+  pub above : (k : ℕ) (a : Act) (j : Carried) (b : Bridge) (u : ℕ) → k < n → get_elem? acts k ≡ Some a → get_elem? jobs k ≡ Some j →
+      j.is_placed ≡ true → get_elem? bridges a.who ≡ Some b → get_elem? used a.who ≡ Some u →
+      (b.base ≤ j.start) × (j.start + j.total ≤ u) × (u ≤ b.top)
+  -- A module that no call is in has its whole bridge free.
+  pub rested : (m : ℕ) (b : Bridge) → get_elem? bridges m ≡ Some b →
+      ((k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → a.who ≢ m) → get_elem? used m ≡ Some b.base
+  pub long : (length jobs ≡ length acts) × (length pieces ≡ length acts * 4) × (length used ≡ length bridges)
+
+-- Each function has its kinds of numbers in the pool of kinds: as many as it takes.
+abbrev pub Kinded : List ℕ → List Shape → ℕ → ℕ → Type 0
+Kinded kinds_at shapes nfunctions nkinds = (length kinds_at ≡ nfunctions)
+    × ((i at : ℕ) (s : Shape) → get_elem? kinds_at i ≡ Some at → get_elem? shapes i ≡ Some s → at + s.params ≤ nkinds)

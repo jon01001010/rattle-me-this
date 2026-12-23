@@ -23,7 +23,10 @@ fine_keep progs funcs calls calls' ns nl cb a fine below inside new is long =
     (fine.0, fine.1, fine.2, omega only (fine.3, long), fine.4,
      λ i r lt at_i. fine.5 i r lt
        (at_dropped calls a.cb i ∙ sym (splice_low calls new cb (a.cb + i) inside (omega only (lt, below)))
-          ∙ ap (λ l. get_elem? l (a.cb + i)) (sym is) ∙ sym (at_dropped calls' a.cb i) ∙ at_i))
+          ∙ ap (λ l. get_elem? l (a.cb + i)) (sym is) ∙ sym (at_dropped calls' a.cb i) ∙ at_i),
+     λ pos r at_r. fine.6 pos r
+       (at_dropped calls a.cb 0 ∙ sym (splice_low calls new cb (a.cb + 0) inside (omega only (pos, below)))
+          ∙ ap (λ l. get_elem? l (a.cb + 0)) (sym is) ∙ sym (at_dropped calls' a.cb 0) ∙ at_r))
 
 -- A new activation on top.
 pub fit_push : (progs : List Program) (funcs : List Func) (calls calls' : List Running) (ns nl : ℕ) (acts : List Act) (n cb : ℕ) (c : Act)

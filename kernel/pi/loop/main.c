@@ -107,15 +107,15 @@ void* memset(void* to, int byte, size_t size) {
 static uint8_t out[4096];
 static uint8_t code[1024];
 static uint32_t ends[1024], elses[1024], names[16], globals[1], stack[1024], locals[4096];
-static machine_Func funcs[16];
+static machine_Func funcs[32];
 static machine_Host hosts[16];
 static whole_Program progs[4];
 static registry_Module modules[4];
 static gate_Place places[4];
-static gate_Function functions[8];
-static route_Shape shapes[8];
+static gate_Function functions[16];
+static route_Shape shapes[16];
 static route_Allow allowed[1];
-static uint64_t numbers[8], pages[4];
+static uint64_t numbers[16], pages[4], kinds_at[16], used[4];
 static clamp_Count counts[4];
 static core_option_Option_of_usize maps[64];
 static memory_Frame frames[16];
@@ -124,6 +124,11 @@ static machine_Running calls[256];
 static steps_Area areas[256 * 32];
 static whole_Act acts[40];
 static route_Open path[32];
+static whole_Bridge bridges[4];
+static bridge_Kind kinds[64];
+static bridge_Piece pieces[40 * 4];
+static whole_Carried jobs[40];
+static uint8_t stage[16384];
 
 void kernel_main(void) {
     uint64_t level;
@@ -140,6 +145,8 @@ void kernel_main(void) {
         MUT(route_Shape, shapes), MUT(route_Allow, allowed), MUT(usize, numbers), MUT(clamp_Count, counts), MUT(usize, pages),
         MUT(core_option_Option_of_usize, maps), MUT(memory_Frame, frames), MUT(u8, bytes), MUT(u32, globals), MUT(u32, stack),
         MUT(machine_Running, calls), MUT(u32, locals), MUT(steps_Area, areas), MUT(whole_Act, acts), MUT(route_Open, path),
+        MUT(whole_Bridge, bridges), MUT(bridge_Kind, kinds), MUT(usize, kinds_at), MUT(usize, used), MUT(bridge_Piece, pieces),
+        MUT(whole_Carried, jobs), MUT(u8, stage),
     };
     uint64_t len = tied_run(text, pools);
     int same = len == (uint64_t)(expected_end - expected);

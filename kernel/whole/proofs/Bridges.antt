@@ -1,0 +1,231 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, same_elements, same_or_not
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set, length-drop, length-take, length-set
+from native.Nat use min-le_left
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.bridge.specs use Covered, Laid
+from Rattle.bridge.types use Piece
+from Rattle.memory.specs use Apart, Sound, Step, byte, inside
+from Rattle.memory.types use Frame
+from Rattle.whole.crate.proofs.Lists use between_splice, part_apart
+from Rattle.whole.crate.proofs.Sounds use all_sound_step, all_untouched_step, untouched_same
+from Rattle.whole.specs use AllSound, Apart2, Carrying, InBridge, MapsApart, Moved, Shifted, Untouched, part
+from Rattle.whole.types use Act, Bridge, Carried, Program
+
+pub set_self : {A : Type 0} (xs : List A) (i : ℕ) (v : A) → get_elem? xs i ≡ Some v → set xs i v ≡ xs
+set_self xs i v at_i = same_elements (set xs i v) xs (λ k. elim (same_or_not k i) [
+    inl same ↦ subst (λ x. get_elem? (set xs i v) x ≡ get_elem? xs x) (sym same) (at_set_same xs i v (at_bound xs i at_i) ∙ sym at_i)
+  | inr other ↦ at_set_other xs i k v other
+  ])
+
+-- The first `n` of a list are no more than `n`.
+pub taken_short : {A : Type 0} (xs : List A) (n : ℕ) → length (drop 0 (take n xs)) ≤ n
+taken_short xs n = omega only (length-drop 0 (take n xs), length-take n xs, min-le_left n (length xs))
+
+pub apart_same : (me : ℕ) (frames : List Frame) (bytes : List ℕ) → Apart me frames bytes frames bytes
+apart_same me frames bytes = record {
+    theirs = λ f owner g other held. held; no_more = λ f owner g other held. held; same = λ f owner g o other held lt. refl }
+
+-- Nothing was copied.
+pub moved_none : (progs : List Program) (o : ℕ) (pages : List ℕ) (maps : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ)
+    (spot : ℕ → Type 0) → Moved progs o pages maps frames bytes maps frames bytes spot
+moved_none progs o pages maps frames bytes spot = record {
+    apart = apart_same o frames bytes; others = untouched_same progs o pages maps bytes; own = λ q at_q x. inl refl }
+
+-- Module `me` was written to through `memory`, in its own map. Every module is still sound, and every other one is untouched.
+pub moved_step : (progs : List Program) (pages : List ℕ) (maps maps' : List (Option ℕ)) (frames frames' : List Frame)
+    (bytes bytes' : List ℕ) (me pg : ℕ) (p : Program) (new : List (Option ℕ)) (spot : ℕ → Type 0) →
+    AllSound progs pages maps frames bytes → MapsApart progs → get_elem? progs me ≡ Some p → get_elem? pages me ≡ Some pg →
+    length pages ≡ length progs → p.map_at + p.map_len ≤ length maps →
+    maps' ≡ (take p.map_at (take (p.map_at + p.map_len) maps) ++ new) ++ drop (p.map_at + p.map_len) maps →
+    length new ≡ p.map_len →
+    Step me pg (part maps p.map_at p.map_len) frames bytes new frames' bytes' →
+    ((x : ℕ) → (byte new bytes' x ≡ byte (part maps p.map_at p.map_len) bytes x) ⊎ spot x) →
+    AllSound progs pages maps' frames' bytes' × Moved progs me pages maps frames bytes maps' frames' bytes' spot
+moved_step progs pages maps maps' frames frames' bytes bytes' me pg p new spot all apart at_p at_pg paged inside is len step changed =
+    let same : set pages me pg ≡ pages = set_self pages me pg at_pg in
+    let mine : part maps' p.map_at p.map_len ≡ new
+          = ap (λ l. part l p.map_at p.map_len) is ∙ between_splice maps new p.map_at p.map_len inside len in
+    ( subst (λ ps. AllSound progs ps maps' frames' bytes') same
+        (all_sound_step progs pages maps maps' frames frames' bytes bytes' me pg p new all apart at_p inside is len step.sound step.apart)
+    , record {
+        apart = step.apart;
+        others = subst (λ ps. Untouched progs me pages maps bytes ps maps' bytes') same
+            (all_untouched_step progs pages maps maps' frames frames' bytes bytes' me pg p new all apart at_p paged inside is len step.apart);
+        own = λ q at_q x. let one : q ≡ p = grind only (at_q, at_p) in
+            subst (λ r. (byte (part maps' r.map_at r.map_len) bytes' x ≡ byte (part maps r.map_at r.map_len) bytes x) ⊎ spot x) (sym one)
+              (subst (λ l. (byte l bytes' x ≡ byte (part maps p.map_at p.map_len) bytes x) ⊎ spot x) (sym mine) (changed x)) } )
+
+-- One module ran, and then another was copied into.
+pub apart_two : (me o : ℕ) (frames frames1 frames2 : List Frame) (bytes bytes1 bytes2 : List ℕ) →
+    Apart me frames bytes frames1 bytes1 → Apart o frames1 bytes1 frames2 bytes2 → Apart2 me o frames bytes frames2 bytes2
+apart_two me o frames frames1 frames2 bytes bytes1 bytes2 first second = record {
+    theirs = λ f owner g nm no held. second.theirs f owner g no (first.theirs f owner g nm held);
+    no_more = λ f owner g nm no held. first.no_more f owner g nm (second.no_more f owner g no held);
+    same = λ f owner g i nm no held lt. second.same f owner g i no (first.theirs f owner g nm held) lt ∙ first.same f owner g i nm held lt }
+
+pub shifted_make : (progs : List Program) (bridges : List Bridge) (me o : ℕ) (pages pages1 : List ℕ) (maps maps1 maps2 : List (Option ℕ))
+    (frames frames1 frames2 : List Frame) (bytes bytes1 bytes2 : List ℕ) (spot named : ℕ → Type 0) →
+    Untouched progs me pages maps bytes pages1 maps1 bytes1 → Apart me frames bytes frames1 bytes1 →
+    Moved progs o pages1 maps1 frames1 bytes1 maps2 frames2 bytes2 spot →
+    (o ≢ me → (x : ℕ) → spot x → InBridge bridges o x ⊎ named x) →
+    Shifted progs bridges me o pages maps frames bytes pages1 maps2 frames2 bytes2 named
+shifted_make progs bridges me o pages pages1 maps maps1 maps2 frames frames1 frames2 bytes bytes1 bytes2 spot named first ran moved conv = record {
+    apart = apart_two me o frames frames1 frames2 bytes bytes1 bytes2 ran moved.apart;
+    others = λ m q nm no at_q. let a = first m q nm at_q in let b = moved.others m q no at_q in
+        (a.0, b.1 ∙ a.1, λ x. b.2 x ∙ a.2 x);
+    other = λ q diff at_q. let a = first o q diff at_q in
+        (a.0, λ x. elim (moved.own q at_q x) [ inl same ↦ inl (same ∙ a.2 x) | inr w ↦ inr (conv diff x w) ]) }
+
+-- Nothing ran.
+pub shifted_same : (progs : List Program) (bridges : List Bridge) (me o : ℕ) (pages : List ℕ) (maps : List (Option ℕ))
+    (frames : List Frame) (bytes : List ℕ) (named : ℕ → Type 0) →
+    Shifted progs bridges me o pages maps frames bytes pages maps frames bytes named
+shifted_same progs bridges me o pages maps frames bytes named =
+    shifted_make progs bridges me o pages pages maps maps maps frames frames frames bytes bytes bytes named named
+      (untouched_same progs me pages maps bytes) (apart_same me frames bytes) (moved_none progs o pages maps frames bytes named)
+      (λ diff x w. inr w)
+
+pub true_or_false : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_false true = inl refl
+true_or_false false = inr refl
+
+-- Nothing runs, and every bridge is at its base.
+pub carrying_none : (acts : List Act) (pieces : List Piece) (jobs : List Carried) (bridges : List Bridge) (used : List ℕ) →
+    (length jobs ≡ length acts) × (length pieces ≡ length acts * 4) × (length used ≡ length bridges) →
+    ((m : ℕ) (b : Bridge) → m < length used → get_elem? bridges m ≡ Some b → get_elem? used m ≡ Some b.base) →
+    Carrying acts 0 pieces jobs bridges used
+carrying_none acts pieces jobs bridges used long all = record {
+    carried = λ k j lt at_j placed. absurd (omega only (lt));
+    above = λ k a j b u lt at_a at_j placed at_b at_u. absurd (omega only (lt));
+    rested = λ m b at_b none. all m b (omega only (at_bound bridges m at_b, long.2)) at_b;
+    long = long }
+
+-- An activation is replaced by one of the same module.
+pub carrying_top : (acts : List Act) (n : ℕ) (pieces : List Piece) (jobs : List Carried) (bridges : List Bridge) (used : List ℕ)
+    (i : ℕ) (t t' : Act) → Carrying acts n pieces jobs bridges used → get_elem? acts i ≡ Some t → t'.who ≡ t.who →
+    Carrying (set acts i t') n pieces jobs bridges used
+carrying_top acts n pieces jobs bridges used i t t' old at_t who = record {
+    carried = old.carried;
+    above = λ k a j b u lt at_a at_j placed at_b at_u. elim (at_set acts i k t' at_a) [
+        inl p ↦
+          let same : a.who ≡ t.who = ap (λ x. x.who) p.1 ∙ who in
+          old.above k t j b u lt (subst (λ x. get_elem? acts x ≡ Some t) (sym p.0) at_t) at_j placed
+            (subst (λ w. get_elem? bridges w ≡ Some b) same at_b) (subst (λ w. get_elem? used w ≡ Some u) same at_u)
+      | inr p ↦ old.above k a j b u lt p.1 at_j placed at_b at_u
+      ];
+    rested = λ m b at_b none. old.rested m b at_b (λ k a lt at_a. elim (same_or_not k i) [
+        inl same ↦
+          let one : a ≡ t = grind only (subst (λ x. get_elem? acts x ≡ Some a) same at_a, at_t) in
+          let its = none k t' lt (subst (λ x. get_elem? (set acts i t') x ≡ Some t') (sym same) (at_set_same acts i t' (at_bound acts i at_t))) in
+          λ e. its (who ∙ ap (λ x. x.who) (sym one) ∙ e)
+      | inr other ↦ none k a lt (at_set_other acts i k t' other ∙ at_a)
+      ]);
+    long = (omega only (old.long.0, length-set acts i t'), omega only (old.long.1, length-set acts i t'), old.long.2) }
+
+-- The newest activation is done. If another activation of its module is left, that module's bridge is as it was, and otherwise it is
+-- at its base again.
+pub carrying_pop : (acts : List Act) (n : ℕ) (pieces : List Piece) (jobs : List Carried) (bridges : List Bridge) (used used' : List ℕ)
+    (d : Act) → Carrying acts n pieces jobs bridges used → 0 < n → get_elem? acts (n - 1) ≡ Some d →
+    ((m : ℕ) → m ≢ d.who → get_elem? used' m ≡ get_elem? used m) →
+    ((k : ℕ) (a : Act) → k < n - 1 → get_elem? acts k ≡ Some a → a.who ≡ d.who → get_elem? used' d.who ≡ get_elem? used d.who) →
+    (((k : ℕ) (a : Act) → k < n - 1 → get_elem? acts k ≡ Some a → a.who ≢ d.who) →
+        (b : Bridge) → get_elem? bridges d.who ≡ Some b → get_elem? used' d.who ≡ Some b.base) →
+    length used' ≡ length used →
+    Carrying acts (n - 1) pieces jobs bridges used'
+carrying_pop acts n pieces jobs bridges used used' d old some at_d others still reset long = record {
+    carried = λ k j lt at_j placed. old.carried k j (omega only (lt)) at_j placed;
+    above = λ k a j b u lt at_a at_j placed at_b at_u.
+        let was : get_elem? used' a.who ≡ get_elem? used a.who = elim (same_or_not a.who d.who) [
+            inl same ↦ subst (λ w. get_elem? used' w ≡ get_elem? used w) (sym same) (still k a lt at_a same)
+          | inr other ↦ others a.who other
+          ] in
+        old.above k a j b u (omega only (lt)) at_a at_j placed at_b (sym was ∙ at_u);
+    rested = λ m b at_b none. elim (same_or_not m d.who) [
+        inl same ↦ subst (λ w. get_elem? used' w ≡ Some b.base) (sym same)
+            (reset (λ k a lt at_a e. none k a lt at_a (e ∙ sym same)) b (subst (λ w. get_elem? bridges w ≡ Some b) same at_b))
+      | inr other ↦ others m other ∙ old.rested m b at_b (λ k a lt at_a.
+            let cases : (k < n - 1) ⊎ (k ≡ n - 1) = omega only (lt) in
+            elim cases [
+                inl low ↦ none k a low at_a
+              | inr top ↦ let one : a ≡ d = grind only (subst (λ x. get_elem? acts x ≡ Some a) top at_a, at_d) in
+                  λ e. other (sym e ∙ ap (λ x. x.who) one)
+              ])
+      ];
+    long = (old.long.0, old.long.1, omega only (old.long.2, long)) }
+
+-- The pieces of the place above the activations are written. Those of the activations stay.
+pub carrying_slot : (acts : List Act) (n : ℕ) (pieces pieces' : List Piece) (jobs : List Carried) (bridges : List Bridge) (used : List ℕ)
+    (new : List Piece) → Carrying acts n pieces jobs bridges used → n < length acts → length new ≡ 4 →
+    pieces' ≡ (take (n * 4) (take (n * 4 + 4) pieces) ++ new) ++ drop (n * 4 + 4) pieces → length pieces' ≡ length pieces →
+    Carrying acts n pieces' jobs bridges used
+carrying_slot acts n pieces pieces' jobs bridges used new old room len is long = record {
+    carried = λ k j lt at_j placed.
+        let same : part pieces' (k * 4) 4 ≡ part pieces (k * 4) 4
+              = ap (λ l. part l (k * 4) 4) is
+                  ∙ part_apart pieces new (n * 4) 4 (k * 4) 4 (omega only (room, old.long.1)) len (inl (omega only (lt))) in
+        subst (λ l. Laid l j.count j.total × (j.total ≤ 16384)) (sym same) (old.carried k j lt at_j placed);
+    above = old.above;
+    rested = old.rested;
+    long = (old.long.0, omega only (old.long.1, long), old.long.2) }
+
+-- A call went out, to module `to`: its provider's activation comes on top, with what the call carried.
+pub carrying_push : (acts : List Act) (n : ℕ) (pieces : List Piece) (jobs : List Carried) (bridges : List Bridge) (used used' : List ℕ)
+    (c : Act) (j : Carried) (to : ℕ) → Carrying acts n pieces jobs bridges used → n < length acts → c.who ≡ to →
+    (j.is_placed ≡ true → Laid (part pieces (n * 4) 4) j.count j.total × (j.total ≤ 16384)) →
+    (j.is_placed ≡ true → (b : Bridge) × (get_elem? bridges to ≡ Some b) × (get_elem? used to ≡ Some j.start) × (b.base ≤ j.start)
+        × (j.start + j.total ≤ b.top) × (used' ≡ set used to (j.start + j.total))) →
+    (j.is_placed ≡ false → used' ≡ used) →
+    Carrying (set acts n c) (n + 1) pieces (set jobs n j) bridges used'
+carrying_push acts n pieces jobs bridges used used' c j to old room who laid placed idle =
+    let jroom : n < length jobs = omega only (room, old.long.0) in
+    let long' : length used' ≡ length used = elim (true_or_false j.is_placed) [
+        inl placed_is ↦ ap (λ l. length l) (placed placed_is).5 ∙ length-set used to (j.start + j.total)
+      | inr never ↦ ap (λ l. length l) (idle never)
+      ] in
+    let others : (m : ℕ) → m ≢ to → get_elem? used' m ≡ get_elem? used m = λ m other. elim (true_or_false j.is_placed) [
+        inl placed_is ↦ ap (λ l. get_elem? l m) (placed placed_is).5 ∙ at_set_other used to m (j.start + j.total) other
+      | inr never ↦ ap (λ l. get_elem? l m) (idle never)
+      ] in
+    record {
+    carried = λ k i lt at_i is_placed. elim (at_set jobs n k j at_i) [
+        inl p ↦ subst (λ x. Laid (part pieces (x * 4) 4) i.count i.total × (i.total ≤ 16384)) (sym p.0)
+            (subst (λ x. Laid (part pieces (n * 4) 4) x.count x.total × (x.total ≤ 16384)) (sym p.1)
+              (laid (subst (λ x. x.is_placed ≡ true) p.1 is_placed)))
+      | inr p ↦ old.carried k i (omega only (lt, p.0)) p.1 is_placed
+      ];
+    above = λ k a i b u lt at_a at_i is_placed at_b at_u. elim (at_set acts n k c at_a) [
+        inl p ↦
+          let at_n : get_elem? (set jobs n j) n ≡ Some i = subst (λ x. get_elem? (set jobs n j) x ≡ Some i) p.0 at_i in
+          let ij : i ≡ j = grind only (at_n, at_set_same jobs n j jroom) in
+          let its = placed (subst (λ x. x.is_placed ≡ true) ij is_placed) in
+          let me : a.who ≡ to = ap (λ x. x.who) p.1 ∙ who in
+          let bb : b ≡ its.0 = grind only (subst (λ w. get_elem? bridges w ≡ Some b) me at_b, its.1) in
+          let uu : u ≡ j.start + j.total = grind only (subst (λ w. get_elem? used' w ≡ Some u) me at_u,
+                ap (λ l. get_elem? l to) its.5 ∙ at_set_same used to (j.start + j.total) (at_bound used to its.2)) in
+          omega only (ap (λ x. x.start) ij, ap (λ x. x.total) ij, ap (λ x. x.base) bb, ap (λ x. x.top) bb, uu, its.3, its.4)
+      | inr p ↦
+          let low : k < n = omega only (lt, p.0) in
+          let at_old : get_elem? jobs k ≡ Some i = sym (at_set_other jobs n k j p.0) ∙ at_i in
+          elim (true_or_false j.is_placed) [
+              inl placed_is ↦
+                let its = placed placed_is in
+                elim (same_or_not a.who to) [
+                    inl me ↦
+                      let bb : b ≡ its.0 = grind only (subst (λ w. get_elem? bridges w ≡ Some b) me at_b, its.1) in
+                      let uu : u ≡ j.start + j.total = grind only (subst (λ w. get_elem? used' w ≡ Some u) me at_u,
+                            ap (λ l. get_elem? l to) its.5 ∙ at_set_same used to (j.start + j.total) (at_bound used to its.2)) in
+                      let was = old.above k a i b j.start low p.1 at_old is_placed at_b (subst (λ w. get_elem? used w ≡ Some j.start) (sym me) its.2) in
+                      (was.0, omega only (was.1, uu), omega only (uu, its.4, ap (λ x. x.top) bb))
+                  | inr other ↦ old.above k a i b u low p.1 at_old is_placed at_b (sym (others a.who other) ∙ at_u)
+                  ]
+            | inr never ↦ old.above k a i b u low p.1 at_old is_placed at_b (ap (λ l. get_elem? l a.who) (sym (idle never)) ∙ at_u)
+            ]
+      ];
+    rested = λ m b at_b none.
+        let other : m ≢ to = λ e. none n c (omega only) (at_set_same acts n c room) (who ∙ sym e) in
+        others m other ∙ old.rested m b at_b (λ k a lt at_a. none k a (omega only (lt)) (at_set_other acts n k c (λ e. absurd (omega only (e, lt))) ∙ at_a));
+    long = (omega only (old.long.0, length-set acts n c, length-set jobs n j), omega only (old.long.1, length-set acts n c),
+            omega only (old.long.2, long')) }

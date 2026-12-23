@@ -11,4 +11,15 @@ A asks the native module: asks native function 5 with 42
 A asks the native module: Done 42, at most 2 activations, 0 left and 0 calls open, 3 turns
 the native module can't be the first: Bad, at most 0 activations, 0 left and 0 calls open, 0 turns
 A calls B again, after all that: Done 43, at most 3 activations, 0 left and 0 calls open, 5 turns
+A hands B a text: Done 177, at most 2 activations, 0 left and 0 calls open, 3 turns
+B's bridge begins with 72 and 105
+A hands B room to write in: Done 67305985, at most 2 activations, 0 left and 0 calls open, 3 turns
+A has 1, 2, 3, 4 from 128
+A hands B a text that is outside A's memory: Done 4294967295, at most 1 activations, 0 left and 0 calls open, 2 turns
+B, with A's text, calls A, which hands B a text again: Done 249, at most 4 activations, 0 left and 0 calls open, 7 turns
+the second text went above the first: B has 72 at 16387
+the same, with B's bridge full of the first call's bytes: Done 4294967295, at most 3 activations, 0 left and 0 calls open, 6 turns
+B hands A's text on to A: Done 105, at most 3 activations, 0 left and 0 calls open, 5 turns
+A's bridge begins with 105
+A hands B a text again, after all that: Done 177, at most 2 activations, 0 left and 0 calls open, 3 turns
 and then nothing runs

@@ -10,24 +10,56 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.machine.specs use AllFit, AllInside, CanAsk
 from Rattle.machine.types use Func, Host, Running
-from Rattle.whole.crate.proofs.Lists use at_dropped, part_apart, part_length, part_length_same, splice_drop, splice_low
+from Rattle.whole.crate.proofs.Lists use at_dropped, part_apart, part_at, part_length, part_length_same, splice_drop, splice_low, between_splice
 from Rattle.whole.crate.proofs.Sounds use all_sound_step, all_untouched_step
 from Rattle.whole.crate.proofs.Fits use allfit_same, fine_keep, fit_less, fit_push, fit_top, wait_keep, wait_push
-from Rattle.whole.crate.proofs.Links use alike_top, good_none, link_alike, link_make, linked_keep, linked_push
+from Rattle.whole.crate.proofs.Links use alike_top, good_none, is_some, link_alike, link_make, linked_keep, linked_push
 from Rattle.whole.specs use Fine, Fit, Good, Link, Linked, Wait, opened, part
 from Rattle.whole.types use Act, Program
 from Rattle.whole.crate.needs use
-    turn-prove-goal, turn-prove-2-goal, turn-prove-3-goal, turn-prove-4-goal, turn-out-requires-clause-asks-goal,
-    turn-in_bounds-progs-goal, turn-in_bounds-pages-goal,
-    out-in_bounds-progs-goal, out-in_bounds-value-goal, out-in_bounds-functions-goal, out-in_bounds-numbers-goal,
-    out-in_bounds-value-3-goal, out-launch-requires-clause-fit-goal, out-launch-requires-clause-room-goal,
+    out-returns-clause-moved-goal,
+    turn-prove-6-goal, turn-prove-7-goal, turn-returns-clause-carrying-goal,
+    out-stop-then-n-len-requires-goal, out-returns-then-n-len-clause-carrying-goal, out-in_bounds-kinds_at-goal, out-overflow_add-carried-goal,
+    out-index-in-Go-requires-goal, out-carry-carried-requires-clause-room-goal, out-settle-requires-goal, out-returns-clause-carrying-goal,
+    launch-returns-clause-fit-goal,
+    rest-loop-m-preserved-goal,
+    carry-returns-clause-sound-goal,
+    carry-returns-clause-moved-goal,
+    hand-returns-clause-sound-goal,
+    hand-returns-clause-moved-goal,
+    back-in_bounds-progs-goal,
+    back-returns-clause-good-goal,
+    back-returns-then-n-eq1-clause-carrying-goal,
+    back-returns-clause-carrying-goal,
+    turn-prove-goal,
+    turn-prove-2-goal,
+    turn-prove-3-goal,
+    turn-prove-4-goal,
+    turn-prove-5-goal,
+    turn-out-ended-requires-clause-asks-goal,
+    turn-in_bounds-progs-goal,
+    turn-in_bounds-pages-goal,
+    out-in_bounds-progs-goal,
+    out-in_bounds-value-goal,
+    out-in_bounds-functions-goal,
+    out-in_bounds-numbers-goal,
+    out-in_bounds-value-3-goal,
+    out-launch-requires-clause-fit-goal,
+    out-launch-requires-clause-room-goal,
     out-returns-clause-good-goal,
-    back-in_bounds-progs-goal, back-returns-clause-good-goal, launch-returns-clause-fit-goal
+    out-stop-in-Some-requires-goal
+from Rattle.whole.crate.proofs.Bridges use moved_none, moved_step, taken_short, carrying_none, carrying_pop, carrying_top, carrying_push, carrying_slot, shifted_make, shifted_same, true_or_false
+from Rattle.whole.specs use Carrying, NamedAt, Shifted
+from Rattle.bridge.specs use Laid as Lined
+from native.List use length-set
+from Rattle.whole.specs use AllSound, InBridge, Moved, Named
+from Rattle.memory.specs use Step, byte
 
 pub mod Lists
 pub mod Fits
 pub mod Links
 pub mod Sounds
+pub mod Bridges
 
 pub ruleset default_tactic = (auto)
 
@@ -60,7 +92,9 @@ launch-returns-clause-fit known is_none =
                       (way.borrow.length ∙ ap (λ l. length l) lent.0 ∙ length-drop known.args.lb known.args.locals.old)
                       (sym (ap (λ l. drop cb l) is ∙ splice_drop calls way.borrow-2.new cb known.requires.room.1))
                       (sym way.cd-is)
-                      way.enter.ensures.fit ) in
+                      way.enter.ensures.fit
+                  , λ pos r at_r. (way.enter.ensures.entered way.in-None.is).1 r
+                      (ap (λ l. get_elem? l 0) (sym (ap (λ l. drop cb l) is ∙ splice_drop calls way.borrow-2.new cb known.requires.room.1)) ∙ at_r) ) in
             fit_push known.args.progs.now known.args.funcs.now calls known.if-not-is_native.calls ns nl known.args.acts.old known.args.n.old cb c
               way.borrow-2.new known.requires.fit (omega only (known.if-n-len.is, known.len-2.ensures.value)) known.requires.room.1 is long
               known.requires.room.3 fine refl
@@ -72,7 +106,8 @@ launch-returns-clause-fit known is_none =
                   , omega only (way.sp-is, known.requires.room.0)
                   , omega only (way.cd-is, long, known.requires.room.1)
                   , known.requires.room.2
-                  , λ i r lt at_i. absurd (omega only (lt, way.cd-is)) ) in
+                  , λ i r lt at_i. absurd (omega only (lt, way.cd-is))
+                  , λ pos r at_r. absurd (omega only (pos, way.cd-is)) ) in
             fit_push known.args.progs.now known.args.funcs.now calls known.if-not-is_native.calls ns nl known.args.acts.old known.args.n.old cb c
               (drop cb calls) known.requires.fit (omega only (known.if-n-len.is, known.len-2.ensures.value)) known.requires.room.1 is long
               known.requires.room.3 fine refl
@@ -80,15 +115,173 @@ launch-returns-clause-fit known is_none =
     let same : length known.args.locals.new ≡ nl = ap (λ l. length l) known.end-locals ∙ known.if-not-is_native.locals-keeps_length in
     rw (known.end-calls, known.end-acts, known.end-n, same) fit
 
+pub rest-loop-m-preserved {𝓁} : rest-loop-m-preserved-goal {𝓁}
+rest-loop-m-preserved known =
+    let inv = known.loop-m.invariant in
+    let m = known.loop-m.m in
+    ( omega only (known.if-m-len.used-keeps_length, inv.0)
+    , λ k b lt at_b. elim known.if-m-len.branch [
+          inl way ↦
+            let cases : (k < m) ⊎ (k ≡ m) = omega only (lt, known.m.is) in
+            elim cases [
+                inl low ↦ ap (λ l. get_elem? l k) way.used-is ∙ at_set_other known.loop-m.used m k way.element-bridges.value.base (λ e. absurd (omega only (e, low)))
+                    ∙ inv.1 k b low at_b
+              | inr same ↦
+                  let at_m : get_elem? known.args.bridges.now m ≡ Some b = subst (λ x. get_elem? known.args.bridges.now x ≡ Some b) same at_b in
+                  let one : b ≡ way.element-bridges.value = grind only (at_m, way.element-bridges.is) in
+                  subst (λ x. get_elem? known.if-m-len.used x ≡ Some b.base) (sym same)
+                    (ap (λ l. get_elem? l m) way.used-is ∙ at_set_same known.loop-m.used m way.element-bridges.value.base (at_bound known.loop-m.used m way.element-used.is)
+                      ∙ ap (λ x. Some x.base) (sym one))
+              ]
+        | inr way ↦
+            let low : k < m = omega only (lt, known.m.is, way.if-m-len.is, known.len-2.ensures.value, at_bound known.args.bridges.now k at_b) in
+            ap (λ l. get_elem? l k) way.used-is ∙ inv.1 k b low at_b
+        ] )
+
+pub carry-returns-clause-sound {𝓁} : carry-returns-clause-sound-goal {𝓁}
+carry-returns-clause-sound known =
+    let progs = known.args.progs.now in
+    let maps = known.args.maps.old in
+    let q = known.element-progs-2.value in
+    let pg = known.element-pages-2.value in
+    let b = known.element-bridges.value in
+    let start = known.element-used.value in
+    let job = known.in-Some.field-0 in
+    let mapped = known.requires.mapped in
+    let lend = known.index-2.ensures.value in
+    let inside : q.map_at + q.map_len ≤ length maps = mapped.1 known.args.to q known.element-progs-2.is in
+    let is : known.borrow-index.new ≡ (take q.map_at (take (q.map_at + q.map_len) maps) ++ known.borrow.new) ++ drop (q.map_at + q.map_len) maps
+          = lend.1 ∙ ap (λ x. (take q.map_at (take known.to_end.result maps) ++ x) ++ drop known.to_end.result maps) known.end-value
+              ∙ ap (λ e. (take q.map_at (take e maps) ++ known.borrow.new) ++ drop e maps) known.to_end.is in
+    let was : known.index-2.result.old ≡ part maps q.map_at q.map_len = lend.0 ∙ ap (λ e. drop q.map_at (take e maps)) known.to_end.is in
+    let len : length known.borrow.new ≡ q.map_len
+          = known.borrow.length ∙ ap (λ l. length l) was ∙ part_length maps q.map_at q.map_len inside in
+    let step : Step known.args.to pg (part maps q.map_at q.map_len) known.args.frames.old known.args.bytes.old known.borrow.new
+            known.borrow-write.new known.borrow-write-2.new
+          = subst (λ l. Step known.args.to pg l known.args.frames.old known.args.bytes.old known.borrow.new known.borrow-write.new known.borrow-write-2.new)
+              was known.write.ensures.step in
+    let short : length known.index-3.result.now ≤ job.total
+          = subst (λ l. length l ≤ job.total) (sym known.index-3.ensures.value) (taken_short known.borrow-collect.new job.total) in
+    let changed : (x : ℕ) → (byte known.borrow.new known.borrow-write-2.new x ≡ byte (part maps q.map_at q.map_len) known.args.bytes.old x)
+            ⊎ InBridge known.args.bridges.now known.args.to x
+          = λ x. let cases : ((x < start) ⊎ (start + length known.index-3.result.now ≤ x)) ⊎ ((b.base ≤ x) × (x < b.top))
+                    = omega only (short, known.if-start-base.is, known.if-start-top.is, known.if-total-top.is) in
+              elim cases [
+                  inl side ↦ inl (known.write.ensures.elsewhere x side ∙ ap (λ l. byte l known.args.bytes.old x) was)
+                | inr in_it ↦ inr (b, known.element-bridges.is, in_it.0, in_it.1)
+                ] in
+    let stepped = moved_step progs known.args.pages.now maps known.borrow-index.new known.args.frames.old known.borrow-write.new
+          known.args.bytes.old known.borrow-write-2.new known.args.to pg q known.borrow.new (InBridge known.args.bridges.now known.args.to)
+          known.requires.sound mapped.2 known.element-progs-2.is known.element-pages-2.is mapped.0 inside is len step changed in
+    rw (known.end-maps, known.end-frames, known.end-bytes) stepped.0
+
+pub carry-returns-clause-moved {𝓁} : carry-returns-clause-moved-goal {𝓁}
+carry-returns-clause-moved known =
+    let progs = known.args.progs.now in
+    let maps = known.args.maps.old in
+    let q = known.element-progs-2.value in
+    let pg = known.element-pages-2.value in
+    let b = known.element-bridges.value in
+    let start = known.element-used.value in
+    let job = known.in-Some.field-0 in
+    let mapped = known.requires.mapped in
+    let lend = known.index-2.ensures.value in
+    let inside : q.map_at + q.map_len ≤ length maps = mapped.1 known.args.to q known.element-progs-2.is in
+    let is : known.borrow-index.new ≡ (take q.map_at (take (q.map_at + q.map_len) maps) ++ known.borrow.new) ++ drop (q.map_at + q.map_len) maps
+          = lend.1 ∙ ap (λ x. (take q.map_at (take known.to_end.result maps) ++ x) ++ drop known.to_end.result maps) known.end-value
+              ∙ ap (λ e. (take q.map_at (take e maps) ++ known.borrow.new) ++ drop e maps) known.to_end.is in
+    let was : known.index-2.result.old ≡ part maps q.map_at q.map_len = lend.0 ∙ ap (λ e. drop q.map_at (take e maps)) known.to_end.is in
+    let len : length known.borrow.new ≡ q.map_len
+          = known.borrow.length ∙ ap (λ l. length l) was ∙ part_length maps q.map_at q.map_len inside in
+    let step : Step known.args.to pg (part maps q.map_at q.map_len) known.args.frames.old known.args.bytes.old known.borrow.new
+            known.borrow-write.new known.borrow-write-2.new
+          = subst (λ l. Step known.args.to pg l known.args.frames.old known.args.bytes.old known.borrow.new known.borrow-write.new known.borrow-write-2.new)
+              was known.write.ensures.step in
+    let short : length known.index-3.result.now ≤ job.total
+          = subst (λ l. length l ≤ job.total) (sym known.index-3.ensures.value) (taken_short known.borrow-collect.new job.total) in
+    let changed : (x : ℕ) → (byte known.borrow.new known.borrow-write-2.new x ≡ byte (part maps q.map_at q.map_len) known.args.bytes.old x)
+            ⊎ InBridge known.args.bridges.now known.args.to x
+          = λ x. let cases : ((x < start) ⊎ (start + length known.index-3.result.now ≤ x)) ⊎ ((b.base ≤ x) × (x < b.top))
+                    = omega only (short, known.if-start-base.is, known.if-start-top.is, known.if-total-top.is) in
+              elim cases [
+                  inl side ↦ inl (known.write.ensures.elsewhere x side ∙ ap (λ l. byte l known.args.bytes.old x) was)
+                | inr in_it ↦ inr (b, known.element-bridges.is, in_it.0, in_it.1)
+                ] in
+    let stepped = moved_step progs known.args.pages.now maps known.borrow-index.new known.args.frames.old known.borrow-write.new
+          known.args.bytes.old known.borrow-write-2.new known.args.to pg q known.borrow.new (InBridge known.args.bridges.now known.args.to)
+          known.requires.sound mapped.2 known.element-progs-2.is known.element-pages-2.is mapped.0 inside is len step changed in
+    rw (known.end-maps, known.end-frames, known.end-bytes) stepped.1
+
+pub hand-returns-clause-sound {𝓁} : hand-returns-clause-sound-goal {𝓁}
+hand-returns-clause-sound known =
+    let progs = known.args.progs.now in
+    let maps = known.args.maps.old in
+    let q = known.element-progs-2.value in
+    let pg = known.element-pages-2.value in
+    let mapped = known.requires.mapped in
+    let lend = known.index-2.ensures.value in
+    let inside : q.map_at + q.map_len ≤ length maps = mapped.1 known.args.to q known.element-progs-2.is in
+    let is : known.borrow-index.new ≡ (take q.map_at (take (q.map_at + q.map_len) maps) ++ known.borrow.new) ++ drop (q.map_at + q.map_len) maps
+          = lend.1 ∙ ap (λ x. (take q.map_at (take known.to_end.result maps) ++ x) ++ drop known.to_end.result maps) known.end-value
+              ∙ ap (λ e. (take q.map_at (take e maps) ++ known.borrow.new) ++ drop e maps) known.to_end.is in
+    let was : known.index-2.result.old ≡ part maps q.map_at q.map_len = lend.0 ∙ ap (λ e. drop q.map_at (take e maps)) known.to_end.is in
+    let len : length known.borrow.new ≡ q.map_len
+          = known.borrow.length ∙ ap (λ l. length l) was ∙ part_length maps q.map_at q.map_len inside in
+    let step : Step known.args.to pg (part maps q.map_at q.map_len) known.args.frames.old known.args.bytes.old known.borrow.new
+            known.borrow-give.new known.borrow-give-2.new
+          = subst (λ l. Step known.args.to pg l known.args.frames.old known.args.bytes.old known.borrow.new known.borrow-give.new known.borrow-give-2.new)
+              was known.give.ensures.step in
+    let changed : (x : ℕ) → (byte known.borrow.new known.borrow-give-2.new x ≡ byte (part maps q.map_at q.map_len) known.args.bytes.old x)
+            ⊎ Named known.args.pieces.now known.args.job known.args.pages.now known.args.to x
+          = λ x. elim (known.give.ensures.bytes x) [
+                  inl s ↦ inl (s.0 ∙ ap (λ l. byte l known.args.bytes.old x) was)
+                | inr ans ↦ inr (pg, known.element-pages-2.is, (ans.0, ans.1, ans.2, ans.3, ans.4, ans.5, ans.6, ans.7))
+                ] in
+    let stepped = moved_step progs known.args.pages.now maps known.borrow-index.new known.args.frames.old known.borrow-give.new
+          known.args.bytes.old known.borrow-give-2.new known.args.to pg q known.borrow.new
+          (Named known.args.pieces.now known.args.job known.args.pages.now known.args.to)
+          known.requires.sound mapped.2 known.element-progs-2.is known.element-pages-2.is mapped.0 inside is len step changed in
+    rw (known.end-maps, known.end-frames, known.end-bytes) stepped.0
+
+pub hand-returns-clause-moved {𝓁} : hand-returns-clause-moved-goal {𝓁}
+hand-returns-clause-moved known =
+    let progs = known.args.progs.now in
+    let maps = known.args.maps.old in
+    let q = known.element-progs-2.value in
+    let pg = known.element-pages-2.value in
+    let mapped = known.requires.mapped in
+    let lend = known.index-2.ensures.value in
+    let inside : q.map_at + q.map_len ≤ length maps = mapped.1 known.args.to q known.element-progs-2.is in
+    let is : known.borrow-index.new ≡ (take q.map_at (take (q.map_at + q.map_len) maps) ++ known.borrow.new) ++ drop (q.map_at + q.map_len) maps
+          = lend.1 ∙ ap (λ x. (take q.map_at (take known.to_end.result maps) ++ x) ++ drop known.to_end.result maps) known.end-value
+              ∙ ap (λ e. (take q.map_at (take e maps) ++ known.borrow.new) ++ drop e maps) known.to_end.is in
+    let was : known.index-2.result.old ≡ part maps q.map_at q.map_len = lend.0 ∙ ap (λ e. drop q.map_at (take e maps)) known.to_end.is in
+    let len : length known.borrow.new ≡ q.map_len
+          = known.borrow.length ∙ ap (λ l. length l) was ∙ part_length maps q.map_at q.map_len inside in
+    let step : Step known.args.to pg (part maps q.map_at q.map_len) known.args.frames.old known.args.bytes.old known.borrow.new
+            known.borrow-give.new known.borrow-give-2.new
+          = subst (λ l. Step known.args.to pg l known.args.frames.old known.args.bytes.old known.borrow.new known.borrow-give.new known.borrow-give-2.new)
+              was known.give.ensures.step in
+    let changed : (x : ℕ) → (byte known.borrow.new known.borrow-give-2.new x ≡ byte (part maps q.map_at q.map_len) known.args.bytes.old x)
+            ⊎ Named known.args.pieces.now known.args.job known.args.pages.now known.args.to x
+          = λ x. elim (known.give.ensures.bytes x) [
+                  inl s ↦ inl (s.0 ∙ ap (λ l. byte l known.args.bytes.old x) was)
+                | inr ans ↦ inr (pg, known.element-pages-2.is, (ans.0, ans.1, ans.2, ans.3, ans.4, ans.5, ans.6, ans.7))
+                ] in
+    let stepped = moved_step progs known.args.pages.now maps known.borrow-index.new known.args.frames.old known.borrow-give.new
+          known.args.bytes.old known.borrow-give-2.new known.args.to pg q known.borrow.new
+          (Named known.args.pieces.now known.args.job known.args.pages.now known.args.to)
+          known.requires.sound mapped.2 known.element-progs-2.is known.element-pages-2.is mapped.0 inside is len step changed in
+    rw (known.end-maps, known.end-frames, known.end-bytes) stepped.1
+
 pub back-in_bounds-progs {𝓁} : back-in_bounds-progs-goal {𝓁}
 back-in_bounds-progs known =
-    let fine = known.requires.good.fit.1 (known.args.n.old - 1 - 1) known.element-acts.value
-          (omega only (known.requires.some, known.if-n-eq1.is)) known.element-acts.is in
-    at_bound known.args.progs.now known.element-acts.value.who fine.1
+    let fine = known.requires.good.fit.1 (known.args.n.old - 1 - 1) known.element-acts-2.value
+          (omega only (known.requires.some, known.if-n-eq1.is)) known.element-acts-2.is in
+    at_bound known.args.progs.now known.element-acts-2.value.who fine.1
 
 pub back-returns-clause-good {𝓁} : back-returns-clause-good-goal {𝓁}
-back-returns-clause-good known = elim known.match-answer.branch [
-      inl way ↦
+back-returns-clause-good known =
         let good = known.requires.good in
         let progs = known.args.progs.now in
         let funcs = known.args.funcs.now in
@@ -97,35 +290,89 @@ back-returns-clause-good known = elim known.match-answer.branch [
         let n = known.args.n.old in
         let ns = length known.args.stack.old in
         let nl = length known.args.locals.now in
-        let caller = known.element-acts.value in
+        let caller = known.element-acts-2.value in
         let t' : Act = record { who = caller.who; func = caller.func; to = caller.to; sb = caller.sb; sp = known.borrow-answer.new;
             cb = caller.cb; cd = caller.cd; lb = caller.lb; h = caller.h; is_service = caller.is_service } in
         let two : 1 < n = omega only (known.requires.some, known.if-n-eq1.is) in
-        let fo = good.fit.1 (n - 1 - 1) caller (omega only (two)) known.element-acts.is in
+        let fo = good.fit.1 (n - 1 - 1) caller (omega only (two)) known.element-acts-2.is in
         let lend = known.index-2.ensures.value in
         let room : length known.borrow.new ≡ ns - caller.sb
               = known.borrow.length ∙ ap (λ l. length l) lend.0 ∙ length-drop caller.sb known.args.stack.old in
         let fine : Fine progs funcs calls ns nl t' =
-              (fo.0, fo.1, omega only (known.answer.ensures.long.1, room, fo.2), fo.3, fo.4, fo.5) in
+              (fo.0, fo.1, omega only (known.answer.ensures.long.1, room, fo.2), fo.3, fo.4, fo.5, fo.6) in
         let fit = fit_top progs funcs calls calls ns nl acts (n - 1) caller t' (drop caller.cb calls)
-              (fit_less progs funcs calls ns nl acts n (n - 1) good.fit (omega only)) (omega only (two)) known.element-acts.is
+              (fit_less progs funcs calls ns nl acts n (n - 1) good.fit (omega only)) (omega only (two)) known.element-acts-2.is
               (sym (take-append-drop caller.cb calls)) refl fine refl in
-        let closed = known.answer.ensures.closed way.in-Some.field-0 way.in-Some.is in
+        let deep_enough : (known.args.depth.old ≡ 0 → ⊥) × (length known.args.path.now < known.args.depth.old → ⊥)
+              = (λ z. absurd (omega only (z, good.linked.0 known.requires.some, two)), λ z. absurd (omega only (z, good.deep))) in
+        let got = is_some known.answer.result
+              (λ none. elim (known.answer.ensures.nothing none).3 [ inl z ↦ deep_enough.0 z | inr z ↦ deep_enough.1 z ]) in
+        let closed = known.answer.ensures.closed got.0 got.1 in
         let made : Good progs funcs known.args.hosts.now known.args.names.now known.args.places.now known.args.functions.now
-              known.args.numbers.now calls ns nl (set acts (n - 1 - 1) t') (n - 1) known.args.path.now known.borrow-answer-2.new = record {
+              known.args.numbers.now calls ns nl (set acts (n - 1 - 1) t') (n - 1) known.args.path.now known.args.depth.new = record {
             fit = fit;
             wait = wait_keep progs known.args.hosts.now ns acts (set acts (n - 1 - 1) t') n (n - 1) good.wait (omega only)
                 (λ k a lt at_k. sym (at_set_other acts (n - 1 - 1) k t' (omega only (lt))) ∙ at_k);
             linked = linked_keep progs known.args.names.now known.args.places.now known.args.functions.now known.args.numbers.now
                 acts (set acts (n - 1 - 1) t') n (n - 1) known.args.path.now known.args.path.now known.args.depth.old
-                known.borrow-answer-2.new good.linked (omega only)
+                known.args.depth.new good.linked (omega only)
                 (λ some. omega only (closed.0, good.linked.0 known.requires.some, some))
-                (alike_top acts (n - 1) caller t' (omega only (two)) known.element-acts.is refl refl refl)
-                (λ k lt. refl) } in
+                (alike_top acts (n - 1) caller t' (omega only (two)) known.element-acts-2.is refl refl refl)
+                (λ k lt. refl);
+            deep = omega only (closed.0, good.deep) } in
         let same : length known.args.stack.new ≡ ns = ap (λ l. length l) known.end-stack ∙ known.borrow-index.length in
-        rw (same, known.end-acts, way.acts-is, way.end-n, way.end-depth) made
-    | inr way ↦ rw (way.stop.ensures.value.0) (good_none _ _ _ _ _ _ _ _ _ _ _ _ _)
-    ]
+        rw (same, known.end-acts, known.end-n) made
+
+
+pub back-returns-then-n-eq1-clause-carrying {𝓁} : back-returns-then-n-eq1-clause-carrying-goal {𝓁}
+back-returns-then-n-eq1-clause-carrying known =
+    let old = known.requires.carrying.0 in
+    rw (known.end-n, known.end-acts, known.end-used)
+      (carrying_none known.args.acts.old known.args.pieces.now known.args.jobs.now known.args.bridges.now known.borrow-rest.new
+        (old.long.0, old.long.1, known.rest.ensures.long ∙ old.long.2)
+        (λ m b lt at_b. known.rest.ensures.all m b (omega only (lt, known.rest.ensures.long)) at_b))
+
+pub back-returns-clause-carrying {𝓁} : back-returns-clause-carrying-goal {𝓁}
+back-returns-clause-carrying known =
+    let old = known.requires.carrying.0 in
+    let n = known.args.n.old in
+    let acts = known.args.acts.old in
+    let used = known.args.used.old in
+    let d = known.element-acts.value in
+    let c = known.element-acts-2.value in
+    let used' = known.if-not-is_running.used in
+    let popped : Carrying acts (n - 1) known.args.pieces.now known.args.jobs.now known.args.bridges.now used'
+          = carrying_pop acts n known.args.pieces.now known.args.jobs.now known.args.bridges.now used used' d old known.requires.some
+              known.element-acts.is
+              (λ m other. elim known.if-not-is_running.branch [
+                  inl way ↦ elim way.if-who-len.branch [
+                      inl w ↦ ap (λ l. get_elem? l m) (way.used-is ∙ w.used-is) ∙ at_set_other used d.who m w.element-bridges.value.base other
+                    | inr w ↦ ap (λ l. get_elem? l m) (way.used-is ∙ w.used-is)
+                    ]
+                | inr way ↦ ap (λ l. get_elem? l m) way.used-is
+                ])
+              (λ k a lt at_a who. elim known.if-not-is_running.branch [
+                  inl way ↦ absurd (known.is_running.ensures.no way.if-not-is_running.is k a lt at_a who)
+                | inr way ↦ ap (λ l. get_elem? l d.who) way.used-is
+                ])
+              (λ none b at_b. elim known.if-not-is_running.branch [
+                  inl way ↦ elim way.if-who-len.branch [
+                      inl w ↦
+                        let one : b ≡ w.element-bridges.value = grind only (at_b, w.element-bridges.is) in
+                        ap (λ l. get_elem? l d.who) (way.used-is ∙ w.used-is)
+                          ∙ at_set_same used d.who w.element-bridges.value.base (at_bound used d.who w.element-used.is)
+                          ∙ ap (λ x. Some x.base) (sym one)
+                    | inr w ↦ absurd (omega only (w.if-who-len.is, way.len.ensures.value, at_bound known.args.bridges.now d.who at_b))
+                    ]
+                | inr way ↦
+                    let its = known.is_running.ensures.yes way.if-not-is_running.is in
+                    absurd (none its.0 its.1 its.2 its.3 its.4)
+                ])
+              known.if-not-is_running.used-keeps_length in
+    rw (known.end-n, known.end-acts, known.end-used)
+      (carrying_top acts (n - 1) known.args.pieces.now known.args.jobs.now known.args.bridges.now used' (n - 1 - 1) c
+        (record { who = c.who; func = c.func; to = c.to; sb = c.sb; sp = known.borrow-answer.new; cb = c.cb; cd = c.cd; lb = c.lb; h = c.h; is_service = c.is_service })
+        popped known.element-acts-2.is refl)
 
 pub out-in_bounds-progs {𝓁} : out-in_bounds-progs-goal {𝓁}
 out-in_bounds-progs known =
@@ -138,8 +385,8 @@ out-in_bounds-value known =
     let p = known.element-progs.value in
     let hosts = known.args.hosts.now in
     let can = known.requires.asks.1 top p known.element-acts.is known.element-progs.is in
-    let is : known.index-given.result.now ≡ part hosts p.hosts_at p.hosts_len
-          = known.index-given.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let is : known.index-host.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index-host.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
     subst (λ l. known.args.h < length l) (sym is) (at_bound (part hosts p.hosts_at p.hosts_len) known.args.h can.1)
 
 pub out-in_bounds-functions {𝓁} : out-in_bounds-functions-goal {𝓁}
@@ -211,11 +458,11 @@ out-launch-requires-clause-fit known =
     let t' : Act = record { who = top.who; func = top.func; to = top.to; sb = top.sb; sp = top.sp; cb = top.cb; cd = top.cd; lb = top.lb;
         h = known.args.h; is_service = top.is_service } in
     let fine : Fine known.args.progs.now known.args.funcs.now calls (length known.args.stack.old) (length known.args.locals.old) t'
-          = (fo.0, fo.1, fo.2, fo.3, fo.4, fo.5) in
+          = (fo.0, fo.1, fo.2, fo.3, fo.4, fo.5, fo.6) in
     let fit = fit_top known.args.progs.now known.args.funcs.now calls calls (length known.args.stack.old) (length known.args.locals.old)
           known.args.acts.old known.args.n.old top t' (drop top.cb calls) good.fit some known.element-acts.is
           (sym (take-append-drop top.cb calls)) refl fine refl in
-    rw (known.borrow-index.length) fit
+    rw (known.borrow-index-in-Go.length ∙ known.borrow-index.length) fit
 
 pub out-launch-requires-clause-room {𝓁} : out-launch-requires-clause-room-goal {𝓁}
 out-launch-requires-clause-room known =
@@ -228,13 +475,13 @@ out-launch-requires-clause-room known =
     let at_top = known.element-acts.is in
     let fo = good.fit.1 (n - 1) top (omega only (some)) at_top in
     let can = known.requires.asks.1 top p at_top known.element-progs.is in
-    let gs_is : known.index-given.result.now ≡ part hosts p.hosts_at p.hosts_len
-          = known.index-given.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let gs_is : known.index-host.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index-host.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
     let same_host : known.element-value.value ≡ can.0
           = grind only (known.element-value.is, ap (λ l. get_elem? l known.args.h) gs_is ∙ can.1) in
     let t' : Act = record { who = top.who; func = top.func; to = top.to; sb = top.sb; sp = top.sp; cb = top.cb; cd = top.cd; lb = top.lb;
         h = known.args.h; is_service = top.is_service } in
-    ( omega only (ap (λ x. x.params) same_host, can.2, fo.2, known.borrow-index.length)
+    ( omega only (ap (λ x. x.params) same_host, can.2, fo.2, known.borrow-index.length, known.borrow-index-in-Go.length, known.begin.is)
     , fo.3
     , elim known.if-cd-gt0.branch [
           inl way ↦
@@ -246,14 +493,252 @@ out-launch-requires-clause-room known =
                   = subst (λ q. get_elem? (part known.args.funcs.now q.funcs_at q.funcs_len) way.element-value-2.value.func ≡ Some way.element-value-3.value)
                       (sym same) (ap (λ l. get_elem? l way.element-value-2.value.func) (sym way.index-f.ensures.value) ∙ way.element-value-3.is) in
             let one : fits.0 ≡ way.element-value-3.value = grind only (fits.1, at_f) in
-            omega only (fits.2, ap (λ x. x.params) one, ap (λ x. x.locals) one, way.used.is, way.used-is, fo.4)
-        | inr way ↦ omega only (way.used-is, fo.4)
+            omega only (fits.2, ap (λ x. x.params) one, ap (λ x. x.locals) one, way.taken.is, way.taken-is, fo.4)
+        | inr way ↦ omega only (way.taken-is, fo.4)
         ]
     , λ k a lt at_k. elim (at_set known.args.acts.old (n - 1) k t' at_k) [
           inl q ↦ omega only (ap (λ x. x.cb) q.1, ap (λ x. x.cd) q.1)
         | inr q ↦ omega only (good.fit.2 k (n - 1) a top (omega only (lt, q.0)) (omega only (some)) q.1 at_top)
         ]
     )
+
+pub out-stop-in-Some-requires {𝓁} : out-stop-in-Some-requires-goal {𝓁}
+out-stop-in-Some-requires known =
+    let good = known.requires.good in
+    let tables = known.requires.tables in
+    let top = known.element-acts.value in
+    let p = known.element-progs.value in
+    let hosts = known.args.hosts.now in
+    let can = known.requires.asks.1 top p known.element-acts.is known.element-progs.is in
+    let hs_is : known.index.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let ns_is : known.index-2.result.now ≡ part known.args.names.now p.hosts_at p.hosts_len
+          = known.index-2.ensures.value ∙ ap (λ e. drop p.hosts_at (take e known.args.names.now)) known.last.is in
+    let at_host : get_elem? known.index.result.now known.args.h ≡ Some can.0 = ap (λ l. get_elem? l known.args.h) hs_is ∙ can.1 in
+    let same_len : length known.index-2.result.now ≡ length known.index.result.now
+          = ap (λ l. length l) ns_is ∙ part_length_same known.args.names.now hosts p.hosts_at p.hosts_len tables.named
+              ∙ sym (ap (λ l. length l) hs_is) in
+    let nm = has_some known.index-2.result.now known.args.h (omega only (at_bound known.index.result.now known.args.h at_host, same_len)) in
+    let went = known.ask-asked.ensures.go known.in-Go.field-0 can.0 nm.0 known.in-Go.is at_host nm.1 in
+    omega only (went.1, went.5, known.borrow-ask-3.length)
+
+pub out-stop-then-n-len-requires {𝓁} : out-stop-then-n-len-requires-goal {𝓁}
+out-stop-then-n-len-requires known =
+    let good = known.requires.good in
+    let tables = known.requires.tables in
+    let top = known.element-acts.value in
+    let p = known.element-progs.value in
+    let n = known.args.n.old in
+    let hosts = known.args.hosts.now in
+    let ns = length known.args.stack.old in
+    let some = known.requires.asks.0 in
+    let at_top = known.element-acts.is in
+    let fo = good.fit.1 (n - 1) top (omega only (some)) at_top in
+    let can = known.requires.asks.1 top p at_top known.element-progs.is in
+    let hs_is : known.index.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let ns_is : known.index-2.result.now ≡ part known.args.names.now p.hosts_at p.hosts_len
+          = known.index-2.ensures.value ∙ ap (λ e. drop p.hosts_at (take e known.args.names.now)) known.last.is in
+    let at_host : get_elem? known.index.result.now known.args.h ≡ Some can.0 = ap (λ l. get_elem? l known.args.h) hs_is ∙ can.1 in
+    let same_len : length known.index-2.result.now ≡ length known.index.result.now
+          = ap (λ l. length l) ns_is ∙ part_length_same known.args.names.now hosts p.hosts_at p.hosts_len tables.named
+              ∙ sym (ap (λ l. length l) hs_is) in
+    let nm = has_some known.index-2.result.now known.args.h (omega only (at_bound known.index.result.now known.args.h at_host, same_len)) in
+    let i = known.in-Go.field-0 in
+    let went = known.ask-asked.ensures.go i can.0 nm.0 known.in-Go.is at_host nm.1 in
+    omega only (went.1, went.5, known.borrow-ask-3.length)
+
+pub out-returns-then-n-len-clause-carrying {𝓁} : out-returns-then-n-len-clause-carrying-goal {𝓁}
+out-returns-then-n-len-clause-carrying known =
+    let old = known.requires.carrying.0 in
+    let stopped = known.stop-then-n-len.ensures in
+    rw (stopped.value.0, known.end-acts, known.end-pieces, known.end-jobs, known.end-used)
+      (carrying_none known.args.acts.old known.args.pieces.old known.args.jobs.old known.args.bridges.now known.borrow-stop-then-n-len.new
+        (old.long.0, old.long.1, stopped.long ∙ old.long.2)
+        (λ m b lt at_b. stopped.all m b (omega only (lt, stopped.long)) at_b))
+
+pub out-in_bounds-kinds_at {𝓁} : out-in_bounds-kinds_at-goal {𝓁}
+out-in_bounds-kinds_at known =
+    let good = known.requires.good in
+    let tables = known.requires.tables in
+    let top = known.element-acts.value in
+    let p = known.element-progs.value in
+    let n = known.args.n.old in
+    let hosts = known.args.hosts.now in
+    let ns = length known.args.stack.old in
+    let some = known.requires.asks.0 in
+    let at_top = known.element-acts.is in
+    let fo = good.fit.1 (n - 1) top (omega only (some)) at_top in
+    let can = known.requires.asks.1 top p at_top known.element-progs.is in
+    let hs_is : known.index.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let ns_is : known.index-2.result.now ≡ part known.args.names.now p.hosts_at p.hosts_len
+          = known.index-2.ensures.value ∙ ap (λ e. drop p.hosts_at (take e known.args.names.now)) known.last.is in
+    let at_host : get_elem? known.index.result.now known.args.h ≡ Some can.0 = ap (λ l. get_elem? l known.args.h) hs_is ∙ can.1 in
+    let same_len : length known.index-2.result.now ≡ length known.index.result.now
+          = ap (λ l. length l) ns_is ∙ part_length_same known.args.names.now hosts p.hosts_at p.hosts_len tables.named
+              ∙ sym (ap (λ l. length l) hs_is) in
+    let nm = has_some known.index-2.result.now known.args.h (omega only (at_bound known.index.result.now known.args.h at_host, same_len)) in
+    let i = known.in-Go.field-0 in
+    let went = known.ask-asked.ensures.go i can.0 nm.0 known.in-Go.is at_host nm.1 in
+    omega only (went.0.inside.0, known.requires.kinded.0)
+
+pub out-overflow_add-carried {𝓁} : out-overflow_add-carried-goal {𝓁}
+out-overflow_add-carried known =
+    let good = known.requires.good in
+    let tables = known.requires.tables in
+    let top = known.element-acts.value in
+    let p = known.element-progs.value in
+    let n = known.args.n.old in
+    let hosts = known.args.hosts.now in
+    let ns = length known.args.stack.old in
+    let some = known.requires.asks.0 in
+    let at_top = known.element-acts.is in
+    let fo = good.fit.1 (n - 1) top (omega only (some)) at_top in
+    let can = known.requires.asks.1 top p at_top known.element-progs.is in
+    let hs_is : known.index.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let ns_is : known.index-2.result.now ≡ part known.args.names.now p.hosts_at p.hosts_len
+          = known.index-2.ensures.value ∙ ap (λ e. drop p.hosts_at (take e known.args.names.now)) known.last.is in
+    let at_host : get_elem? known.index.result.now known.args.h ≡ Some can.0 = ap (λ l. get_elem? l known.args.h) hs_is ∙ can.1 in
+    let same_len : length known.index-2.result.now ≡ length known.index.result.now
+          = ap (λ l. length l) ns_is ∙ part_length_same known.args.names.now hosts p.hosts_at p.hosts_len tables.named
+              ∙ sym (ap (λ l. length l) hs_is) in
+    let nm = has_some known.index-2.result.now known.args.h (omega only (at_bound known.index.result.now known.args.h at_host, same_len)) in
+    let i = known.in-Go.field-0 in
+    let went = known.ask-asked.ensures.go i can.0 nm.0 known.in-Go.is at_host nm.1 in
+    let gs_is : known.index-host.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index-host.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let same_host : known.element-value.value ≡ can.0
+          = grind only (known.element-value.is, ap (λ l. get_elem? l known.args.h) gs_is ∙ can.1) in
+    let given = known.element-value.value.params in
+    let shape = has_some known.args.shapes.now i (omega only (went.0.inside.0, tables.shaped)) in
+    let takes : shape.0.params ≡ given = went.0.args shape.0 shape.1 ∙ ap (λ x. x.params) (sym same_host) in
+    let kinds_fit : known.element-kinds_at.value + given ≤ length known.args.kinds.now
+          = omega only (known.requires.kinded.1 i known.element-kinds_at.value shape.0 known.element-kinds_at.is shape.1, takes) in
+    omega only (kinds_fit, known.ranges.kinds-length)
+
+pub out-index-in-Go-requires {𝓁} : out-index-in-Go-requires-goal {𝓁}
+out-index-in-Go-requires known =
+    let good = known.requires.good in
+    let tables = known.requires.tables in
+    let top = known.element-acts.value in
+    let p = known.element-progs.value in
+    let n = known.args.n.old in
+    let hosts = known.args.hosts.now in
+    let ns = length known.args.stack.old in
+    let some = known.requires.asks.0 in
+    let at_top = known.element-acts.is in
+    let fo = good.fit.1 (n - 1) top (omega only (some)) at_top in
+    let can = known.requires.asks.1 top p at_top known.element-progs.is in
+    let hs_is : known.index.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let ns_is : known.index-2.result.now ≡ part known.args.names.now p.hosts_at p.hosts_len
+          = known.index-2.ensures.value ∙ ap (λ e. drop p.hosts_at (take e known.args.names.now)) known.last.is in
+    let at_host : get_elem? known.index.result.now known.args.h ≡ Some can.0 = ap (λ l. get_elem? l known.args.h) hs_is ∙ can.1 in
+    let same_len : length known.index-2.result.now ≡ length known.index.result.now
+          = ap (λ l. length l) ns_is ∙ part_length_same known.args.names.now hosts p.hosts_at p.hosts_len tables.named
+              ∙ sym (ap (λ l. length l) hs_is) in
+    let nm = has_some known.index-2.result.now known.args.h (omega only (at_bound known.index.result.now known.args.h at_host, same_len)) in
+    let i = known.in-Go.field-0 in
+    let went = known.ask-asked.ensures.go i can.0 nm.0 known.in-Go.is at_host nm.1 in
+    let gs_is : known.index-host.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index-host.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let same_host : known.element-value.value ≡ can.0
+          = grind only (known.element-value.is, ap (λ l. get_elem? l known.args.h) gs_is ∙ can.1) in
+    let given = known.element-value.value.params in
+    let shape = has_some known.args.shapes.now i (omega only (went.0.inside.0, tables.shaped)) in
+    let takes : shape.0.params ≡ given = went.0.args shape.0 shape.1 ∙ ap (λ x. x.params) (sym same_host) in
+    let kinds_fit : known.element-kinds_at.value + given ≤ length known.args.kinds.now
+          = omega only (known.requires.kinded.1 i known.element-kinds_at.value shape.0 known.element-kinds_at.is shape.1, takes) in
+    (omega only, kinds_fit)
+
+pub out-carry-carried-requires-clause-room {𝓁} : out-carry-carried-requires-clause-room-goal {𝓁}
+out-carry-carried-requires-clause-room known =
+    let good = known.requires.good in
+    let tables = known.requires.tables in
+    let top = known.element-acts.value in
+    let p = known.element-progs.value in
+    let n = known.args.n.old in
+    let hosts = known.args.hosts.now in
+    let ns = length known.args.stack.old in
+    let some = known.requires.asks.0 in
+    let at_top = known.element-acts.is in
+    let fo = good.fit.1 (n - 1) top (omega only (some)) at_top in
+    let can = known.requires.asks.1 top p at_top known.element-progs.is in
+    let hs_is : known.index.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let ns_is : known.index-2.result.now ≡ part known.args.names.now p.hosts_at p.hosts_len
+          = known.index-2.ensures.value ∙ ap (λ e. drop p.hosts_at (take e known.args.names.now)) known.last.is in
+    let at_host : get_elem? known.index.result.now known.args.h ≡ Some can.0 = ap (λ l. get_elem? l known.args.h) hs_is ∙ can.1 in
+    let same_len : length known.index-2.result.now ≡ length known.index.result.now
+          = ap (λ l. length l) ns_is ∙ part_length_same known.args.names.now hosts p.hosts_at p.hosts_len tables.named
+              ∙ sym (ap (λ l. length l) hs_is) in
+    let nm = has_some known.index-2.result.now known.args.h (omega only (at_bound known.index.result.now known.args.h at_host, same_len)) in
+    let i = known.in-Go.field-0 in
+    let went = known.ask-asked.ensures.go i can.0 nm.0 known.in-Go.is at_host nm.1 in
+    let gs_is : known.index-host.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index-host.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let same_host : known.element-value.value ≡ can.0
+          = grind only (known.element-value.is, ap (λ l. get_elem? l known.args.h) gs_is ∙ can.1) in
+    let given = known.element-value.value.params in
+    let shape = has_some known.args.shapes.now i (omega only (went.0.inside.0, tables.shaped)) in
+    let takes : shape.0.params ≡ given = went.0.args shape.0 shape.1 ∙ ap (λ x. x.params) (sym same_host) in
+    let kinds_fit : known.element-kinds_at.value + given ≤ length known.args.kinds.now
+          = omega only (known.requires.kinded.1 i known.element-kinds_at.value shape.0 known.element-kinds_at.is shape.1, takes) in
+    let old = known.requires.carrying in
+    let kinds_len : length known.index-in-Go.result.now ≡ given
+          = ap (λ l. length l) known.index-in-Go.ensures.value ∙ part_length known.args.kinds.now known.element-kinds_at.value given kinds_fit in
+    let begin_is : known.begin.result + given ≤ length known.borrow-index.new
+          = omega only (known.begin.is, ap (λ x. x.params) same_host, can.2, fo.2, known.borrow-index.length) in
+    let values_len : length known.index-in-Go-2.result.old ≡ given
+          = ap (λ l. length l) known.index-in-Go-2.ensures.value.0 ∙ part_length known.borrow-index.new known.begin.result given begin_is in
+    let pieces_len : length known.index-in-Go-3.result.old ≡ 4
+          = ap (λ l. length l) known.index-in-Go-3.ensures.value.0
+              ∙ part_length known.args.pieces.old known.slot.result 4
+                  (omega only (known.slot.is, old.0.long.1, known.if-n-len.is, known.len.ensures.value)) in
+    ( at_bound known.args.progs.now top.who known.element-progs.is
+    , kinds_len ∙ sym values_len
+    , pieces_len
+    , old.1 )
+
+pub out-settle-requires {𝓁} : out-settle-requires-goal {𝓁}
+out-settle-requires known =
+    let good = known.requires.good in
+    let tables = known.requires.tables in
+    let top = known.element-acts.value in
+    let p = known.element-progs.value in
+    let n = known.args.n.old in
+    let hosts = known.args.hosts.now in
+    let ns = length known.args.stack.old in
+    let some = known.requires.asks.0 in
+    let at_top = known.element-acts.is in
+    let fo = good.fit.1 (n - 1) top (omega only (some)) at_top in
+    let can = known.requires.asks.1 top p at_top known.element-progs.is in
+    let hs_is : known.index.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let ns_is : known.index-2.result.now ≡ part known.args.names.now p.hosts_at p.hosts_len
+          = known.index-2.ensures.value ∙ ap (λ e. drop p.hosts_at (take e known.args.names.now)) known.last.is in
+    let at_host : get_elem? known.index.result.now known.args.h ≡ Some can.0 = ap (λ l. get_elem? l known.args.h) hs_is ∙ can.1 in
+    let same_len : length known.index-2.result.now ≡ length known.index.result.now
+          = ap (λ l. length l) ns_is ∙ part_length_same known.args.names.now hosts p.hosts_at p.hosts_len tables.named
+              ∙ sym (ap (λ l. length l) hs_is) in
+    let nm = has_some known.index-2.result.now known.args.h (omega only (at_bound known.index.result.now known.args.h at_host, same_len)) in
+    let i = known.in-Go.field-0 in
+    let went = known.ask-asked.ensures.go i can.0 nm.0 known.in-Go.is at_host nm.1 in
+    let gs_is : known.index-host.result.now ≡ part hosts p.hosts_at p.hosts_len
+          = known.index-host.ensures.value ∙ ap (λ e. drop p.hosts_at (take e hosts)) known.last.is in
+    let same_host : known.element-value.value ≡ can.0
+          = grind only (known.element-value.is, ap (λ l. get_elem? l known.args.h) gs_is ∙ can.1) in
+    let given = known.element-value.value.params in
+    let shape = has_some known.args.shapes.now i (omega only (went.0.inside.0, tables.shaped)) in
+    let takes : shape.0.params ≡ given = went.0.args shape.0 shape.1 ∙ ap (λ x. x.params) (sym same_host) in
+    let room : length known.index-in-None.result.old ≡ ns - top.sb
+          = ap (λ l. length l) known.index-in-None.ensures.value.0 ∙ length-drop top.sb known.borrow-index-in-Go.new
+              ∙ ap (λ k. k - top.sb) (known.borrow-index-in-Go.length ∙ known.borrow-index.length) in
+    ( omega only (ap (λ x. x.params) same_host, can.2, went.3)
+    , omega only (went.3, room, fo.2)
+    , λ returns. omega only (went.3, room, ap (λ x. x.params) same_host, can.3 (ap (λ x. x.returns) (sym same_host) ∙ returns)) )
 
 pub out-returns-clause-good {𝓁} : out-returns-clause-good-goal {𝓁}
 out-returns-clause-good known =
@@ -284,7 +769,6 @@ out-returns-clause-good known =
     let ns_is : known.index-2.result.now ≡ part names p.hosts_at p.hosts_len
           = known.index-2.ensures.value ∙ ap (λ e. drop p.hosts_at (take e names)) known.last.is in
     let at_host : get_elem? known.index.result.now known.args.h ≡ Some can.0 = ap (λ l. get_elem? l known.args.h) hs_is ∙ can.1 in
-    let same_stack : length known.args.stack.new ≡ ns = ap (λ l. length l) known.end-stack ∙ known.borrow-index.length in
     elim known.match-asked.branch [
       inl way ↦
         let refused = known.ask-asked.ensures.refused can.0 way.in-Refused.is at_host in
@@ -293,7 +777,7 @@ out-returns-clause-good known =
         let lend = known.index-3.ensures.value in
         let room : length known.borrow.new ≡ ns - top.sb
               = known.borrow.length ∙ ap (λ l. length l) lend.0 ∙ length-drop top.sb known.args.stack.old in
-        let fine : Fine progs funcs calls ns nl t' = (fo.0, fo.1, omega only (known.ask-asked.ensures.long.3, room, fo.2), fo.3, fo.4, fo.5) in
+        let fine : Fine progs funcs calls ns nl t' = (fo.0, fo.1, omega only (known.ask-asked.ensures.long.3, room, fo.2), fo.3, fo.4, fo.5, fo.6) in
         let made : Good progs funcs hosts names places functions numbers calls ns nl (set acts (n - 1) t') n known.borrow-ask-3.new
               known.borrow-ask-4.new = record {
             fit = fit_top progs funcs calls calls ns nl acts n top t' (drop top.cb calls) good.fit some at_top
@@ -302,25 +786,57 @@ out-returns-clause-good known =
                 (λ k a lt at_k. sym (at_set_other acts (n - 1) k t' (omega only (lt))) ∙ at_k);
             linked = linked_keep progs names places functions numbers acts (set acts (n - 1) t') n n path known.borrow-ask-3.new depth
                 known.borrow-ask-4.new good.linked (omega only) (λ more. omega only (refused.1, good.linked.0 some))
-                (alike_top acts n top t' some at_top refl refl refl) (λ k lt. ap (λ l. get_elem? l k) refused.0) } in
+                (alike_top acts n top t' some at_top refl refl refl) (λ k lt. ap (λ l. get_elem? l k) refused.0);
+            deep = omega only (refused.1, good.deep, ap (λ l. length l) refused.0) } in
+        let same_stack : length known.args.stack.new ≡ ns = ap (λ l. length l) (known.end-stack ∙ way.stack-is) ∙ known.borrow-index.length in
         rw (same_stack, known.end-acts, way.acts-is, way.end-n, way.end-depth, known.end-path, known.end-calls, way.calls-is,
             known.end-locals, way.locals-is) made
-    | inr (inl way) ↦ rw (way.stop.ensures.value.0) (good_none _ _ _ _ _ _ _ _ _ _ _ _ _)
-    | inr (inr way) ↦ elim way.match-launch.branch [
+    | inr (inl way) ↦ rw (way.stop.ensures.value.0, way.stop.ensures.value.1) (good_none _ _ _ _ _ _ _ _ _ _ _ _)
+    | inr (inr way) ↦
+        let same_len : length known.index-2.result.now ≡ length known.index.result.now
+              = ap (λ l. length l) ns_is ∙ part_length_same names hosts p.hosts_at p.hosts_len tables.named ∙ sym (ap (λ l. length l) hs_is) in
+        let nm = has_some known.index-2.result.now known.args.h
+              (omega only (at_bound known.index.result.now known.args.h at_host, same_len)) in
+        let i = way.in-Go.field-0 in
+        let went = known.ask-asked.ensures.go i can.0 nm.0 way.in-Go.is at_host nm.1 in
+        let deep_enough : depth < length path = went.5 in
+        elim way.match-carried.branch [
+          inl refused ↦
+            let t' : Act = record { who = top.who; func = top.func; to = top.to; sb = top.sb; sp = refused.borrow-settle.new; cb = top.cb;
+                cd = top.cd; lb = top.lb; h = top.h; is_service = top.is_service } in
+            let room : length refused.borrow-4.new ≡ ns - top.sb
+                  = refused.borrow-4.length ∙ ap (λ l. length l) refused.index-in-None.ensures.value.0
+                      ∙ length-drop top.sb way.borrow-index-in-Go.new
+                      ∙ ap (λ k. k - top.sb) (way.borrow-index-in-Go.length ∙ known.borrow-index.length) in
+            let fine : Fine progs funcs calls ns nl t' = (fo.0, fo.1, omega only (refused.settle.ensures.long.1, room, fo.2), fo.3, fo.4, fo.5, fo.6) in
+            let s = is_some refused.finish.result (λ none. elim (refused.finish.ensures.none none).1 [
+                    inl zero ↦ omega only (zero, went.1)
+                  | inr short ↦ omega only (short, went.1, went.5, known.borrow-ask-3.length)
+                  ]) in
+            let closed : known.args.depth.new ≡ depth = omega only ((refused.finish.ensures.some s.0 s.1).0, went.1) in
+            let made : Good progs funcs hosts names places functions numbers calls ns nl (set acts (n - 1) t') n known.borrow-ask-3.new
+                  depth = record {
+                fit = fit_top progs funcs calls calls ns nl acts n top t' (drop top.cb calls) good.fit some at_top
+                    (sym (take-append-drop top.cb calls)) refl fine refl;
+                wait = wait_keep progs hosts ns acts (set acts (n - 1) t') n n good.wait (omega only)
+                    (λ k a lt at_k. sym (at_set_other acts (n - 1) k t' (omega only (lt))) ∙ at_k);
+                linked = linked_keep progs names places functions numbers acts (set acts (n - 1) t') n n path known.borrow-ask-3.new depth
+                    depth good.linked (omega only) (λ more. good.linked.0 some)
+                    (alike_top acts n top t' some at_top refl refl refl)
+                    (λ k lt. ap (λ l. get_elem? l k) went.2 ∙ at_set_other path depth k (opened top.who i) (λ e. absurd (omega only (e, lt, good.linked.0 some))));
+                deep = omega only (good.deep, known.borrow-ask-3.length) } in
+            let same_stack : length known.args.stack.new ≡ ns
+                  = ap (λ l. length l) (known.end-stack ∙ way.stack-is ∙ refused.stack-is) ∙ refused.borrow-index-in-None.length
+                      ∙ way.borrow-index-in-Go.length ∙ known.borrow-index.length in
+            rw (same_stack, known.end-acts, way.acts-is, refused.acts-is, refused.end-n, closed, known.end-path, known.end-calls, way.calls-is,
+                refused.calls-is, known.end-locals, way.locals-is, refused.locals-is) made
+        | inr carried ↦ elim carried.match-launch.branch [
           inl deep ↦
-            let same_len : length known.index-2.result.now ≡ length known.index.result.now
-                  = ap (λ l. length l) ns_is ∙ part_length_same names hosts p.hosts_at p.hosts_len tables.named ∙ sym (ap (λ l. length l) hs_is) in
-            let nm = has_some known.index-2.result.now known.args.h
-                  (omega only (at_bound known.index.result.now known.args.h at_host, same_len)) in
-            let i = way.in-Go.field-0 in
-            let went = known.ask-asked.ensures.go i can.0 nm.0 way.in-Go.is at_host nm.1 in
             let t1 : Act = record { who = top.who; func = top.func; to = top.to; sb = top.sb; sp = top.sp; cb = top.cb; cd = top.cd;
                 lb = top.lb; h = known.args.h; is_service = top.is_service } in
-            let pushed = way.launch.ensures.pushed deep.in-None.is in
+            let pushed = carried.launch.ensures.pushed deep.in-None-launch.is in
             let c = pushed.0 in
             let room : n < length acts = grind only (lengths, pushed.6) in
-            let deep_enough : depth < length path
-                  = omega only (way.if-depth-len.is, way.len.ensures.value, known.borrow-ask-3.length, went.1) in
             let at_depth : depth ≡ n - 1 = omega only (good.linked.0 some) in
             let opening = opened top.who i in
             let noted : get_elem? known.borrow-ask-3.new (n - 1) ≡ Some opening
@@ -329,21 +845,145 @@ out-returns-clause-good known =
             let link = link_make progs names places functions numbers known.borrow-ask-3.new (n - 1) t1 c way.element-functions.value p nm.0 i
                   noted way.element-functions.is (sym pushed.2) (way.element-numbers.is ∙ ap (λ x. Some x) (sym pushed.3))
                   known.element-progs.is (ap (λ l. get_elem? l known.args.h) (sym ns_is) ∙ nm.1) went.0.reaches pushed.4 in
-            let made : Good progs funcs hosts names places functions numbers way.borrow-launch.new (length known.borrow-index.new)
-                  (length way.borrow-launch-in-Go.new) way.borrow-launch-in-Go-2.new way.borrow-launch-in-Go-3.new
+            let stack_len : length way.borrow-index-in-Go.new ≡ ns = way.borrow-index-in-Go.length ∙ known.borrow-index.length in
+            let made : Good progs funcs hosts names places functions numbers carried.borrow-launch.new (length way.borrow-index-in-Go.new)
+                  (length carried.borrow-launch-in-Some.new) carried.borrow-launch-in-Some-2.new carried.borrow-launch-in-Some-3.new
                   known.borrow-ask-3.new known.borrow-ask-4.new = record {
-                fit = way.launch.ensures.fit deep.in-None.is;
-                wait = rw (known.borrow-index.length, pushed.5)
-                    (wait_push progs hosts ns acts way.borrow-launch-in-Go-2.new n t1 c good.wait some room pushed.1
+                fit = carried.launch.ensures.fit deep.in-None-launch.is;
+                wait = rw (stack_len, pushed.5)
+                    (wait_push progs hosts ns acts carried.borrow-launch-in-Some-2.new n t1 c good.wait some room pushed.1
                       (λ q at_q. let same : q ≡ p = grind only (at_q, known.element-progs.is) in
                           subst (λ x. CanAsk (part hosts x.hosts_at x.hosts_len) known.args.h top.sp (ns - top.sb)) (sym same) can));
                 linked = rw (pushed.5, went.1)
-                    (linked_push progs names places functions numbers acts way.borrow-launch-in-Go-2.new n path known.borrow-ask-3.new
+                    (linked_push progs names places functions numbers acts carried.borrow-launch-in-Some-2.new n path known.borrow-ask-3.new
                       depth top t1 c good.linked some at_top refl refl refl room pushed.1
-                      (went.2 ∙ ap (λ x. set path depth (opened top.who x)) (sym pushed.4)) link) } in
-            rw (known.end-calls, way.calls-is, known.end-stack, known.end-locals, way.locals-is, known.end-acts, way.acts-is,
-                deep.end-n, deep.end-depth, known.end-path) made
-        | inr deep ↦ rw (deep.stop-in-Some.ensures.value.0) (good_none _ _ _ _ _ _ _ _ _ _ _ _ _)
+                      (went.2 ∙ ap (λ x. set path depth (opened top.who x)) (sym pushed.4)) link);
+                deep = omega only (went.1, went.5, known.borrow-ask-3.length) } in
+            rw (known.end-calls, way.calls-is, carried.calls-is, known.end-stack, way.stack-is, carried.stack-is, known.end-locals, way.locals-is,
+                carried.locals-is, known.end-acts, way.acts-is, carried.acts-is, deep.end-n, deep.end-depth, known.end-path) made
+        | inr deep ↦ rw (deep.stop-in-Some.ensures.value.0, deep.stop-in-Some.ensures.value.1) (good_none _ _ _ _ _ _ _ _ _ _ _ _)
+        ]
+        ]
+    ]
+
+pub out-returns-clause-carrying {𝓁} : out-returns-clause-carrying-goal {𝓁}
+out-returns-clause-carrying known =
+    let old = known.requires.carrying.0 in
+    let top = known.element-acts.value in
+    let n = known.args.n.old in
+    let acts = known.args.acts.old in
+    let pieces = known.args.pieces.old in
+    let jobs = known.args.jobs.old in
+    let bridges = known.args.bridges.now in
+    let used = known.args.used.old in
+    let some = known.requires.asks.0 in
+    let at_top = known.element-acts.is in
+    elim known.match-asked.branch [
+      inl way ↦
+        let t' : Act = record { who = top.who; func = top.func; to = top.to; sb = top.sb; sp = known.borrow-ask.new; cb = top.cb;
+            cd = top.cd; lb = top.lb; h = top.h; is_service = top.is_service } in
+        rw (known.end-acts, way.acts-is, way.end-n, known.end-pieces, way.pieces-is, known.end-jobs, way.jobs-is, known.end-used, way.used-is)
+          (carrying_top acts n pieces jobs bridges used (n - 1) top t' old at_top refl)
+    | inr (inl way) ↦
+        let stopped = way.stop.ensures in
+        rw (stopped.value.0, known.end-acts, way.acts-is, known.end-pieces, way.pieces-is, known.end-jobs, way.jobs-is, known.end-used, way.used-is)
+          (carrying_none acts pieces jobs bridges way.borrow-stop.new
+            (old.long.0, old.long.1, stopped.long ∙ old.long.2)
+            (λ m b lt at_b. stopped.all m b (omega only (lt, stopped.long)) at_b))
+    | inr (inr way) ↦
+        let room : n < length acts = omega only (way.if-n-len.is, way.len.ensures.value) in
+        let pieces' = way.borrow-index-in-Go-2.new in
+        let lend = way.index-in-Go-3.ensures.value in
+        let slot_is : pieces' ≡ (take (n * 4) (take (n * 4 + 4) pieces) ++ way.borrow-3.new) ++ drop (n * 4 + 4) pieces
+              = subst (λ s. pieces' ≡ (take s (take (s + 4) pieces) ++ way.borrow-3.new) ++ drop (s + 4) pieces) way.slot.is
+                  (lend.1 ∙ ap (λ x. (take way.slot.result (take (way.slot.result + 4) pieces) ++ x) ++ drop (way.slot.result + 4) pieces) way.end-value-2) in
+        let inside : n * 4 + 4 ≤ length pieces = omega only (room, old.long.1) in
+        let new_len : length way.borrow-3.new ≡ 4
+              = way.borrow-3.length ∙ ap (λ l. length l) lend.0
+                  ∙ subst (λ s. length (drop s (take (s + 4) pieces)) ≡ 4) (sym way.slot.is) (part_length pieces (n * 4) 4 inside) in
+        let slotted : Carrying acts n pieces' jobs bridges used
+              = carrying_slot acts n pieces pieces' jobs bridges used way.borrow-3.new old room new_len slot_is way.borrow-index-in-Go-2.length in
+        let did = way.carry-carried.ensures in
+        elim way.match-carried.branch [
+          inl refused ↦
+            let t' : Act = record { who = top.who; func = top.func; to = top.to; sb = top.sb; sp = refused.borrow-settle.new; cb = top.cb;
+                cd = top.cd; lb = top.lb; h = top.h; is_service = top.is_service } in
+            let same_used : way.borrow-carry-in-Go-3.new ≡ used = did.idle.0 refused.in-None.is in
+            rw (known.end-acts, way.acts-is, refused.acts-is, refused.end-n, known.end-pieces, way.pieces-is, known.end-jobs, way.jobs-is,
+                refused.jobs-is, known.end-used, way.used-is, refused.used-is, same_used)
+              (carrying_top acts n pieces' jobs bridges used (n - 1) top t' slotted at_top refl)
+        | inr carried ↦
+            let j = carried.in-Some.field-0 in
+            let t1 : Act = record { who = top.who; func = top.func; to = top.to; sb = top.sb; sp = top.sp; cb = top.cb; cd = top.cd;
+                lb = top.lb; h = known.args.h; is_service = top.is_service } in
+            let acts1 = set acts (n - 1) t1 in
+            let topped : Carrying acts1 n pieces' jobs bridges used = carrying_top acts n pieces' jobs bridges used (n - 1) top t1 slotted at_top refl in
+            elim carried.match-launch.branch [
+              inl deep ↦
+                let pushed = carried.launch.ensures.pushed deep.in-None-launch.is in
+                let mine : part pieces' (n * 4) 4 ≡ way.borrow-3.new
+                      = ap (λ l. part l (n * 4) 4) slot_is ∙ between_splice pieces way.borrow-3.new (n * 4) 4 inside new_len in
+                let made : Carrying (set acts1 n pushed.0) (n + 1) pieces' (set jobs n j) bridges way.borrow-carry-in-Go-3.new
+                      = carrying_push acts1 n pieces' jobs bridges used way.borrow-carry-in-Go-3.new pushed.0 j way.element-functions.value.owner
+                          topped (omega only (room, length-set acts (n - 1) t1)) pushed.2
+                          (λ placed. subst (λ l. Lined l j.count j.total × (j.total ≤ 16384)) (sym mine) (did.laid j carried.in-Some.is placed))
+                          (λ placed. did.above j carried.in-Some.is placed)
+                          (λ never. did.idle.1 j carried.in-Some.is never) in
+                rw (known.end-acts, way.acts-is, carried.acts-is, pushed.1, deep.end-n, pushed.5, known.end-pieces, way.pieces-is, known.end-jobs,
+                    way.jobs-is, carried.jobs-is, known.end-used, way.used-is, carried.used-is, deep.used-is) made
+            | inr deep ↦
+                let stopped = deep.stop-in-Some.ensures in
+                rw (stopped.value.0, known.end-acts, way.acts-is, carried.acts-is, known.end-pieces, way.pieces-is, known.end-jobs, way.jobs-is,
+                    carried.jobs-is, known.end-used, way.used-is, carried.used-is, deep.used-is)
+                  (carrying_none carried.borrow-launch-in-Some-2.new pieces' (set jobs n j) bridges deep.borrow-stop-in-Some.new
+                    ( omega only (length-set jobs n j, old.long.0, carried.launch.ensures.long.2, length-set acts (n - 1) t1)
+                    , omega only (way.borrow-index-in-Go-2.length, old.long.1, carried.launch.ensures.long.2, length-set acts (n - 1) t1)
+                    , stopped.long ∙ did.long.2 ∙ old.long.2 )
+                    (λ m b lt at_b. stopped.all m b (omega only (lt, stopped.long)) at_b))
+            ]
+        ]
+    ]
+
+pub out-returns-clause-moved {𝓁} : out-returns-clause-moved-goal {𝓁}
+out-returns-clause-moved known =
+    let progs = known.args.progs.now in
+    let pages = known.args.pages.now in
+    let maps = known.args.maps.old in
+    let frames = known.args.frames.old in
+    let bytes = known.args.bytes.old in
+    let n = known.args.n.old in
+    let bridges = known.args.bridges.now in
+    elim known.match-asked.branch [
+      inl way ↦
+        rw (known.end-maps, way.maps-is, known.end-frames, way.frames-is, known.end-bytes, way.bytes-is, way.end-n)
+          (0, moved_none progs 0 pages maps frames bytes (InBridge bridges 0), λ c e at_c. absurd (omega only (e)))
+    | inr (inl way) ↦
+        rw (known.end-maps, way.maps-is, known.end-frames, way.frames-is, known.end-bytes, way.bytes-is, way.stop.ensures.value.0)
+          (0, moved_none progs 0 pages maps frames bytes (InBridge bridges 0), λ c e at_c. absurd (omega only (e)))
+    | inr (inr way) ↦
+        let o = way.element-functions.value.owner in
+        let did = way.carry-carried.ensures in
+        elim way.match-carried.branch [
+          inl refused ↦
+            rw (known.end-maps, way.maps-is, known.end-frames, way.frames-is, known.end-bytes, way.bytes-is, refused.end-n)
+              (o, did.moved, λ c e at_c. absurd (omega only (e)))
+        | inr carried ↦ elim carried.match-launch.branch [
+              inl deep ↦
+                let pushed = carried.launch.ensures.pushed deep.in-None-launch.is in
+                let acts1 = set known.args.acts.old (n - 1) (record { who = known.element-acts.value.who; func = known.element-acts.value.func;
+                    to = known.element-acts.value.to; sb = known.element-acts.value.sb; sp = known.element-acts.value.sp;
+                    cb = known.element-acts.value.cb; cd = known.element-acts.value.cd; lb = known.element-acts.value.lb; h = known.args.h;
+                    is_service = known.element-acts.value.is_service }) in
+                rw (known.end-maps, way.maps-is, known.end-frames, way.frames-is, known.end-bytes, way.bytes-is)
+                  (o, did.moved, λ c e at_c.
+                      let at_new : get_elem? (set acts1 n pushed.0) n ≡ Some c
+                            = ap (λ l. get_elem? l n) (sym (known.end-acts ∙ way.acts-is ∙ carried.acts-is ∙ pushed.1)) ∙ at_c in
+                      let one : c ≡ pushed.0 = grind only (at_new, at_set_same acts1 n pushed.0 pushed.6) in
+                      sym (ap (λ x. x.who) one ∙ pushed.2))
+            | inr deep ↦
+                rw (known.end-maps, way.maps-is, known.end-frames, way.frames-is, known.end-bytes, way.bytes-is, deep.stop-in-Some.ensures.value.0)
+                  (o, did.moved, λ c e at_c. absurd (omega only (e)))
+            ]
         ]
     ]
 
@@ -394,7 +1034,14 @@ turn-prove known =
                 ∙ ap (λ q. part funcs q.funcs_at q.funcs_len) (sym same))
               rooml
               (sym (ap (λ l. drop top.cb l) is ∙ splice_drop calls known.borrow-2.new top.cb inside))
-              refl ran.room.2 ) in
+              refl ran.room.2
+          , λ pos r at_r.
+              let dropped : drop top.cb known.borrow-index-2.new ≡ known.borrow-2.new
+                    = ap (λ l. drop top.cb l) is ∙ splice_drop calls known.borrow-2.new top.cb inside in
+              let pos0 : 0 < top.cd = ran.bottom.0 pos in
+              let r0 = has_some (drop top.cb calls) 0 (omega only (length-drop top.cb calls, fo.3, pos0)) in
+              ran.bottom.1 r0.0 r pos (ap (λ l. get_elem? l 0) lendc.0 ∙ r0.1) (ap (λ l. get_elem? l 0) (sym dropped) ∙ at_r)
+                ∙ fo.6 pos0 r0.0 r0.1 ) in
     let made : Good progs funcs known.args.hosts.now known.args.names.now known.args.places.now known.args.functions.now
           known.args.numbers.now known.borrow-index-2.new ns nl (set acts (n - 1) t') n known.args.path.old known.args.depth.old = record {
         fit = fit_top progs funcs calls known.borrow-index-2.new ns nl acts n top t' known.borrow-2.new good.fit some at_top is
@@ -403,7 +1050,8 @@ turn-prove known =
             (λ k a lt at_k. sym (at_set_other acts (n - 1) k t' (omega only (lt))) ∙ at_k);
         linked = linked_keep progs known.args.names.now known.args.places.now known.args.functions.now known.args.numbers.now
             acts (set acts (n - 1) t') n n known.args.path.old known.args.path.old known.args.depth.old known.args.depth.old
-            good.linked (omega only) good.linked.0 (alike_top acts n top t' some at_top refl refl refl) (λ k lt. refl) } in
+            good.linked (omega only) good.linked.0 (alike_top acts n top t' some at_top refl refl refl) (λ k lt. refl);
+        deep = good.deep } in
     rw (known.borrow-index-3.length, known.borrow-index-4.length) made
 
 pub turn-prove-2 {𝓁} : turn-prove-2-goal {𝓁}
@@ -424,8 +1072,8 @@ turn-prove-2 known =
       known.args.bytes.old known.borrow-run-6.new top.who known.borrow-run.new p known.borrow.new known.requires.sound pools.apart
       known.element-progs.is inside is len known.run-exit.ensures.sound known.run-exit.ensures.apart
 
-pub turn-out-requires-clause-asks {𝓁} : turn-out-requires-clause-asks-goal {𝓁}
-turn-out-requires-clause-asks known =
+pub turn-out-ended-requires-clause-asks {𝓁} : turn-out-ended-requires-clause-asks-goal {𝓁}
+turn-out-ended-requires-clause-asks known =
     let top = known.element-acts.value in
     let p = known.element-progs.value in
     let n = known.args.n.old in
@@ -489,3 +1137,100 @@ turn-prove-4 known m q other at_q =
     ap (λ l. part l q.globals_at q.globals_len) is
       ∙ part_apart globals known.borrow-5.new p.globals_at p.globals_len q.globals_at q.globals_len inside len
           (elim (pools.own m top.who q p other at_q known.element-progs.is) [ inl w ↦ inl w | inr w ↦ inr w ])
+
+-- The newest activation was lent the blocks from its own on. Those below are as they were.
+pub turn-prove-5 {𝓁} : turn-prove-5-goal {𝓁}
+turn-prove-5 known i below =
+    let top = known.element-acts.value in
+    let areas = known.args.areas.old in
+    let fo = known.requires.good.fit.1 (known.args.n.old - 1) top (omega only (known.if-n-eq0.is)) known.element-acts.is in
+    let inside : top.cb * 32 ≤ length areas = omega only (fo.3, known.requires.pools.nested) in
+    ap (λ l. get_elem? l i) known.index-11.ensures.value.1 ∙ splice_low areas known.index-11.result.new (top.cb * 32) i inside below
+
+pub turn-prove-6 {𝓁} : turn-prove-6-goal {𝓁}
+turn-prove-6 known =
+    let top = known.element-acts.value in
+    carrying_top known.args.acts.old known.args.n.old known.args.pieces.old known.args.jobs.old known.args.bridges.now known.args.used.old
+      (known.args.n.old - 1) top
+      (record { who = top.who; func = top.func; to = top.to; sb = top.sb; sp = known.borrow-run-3.new; cb = top.cb;
+            cd = known.borrow-run-2.new; lb = top.lb; h = top.h; is_service = top.is_service })
+      known.requires.carrying.0 known.element-acts.is refl
+
+pub turn-prove-7 {𝓁} : turn-prove-7-goal {𝓁}
+turn-prove-7 known =
+    let top = known.element-acts.value in
+    let me = top.who in
+    let progs = known.args.progs.now in
+    let bridges = known.args.bridges.now in
+    let pages = known.args.pages.old in
+    let pages1 = set pages me known.borrow-run.new in
+    let maps = known.args.maps.old in
+    let frames = known.args.frames.old in
+    let bytes = known.args.bytes.old in
+    let maps1 = known.borrow-index.new in
+    let frames1 = known.borrow-run-5.new in
+    let bytes1 = known.borrow-run-6.new in
+    let n = known.args.n.old in
+    let ran = known.run-exit.ensures.apart in
+    let none : (o : ℕ) → Shifted progs bridges me o pages maps frames bytes pages1 maps1 frames1 bytes1
+            (NamedAt known.args.pieces.old known.args.jobs.old (n - 1) pages o)
+          = λ o. shifted_make progs bridges me o pages pages1 maps maps1 maps1 frames frames1 frames1 bytes bytes1 bytes1
+              (NamedAt known.args.pieces.old known.args.jobs.old (n - 1) pages o)
+              (NamedAt known.args.pieces.old known.args.jobs.old (n - 1) pages o)
+              known.prove-3 ran (moved_none progs o pages1 maps1 frames1 bytes1 (NamedAt known.args.pieces.old known.args.jobs.old (n - 1) pages o))
+              (λ diff x w. inr w) in
+    elim known.match-exit.branch [
+      inl way ↦ (0, rw (way.maps-is, way.frames-is, way.bytes-is) (none 0)
+          , λ c e at_c. absurd (omega only (e, way.n-is)), λ c e more at_c. absurd (omega only (e, way.n-is)))
+    | inr (inl way) ↦ (0, rw (way.maps-is, way.frames-is, way.bytes-is) (none 0)
+          , λ c e at_c. absurd (omega only (e, way.n-is, way.stop.ensures.value.0))
+          , λ c e more at_c. absurd (omega only (e, more, way.n-is, way.stop.ensures.value.0)))
+    | inr (inr (inl way)) ↦
+        let moved = way.back-ended.ensures.moved in
+        let o = moved.0 in
+        (o, rw (way.maps-is, way.frames-is, way.bytes-is)
+          (shifted_make progs bridges me o pages pages1 maps maps1 way.borrow-back-in-Done.new frames frames1 way.borrow-back-in-Done-2.new
+            bytes bytes1 way.borrow-back-in-Done-3.new
+            (NamedAt known.args.pieces.old known.args.jobs.old (n - 1) pages1 o)
+            (NamedAt known.args.pieces.old known.args.jobs.old (n - 1) pages o)
+            known.prove-3 ran moved.1
+            (λ diff x w. inr (w.0, w.1, (w.2.0, sym (at_set_other pages me o known.borrow-run.new diff) ∙ w.2.1, w.2.2))))
+        , λ c e at_c. absurd (omega only (e, way.n-is, way.back-ended.ensures.fewer))
+        , λ c e more at_c. moved.2 c more
+            (at_set_other known.args.acts.old (n - 1) (n - 2) _ (λ same. absurd (omega only (same, more))) ∙ at_c))
+    | inr (inr (inr way)) ↦
+        let moved = way.out-ended.ensures.moved in
+        let o = moved.0 in
+        (o, rw (way.maps-is, way.frames-is, way.bytes-is)
+          (shifted_make progs bridges me o pages pages1 maps maps1 way.borrow-out-in-Out-2.new frames frames1 way.borrow-out-in-Out-3.new
+            bytes bytes1 way.borrow-out-in-Out-4.new
+            (InBridge bridges o)
+            (NamedAt known.args.pieces.old known.args.jobs.old (n - 1) pages o)
+            known.prove-3 ran moved.1
+            (λ diff x w. inl w))
+        , λ c e at_c. moved.2 c (sym way.n-is ∙ e) (ap (λ l. get_elem? l n) (sym way.acts-is) ∙ at_c)
+        , λ c e more at_c. absurd (elim way.out-ended.ensures.more [
+              inl zero ↦ omega only (e, more, way.n-is, zero)
+            | inr same ↦ omega only (e, more, way.n-is, same)
+            ]))
+    ]
+
+pub turn-returns-clause-carrying {𝓁} : turn-returns-clause-carrying-goal {𝓁}
+turn-returns-clause-carrying known =
+    let old = known.requires.carrying in
+    elim known.match-exit.branch [
+      inl way ↦ rw (known.end-acts, way.acts-is, known.end-n, way.n-is, known.end-pieces, way.pieces-is, known.end-jobs, way.jobs-is, known.end-used, way.used-is)
+          known.prove-6
+    | inr (inl way) ↦
+        let stopped = way.stop.ensures in
+        rw (known.end-n, way.n-is, stopped.value.0, known.end-acts, way.acts-is, known.end-pieces, way.pieces-is, known.end-jobs, way.jobs-is, known.end-used, way.used-is)
+          (carrying_none _ known.args.pieces.old known.args.jobs.old known.args.bridges.now way.borrow-stop.new
+            (known.prove-6.long.0, known.prove-6.long.1, stopped.long ∙ old.0.long.2)
+            (λ m b lt at_b. stopped.all m b (omega only (lt, stopped.long)) at_b))
+    | inr (inr (inl way)) ↦
+        rw (known.end-n, way.n-is, known.end-acts, way.acts-is, known.end-pieces, way.pieces-is, known.end-jobs, way.jobs-is, known.end-used, way.used-is)
+          way.back-ended.ensures.carrying
+    | inr (inr (inr way)) ↦
+        rw (known.end-n, way.n-is, known.end-acts, way.acts-is, known.end-pieces, way.pieces-is, known.end-jobs, way.jobs-is, known.end-used, way.used-is)
+          way.out-ended.ensures.carrying
+    ]

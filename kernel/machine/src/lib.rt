@@ -116,6 +116,10 @@ pub fn enter(
     ensures own { (r : _) → result ≡ None → 0 < depth.old → get_elem? calls.old (depth.old - 1) ≡ Some r → r.base ≤ sp.new }
     ensures bounds { (sp.new ≤ sp.old) × (depth.new ≤ length calls.new) × (depth.new ≤ depth.old + 1) }
     ensures long { (length calls.new ≡ length calls.old) × (length locals.new ≡ length locals.old) }
+    ensures entered {
+        result ≡ None → (depth.new ≡ depth.old + 1) × ((r : _) → get_elem? calls.new depth.old ≡ Some r → r.func ≡ which)
+    }
+    ensures kept { (i : ℕ) → i < depth.old → get_elem? calls.new i ≡ get_elem? calls.old i }
 {
     if which >= funcs.len() {
         return Some(Trap::BadFunction);
@@ -293,6 +297,10 @@ pub fn run(
     }
     ensures out { (h : ℕ) → result ≡ types.Exit.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
     ensures steps { left.new ≤ left.old }
+    ensures bottom {
+        (0 < depth.new → 0 < depth.old)
+            × ((r : _) (q : _) → 0 < depth.new → get_elem? calls.old 0 ≡ Some r → get_elem? calls.new 0 ≡ Some q → q.func ≡ r.func)
+    }
 {
     while *depth > 0 {
         let mut now = calls[*depth - 1];

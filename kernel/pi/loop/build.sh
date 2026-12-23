@@ -11,8 +11,8 @@ shift
 tool=${CROSS:-aarch64-linux-gnu-}
 
 "$arm/mir.sh" "$out/mir" call="$k/call/src/lib.rt,clamp,gate,machine,registry,route" \
-    whole="$k/whole/src/lib.rt,call,clamp,gate,machine,memory,registry,route,steps" text="$arm/tests/text.rt" \
-    tied="$here/tied.rt,gate,clamp,registry,memory,steps,machine,route,whole,text" > /dev/null
+    whole="$k/whole/src/lib.rt,bridge,call,clamp,gate,machine,memory,registry,route,steps" text="$arm/tests/text.rt" \
+    tied="$here/tied.rt,bridge,gate,clamp,registry,memory,steps,machine,route,whole,text" > /dev/null
 python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" --root tied::run "$out"/mir/*.mir
 [ -z "${CHANGE:-}" ] || sed -i "$CHANGE" "$out/kernel.c"
 

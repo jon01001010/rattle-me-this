@@ -1,7 +1,8 @@
 // What the image in this folder runs: the kernel's proven loop, `whole/`, on four small modules. A and B call each other by name, C is
-// fenced, and the fourth is native. `run` writes how each run ended as text, the same text as ../../reference/whole.rt prints.
+// fenced, and the fourth is native, and A and B hand each other texts and room to write in. `run` writes how each run ended as text, the same text as ../../reference/whole.rt prints.
 //
 // The loop and everything that it decides with are the proven crates. This file is not proven: it fills the tables and reads the answers.
+use bridge::{Kind, Piece};
 use clamp::{Clamp, Count, Level};
 use gate::{Function, Place};
 use machine::{link, Func, Host, Running};
@@ -10,7 +11,7 @@ use registry::{Module, State};
 use route::{Allow, Open, Refusal, Shape};
 use steps::{Area, Trap};
 use text::Text;
-use whole::{drive, resume, start, turn, Act, Began, Program, Turn};
+use whole::{drive, resume, start, turn, Act, Began, Bridge, Carried, Program, Turn};
 
 const OUT: u32 = 2147483648;
 
@@ -41,6 +42,8 @@ pub struct Pools<'a> {
     pub counts: &'a mut [Count], pub pages: &'a mut [usize], pub maps: &'a mut [Option<usize>], pub frames: &'a mut [Frame],
     pub bytes: &'a mut [u8], pub globals: &'a mut [u32], pub stack: &'a mut [u32], pub calls: &'a mut [Running],
     pub locals: &'a mut [u32], pub areas: &'a mut [Area], pub acts: &'a mut [Act], pub path: &'a mut [Open],
+    pub bridges: &'a mut [Bridge], pub kinds: &'a mut [Kind], pub kinds_at: &'a mut [usize], pub used: &'a mut [usize],
+    pub pieces: &'a mut [Piece], pub jobs: &'a mut [Carried], pub stage: &'a mut [u8],
 }
 
 /// The bytecode of one function, while it is written.
@@ -72,8 +75,8 @@ fn with(body: &mut Body, word: u8, number: u32) {
 struct World<'a> {
     p: Pools<'a>,
     text: Text<'a>,
-    // How much of each table is filled: bytecode, functions, asked functions, modules, map entries, offered functions.
-    code: usize, funcs: usize, hosts: usize, mods: usize, maps: usize, offers: usize,
+    // How much of each table is filled: bytecode, functions, asked functions, modules, map entries, offered functions, kinds.
+    code: usize, funcs: usize, hosts: usize, mods: usize, maps: usize, offers: usize, kinds: usize,
     // Where the module that is being loaded begins in each.
     code_at: usize, funcs_at: usize, hosts_at: usize,
     n: usize, depth: u32, left: usize,
@@ -127,6 +130,10 @@ impl<'a> World<'a> {
         self.p.places[who] = place;
         self.p.counts[who] = Count { second: 0, calls: 0 };
         self.p.pages[who] = 1;
+        // Its bridge is the second quarter of its memory. The native module has none.
+        let bridge = if is_native { Bridge { base: 0, top: 0 } } else { Bridge { base: 16384, top: 32768 } };
+        self.p.bridges[who] = bridge;
+        self.p.used[who] = bridge.base;
         self.mods += 1;
     }
 
@@ -135,7 +142,20 @@ impl<'a> World<'a> {
         self.p.functions[self.offers] = Function { owner, name };
         self.p.shapes[self.offers] = Shape { params, returns, writes: false };
         self.p.numbers[self.offers] = number;
+        self.p.kinds_at[self.offers] = self.kinds;
+        let mut i = 0;
+        while i < params as usize {
+            self.p.kinds[self.kinds + i] = Kind::Plain;
+            i += 1;
+        }
+        self.kinds += params as usize;
         self.offers += 1;
+    }
+
+    // Says what a number of the function that was offered last is: a text, bytes, or room to write in.
+    fn kind(&mut self, argument: usize, kind: Kind) {
+        let at = self.p.kinds_at[self.offers - 1];
+        self.p.kinds[at + argument] = kind;
     }
 
     fn turn(&mut self) -> Turn {
@@ -143,8 +163,10 @@ impl<'a> World<'a> {
             &self.p.code[..self.code], &self.p.ends[..self.code], &self.p.elses[..self.code], &self.p.funcs[..self.funcs],
             &self.p.hosts[..self.hosts], &self.p.names[..self.hosts], &self.p.progs[..self.mods], &self.p.modules[..self.mods],
             &self.p.places[..self.mods], &self.p.functions[..self.offers], &self.p.shapes[..self.offers], &self.p.allowed[..0],
-            &self.p.numbers[..self.offers], &mut self.p.counts[..self.mods], 7, &mut self.p.pages[..self.mods],
-            &mut self.p.maps[..self.maps], self.p.frames, self.p.bytes, &mut self.p.globals[..0], self.p.stack, self.p.calls,
+            &self.p.numbers[..self.offers], &mut self.p.counts[..self.mods], 7, &self.p.bridges[..self.mods],
+            &self.p.kinds[..self.kinds], &self.p.kinds_at[..self.offers], &mut self.p.pages[..self.mods],
+            &mut self.p.maps[..self.maps], self.p.frames, self.p.bytes, &mut self.p.used[..self.mods], self.p.pieces, self.p.jobs,
+            self.p.stage, &mut self.p.globals[..0], self.p.stack, self.p.calls,
             self.p.locals, self.p.areas, self.p.acts, &mut self.n, self.p.path, &mut self.depth, &mut self.left,
         )
     }
@@ -154,8 +176,10 @@ impl<'a> World<'a> {
             &self.p.code[..self.code], &self.p.ends[..self.code], &self.p.elses[..self.code], &self.p.funcs[..self.funcs],
             &self.p.hosts[..self.hosts], &self.p.names[..self.hosts], &self.p.progs[..self.mods], &self.p.modules[..self.mods],
             &self.p.places[..self.mods], &self.p.functions[..self.offers], &self.p.shapes[..self.offers], &self.p.allowed[..0],
-            &self.p.numbers[..self.offers], &mut self.p.counts[..self.mods], 7, &mut self.p.pages[..self.mods],
-            &mut self.p.maps[..self.maps], self.p.frames, self.p.bytes, &mut self.p.globals[..0], self.p.stack, self.p.calls,
+            &self.p.numbers[..self.offers], &mut self.p.counts[..self.mods], 7, &self.p.bridges[..self.mods],
+            &self.p.kinds[..self.kinds], &self.p.kinds_at[..self.offers], &mut self.p.pages[..self.mods],
+            &mut self.p.maps[..self.maps], self.p.frames, self.p.bytes, &mut self.p.used[..self.mods], self.p.pieces, self.p.jobs,
+            self.p.stage, &mut self.p.globals[..0], self.p.stack, self.p.calls,
             self.p.locals, self.p.areas, self.p.acts, &mut self.n, self.p.path, &mut self.depth, &mut self.left,
         )
     }
@@ -181,7 +205,7 @@ impl<'a> World<'a> {
         let mut value: Option<u32> = None;
         match start(
             &self.p.funcs[..self.funcs], &self.p.progs[..self.mods], self.p.stack, self.p.calls, self.p.locals, self.p.acts,
-            &mut self.n, self.depth, who, func, sp,
+            &mut self.n, self.p.jobs, self.depth, who, func, sp,
         ) {
             Began::Yes => {}
             Began::Busy => { kind = b"Busy"; is_over = true; }
@@ -215,12 +239,13 @@ impl<'a> World<'a> {
                     self.text.byte(10);
                     resume(
                         &self.p.funcs[..self.funcs], &self.p.hosts[..self.hosts], &self.p.names[..self.hosts], &self.p.progs[..self.mods],
-                        &self.p.places[..self.mods], &self.p.functions[..self.offers], &self.p.numbers[..self.offers], self.p.stack,
+                        &self.p.places[..self.mods], &self.p.functions[..self.offers], &self.p.numbers[..self.offers],
+                        &self.p.bridges[..self.mods], &self.p.pages[..self.mods], &mut self.p.maps[..self.maps], self.p.frames,
+                        self.p.bytes, &mut self.p.used[..self.mods], self.p.pieces, self.p.jobs, self.p.stage, self.p.stack,
                         self.p.calls, self.p.locals, self.p.acts, &mut self.n, self.p.path, &mut self.depth, None,
                     );
                 }
                 Turn::Idle => { kind = b"Idle"; is_over = true; }
-                Turn::Broken => { kind = b"Broken"; is_over = true; }
             }
         }
         self.text.word(what);
@@ -249,16 +274,18 @@ impl<'a> World<'a> {
 /// Fills the tables, runs the loop on each case, and writes what happened into `out`. It answers with the text's length.
 pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     let mut w = World {
-        p: pools, text: Text { bytes: out, len: 0 }, code: 0, funcs: 0, hosts: 0, mods: 0, maps: 0, offers: 0,
+        p: pools, text: Text { bytes: out, len: 0 }, code: 0, funcs: 0, hosts: 0, mods: 0, maps: 0, offers: 0, kinds: 0,
         code_at: 0, funcs_at: 0, hosts_at: 0, n: 0, depth: 0, left: 0,
     };
-    // The names: 10 b_double, 11 a_inc, 12 b_trap, 13 a_deep, 14 b_deep, 15 print, 16 b_store.
-    // Words: 1 push, 3 get, 10 add, 12 mul, 13 div, 40 load, 41 store, 52 end, 57 call.
+    // The names: 10 b_double, 11 a_inc, 12 b_trap, 13 a_deep, 14 b_deep, 15 print, 16 b_store, 17 b_first, 18 b_fill, 19 b_keep,
+    // 20 a_again, 21 b_big, 22 a_first, 23 b_relay.
+    // Words: 1 push, 3 get, 10 add, 12 mul, 13 div, 40 load, 41 store, 42 load a byte, 52 end, 57 call.
     let (push, get, call) = (1u8, 3u8, 57u8);
 
     // Module 0, A.
     w.begin();
     w.ask(10, 1, true); w.ask(12, 0, true); w.ask(14, 1, true); w.ask(15, 1, false); w.ask(16, 1, false);
+    w.ask(17, 1, true); w.ask(18, 2, false); w.ask(19, 1, true); w.ask(21, 8, true); w.ask(23, 1, true);
     let mut b = body(); // b_double(x) + 1
     with(&mut b, get, 0); with(&mut b, call, OUT); with(&mut b, push, 1); one(&mut b, 10); one(&mut b, 52);
     w.func(1, true, &b);
@@ -282,11 +309,40 @@ pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     let mut b = body(); // b_double(1) + b_double(1)
     with(&mut b, push, 1); with(&mut b, call, OUT); with(&mut b, push, 1); with(&mut b, call, OUT); one(&mut b, 10); one(&mut b, 52);
     w.func(0, true, &b);
+    let mut b = body(); // [64] = "Hi"; b_first([64..])
+    with(&mut b, push, 64); with(&mut b, push, 26952); one(&mut b, 41); with(&mut b, push, 64); with(&mut b, call, OUT + 5); one(&mut b, 52);
+    w.func(0, true, &b);
+    let mut b = body(); // b_fill(room of 4 at 128); [128]
+    with(&mut b, push, 128); with(&mut b, push, 4); with(&mut b, call, OUT + 6); with(&mut b, push, 128); one(&mut b, 40); one(&mut b, 52);
+    w.func(0, true, &b);
+    let mut b = body(); // b_first(a text past the end of A's memory)
+    with(&mut b, push, 70000); with(&mut b, call, OUT + 5); one(&mut b, 52);
+    w.func(0, true, &b);
+    let mut b = body(); // b_keep([64..])
+    with(&mut b, push, 64); with(&mut b, call, OUT + 7); one(&mut b, 52);
+    w.func(0, true, &b);
+    let mut b = body(); // b_first([64..])
+    with(&mut b, push, 64); with(&mut b, call, OUT + 5); one(&mut b, 52);
+    w.func(1, true, &b);
+    let mut b = body(); // b_big(four times 4096 bytes from 0)
+    let mut i = 0;
+    while i < 4 {
+        with(&mut b, push, 0); with(&mut b, push, 4096);
+        i += 1;
+    }
+    with(&mut b, call, OUT + 8); one(&mut b, 52);
+    w.func(0, true, &b);
+    let mut b = body(); // the first byte of a text
+    with(&mut b, get, 0); one(&mut b, 42); one(&mut b, 52);
+    w.func(1, true, &b);
+    let mut b = body(); // b_relay([64..])
+    with(&mut b, push, 64); with(&mut b, call, OUT + 9); one(&mut b, 52);
+    w.func(0, true, &b);
     w.end(false, Place::Domain(1));
 
     // Module 1, B.
     w.begin();
-    w.ask(11, 1, true); w.ask(13, 1, true);
+    w.ask(11, 1, true); w.ask(13, 1, true); w.ask(20, 1, true); w.ask(22, 1, true);
     let mut b = body(); // a_inc(x) * 2
     with(&mut b, get, 0); with(&mut b, call, OUT); with(&mut b, push, 2); one(&mut b, 12); one(&mut b, 52);
     w.func(1, true, &b);
@@ -299,6 +355,22 @@ pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     let mut b = body(); // [16] = x
     with(&mut b, push, 16); with(&mut b, get, 0); one(&mut b, 41); one(&mut b, 52);
     w.func(1, false, &b);
+    let mut b = body(); // the first byte of a text + the second
+    with(&mut b, get, 0); one(&mut b, 42); with(&mut b, get, 0); with(&mut b, push, 1); one(&mut b, 10); one(&mut b, 42); one(&mut b, 10);
+    one(&mut b, 52);
+    w.func(1, true, &b);
+    let mut b = body(); // writes 1, 2, 3, 4 into the room
+    with(&mut b, get, 0); with(&mut b, push, 67305985); one(&mut b, 41); one(&mut b, 52);
+    w.func(2, false, &b);
+    let mut b = body(); // a_again(0) + the first byte of its own text, which has to be there still
+    with(&mut b, push, 0); with(&mut b, call, OUT + 2); with(&mut b, get, 0); one(&mut b, 42); one(&mut b, 10); one(&mut b, 52);
+    w.func(1, true, &b);
+    let mut b = body(); // a_again(0), while its own bytes fill the bridge
+    with(&mut b, push, 0); with(&mut b, call, OUT + 2); one(&mut b, 52);
+    w.func(8, true, &b);
+    let mut b = body(); // a_first(its text from the second byte on)
+    with(&mut b, get, 0); with(&mut b, push, 1); one(&mut b, 10); with(&mut b, call, OUT + 3); one(&mut b, 52);
+    w.func(1, true, &b);
     w.end(false, Place::Domain(1));
 
     // Module 2, C, which nobody has accepted.
@@ -320,6 +392,13 @@ pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     w.offer(1, 14, 2, 1, true);
     w.offer(3, 15, 0, 1, false);
     w.offer(1, 16, 3, 1, false);
+    w.offer(1, 17, 4, 1, true); w.kind(0, Kind::Text);
+    w.offer(1, 18, 5, 2, false); w.kind(0, Kind::Room);
+    w.offer(1, 19, 6, 1, true); w.kind(0, Kind::Text);
+    w.offer(0, 20, 11, 1, true);
+    w.offer(1, 21, 7, 8, true); w.kind(0, Kind::Bytes); w.kind(2, Kind::Bytes); w.kind(4, Kind::Bytes); w.kind(6, Kind::Bytes);
+    w.offer(0, 22, 13, 1, true); w.kind(0, Kind::Text);
+    w.offer(1, 23, 8, 1, true); w.kind(0, Kind::Text);
 
     w.go(b"A calls B, which calls back into A", 0, 0, Some(5), 1000);
     w.go(b"the same with 12 steps at a time", 0, 0, Some(5), 12);
@@ -337,6 +416,31 @@ pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     w.go(b"A asks the native module", 0, 4, Some(42), 1000);
     w.go(b"the native module can't be the first", 3, 0, None, 1000);
     w.go(b"A calls B again, after all that", 0, 0, Some(20), 1000);
+    w.go(b"A hands B a text", 0, 7, None, 1000);
+    let (first, second) = (w.byte(1, 16384), w.byte(1, 16385));
+    w.text.word(b"B's bridge begins with "); w.text.number(first as u64); w.text.word(b" and "); w.text.number(second as u64);
+    w.text.byte(10);
+    w.go(b"A hands B room to write in", 0, 8, None, 1000);
+    w.text.word(b"A has ");
+    let mut i = 0;
+    while i < 4 {
+        let got = w.byte(0, 128 + i);
+        w.text.number(got as u64);
+        if i < 3 {
+            w.text.word(b", ");
+        }
+        i += 1;
+    }
+    w.text.word(b" from 128\n");
+    w.go(b"A hands B a text that is outside A's memory", 0, 9, None, 1000);
+    w.go(b"B, with A's text, calls A, which hands B a text again", 0, 10, None, 1000);
+    let above = w.byte(1, 16387);
+    w.text.word(b"the second text went above the first: B has "); w.text.number(above as u64); w.text.word(b" at 16387\n");
+    w.go(b"the same, with B's bridge full of the first call's bytes", 0, 12, None, 1000);
+    w.go(b"B hands A's text on to A", 0, 14, None, 1000);
+    let first = w.byte(0, 16384);
+    w.text.word(b"A's bridge begins with "); w.text.number(first as u64); w.text.byte(10);
+    w.go(b"A hands B a text again, after all that", 0, 7, None, 1000);
     w.left = 1000;
     match w.drive() {
         Turn::Idle => w.text.word(b"and then nothing runs\n"),

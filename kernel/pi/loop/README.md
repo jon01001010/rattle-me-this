@@ -1,7 +1,7 @@
 # The kernel's loop on the Pi 3B+
 
 An image for the Pi 3B+ that runs the proven loop, `whole/`, with all that it decides through: the gate, the clamps, the routing, the
-interpreter and the modules' memory. They get to ARM64 through C, as [../../arm](../../arm/README.md) says. **The crates' Rattle source
+interpreter, the bridge and the modules' memory. They get to ARM64 through C, as [../../arm](../../arm/README.md) says. **The crates' Rattle source
 is proven, and the image is not:** the translator, gcc, the startup code and `tied.rt` are unproven.
 
 It has only been run in QEMU's model of the Pi 3B, never on a real Pi.
@@ -19,6 +19,9 @@ no numbers itself and starts no interpreter: `whole::start`, `turn`, `resume` an
 - A and B call each other without end: it stops at 32 deep.
 - A calls a function of the native module: the loop hands it out, and takes the answer back.
 - Then A calls B again, and it works as at first.
+- A hands B a text, and B reads it in its own bridge. A hands B room, and B's four bytes arrive in A.
+- A text outside A's memory is refused: A gets -1 and goes on.
+- B, with A's text, calls A, which hands B another text: the second lies above the first. With B's bridge full, that call gets -1.
 
 The text goes down the mini UART, and the image compares it with `expected.txt`. The last line is `PASS` or `FAIL`, and the green light
 shows the same as in [..](../README.md). `expected.txt` is what the same `tied.rt` prints when Rattle's own compiler builds it for
@@ -47,7 +50,6 @@ x86-64, and the same as `../../reference/whole.txt`.
 
 ## What it leaves out
 
-- Only plain numbers go across a call. `bridge` isn't in the loop yet.
 - The modules' bytecode is written by `tied.rt`. Nothing is loaded from a card, and nothing is parsed.
 - The native module's function does nothing but give the number back to the text.
 - One core, at EL1, with the MMU and caches off, no interrupts and no timer.

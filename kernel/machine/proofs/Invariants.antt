@@ -29,6 +29,8 @@ run = record {
     × (length now.stack.old ≡ length now.args.stack.old) × (length now.locals.old ≡ length now.args.locals.old)
     × (length now.globals.old ≡ length now.args.globals.old) × (length now.areas.old ≡ length now.args.areas.old)
     × (length now.calls.old ≡ length now.args.calls.old) × (length now.map.old ≡ length now.args.map.old)
-    × (length now.frames.old ≡ length now.args.frames.old) × (now.left.old ≤ now.args.left.old);
+    × (length now.frames.old ≡ length now.args.frames.old) × (now.left.old ≤ now.args.left.old)
+    × (0 < now.depth.old → 0 < now.args.depth.old)
+    × ((r q : _) → 0 < now.depth.old → get_elem? now.args.calls.old 0 ≡ Some r → get_elem? now.calls.old 0 ≡ Some q → q.func ≡ r.func);
   loop-depth-measure = λ now. now.left * 2 + now.depth;
 }

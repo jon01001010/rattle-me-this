@@ -1,5 +1,7 @@
 // The loop of `whole/`, on four small modules: A and B call each other by name, C is fenced, and the fourth is native.
+// A and B also hand each other texts and room to write in, which the loop carries through their bridges.
 // It prints how each run ended. `whole.txt` has what it should print.
+use bridge::{Kind, Piece};
 use clamp::{Clamp, Count, Level};
 use gate::{Function, Place};
 use machine::{link, Func, Host, Running};
@@ -7,7 +9,7 @@ use memory::{read_byte, Frame};
 use registry::{Module, State};
 use route::{Allow, Open, Refusal, Shape};
 use steps::{Area, Trap};
-use whole::{drive, resume, start, turn, Act, Began, Program, Turn};
+use whole::{drive, resume, start, turn, Act, Began, Bridge, Carried, Program, Turn};
 
 const OUT: u32 = 2147483648;
 
@@ -36,6 +38,7 @@ struct World {
     counts: Vec<Count>, pages: Vec<usize>, maps: Vec<Option<usize>>, frames: Vec<Frame>, bytes: Vec<u8>, globals: Vec<u32>,
     stack: Vec<u32>, calls: Vec<Running>, locals: Vec<u32>, areas: Vec<Area>, acts: Vec<Act>, n: usize, path: Vec<Open>, depth: u32,
     left: usize,
+    bridges: Vec<Bridge>, kinds: Vec<Kind>, kinds_at: Vec<usize>, used: Vec<usize>, pieces: Vec<Piece>, jobs: Vec<Carried>, stage: Vec<u8>,
 }
 
 impl World {
@@ -80,6 +83,10 @@ impl World {
         self.places.push(place);
         self.counts.push(Count { second: 0, calls: 0 });
         self.pages.push(1);
+        // Its bridge is the second quarter of its memory. The native module has none.
+        let bridge = if is_native { Bridge { base: 0, top: 0 } } else { Bridge { base: 16384, top: 32768 } };
+        self.bridges.push(bridge);
+        self.used.push(bridge.base);
     }
 
     // Registers function `number` of module `owner` under a name.
@@ -87,13 +94,24 @@ impl World {
         self.functions.push(Function { owner, name });
         self.shapes.push(Shape { params, returns, writes: false });
         self.numbers.push(number);
+        self.kinds_at.push(self.kinds.len());
+        for _ in 0..params {
+            self.kinds.push(Kind::Plain);
+        }
+    }
+
+    // Says what a number of the function that was offered last is: a text, bytes, or room to write in.
+    fn kind(&mut self, argument: usize, kind: Kind) {
+        let at = self.kinds_at[self.kinds_at.len() - 1];
+        self.kinds[at + argument] = kind;
     }
 
     fn turn(&mut self) -> Turn {
         turn(
             &self.code, &self.ends, &self.elses, &self.funcs, &self.hosts, &self.names, &self.progs, &self.modules, &self.places,
-            &self.functions, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &mut self.pages, &mut self.maps,
-            &mut self.frames, &mut self.bytes, &mut self.globals, &mut self.stack, &mut self.calls, &mut self.locals, &mut self.areas,
+            &self.functions, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &self.bridges, &self.kinds, &self.kinds_at,
+            &mut self.pages, &mut self.maps, &mut self.frames, &mut self.bytes, &mut self.used, &mut self.pieces, &mut self.jobs, &mut self.stage,
+            &mut self.globals, &mut self.stack, &mut self.calls, &mut self.locals, &mut self.areas,
             &mut self.acts, &mut self.n, &mut self.path, &mut self.depth, &mut self.left,
         )
     }
@@ -101,8 +119,9 @@ impl World {
     fn drive(&mut self) -> Turn {
         drive(
             &self.code, &self.ends, &self.elses, &self.funcs, &self.hosts, &self.names, &self.progs, &self.modules, &self.places,
-            &self.functions, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &mut self.pages, &mut self.maps,
-            &mut self.frames, &mut self.bytes, &mut self.globals, &mut self.stack, &mut self.calls, &mut self.locals, &mut self.areas,
+            &self.functions, &self.shapes, &self.allowed, &self.numbers, &mut self.counts, 7, &self.bridges, &self.kinds, &self.kinds_at,
+            &mut self.pages, &mut self.maps, &mut self.frames, &mut self.bytes, &mut self.used, &mut self.pieces, &mut self.jobs, &mut self.stage,
+            &mut self.globals, &mut self.stack, &mut self.calls, &mut self.locals, &mut self.areas,
             &mut self.acts, &mut self.n, &mut self.path, &mut self.depth, &mut self.left,
         )
     }
@@ -123,7 +142,7 @@ impl World {
         let mut most = 0;
         let mut turns = 0;
         let mut end = String::new();
-        match start(&self.funcs, &self.progs, &self.stack, &mut self.calls, &mut self.locals, &mut self.acts, &mut self.n, self.depth, who, func, sp) {
+        match start(&self.funcs, &self.progs, &self.stack, &mut self.calls, &mut self.locals, &mut self.acts, &mut self.n, &mut self.jobs, self.depth, who, func, sp) {
             Began::Yes => {}
             Began::Busy => end = "Busy".to_string(),
             Began::Bad => end = "Bad".to_string(),
@@ -148,12 +167,12 @@ impl World {
                     let top = self.acts[self.n - 1];
                     println!("{}: asks native function {} with {}", what, function, self.stack[top.sb]);
                     resume(
-                        &self.funcs, &self.hosts, &self.names, &self.progs, &self.places, &self.functions, &self.numbers, &mut self.stack,
-                        &self.calls, &self.locals, &mut self.acts, &mut self.n, &self.path, &mut self.depth, None,
+                        &self.funcs, &self.hosts, &self.names, &self.progs, &self.places, &self.functions, &self.numbers, &self.bridges,
+                        &self.pages, &mut self.maps, &mut self.frames, &mut self.bytes, &mut self.used, &self.pieces, &self.jobs,
+                        &mut self.stage, &mut self.stack, &self.calls, &self.locals, &mut self.acts, &mut self.n, &self.path, &mut self.depth, None,
                     );
                 }
                 Turn::Idle => end = "Idle".to_string(),
-                Turn::Broken => end = "Broken".to_string(),
             }
         }
         println!("{}: {}, at most {} activations, {} left and {} calls open, {} turns", what, end, most, self.n, self.depth, turns);
@@ -169,9 +188,13 @@ fn main() {
         locals: vec![0u32; 4096], areas: vec![Area { again: false, start: 0, end: 0 }; 256 * 32],
         acts: vec![Act { who: 0, func: 0, to: 0, sb: 0, sp: 0, cb: 0, cd: 0, lb: 0, h: 0, is_service: false }; 40], n: 0,
         path: vec![Open { caller: 0, function: 0 }; 32], depth: 0, left: 0,
+        bridges: Vec::new(), kinds: Vec::new(), kinds_at: Vec::new(), used: Vec::new(),
+        pieces: vec![Piece { argument: 0, kind: Kind::Plain, from: 0, len: 0, is_whole: false, offset: 0 }; 40 * 4],
+        jobs: vec![Carried { count: 0, total: 0, start: 0, is_placed: false }; 40], stage: vec![0u8; 16384],
     };
-    // The names: 10 b_double, 11 a_inc, 12 b_trap, 13 a_deep, 14 b_deep, 15 print, 16 b_store.
-    // Words: 1 push, 3 get, 10 add, 12 mul, 13 div, 40 load, 41 store, 52 end, 57 call.
+    // The names: 10 b_double, 11 a_inc, 12 b_trap, 13 a_deep, 14 b_deep, 15 print, 16 b_store, 17 b_first, 18 b_fill, 19 b_keep,
+    // 20 a_again, 21 b_big, 22 a_first, 23 b_relay.
+    // Words: 1 push, 3 get, 10 add, 12 mul, 13 div, 40 load, 41 store, 42 load a byte, 52 end, 57 call.
     let (push, get, call) = (1u8, 3u8, 57u8);
 
     // Module 0, A.
@@ -192,9 +215,37 @@ fn main() {
     let mut a_budget = Vec::new(); // b_double(1) + b_double(1)
     World::with(&mut a_budget, push, 1); World::with(&mut a_budget, call, OUT); World::with(&mut a_budget, push, 1);
     World::with(&mut a_budget, call, OUT); a_budget.push(10); a_budget.push(52);
+    let mut a_text = Vec::new(); // [64] = "Hi"; b_first([64..])
+    World::with(&mut a_text, push, 64); World::with(&mut a_text, push, 26952); a_text.push(41);
+    World::with(&mut a_text, push, 64); World::with(&mut a_text, call, OUT + 5); a_text.push(52);
+    let mut a_out = Vec::new(); // b_fill(room of 4 at 128); [128]
+    World::with(&mut a_out, push, 128); World::with(&mut a_out, push, 4); World::with(&mut a_out, call, OUT + 6);
+    World::with(&mut a_out, push, 128); a_out.push(40); a_out.push(52);
+    let mut a_far = Vec::new(); // b_first(a text past the end of A's memory)
+    World::with(&mut a_far, push, 70000); World::with(&mut a_far, call, OUT + 5); a_far.push(52);
+    let mut a_nest = Vec::new(); // b_keep([64..])
+    World::with(&mut a_nest, push, 64); World::with(&mut a_nest, call, OUT + 7); a_nest.push(52);
+    let mut a_again = Vec::new(); // b_first([64..])
+    World::with(&mut a_again, push, 64); World::with(&mut a_again, call, OUT + 5); a_again.push(52);
+    let mut a_big = Vec::new(); // b_big(four times 4096 bytes from 0)
+    for _ in 0..4 {
+        World::with(&mut a_big, push, 0); World::with(&mut a_big, push, 4096);
+    }
+    World::with(&mut a_big, call, OUT + 8); a_big.push(52);
+    let mut a_first = Vec::new(); // the first byte of a text
+    World::with(&mut a_first, get, 0); a_first.push(42); a_first.push(52);
+    let mut a_relay = Vec::new(); // b_relay([64..])
+    World::with(&mut a_relay, push, 64); World::with(&mut a_relay, call, OUT + 9); a_relay.push(52);
     w.load(
-        vec![(10, 1, true), (12, 0, true), (14, 1, true), (15, 1, false), (16, 1, false)],
-        vec![(1, true, a_main), (1, true, a_inc), (0, true, a_trapcall), (1, true, a_deep), (1, true, a_print), (1, true, a_mem), (0, true, a_budget)],
+        vec![
+            (10, 1, true), (12, 0, true), (14, 1, true), (15, 1, false), (16, 1, false), (17, 1, true), (18, 2, false), (19, 1, true),
+            (21, 8, true), (23, 1, true),
+        ],
+        vec![
+            (1, true, a_main), (1, true, a_inc), (0, true, a_trapcall), (1, true, a_deep), (1, true, a_print), (1, true, a_mem),
+            (0, true, a_budget), (0, true, a_text), (0, true, a_out), (0, true, a_far), (0, true, a_nest), (1, true, a_again),
+            (0, true, a_big), (1, true, a_first), (0, true, a_relay),
+        ],
         false, Place::Domain(1),
     );
 
@@ -207,9 +258,25 @@ fn main() {
     World::with(&mut b_deep, get, 0); World::with(&mut b_deep, call, OUT + 1); b_deep.push(52);
     let mut b_store = Vec::new(); // [16] = x
     World::with(&mut b_store, push, 16); World::with(&mut b_store, get, 0); b_store.push(41); b_store.push(52);
+    let mut b_first = Vec::new(); // the first byte of a text + the second
+    World::with(&mut b_first, get, 0); b_first.push(42); World::with(&mut b_first, get, 0); World::with(&mut b_first, push, 1);
+    b_first.push(10); b_first.push(42); b_first.push(10); b_first.push(52);
+    let mut b_fill = Vec::new(); // writes 1, 2, 3, 4 into the room
+    World::with(&mut b_fill, get, 0); World::with(&mut b_fill, push, 67305985); b_fill.push(41); b_fill.push(52);
+    let mut b_keep = Vec::new(); // a_again(0) + the first byte of its own text, which has to be there still
+    World::with(&mut b_keep, push, 0); World::with(&mut b_keep, call, OUT + 2); World::with(&mut b_keep, get, 0); b_keep.push(42);
+    b_keep.push(10); b_keep.push(52);
+    let mut b_big = Vec::new(); // a_again(0), while its own bytes fill the bridge
+    World::with(&mut b_big, push, 0); World::with(&mut b_big, call, OUT + 2); b_big.push(52);
+    let mut b_relay = Vec::new(); // a_first(its text from the second byte on)
+    World::with(&mut b_relay, get, 0); World::with(&mut b_relay, push, 1); b_relay.push(10); World::with(&mut b_relay, call, OUT + 3);
+    b_relay.push(52);
     w.load(
-        vec![(11, 1, true), (13, 1, true)],
-        vec![(1, true, b_double), (0, true, b_trap), (1, true, b_deep), (1, false, b_store)],
+        vec![(11, 1, true), (13, 1, true), (20, 1, true), (22, 1, true)],
+        vec![
+            (1, true, b_double), (0, true, b_trap), (1, true, b_deep), (1, false, b_store), (1, true, b_first), (2, false, b_fill),
+            (1, true, b_keep), (8, true, b_big), (1, true, b_relay),
+        ],
         false, Place::Domain(1),
     );
 
@@ -228,6 +295,13 @@ fn main() {
     w.offer(1, 14, 2, 1, true);
     w.offer(3, 15, 0, 1, false);
     w.offer(1, 16, 3, 1, false);
+    w.offer(1, 17, 4, 1, true); w.kind(0, Kind::Text);
+    w.offer(1, 18, 5, 2, false); w.kind(0, Kind::Room);
+    w.offer(1, 19, 6, 1, true); w.kind(0, Kind::Text);
+    w.offer(0, 20, 11, 1, true);
+    w.offer(1, 21, 7, 8, true); w.kind(0, Kind::Bytes); w.kind(2, Kind::Bytes); w.kind(4, Kind::Bytes); w.kind(6, Kind::Bytes);
+    w.offer(0, 22, 13, 1, true); w.kind(0, Kind::Text);
+    w.offer(1, 23, 8, 1, true); w.kind(0, Kind::Text);
 
     w.go("A calls B, which calls back into A", 0, 0, Some(5), 1000);
     w.go("the same with 12 steps at a time", 0, 0, Some(5), 12);
@@ -243,6 +317,17 @@ fn main() {
     w.go("A asks the native module", 0, 4, Some(42), 1000);
     w.go("the native module can't be the first", 3, 0, None, 1000);
     w.go("A calls B again, after all that", 0, 0, Some(20), 1000);
+    w.go("A hands B a text", 0, 7, None, 1000);
+    println!("B's bridge begins with {} and {}", w.byte(1, 16384), w.byte(1, 16385));
+    w.go("A hands B room to write in", 0, 8, None, 1000);
+    println!("A has {}, {}, {}, {} from 128", w.byte(0, 128), w.byte(0, 129), w.byte(0, 130), w.byte(0, 131));
+    w.go("A hands B a text that is outside A's memory", 0, 9, None, 1000);
+    w.go("B, with A's text, calls A, which hands B a text again", 0, 10, None, 1000);
+    println!("the second text went above the first: B has {} at 16387", w.byte(1, 16387));
+    w.go("the same, with B's bridge full of the first call's bytes", 0, 12, None, 1000);
+    w.go("B hands A's text on to A", 0, 14, None, 1000);
+    println!("A's bridge begins with {}", w.byte(0, 16384));
+    w.go("A hands B a text again, after all that", 0, 7, None, 1000);
     w.left = 1000;
     match w.drive() {
         Turn::Idle => println!("and then nothing runs"),

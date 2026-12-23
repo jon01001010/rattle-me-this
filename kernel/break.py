@@ -196,6 +196,9 @@ FAULTS = {"gate": [
     ("the blocks of all functions in one", "let first = (*depth - 1) * NEST;", "let first = *depth * NEST;"),
     ("the locals of the next function", "&mut locals[mine..mine + own]", "&mut locals[mine + own..mine + own + own]"),
     ("another function goes on", "calls[*depth - 1] = now;", "calls[*depth - 1] = Running { func: now.func + 1, ..now };"),
+    ("another function begins than the one asked for", "calls[*depth] = Running { func: which, at: 0,", "calls[*depth] = Running { func: 0, at: 0,"),
+    ("beginning a function changes the one that called it", "    calls[*depth] = Running { func: which,", "    if *depth > 0 { calls[*depth - 1].func = which; }\n    calls[*depth] = Running { func: which,"),
+    ("the lowest function becomes another", "calls[*depth - 1] = now;", "calls[*depth - 1] = now; calls[0].func = 0;"),
 ], "route": [
     ("nothing changed", None, None),
     ("a call goes out without the lookup", "    let i = match find(places, functions, caller, name) {\n        Found::One(i) => i,", "    let i = match find(places, functions, caller, name) {\n        Found::One(i) => i + 1 - 1,\n        Found::Nothing if functions.len() > 0 => 0,"),
