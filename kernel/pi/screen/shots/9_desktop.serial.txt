@@ -1,0 +1,89 @@
+
+screen: boots
+framebuffer 1024x768
+module 1 cas10: 3394 bytes built, 11 functions, 22 calls, 2 names asked, 0 globals, 3 pieces of data, 1 pages, bridge 40992 to 65536
+module 2 register: 922 bytes built, 2 functions, 8 calls, 6 names asked, 0 globals, 1 pieces of data, 1 pages, bridge 40976 to 65536
+module 3 button: 3192 bytes built, 10 functions, 37 calls, 5 names asked, 0 globals, 15 pieces of data, 1 pages, bridge 41136 to 65536
+module 4 pointer: 537 bytes built, 1 functions, 4 calls, 3 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41008 to 65536
+module 5 scroller: 13562 bytes built, 40 functions, 279 calls, 7 names asked, 0 globals, 13 pieces of data, 1 pages, bridge 41088 to 65536
+module 6 field: 3084 bytes built, 6 functions, 20 calls, 1 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41008 to 65536
+module 7 list: 866 bytes built, 2 functions, 3 calls, 1 names asked, 0 globals, 3 pieces of data, 1 pages, bridge 40976 to 65536
+module 8 progress: 2373 bytes built, 7 functions, 25 calls, 4 names asked, 0 globals, 6 pieces of data, 1 pages, bridge 41024 to 65536
+module 9 confirm: 2011 bytes built, 7 functions, 17 calls, 2 names asked, 0 globals, 9 pieces of data, 1 pages, bridge 41024 to 65536
+module 10 frame: 20678 bytes built, 47 functions, 203 calls, 16 names asked, 0 globals, 39 pieces of data, 2 pages, bridge 106912 to 131072
+module 11 icon: 7579 bytes built, 22 functions, 139 calls, 11 names asked, 1 globals, 15 pieces of data, 1 pages, bridge 41136 to 65536
+module 12 wallpaper: 2775 bytes built, 6 functions, 29 calls, 9 names asked, 0 globals, 8 pieces of data, 1 pages, bridge 41024 to 65536
+module 13 taskbar: 13442 bytes built, 37 functions, 187 calls, 17 names asked, 0 globals, 30 pieces of data, 1 pages, bridge 41296 to 65536
+module 14 winedit: 51109 bytes built, 86 functions, 460 calls, 27 names asked, 19 globals, 78 pieces of data, 3 pages, bridge 172912 to 196608
+module 15 desktop: 67738 bytes built, 158 functions, 1027 calls, 35 names asked, 0 globals, 159 pieces of data, 7 pages, bridge 436000 to 458752
+module 16 clock: 2802 bytes built, 9 functions, 25 calls, 5 names asked, 0 globals, 6 pieces of data, 1 pages, bridge 41056 to 65536
+module 17 sysinfo: 9630 bytes built, 12 functions, 147 calls, 17 names asked, 0 globals, 45 pieces of data, 1 pages, bridge 41344 to 65536
+module 18 terminal: 35247 bytes built, 65 functions, 513 calls, 40 names asked, 0 globals, 156 pieces of data, 6 pages, bridge 372496 to 393216
+module 19 todo: 1273 bytes built, 2 functions, 7 calls, 4 names asked, 0 globals, 5 pieces of data, 1 pages, bridge 41024 to 65536
+module 20 launcher: 4422 bytes built, 13 functions, 49 calls, 9 names asked, 0 globals, 18 pieces of data, 1 pages, bridge 41152 to 65536
+module 21 openlist: 3555 bytes built, 9 functions, 35 calls, 10 names asked, 0 globals, 13 pieces of data, 1 pages, bridge 41088 to 65536
+module 22 folder: 8319 bytes built, 25 functions, 102 calls, 12 names asked, 0 globals, 30 pieces of data, 1 pages, bridge 41488 to 65536
+module 23 source: 2665 bytes built, 6 functions, 20 calls, 9 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 40992 to 65536
+module 24 screenfit: 5026 bytes built, 15 functions, 44 calls, 8 names asked, 0 globals, 7 pieces of data, 1 pages, bridge 41008 to 65536
+module 25 settings: 10206 bytes built, 26 functions, 121 calls, 20 names asked, 1 globals, 31 pieces of data, 1 pages, bridge 41360 to 65536
+module 26 notes: 2008 bytes built, 5 functions, 18 calls, 11 names asked, 0 globals, 10 pieces of data, 1 pages, bridge 41056 to 65536
+module 27 calc: 2585 bytes built, 11 functions, 20 calls, 1 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41024 to 65536
+module 28 doc: 9066 bytes built, 25 functions, 117 calls, 16 names asked, 0 globals, 43 pieces of data, 1 pages, bridge 41648 to 65536
+loaded 28 modules: 290066 bytes, 665 functions, 153 offered by name. native: 48 real, 24 host stubs, 15 stubs for functions of modules that are not carried
+loading took 53 ms
+init: 3 modules' inits ran, 737545 steps, 675 ms
+call desktop_pump: done 966, 264764 steps, 2623 native calls, 383 ms
+call desktop_pump: done 624, 61787 steps, 376 native calls, 46 ms
+call desktop_pump: done 478, 61787 steps, 376 native calls, 54 ms
+call desktop_pump: done 324, 61787 steps, 376 native calls, 74 ms
+REAL native functions, and how often each was called:
+  host_data_read               13
+  host_data_write              10
+  host_dirty_seq               37
+  host_providers               73
+  host_cas10_default           1988
+  host_cas10_num               961
+  host_draw_fill               282
+  host_draw_rrect              44
+  host_draw_str                144
+  host_cas10_get               177
+  host_cas10_set               27
+  host_cas10_str               381
+  host_draw_rect               266
+  host_screen_stat             60
+  host_draw_alpha              81
+  host_draw_face               40
+  host_draw_clip               68
+  host_call                    175
+  host_cas9_get                198
+  host_draw_text_scale         86
+  host_mod_domain_of           1
+  host_call_ok                 15
+  host_time_ms                 13
+  host_cas10_put               6
+  host_kmod_count              18
+  host_kmod_name               204
+  host_kfn_count               58
+  host_kfn_name                153
+  host_cas10_has               150
+  host_draw_width              5
+  host_draw_height             5
+  host_key_poll                4
+  host_draw_present            4
+  (33 called, 15 asked for by a module's code and never called)
+STUBS for host functions (each call did nothing and answered 0, or the number shown):
+  host_pointer                 20
+  host_pointer_event           4
+  host_person_done             4
+  host_kstat                   120   (answers -1)
+  host_input_stat              72
+  host_card_status             4
+  host_load_failed             4   (answers -1)
+  (7 called, 17 asked for by a module's code and never called)
+  never called: host_post host_mod_unload host_load_source host_time_unix host_mem_stat host_restart_note host_run_source host_load_last host_kmod_index host_kstat_fn host_mod_lines host_mod_line host_load_genesis host_mod_delete host_card_append host_card_read host_card_rescan
+STUBS for functions of modules that this image does not carry (each call answered 0):
+  (0 called, 15 asked for by a module's code and never called)
+  never called: ip_filter_stat net_take net_line api_say api_grant api_state api_asking agent_info api_set_key api_use_local api_use_claude api_stop api_clear web_open api_tick
+in all: 1187670 steps of modules, 12793 turns of the loop, 5975 native calls, 4754 ms since the start
+picture: 770048 pixels differ from the first, sum b0579987
+SCRIPT DONE

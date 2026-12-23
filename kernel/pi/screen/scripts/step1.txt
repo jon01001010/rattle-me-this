@@ -1,0 +1,8 @@
+# Rung 3, step 1: NEos's desktop with its wallpaper, and the two modules that hand out the shared footer defaults.
+module modules/cas10.nb
+module modules/register.nb
+module modules/wallpaper.nb
+module modules/desktop.nb
+init
+call desktop_pump
+call desktop_pump

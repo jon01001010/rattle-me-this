@@ -1,0 +1,11 @@
+# step2: NEos's modules, unchanged, started as NEos starts them, and then the desktop's own loop function.
+module modules/cas10.nb
+module modules/register.nb
+module modules/button.nb
+module modules/wallpaper.nb
+module modules/taskbar.nb
+module modules/desktop.nb
+init
+call desktop_pump
+call desktop_pump
+call desktop_pump

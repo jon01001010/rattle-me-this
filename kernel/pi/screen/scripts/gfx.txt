@@ -1,0 +1,4 @@
+# Rung 2, first step: NEos's smallest module that draws, unchanged.
+module modules/gfx_demo.nb
+call paint
+call check_size

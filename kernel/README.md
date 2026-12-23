@@ -259,6 +259,17 @@ queue. The pool of frames in `memory/` is shared, so it needs a lock or a pool f
 **Unlike NEos:** an entry is a number and not a pointer. The reader is proven to need no lock against a writer; the image takes it
 all the same, as NEos does.
 
+## The desktop on screen
+
+`pi/screen/` is an image for the Pi 3B in which 28 of NEos's modules, unchanged, draw their desktop on this kernel: wallpaper, icons,
+taskbar, and windows for the clock, sysinfo, terminal and todo. Every pixel comes from a module's own drawing call, through the
+proven loop. `pi/screen/test.sh` boots it in QEMU and checks the picture; `shots/` has the pictures.
+
+**All of that folder is unproven glue**, and much is a stand-in: there is no pointer, no keyboard and no card, and services that
+aren't there yet answer "none" and are counted on the serial line. Its `README.md` lists what is real and what is a stub, and what the
+proven crates can't do yet for real modules: a kernel service that calls back into a module, call-site names, and a stop for a
+module that runs away.
+
 ## On ARM
 
 Rattle only makes x86-64 code, so the crates go to the Pi through C: `arm/mir2c.py` turns the compiler's MIR into one C file, and

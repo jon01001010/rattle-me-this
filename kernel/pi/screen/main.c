@@ -1,0 +1,150 @@
+/* Boots, brings the screen up, loads the modules that the image carries, and does what the image's script says: mostly, call a
+ * module's function by its name. What the modules draw goes to the screen. At the end it prints which native functions were real
+ * and which were stubs, with how often each was called. Nothing in this file is proven: see README.md. */
+#include "glue.h"
+#include "canvas.h"
+
+struct fb screen_fb;
+
+static int is_blank(uint8_t c) { return c == ' ' || c == '\t' || c == '\r'; }
+
+/* Calls the function that has the name, as a line of the script asks: `call NAME [NUMBER | "TEXT" | W | H]...`. */
+static void call_line(const uint8_t* at, const uint8_t* end) {
+    static char texts[8][128];
+    const char* text_at[8] = {0};
+    uint32_t args[8];
+    size_t n = 0;
+    const uint8_t* name = at;
+    while (at < end && !is_blank(*at)) at++;
+    size_t name_len = (size_t)(at - name);
+    while (at < end && n < 8) {
+        while (at < end && is_blank(*at)) at++;
+        if (at >= end) break;
+        if (*at == '"') {
+            size_t k = 0;
+            at++;
+            while (at < end && *at != '"' && k < 127) texts[n][k++] = (char)*at++;
+            texts[n][k] = 0;
+            if (at < end) at++;
+            text_at[n] = texts[n];
+            args[n++] = 0;
+        } else if (*at == 'W') { args[n++] = (uint32_t)canvas_width(); at++; }
+        else if (*at == 'H') { args[n++] = (uint32_t)canvas_height(); at++; }
+        else {
+            int negative = *at == '-';
+            uint32_t v = 0;
+            if (negative) at++;
+            while (at < end && *at >= '0' && *at <= '9') v = v * 10 + (uint32_t)(*at++ - '0');
+            args[n++] = negative ? (uint32_t)-(int32_t)v : v;
+            while (at < end && !is_blank(*at)) at++;
+        }
+    }
+    say("call "); say_bytes(name, name_len); say(": ");
+    long f = function_named(name_id(name, name_len, 0));
+    if (f < 0 || functions[f].f0 == 0) { say("no carried module has it\n"); return; }
+    if (shapes[f].f0 != n) { say("it takes "); say_number(shapes[f].f0); say(" numbers, and the script gives "); say_number(n); say("\n"); return; }
+    uint64_t steps = steps_taken, calls = service_calls, start = milliseconds();
+    struct ran ran = run_function(0, functions[f].f0, numbers[f], args, n, text_at);
+    canvas_show();
+    switch (ran.how) {
+    case RAN_DONE: say("done"); if (ran.has_value) { say(" "); say_signed((int32_t)ran.value); } break;
+    default: say("DID NOT FINISH: "); say(ran_text(&ran)); break;
+    }
+    say(", "); say_number(steps_taken - steps); say(" steps, "); say_number(service_calls - calls); say(" native calls, ");
+    say_number(milliseconds() - start); say(" ms\n");
+}
+
+/* Starts the modules as NEos's shell_init_modules does, in the order they were loaded: the module that has register_module is told
+ * each module's name (it hands out the shared footer defaults), then the module's own init runs: the one its header names
+ * (`// init:`, and an empty one means none), else its `init`, else its only function without numbers whose name ends in `_init`. */
+static void init_all(void) {
+    extern uint64_t offers_n;
+    long reg = function_named(name_id((const uint8_t*)"register_module", 15, 0));
+    uint64_t start = milliseconds(), steps = steps_taken;
+    size_t ran = 0;
+    for (size_t who = 1; who < mods_n; who++) {
+        const struct module* m = &mods[who];
+        char name[64], pick[64];
+        size_t len = m->name_len < 63 ? m->name_len : 63;
+        memcpy(name, m->name, len); name[len] = 0;
+        if (reg >= 0 && functions[reg].f0 != 0) {
+            const char* texts[1] = {name};
+            uint32_t args[1] = {0};
+            struct ran r = run_function(0, functions[reg].f0, numbers[reg], args, 1, texts);
+            if (r.how != RAN_DONE) { say("init: register_module did not finish for "); say(name); say("\n"); }
+        }
+        long f = -1;
+        int named = header_get(m, "init", pick, sizeof pick);
+        if (named > 0) f = function_named(name_id((const uint8_t*)pick, (size_t)named, 0));
+        else if (named < 0) {
+            int found = 0;
+            for (size_t i = 0; i < offers_n; i++) {
+                if (functions[i].f0 != who || shapes[i].f0 != 0) continue;
+                size_t l;
+                const char* n = name_text(functions[i].f1, &l);
+                if (l == 4 && memcmp(n, "init", 4) == 0) { f = (long)i; found = 1; break; }
+                if (l > 5 && memcmp(n + l - 5, "_init", 5) == 0) { f = (long)i; found++; }
+            }
+            if (found != 1) f = -1;
+        }
+        if (f < 0 || functions[f].f0 != who || shapes[f].f0 != 0) continue;
+        size_t l;
+        const char* n = name_text(functions[f].f1, &l);
+        struct ran r = run_function(0, who, numbers[f], NULL, 0, NULL);
+        ran++;
+        if (r.how != RAN_DONE) {
+            say("init: "); say_bytes((const uint8_t*)n, l); say(" did not finish: ");
+            say(ran_text(&r)); say("\n");
+        }
+    }
+    say("init: "); say_number(ran); say(" modules' inits ran, "); say_number(steps_taken - steps); say(" steps, ");
+    say_number(milliseconds() - start); say(" ms\n");
+}
+
+static void hex8(uint32_t value) {
+    for (int shift = 28; shift >= 0; shift -= 4) put("0123456789abcdef"[value >> shift & 15]);
+}
+
+static void wait_ms(uint64_t ms) {
+    for (uint64_t start = milliseconds(); milliseconds() - start < ms;) {}
+}
+
+void kernel_main(void) {
+    uart_start();
+    say("\nscreen: boots\n");
+    int answer = fb_start(&screen_fb, SCREEN_W, SCREEN_H);
+    if (answer != 0) { say("no framebuffer: "); say_signed(answer); say("\n"); stop(); }
+    say("framebuffer "); say_number((uint64_t)screen_fb.width); say("x"); say_number((uint64_t)screen_fb.height); say("\n");
+    services_start();
+    uint64_t start = milliseconds();
+    load_all();
+    say("loading took "); say_number(milliseconds() - start); say(" ms\n");
+
+    for (const uint8_t* at = script; at < script_end; ) {
+        const uint8_t* end = at;
+        while (end < script_end && *end != '\n') end++;
+        const uint8_t* line = at;
+        at = end < script_end ? end + 1 : end;
+        while (line < end && is_blank(*line)) line++;
+        while (end > line && is_blank(end[-1])) end--;
+        size_t len = (size_t)(end - line);
+        if (len == 0 || *line == '#') continue;
+        if (len > 5 && memcmp(line, "call ", 5) == 0) call_line(line + 5, end);
+        else if (len == 4 && memcmp(line, "init", 4) == 0) init_all();
+        else if (len > 4 && memcmp(line, "say ", 4) == 0) { say_bytes(line + 4, len - 4); say("\n"); }
+        else if (len > 5 && memcmp(line, "wait ", 5) == 0) {
+            uint64_t ms = 0;
+            for (const uint8_t* d = line + 5; d < end && *d >= '0' && *d <= '9'; d++) ms = ms * 10 + (uint64_t)(*d - '0');
+            wait_ms(ms);
+        }
+        else if (len > 7 && memcmp(line, "module ", 7) == 0) {}      /* build.sh reads these: the modules are loaded already */
+        else { say("script: not understood: "); say_bytes(line, len); say("\n"); }
+    }
+    canvas_show();
+    services_report();
+    say("in all: "); say_number(steps_taken); say(" steps of modules, "); say_number(turns_taken); say(" turns of the loop, ");
+    say_number(service_calls); say(" native calls, "); say_number(milliseconds()); say(" ms since the start\n");
+    say("picture: "); say_number(canvas_varied()); say(" pixels differ from the first, sum "); hex8(canvas_sum()); say("\n");
+    say("SCRIPT DONE\n");
+    stop();
+}

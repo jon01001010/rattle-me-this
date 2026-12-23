@@ -1,0 +1,293 @@
+// cas9: 1
+// name: progress
+// version: 1
+// category: service
+// description: what a wait looks like: one progress bar for every module
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// unload: no
+// public: progress_draw progress_line
+// host:
+// extern i32 host_cas10_num(i32, i32, i32, i32)
+// extern void host_draw_fill(i32, i32, i32)
+// extern void host_draw_rrect(i32, i32, i32, i32, i32)
+// extern void host_draw_str(i32, i32, i32)
+//
+// ONE PLACE PER BEHAVIOUR (the person, 2026-12-14: "a progress bar, its
+// one thing the os currently lacks"; "when there is a wait send a
+// progress bar to show"). Anything that makes the person wait shows how
+// far it got with this bar; a change to the bar is a footer key here.
+//
+// A module does not draw it: it writes a PROGRESS LINE into its view or
+// its status block, and winedit draws it here:
+//     byte 3, DONE, a blank, TOTAL, a blank, the words
+// e.g. "\3" "12 40 pictures" -> a bar 30 % full, "pictures 30 %" on it.
+// progress_line(out, max, done, total) writes the start of one (byte 3,
+// the two numbers, a blank) and gives its length; the words follow.
+// TOTAL 0: not known yet (the bar empty, the words only).
+//
+//   progress_draw(words, x, y, w, h, done, total, rh)
+//       the bar in the box x, y, w by h; rh the caller's text row height
+//       (the caller has set the font; a character is rh/2 wide).
+//
+// Footer keys:
+//   track_color   the empty part (30 34 46)
+//   fill_color    the done part (60 140 220)
+//   text_color    the words and the percent (236 240 252)
+//   radius        the corners' radius at most, px (6)
+//   percent       1: " N %" after the words (0: the words only)
+
+string SELF "progress"
+string K_TRACK "track_color"
+string K_FILL "fill_color"
+string K_TEXT "text_color"
+string K_RADIUS "radius"
+string K_PCT "percent"
+
+const TXT 1024
+const TXT_MAX 200
+
+func imin -> i32
+  param a
+  param b
+  get a  get b  gt
+  if
+    get b  return
+  end
+  get a
+end
+
+func imax -> i32
+  param a
+  param b
+  get a  get b  lt
+  if
+    get b  return
+  end
+  get a
+end
+
+func ink
+  param key
+  param r
+  param g
+  param b
+  push SELF  get key  push 0  get r  call host_cas10_num
+  push SELF  get key  push 1  get g  call host_cas10_num
+  push SELF  get key  push 2  get b  call host_cas10_num
+  call host_draw_fill
+end
+
+// n as decimal at d; its length
+func dec_at -> i32
+  param d
+  param n
+  local k
+  local t
+  local i
+  get n  push 0  lt
+  if
+    push 0  set n
+  end
+  get n  set t
+  push 1  set k
+  block loop
+    get t  push 10  lt  branch 1
+    get t  push 10  div  set t
+    get k  push 1  add  set k
+    jump 0
+  end end
+  get k  set i
+  block loop
+    get i  eqz  branch 1
+    get i  push 1  sub  set i
+    get d  get i  add  get n  push 10  rem_u  push 48  add  store8
+    get n  push 10  div  set n
+    jump 0
+  end end
+  get k
+end
+
+// how many hundredths done is of total (0..100), without overflow
+func pct -> i32
+  param done
+  param total
+  get total  push 0  le
+  if
+    push 0  return
+  end
+  get done  push 0  call imax  get total  call imin  set done
+  get total  push 20000000  gt
+  if
+    get done  get total  push 100  div  div  push 100  call imin  return
+  end
+  get done  push 100  mul  get total  div
+end
+
+export func progress_line -> i32
+  param out
+  param max
+  param done
+  param total
+  local n
+  get max  push 24  lt
+  if
+    push 0  return
+  end
+  get out  push 3  store8
+  push 1  set n
+  get out  get n  add  get done  call dec_at  get n  add  set n
+  get out  get n  add  push 32  store8
+  get n  push 1  add  set n
+  get out  get n  add  get total  call dec_at  get n  add  set n
+  get out  get n  add  push 32  store8
+  get n  push 1  add
+end
+
+export func progress_draw
+  param words
+  param x
+  param y
+  param w
+  param h
+  param done
+  param total
+  param rh
+  local r
+  local fw
+  local n
+  local p
+  local cw
+  local c
+  get w  push 4  lt  get h  push 2  lt  or
+  if
+    return
+  end
+  push SELF  push K_RADIUS  push 0  push 6  call host_cas10_num  push 0  call imax
+  get h  push 2  div  call imin  set r
+  push K_TRACK  push 30  push 34  push 46  call ink
+  get x  get y  get w  get h  get r  call host_draw_rrect
+  get done  get total  call pct  set p
+  get total  push 0  gt
+  if
+    get w  get p  mul  push 100  div  set fw
+    get fw  push 0  gt
+    if
+      push K_FILL  push 60  push 140  push 220  call ink
+      get x  get y  get fw  get h  get r  get fw  push 2  div  call imin  call host_draw_rrect
+    end
+  end
+  // the words, then " N %"
+  block loop
+    get n  push TXT_MAX  push 12  sub  ge  branch 1
+    get words  get n  add  load8  set c
+    get c  eqz  get c  push 10  eq  or  branch 1
+    push TXT  get n  add  get c  store8
+    get n  push 1  add  set n
+    jump 0
+  end end
+  get total  push 0  gt  push SELF  push K_PCT  push 0  push 1  call host_cas10_num  push 0  ne  and
+  if
+    get n
+    if
+      push TXT  get n  add  push 32  store8
+      get n  push 1  add  set n
+    end
+    push TXT  get n  add  get p  call dec_at  get n  add  set n
+    push TXT  get n  add  push 32  store8
+    push TXT  get n  add  push 1  add  push 37  store8
+    get n  push 2  add  set n
+  end
+  push TXT  get n  add  push 0  store8
+  get n  eqz
+  if
+    return
+  end
+  get rh  push 2  div  push 1  call imax  set cw
+  get w  push 8  sub  get cw  div  get n  call imin  set n
+  push TXT  get n  add  push 0  store8
+  push K_TEXT  push 236  push 240  push 252  call ink
+  get x  get w  get n  get cw  mul  sub  push 2  div  push 0  call imax  add
+  get y  get h  get rh  sub  push 2  div  add
+  push TXT  call host_draw_str
+end
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view:                                
+// data:                                
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// button_color: 26 26 42               
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// track_color: 30 34 46                
+// fill_color: 60 140 220               
+// text_color: 236 240 252              
+// radius: 6                            
+// percent: 1                           
