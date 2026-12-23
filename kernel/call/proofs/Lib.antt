@@ -8,5 +8,11 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other
 from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.call.crate.needs use answer-returns-then-h-len-clause-nothing-goal
 
 pub ruleset default_tactic = (auto)
+
+-- The interpreter asked for a function that the module was given, so this way out is never taken.
+pub answer-returns-then-h-len-clause-nothing {𝓁} : answer-returns-then-h-len-clause-nothing-goal {𝓁}
+answer-returns-then-h-len-clause-nothing known _ =
+    absurd (omega only (at_bound known.args.hosts.now known.args.h known.requires.0.1, known.if-h-len.is, known.len.ensures.value))

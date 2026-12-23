@@ -150,7 +150,7 @@ pub fn send(
         (i : ℕ) → result ≡ types.To i →
             specs.Granted modules.now places.now functions.now shapes.now allowed.now counts.old second caller name given i
             × (depth.old < 32) × (depth.new ≡ depth.old + 1)
-            × (path.new ≡ set path.old depth.old (specs.opened caller i))
+            × (path.new ≡ set path.old depth.old (specs.opened caller i)) × (depth.old < length path.old)
     }
     ensures no { (r : types.Refusal) → result ≡ types.No r → (path.new ≡ path.old) × (depth.new ≡ depth.old) }
     ensures others { (j : ℕ) → j ≢ caller → get_elem? counts.new j ≡ get_elem? counts.old j }
@@ -177,7 +177,7 @@ pub fn send(
 #[total]
 pub fn finish(path: &[Open], depth: &mut u32) -> Option<Open>
     ensures some { (o : types.Open) → result ≡ Some o → (depth.new + 1 ≡ depth.old) × (get_elem? path.now depth.new ≡ Some o) }
-    ensures none { result ≡ None → depth.new ≡ depth.old }
+    ensures none { result ≡ None → (depth.new ≡ depth.old) × ((depth.old ≡ 0) ⊎ (length path.now < depth.old)) }
 {
     if *depth == 0 || *depth as usize > path.len() {
         return None;

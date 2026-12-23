@@ -64,7 +64,7 @@ pub fn ask(
         (i : ℕ) (host : _) (name : ℕ) → result ≡ types.Go i → get_elem? hosts.now h ≡ Some host → get_elem? names.now h ≡ Some name →
             Granted modules.now places.now functions.now shapes.now allowed.now counts.old second caller name host.params i
             × (depth.new ≡ depth.old + 1) × (path.new ≡ set path.old depth.old (specs.opened caller i))
-            × (sp.new ≡ sp.old) × (stack.new ≡ stack.old)
+            × (sp.new ≡ sp.old) × (stack.new ≡ stack.old) × (depth.old < length path.old)
     }
     ensures refused {
         (host : _) → result ≡ types.Refused → get_elem? hosts.now h ≡ Some host →
@@ -117,7 +117,10 @@ pub fn answer(hosts: &[Host], h: usize, stack: &mut [u32], sp: &mut usize, value
     ensures closed {
         (o : _) → result ≡ Some o → (depth.new + 1 ≡ depth.old) × (get_elem? path.now depth.new ≡ Some o)
     }
-    ensures nothing { result ≡ None → (depth.new ≡ depth.old) × (sp.new ≡ sp.old) × (stack.new ≡ stack.old) }
+    ensures nothing {
+        result ≡ None → (depth.new ≡ depth.old) × (sp.new ≡ sp.old) × (stack.new ≡ stack.old)
+            × ((depth.old ≡ 0) ⊎ (length path.now < depth.old))
+    }
     ensures none {
         (o : _) (host : _) → result ≡ Some o → get_elem? hosts.now h ≡ Some host → host.returns ≡ false →
             (sp.new ≡ sp.old - host.params) × (stack.new ≡ stack.old)
