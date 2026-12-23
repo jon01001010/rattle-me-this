@@ -50,19 +50,22 @@ mkdir -p "$out/built"
 } > "$out/modules.S"
 
 "$arm/mir.sh" "$out/mir" call="$k/call/src/lib.rt,clamp,gate,machine,registry,route" \
-    whole="$k/whole/src/lib.rt,bridge,call,clamp,gate,machine,memory,registry,route,steps" built="$k/built/src/lib.rt,machine" > /dev/null
+    whole="$k/whole/src/lib.rt,bridge,call,clamp,gate,machine,memory,registry,route,steps" built="$k/built/src/lib.rt,machine" \
+    hardware="$k/hardware/src/lib.rt" > /dev/null
 python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" --root whole::start --root whole::turn --root whole::resume \
-    --root built::read --root built::lay --root memory::write "$out"/mir/*.mir
+    --root built::read --root built::lay --root memory::write \
+    --root hardware::is_given --root hardware::write --root hardware::wait --root hardware::firmware --root hardware::area_for \
+    --root hardware::may_move --root hardware::take --root hardware::first "$out"/mir/*.mir
 
 # The translated crates are compiled with the flags of ../loop/build.sh. The glue and NEos's drawing code are plain C.
 common=(-std=gnu11 -O2 -mcpu=cortex-a53 -mstrict-align -mno-outline-atomics -mfix-cortex-a53-835769 -mfix-cortex-a53-843419
     -ffp-contract=off -fno-math-errno -fno-strict-aliasing -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -no-pie
-    -DSCREEN_W="$width" -DSCREEN_H="$height" -I"$arm" -I"$out" -I"$here")
+    -DSCREEN_W="$width" -DSCREEN_H="$height" -DMMU_ON="${MMU:-1}" -I"$arm" -I"$out" -I"$here")
 "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused -Wno-unused-parameter -Wno-type-limits -Werror=conversion -Werror=sign-conversion \
     -Werror=int-conversion -Werror=incompatible-pointer-types -c "$out/kernel.c" -o "$out/kernel.o"
 "${tool}gcc" "${common[@]}" -w -I"$here/libc" -I"$here/neos" -c "$here/neos/draw_shapes.c" -o "$out/draw_shapes.o"
 "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused-parameter -Wno-type-limits -nostdlib -static -Wl,--build-id=none,--no-warn-rwx-segments \
-    -Wl,-T,"$here/../link.ld" "$@" "$here/start.S" "$out/modules.S" "$here/base.c" "$here/fb.c" "$here/libm.c" "$here/canvas.c" \
-    "$here/files.c" "$here/load.c" "$here/run.c" "$here/services.c" "$here/main.c" "$out/kernel.o" "$out/draw_shapes.o" -lgcc \
+    -Wl,-T,"$here/../link.ld" "$@" "$here/start.S" "$out/modules.S" "$here/base.c" "$here/mmu.c" "$here/fb.c" "$here/libm.c" "$here/canvas.c" \
+    "$here/files.c" "$here/load.c" "$here/run.c" "$here/services.c" "$here/input.c" "$here/usb.c" "$here/loop.c" "$here/main.c" "$out/kernel.o" "$out/draw_shapes.o" -lgcc \
     -o "$out/kernel8.elf"
 "${tool}objcopy" -O binary "$out/kernel8.elf" "$out/kernel8.img"

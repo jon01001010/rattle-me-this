@@ -143,5 +143,7 @@ uint32_t canvas_sum(void) {
     return sum;
 }
 
+const uint8_t* canvas_pixels(void) { return pixels; }
+void canvas_origin(int* x, int* y) { *x = shapes.org_x; *y = shapes.org_y; }
 int canvas_width(void) { return W; }
 int canvas_height(void) { return H; }

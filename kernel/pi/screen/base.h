@@ -5,6 +5,9 @@
 #include <stdint.h>
 void uart_start(void);
 void put(char c);
+int uart_take(void);
+int idle_start(void);                 /* 1: sleeping really stops the processor until the timer */
+void sleep_ms(uint64_t ms);
 void say(const char* text);
 void say_bytes(const uint8_t* text, size_t len);
 void say_number(uint64_t value);
@@ -12,6 +15,11 @@ void say_signed(int64_t value);
 void hex(uint64_t value);
 uint32_t microseconds(void);
 uint64_t milliseconds(void);
+/* mmu.c */
+void mmu_start(void);
+int mmu_is_on(void);
+void cache_flush(const void* addr, size_t size);  /* writes the range out of the cache and drops it; nothing while the MMU is off */
+void mmu_uncache(const void* addr, size_t size);
 _Noreturn void stop(void);
 void* memcpy(void* to, const void* from, size_t size);
 void* memset(void* to, int byte, size_t size);

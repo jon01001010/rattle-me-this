@@ -5,6 +5,7 @@
  * written after host/host_time.c, host/host_dispatch.c and the hs_* functions of shell/shell_host.c. Nothing here is proven. */
 #include "glue.h"
 #include "canvas.h"
+#include "input.h"
 
 size_t drawing_for;
 static int call_ok = 1;
@@ -321,12 +322,6 @@ static int32_t kfn(const struct call* c, int op) {
     return op == 0 ? count : -1;
 }
 
-/* host_key_poll(): the next key, or -1. This image reads no keyboard: always -1. */
-static int32_t no_key(const struct call* c, int op) {
-    (void)c; (void)op;
-    return -1;
-}
-
 /* host_screen_stat(which): what the screen was set to, as NEos's kernel_main.c fills it. */
 static int32_t screen_stat(const struct call* c, int op) {
     extern struct fb screen_fb;
@@ -350,7 +345,7 @@ static const struct { const char* name; service_fn fn; int op; } real[] = {
     {"host_cas10_default", cas10_default, 0}, {"host_cas10_has", cas10_list, 0}, {"host_cas10_count", cas10_list, 1},
     {"host_cas10_key", cas10_list, 2}, {"host_cas10_val", cas10_list, 3},
     {"host_kmod_count", kmod, 0}, {"host_kmod_name", kmod, 1}, {"host_kfn_count", kfn, 0}, {"host_kfn_name", kfn, 1},
-    {"host_key_poll", no_key, 0}, {"host_screen_stat", screen_stat, 0},
+    {"host_screen_stat", screen_stat, 0},
     {"host_mod_domain_of", domain_of, 0}, {"host_providers", providers, 0}, {"host_call_ok", was_ok, 0}, {"host_call", call_by_name, 0},
 };
 
@@ -376,7 +371,7 @@ service_fn service_find(const uint8_t* name, size_t len, int* op) {
     for (size_t i = 0; i < sizeof real / sizeof real[0]; i++)
         if (strlen(real[i].name) == len && memcmp(real[i].name, name, len) == 0) { *op = real[i].op; return real[i].fn; }
     *op = 0;
-    return NULL;
+    return input_service(name, len);
 }
 
 /* The drawing calls that take an address read the memory of the module that made the call. */

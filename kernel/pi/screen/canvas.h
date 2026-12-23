@@ -17,6 +17,10 @@ void canvas_show(void);
 /* How many pixels of the canvas are not the colour of its first pixel. */
 uint64_t canvas_varied(void);
 uint32_t canvas_sum(void);
+/* The canvas itself, 4 bytes a pixel, red first, canvas_width() pixels a row: for putting back what the pointer covered. */
+const uint8_t* canvas_pixels(void);
+/* Where the window being drawn starts (host_draw_origin), for host_pointer 5 and 6. */
+void canvas_origin(int* x, int* y);
 int canvas_width(void);
 int canvas_height(void);
 #endif

@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "fb.h"
+#include "base.h"
 
 #define MBOX(offset) (*(volatile uint32_t*)(uintptr_t)(0x3f00b880u + (offset)))
 #define MBOX_READ MBOX(0x00)
@@ -14,11 +15,12 @@
 
 /* 0: the firmware took the request. -1: it never had room, -2: it never answered, -3: it answered on other channels only,
  * -4: it answered, and refused. */
-static int mbox_call(volatile uint32_t* buffer) {
+int mbox_call(volatile uint32_t* buffer) {
     uint32_t message = (((uint32_t)(uintptr_t)buffer & 0x3fffffffu) | 0x40000000u) | PROPERTY;
     uint32_t spin;
     for (spin = 0; spin < 10000000u && (MBOX_STATUS & MBOX_FULL); spin++) {}
     if (spin == 10000000u) return -1;
+    cache_flush((const void*)(uintptr_t)buffer, buffer[0]);      /* the firmware reads the request in memory, and writes its answer there */
     __asm__ volatile("dmb sy" ::: "memory");
     MBOX_WRITE = message;
     for (int tries = 0; tries < 100; tries++) {
@@ -54,5 +56,6 @@ int fb_start(struct fb* fb, int width, int height) {
     fb->height = (int)m[6];
     fb->pitch = m[pitch + 3] ? (int)m[pitch + 3] : fb->width * 4;
     fb->size = size;
+    mmu_uncache(fb->pixels, size);
     return 0;
 }

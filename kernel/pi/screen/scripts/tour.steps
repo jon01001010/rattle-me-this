@@ -1,0 +1,64 @@
+# A person's first minute with the desktop, for drive.py and the image of scripts/live.txt. test.sh runs it and checks what the
+# serial line says and what the pictures show.
+
+# Rung 1: the loop. Two pictures three seconds apart: the clock has moved on.
+wait loop: begins
+sleep 1.5
+shot 10_clock_a
+sleep 3
+shot 10_clock_b
+
+# Rung 2: the pointer appears when the mouse first says something, and moves.
+move 300 300
+shot 11_pointer
+move 640 420
+shot 11_pointer_moved
+
+# A click on the bar's "clock" button: the clock comes to the front and has the focus.
+click 110 751
+shot 12_bar_clock_focused
+
+# The todo window, dragged by its title from where it was.
+footer todo x
+footer todo y
+drag 300 484 420 380 4
+footer todo x
+footer todo y
+shot 13_todo_dragged
+
+# A click on the calc icon opens calc. Keys go to it: 6*7 and Enter.
+footer calc open
+click 54 390
+footer calc open
+keys 6*7\r
+sync
+shot 14_calc_opened_6x7
+
+# A click on the NEos badge: the launcher's list of all modules. Esc closes it (a lone Esc counts after a quarter of a second).
+click 33 751
+shot 15_launcher
+keys \e
+sleep 0.6
+sync
+
+# A click in the terminal gives it the focus. A line typed there, and what the terminal module answers.
+click 180 300
+keys help\r
+sync
+shot 16_terminal_help
+block terminal ~screen
+keys count\r
+sync
+block terminal ~screen
+shot 17_terminal_count
+
+# The wheel over the terminal scrolls it back.
+wheel 3
+shot 18_terminal_wheel
+
+# The clock and sysinfo are closed by their x marks, so that nothing on the screen moves by itself any more, and the last
+# picture can be compared with the sum that the image says of its screen.
+click 993 49
+click 999 228
+shot 19_two_closed
+quit

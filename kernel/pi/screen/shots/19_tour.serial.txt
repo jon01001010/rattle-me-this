@@ -1,0 +1,191 @@
+
+screen: boots, the MMU and the caches are on
+framebuffer 1024x768
+module 1 cas10: 3394 bytes built, 11 functions, 22 calls, 2 names asked, 0 globals, 3 pieces of data, 1 pages, bridge 40992 to 65536
+module 2 register: 922 bytes built, 2 functions, 8 calls, 6 names asked, 0 globals, 1 pieces of data, 1 pages, bridge 40976 to 65536
+module 3 button: 3192 bytes built, 10 functions, 37 calls, 5 names asked, 0 globals, 15 pieces of data, 1 pages, bridge 41136 to 65536
+module 4 pointer: 537 bytes built, 1 functions, 4 calls, 3 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41008 to 65536
+module 5 scroller: 13562 bytes built, 40 functions, 279 calls, 7 names asked, 0 globals, 13 pieces of data, 1 pages, bridge 41088 to 65536
+module 6 field: 3084 bytes built, 6 functions, 20 calls, 1 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41008 to 65536
+module 7 list: 866 bytes built, 2 functions, 3 calls, 1 names asked, 0 globals, 3 pieces of data, 1 pages, bridge 40976 to 65536
+module 8 progress: 2373 bytes built, 7 functions, 25 calls, 4 names asked, 0 globals, 6 pieces of data, 1 pages, bridge 41024 to 65536
+module 9 confirm: 2011 bytes built, 7 functions, 17 calls, 2 names asked, 0 globals, 9 pieces of data, 1 pages, bridge 41024 to 65536
+module 10 frame: 20678 bytes built, 47 functions, 203 calls, 16 names asked, 0 globals, 39 pieces of data, 2 pages, bridge 106912 to 131072
+module 11 icon: 7579 bytes built, 22 functions, 139 calls, 11 names asked, 1 globals, 15 pieces of data, 1 pages, bridge 41136 to 65536
+module 12 wallpaper: 2775 bytes built, 6 functions, 29 calls, 9 names asked, 0 globals, 8 pieces of data, 1 pages, bridge 41024 to 65536
+module 13 taskbar: 13442 bytes built, 37 functions, 187 calls, 17 names asked, 0 globals, 30 pieces of data, 1 pages, bridge 41296 to 65536
+module 14 winedit: 51109 bytes built, 86 functions, 460 calls, 27 names asked, 19 globals, 78 pieces of data, 3 pages, bridge 172912 to 196608
+module 15 desktop: 67738 bytes built, 158 functions, 1027 calls, 35 names asked, 0 globals, 159 pieces of data, 7 pages, bridge 436000 to 458752
+module 16 clock: 2802 bytes built, 9 functions, 25 calls, 5 names asked, 0 globals, 6 pieces of data, 1 pages, bridge 41056 to 65536
+module 17 sysinfo: 9630 bytes built, 12 functions, 147 calls, 17 names asked, 0 globals, 45 pieces of data, 1 pages, bridge 41344 to 65536
+module 18 terminal: 35247 bytes built, 65 functions, 513 calls, 40 names asked, 0 globals, 156 pieces of data, 6 pages, bridge 372496 to 393216
+module 19 todo: 1273 bytes built, 2 functions, 7 calls, 4 names asked, 0 globals, 5 pieces of data, 1 pages, bridge 41024 to 65536
+module 20 launcher: 4422 bytes built, 13 functions, 49 calls, 9 names asked, 0 globals, 18 pieces of data, 1 pages, bridge 41152 to 65536
+module 21 openlist: 3555 bytes built, 9 functions, 35 calls, 10 names asked, 0 globals, 13 pieces of data, 1 pages, bridge 41088 to 65536
+module 22 folder: 8319 bytes built, 25 functions, 102 calls, 12 names asked, 0 globals, 30 pieces of data, 1 pages, bridge 41488 to 65536
+module 23 source: 2665 bytes built, 6 functions, 20 calls, 9 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 40992 to 65536
+module 24 screenfit: 5026 bytes built, 15 functions, 44 calls, 8 names asked, 0 globals, 7 pieces of data, 1 pages, bridge 41008 to 65536
+module 25 settings: 10206 bytes built, 26 functions, 121 calls, 20 names asked, 1 globals, 31 pieces of data, 1 pages, bridge 41360 to 65536
+module 26 notes: 2008 bytes built, 5 functions, 18 calls, 11 names asked, 0 globals, 10 pieces of data, 1 pages, bridge 41056 to 65536
+module 27 calc: 2585 bytes built, 11 functions, 20 calls, 1 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41024 to 65536
+module 28 doc: 9066 bytes built, 25 functions, 117 calls, 16 names asked, 0 globals, 43 pieces of data, 1 pages, bridge 41648 to 65536
+loaded 28 modules: 290066 bytes, 665 functions, 153 offered by name. native: 52 real, 20 host stubs, 15 stubs for functions of modules that are not carried
+loading took 234 ms
+init: 3 modules' inits ran, 737545 steps, 376 ms
+loop: begins, the processor sleeps between events
+sync 1: the pump after it took 1348 steps, 1 ms; pointer 300 300 buttons 0
+sync 2: the pump after it took 1348 steps, 1 ms; pointer 640 420 buttons 0
+sync 3: the pump after it took 1348 steps, 1 ms; pointer 110 751 buttons 0
+pump 15: 0 keys, 1 pointer events, 117261 steps, 1520 native calls, 104 ms
+sync 4: the pump after it took 1348 steps, 1 ms; pointer 110 751 buttons 1
+pump 18: 0 keys, 1 pointer events, 1375 steps, 6 native calls, 1 ms
+sync 5: the pump after it took 1348 steps, 1 ms; pointer 110 751 buttons 0
+footer todo x = 133
+footer todo y = 473
+sync 6: the pump after it took 1348 steps, 1 ms; pointer 300 484 buttons 0
+pump 23: 0 keys, 1 pointer events, 118419 steps, 1538 native calls, 97 ms
+sync 7: the pump after it took 1477 steps, 1 ms; pointer 300 484 buttons 1
+sync 8: the pump after it took 70667 steps, 43 ms; pointer 330 458 buttons 1
+sync 9: the pump after it took 1477 steps, 1 ms; pointer 360 432 buttons 1
+sync 10: the pump after it took 1477 steps, 1 ms; pointer 390 406 buttons 1
+sync 11: the pump after it took 1477 steps, 1 ms; pointer 420 380 buttons 1
+pump 37: 0 keys, 1 pointer events, 123546 steps, 1708 native calls, 99 ms
+sync 12: the pump after it took 1348 steps, 1 ms; pointer 420 380 buttons 0
+footer todo x = 253
+footer todo y = 369
+footer calc open = 0
+sync 13: the pump after it took 1348 steps, 1 ms; pointer 54 390 buttons 0
+pump 43: 0 keys, 1 pointer events, 12608 steps, 40 native calls, 6 ms
+sync 14: the pump after it took 1391 steps, 1 ms; pointer 54 390 buttons 1
+pump 45: 0 keys, 1 pointer events, 138152 steps, 1903 native calls, 108 ms
+sync 15: the pump after it took 1372 steps, 1 ms; pointer 54 390 buttons 0
+footer calc open = 1
+pump 48: 4 keys, 0 pointer events, 17039 steps, 187 native calls, 17 ms
+sync 16: the pump after it took 1372 steps, 2 ms; pointer 54 390 buttons 0
+sync 17: the pump after it took 1372 steps, 1 ms; pointer 33 751 buttons 0
+pump 53: 0 keys, 1 pointer events, 1651 steps, 12 native calls, 1 ms
+sync 18: the pump after it took 1412 steps, 1 ms; pointer 33 751 buttons 1
+pump 56: 0 keys, 1 pointer events, 145726 steps, 2066 native calls, 136 ms
+sync 19: the pump after it took 1372 steps, 1 ms; pointer 33 751 buttons 0
+pump 464: 1 keys, 0 pointer events, 127584 steps, 1695 native calls, 100 ms
+sync 20: the pump after it took 1372 steps, 0 ms; pointer 33 751 buttons 0
+sync 21: the pump after it took 1372 steps, 1 ms; pointer 180 300 buttons 0
+pump 469: 0 keys, 1 pointer events, 129626 steps, 1717 native calls, 167 ms
+sync 22: the pump after it took 1372 steps, 0 ms; pointer 180 300 buttons 1
+pump 472: 0 keys, 1 pointer events, 1399 steps, 6 native calls, 1 ms
+sync 23: the pump after it took 1372 steps, 0 ms; pointer 180 300 buttons 0
+pump 475: 5 keys, 0 pointer events, 392598 steps, 750 native calls, 179 ms
+sync 24: the pump after it took 1372 steps, 1 ms; pointer 180 300 buttons 0
+block terminal ~screen (1097 bytes):
+| help
+| commands (help modules, help calls: more):
+|   help [topic]     this; topics: modules, calls
+|   clear ver count  clear the screen; version; how many modules
+|   modules          every module the kernel has, one a line
+|   exports MOD      the functions module MOD exports
+|   load NAME        load a module from the genesis pool
+|   call FN ARGS     call function FN; a word in double quotes is text
+|   run PROGRAM      run a program, each step with its result
+|   running          each core and the modules on it, how busy
+|   calls            the busiest modules: calls made, received, ...
+|   calls MOD        one module: its counts and what it calls most
+|   > TEXT           talk to the agent; agent info|key K|stop|clear|use|yes|no
+|   web ADDRESS      open a page in the browser (https:// if none given)
+|   read MOD [LINE]  a module's file, its text and notes, from LINE
+|   new NAME         the lines after it, to a line /end, made module NAME, saved
+|   try NAME         the same, run and not saved (/back puts the lines back)
+|   net [MOD]        calls between modules, a pair each, most first; MOD: its links
+| |
+block end
+pump 477: 6 keys, 0 pointer events, 422858 steps, 336 native calls, 182 ms
+sync 25: the pump after it took 71467 steps, 43 ms; pointer 180 300 buttons 0
+block terminal ~screen (1106 bytes):
+| help
+| commands (help modules, help calls: more):
+|   help [topic]     this; topics: modules, calls
+|   clear ver count  clear the screen; version; how many modules
+|   modules          every module the kernel has, one a line
+|   exports MOD      the functions module MOD exports
+|   load NAME        load a module from the genesis pool
+|   call FN ARGS     call function FN; a word in double quotes is text
+|   run PROGRAM      run a program, each step with its result
+|   running          each core and the modules on it, how busy
+|   calls            the busiest modules: calls made, received, ...
+|   calls MOD        one module: its counts and what it calls most
+|   > TEXT           talk to the agent; agent info|key K|stop|clear|use|yes|no
+|   web ADDRESS      open a page in the browser (https:// if none given)
+|   read MOD [LINE]  a module's file, its text and notes, from LINE
+|   new NAME         the lines after it, to a line /end, made module NAME, saved
+|   try NAME         the same, run and not saved (/back puts the lines back)
+|   net [MOD]        calls between modules, a pair each, most first; MOD: its links
+| count
+| 29
+| |
+block end
+pump 479: 0 keys, 3 pointer events, 118826 steps, 220 native calls, 58 ms
+sync 26: the pump after it took 1372 steps, 0 ms; pointer 180 300 buttons 0
+sync 27: the pump after it took 1372 steps, 1 ms; pointer 993 49 buttons 0
+pump 485: 0 keys, 1 pointer events, 236611 steps, 1752 native calls, 145 ms
+sync 28: the pump after it took 1326 steps, 1 ms; pointer 993 49 buttons 1
+pump 488: 0 keys, 1 pointer events, 1353 steps, 6 native calls, 1 ms
+sync 29: the pump after it took 1326 steps, 1 ms; pointer 993 49 buttons 0
+sync 30: the pump after it took 1326 steps, 1 ms; pointer 999 228 buttons 0
+pump 493: 0 keys, 1 pointer events, 181085 steps, 1495 native calls, 112 ms
+sync 31: the pump after it took 1280 steps, 1 ms; pointer 999 228 buttons 1
+pump 496: 0 keys, 1 pointer events, 1307 steps, 6 native calls, 1 ms
+sync 32: the pump after it took 1280 steps, 0 ms; pointer 999 228 buttons 0
+loop: ends after 15978 ms: 498 pumps, 4653147 steps, 3307 ms in them (the longest 183 ms, the most steps 422858), 12531 ms asleep or waiting
+loop: 19 pumps took keys or pointer events: 120474 steps and 79 ms each on average
+REAL native functions, and how often each was called:
+  host_data_read               108
+  host_data_write              73
+  host_dirty_seq               553
+  host_providers               183
+  host_cas10_default           1988
+  host_pointer                 281
+  host_cas10_num               11661
+  host_draw_fill               3928
+  host_draw_rrect              706
+  host_draw_str                1689
+  host_cas10_get               267
+  host_cas10_set               34
+  host_cas10_str               1957
+  host_draw_rect               3231
+  host_screen_stat             511
+  host_draw_alpha              1156
+  host_draw_face               410
+  host_draw_clip               742
+  host_call                    1921
+  host_cas9_get                528
+  host_draw_text_scale         1206
+  host_mod_domain_of           15
+  host_call_ok                 198
+  host_time_ms                 572
+  host_cas10_put               6
+  host_kmod_count              99
+  host_kmod_name               324
+  host_kfn_count               58
+  host_kfn_name                153
+  host_cas10_has               430
+  host_draw_limit              12
+  host_pointer_event           515
+  host_draw_width              29
+  host_draw_height             29
+  host_key_poll                514
+  host_person_done             498
+  host_draw_present            32
+  host_input_stat              448
+  (38 called, 14 asked for by a module's code and never called)
+STUBS for host functions (each call did nothing and answered 0, or the number shown):
+  host_kstat                   840   (answers -1)
+  host_card_status             28
+  host_load_failed             28   (answers -1)
+  (3 called, 17 asked for by a module's code and never called)
+  never called: host_post host_mod_unload host_load_source host_time_unix host_mem_stat host_restart_note host_run_source host_load_last host_kmod_index host_kstat_fn host_mod_lines host_mod_line host_load_genesis host_mod_delete host_card_append host_card_read host_card_rescan
+STUBS for functions of modules that this image does not carry (each call answered 0):
+  (0 called, 15 asked for by a module's code and never called)
+  never called: ip_filter_stat net_take net_line api_say api_grant api_state api_asking agent_info api_set_key api_use_local api_use_claude api_stop api_clear web_open api_tick
+in all: 5390766 steps of modules, 79759 turns of the loop, 37961 native calls, 16813 ms since the start
+picture: 770048 pixels differ from the first, sum e3721eea
+screen: sum 96ed4b38, with the pointer over the picture
+SCRIPT DONE

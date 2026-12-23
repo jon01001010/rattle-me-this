@@ -1,0 +1,46 @@
+# The same desktop with a real keyboard and mouse: QEMU's USB keyboard and USB mouse, read by NEos's own driver module usb.nb
+# through the Pi's USB controller. For drive.py --usb and the image of scripts/usb.txt. Nothing here goes over the serial line
+# but the questions of the test (sync, block, quit).
+wait loop: begins
+shot 20_usb_before
+wait mouse found 60
+wait keyboard found 60
+sleep 1
+
+# The mouse moves: the pointer appears.
+qto 300 300
+shot 21_usb_pointer
+
+# A click on the bar's "clock" button.
+qclick 110 751
+shot 22_usb_clock_focused
+
+# A click in the terminal, and a line typed on the USB keyboard.
+qclick 180 300
+qkey c
+qkey o
+qkey u
+qkey n
+qkey t
+qkey ret
+sleep 1.5
+sync
+block terminal ~screen
+shot 23_usb_typed_count
+
+# Shift and digits: 6*7 in calc, opened by its icon. Shift-8 is held for 0.4 s: with QEMU's 0.1 s the report that lets Shift go is
+# read in the same poll as the one with the 8, and NEos's kernel takes Shift from the last report of a poll (README.md).
+qclick 54 390
+qkey 6
+qkey shift-8 400
+qkey 7
+qkey ret
+sleep 1.5
+sync
+shot 24_usb_calc
+
+# Clock and sysinfo closed, so that the last picture stands still.
+qclick 993 49
+qclick 999 228
+shot 25_usb_two_closed
+quit

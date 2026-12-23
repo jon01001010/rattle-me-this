@@ -1,8 +1,9 @@
 /* Boots, brings the screen up, loads the modules that the image carries, and does what the image's script says: mostly, call a
- * module's function by its name. What the modules draw goes to the screen. At the end it prints which native functions were real
+ * module's function by its name, or pump the desktop in a loop as NEos's kernel does (loop.c). What the modules draw goes to the screen. At the end it prints which native functions were real
  * and which were stubs, with how often each was called. Nothing in this file is proven: see README.md. */
 #include "glue.h"
 #include "canvas.h"
+#include "input.h"
 
 struct fb screen_fb;
 
@@ -110,12 +111,16 @@ static void wait_ms(uint64_t ms) {
 }
 
 void kernel_main(void) {
+#if MMU_ON
+    mmu_start();
+#endif
     uart_start();
-    say("\nscreen: boots\n");
+    say("\nscreen: boots, the MMU and the caches are "); say(mmu_is_on() ? "on\n" : "off\n");
     int answer = fb_start(&screen_fb, SCREEN_W, SCREEN_H);
     if (answer != 0) { say("no framebuffer: "); say_signed(answer); say("\n"); stop(); }
     say("framebuffer "); say_number((uint64_t)screen_fb.width); say("x"); say_number((uint64_t)screen_fb.height); say("\n");
     services_start();
+    input_start();
     uint64_t start = milliseconds();
     load_all();
     say("loading took "); say_number(milliseconds() - start); say(" ms\n");
@@ -137,14 +142,24 @@ void kernel_main(void) {
             for (const uint8_t* d = line + 5; d < end && *d >= '0' && *d <= '9'; d++) ms = ms * 10 + (uint64_t)(*d - '0');
             wait_ms(ms);
         }
+        else if (len >= 4 && memcmp(line, "loop", 4) == 0 && (len == 4 || line[4] == ' ')) {
+            /* `loop MS`: pump the desktop as NEos's kernel does for that long, then go on with the script. `loop`: for ever,
+             * or until a `Q` line comes in on the serial line. */
+            uint64_t ms = 0;
+            for (const uint8_t* d = line + 4; d < end; d++) if (*d >= '0' && *d <= '9') ms = ms * 10 + (uint64_t)(*d - '0');
+            loop_run(ms);
+        }
         else if (len > 7 && memcmp(line, "module ", 7) == 0) {}      /* build.sh reads these: the modules are loaded already */
         else { say("script: not understood: "); say_bytes(line, len); say("\n"); }
     }
     canvas_show();
     services_report();
+    usb_report();
     say("in all: "); say_number(steps_taken); say(" steps of modules, "); say_number(turns_taken); say(" turns of the loop, ");
     say_number(service_calls); say(" native calls, "); say_number(milliseconds()); say(" ms since the start\n");
     say("picture: "); say_number(canvas_varied()); say(" pixels differ from the first, sum "); hex8(canvas_sum()); say("\n");
+    extern uint32_t screen_sum(void);
+    say("screen: sum "); hex8(screen_sum()); say(pointer_state[3] ? ", with the pointer over the picture\n" : ", no pointer shown\n");
     say("SCRIPT DONE\n");
     stop();
 }

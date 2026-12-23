@@ -31,6 +31,12 @@ void put(char c) {
     AUX(0x40) = (uint8_t)c;
 }
 
+/* The next byte that came in on the serial line, or -1. */
+int uart_take(void) {
+    if (!(AUX(0x54) & 1)) return -1;
+    return (int)(AUX(0x40) & 0xff);
+}
+
 void say(const char* text) {
     while (*text) put(*text++);
 }
@@ -62,6 +68,37 @@ uint64_t milliseconds(void) {
     __asm__("mrs %0, cntvct_el0" : "=r"(count));
     __asm__("mrs %0, cntfrq_el0" : "=r"(rate));
     return rate ? count * 1000 / rate : 0;
+}
+
+/* Sleeping, as NEos's arch/arm64/arch_idle.c does it: the processor's timer is set, and its interrupt, which stays masked and is
+ * never taken, ends a WFI. idle_start checks that the interrupt really becomes pending; if not, sleep_ms waits by the clock. */
+#define CORE0_TIMER_IRQCNTL REGISTER(0x40000040)
+#define CORE0_IRQ_SOURCE REGISTER(0x40000060)
+static int wfi_works;
+static uint64_t rate;
+
+static uint64_t count_now(void) { uint64_t v; __asm__ volatile("mrs %0, cntpct_el0" : "=r"(v)); return v; }
+
+int idle_start(void) {
+    __asm__("mrs %0, cntfrq_el0" : "=r"(rate));
+    if (!rate) return 0;
+    CORE0_TIMER_IRQCNTL |= 2;
+    __asm__ volatile("msr cntp_tval_el0, %0" :: "r"(rate / 1000));
+    __asm__ volatile("msr cntp_ctl_el0, %0\n isb" :: "r"((uint64_t)1));
+    for (uint64_t end = count_now() + rate / 50; count_now() < end;)
+        if (CORE0_IRQ_SOURCE & 2) { wfi_works = 1; break; }
+    __asm__ volatile("msr cntp_ctl_el0, %0\n isb" :: "r"((uint64_t)0));
+    return wfi_works;
+}
+
+void sleep_ms(uint64_t ms) {
+    if (!ms || !rate) return;
+    uint64_t ticks = rate / 1000 * ms;
+    if (!wfi_works) { for (uint64_t end = count_now() + ticks; count_now() < end;) {} return; }
+    __asm__ volatile("msr cntp_tval_el0, %0" :: "r"(ticks));
+    __asm__ volatile("msr cntp_ctl_el0, %0\n isb" :: "r"((uint64_t)1));
+    __asm__ volatile("wfi");
+    __asm__ volatile("msr cntp_ctl_el0, %0\n isb" :: "r"((uint64_t)0));
 }
 
 _Noreturn void stop(void) {

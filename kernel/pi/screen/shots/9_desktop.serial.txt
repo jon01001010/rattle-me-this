@@ -1,5 +1,5 @@
 
-screen: boots
+screen: boots, the MMU and the caches are on
 framebuffer 1024x768
 module 1 cas10: 3394 bytes built, 11 functions, 22 calls, 2 names asked, 0 globals, 3 pieces of data, 1 pages, bridge 40992 to 65536
 module 2 register: 922 bytes built, 2 functions, 8 calls, 6 names asked, 0 globals, 1 pieces of data, 1 pages, bridge 40976 to 65536
@@ -29,19 +29,20 @@ module 25 settings: 10206 bytes built, 26 functions, 121 calls, 20 names asked, 
 module 26 notes: 2008 bytes built, 5 functions, 18 calls, 11 names asked, 0 globals, 10 pieces of data, 1 pages, bridge 41056 to 65536
 module 27 calc: 2585 bytes built, 11 functions, 20 calls, 1 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41024 to 65536
 module 28 doc: 9066 bytes built, 25 functions, 117 calls, 16 names asked, 0 globals, 43 pieces of data, 1 pages, bridge 41648 to 65536
-loaded 28 modules: 290066 bytes, 665 functions, 153 offered by name. native: 48 real, 24 host stubs, 15 stubs for functions of modules that are not carried
-loading took 53 ms
-init: 3 modules' inits ran, 737545 steps, 675 ms
-call desktop_pump: done 966, 264764 steps, 2623 native calls, 383 ms
-call desktop_pump: done 624, 61787 steps, 376 native calls, 46 ms
-call desktop_pump: done 478, 61787 steps, 376 native calls, 54 ms
-call desktop_pump: done 324, 61787 steps, 376 native calls, 74 ms
+loaded 28 modules: 290066 bytes, 665 functions, 153 offered by name. native: 52 real, 20 host stubs, 15 stubs for functions of modules that are not carried
+loading took 29 ms
+init: 3 modules' inits ran, 737545 steps, 346 ms
+call desktop_pump: done 487, 265417 steps, 2621 native calls, 176 ms
+call desktop_pump: done 283, 62440 steps, 374 native calls, 59 ms
+call desktop_pump: done 124, 62440 steps, 374 native calls, 59 ms
+call desktop_pump: done 965, 62440 steps, 374 native calls, 59 ms
 REAL native functions, and how often each was called:
   host_data_read               13
   host_data_write              10
   host_dirty_seq               37
   host_providers               73
   host_cas10_default           1988
+  host_pointer                 20
   host_cas10_num               961
   host_draw_fill               282
   host_draw_rrect              44
@@ -66,24 +67,24 @@ REAL native functions, and how often each was called:
   host_kfn_count               58
   host_kfn_name                153
   host_cas10_has               150
+  host_pointer_event           4
   host_draw_width              5
   host_draw_height             5
   host_key_poll                4
-  host_draw_present            4
-  (33 called, 15 asked for by a module's code and never called)
-STUBS for host functions (each call did nothing and answered 0, or the number shown):
-  host_pointer                 20
-  host_pointer_event           4
   host_person_done             4
+  host_draw_present            4
+  host_input_stat              64
+  (37 called, 15 asked for by a module's code and never called)
+STUBS for host functions (each call did nothing and answered 0, or the number shown):
   host_kstat                   120   (answers -1)
-  host_input_stat              72
   host_card_status             4
   host_load_failed             4   (answers -1)
-  (7 called, 17 asked for by a module's code and never called)
+  (3 called, 17 asked for by a module's code and never called)
   never called: host_post host_mod_unload host_load_source host_time_unix host_mem_stat host_restart_note host_run_source host_load_last host_kmod_index host_kstat_fn host_mod_lines host_mod_line host_load_genesis host_mod_delete host_card_append host_card_read host_card_rescan
 STUBS for functions of modules that this image does not carry (each call answered 0):
   (0 called, 15 asked for by a module's code and never called)
   never called: ip_filter_stat net_take net_line api_say api_grant api_state api_asking agent_info api_set_key api_use_local api_use_claude api_stop api_clear web_open api_tick
-in all: 1187670 steps of modules, 12793 turns of the loop, 5975 native calls, 4754 ms since the start
-picture: 770048 pixels differ from the first, sum b0579987
+in all: 1190282 steps of modules, 12777 turns of the loop, 5967 native calls, 4097 ms since the start
+picture: 770048 pixels differ from the first, sum 12ae24cf
+screen: sum 12ae24cf, no pointer shown
 SCRIPT DONE

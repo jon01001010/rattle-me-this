@@ -1,107 +1,280 @@
-# A picture: NEos's own modules drawing on the new kernel
+# A desktop that moves: NEos's own modules on the new kernel
 
-A Raspberry Pi 3B image that boots in QEMU and shows a desktop. The desktop is drawn by NEos's modules: the `.nb` files in
-`modules/` are byte for byte the files of NEos's `modules/`. They run on the proven crates: `built` reads them, and `whole` runs
-every step of them and every call between them.
+A Raspberry Pi 3B image that boots in QEMU and shows a desktop that can be used: the clock ticks, the pointer moves, windows take
+the focus, are dragged, opened and closed, and the terminal answers what is typed. The desktop is NEos's: the `.nb` files in
+`modules/` are byte for byte the files of NEos's `modules/`. They run on the proven crates: `built` reads them, `whole` runs every
+step of them and every call between them, and `hardware` decides what the USB driver module may do to the machine.
 
-**Nothing in this folder is proven.** Everything here is glue in C around the proven crates, written to get a picture, and checked
-only by booting it and looking. The crates themselves are not changed.
+**Nothing in this folder is proven.** Everything here is glue in C around the proven crates, written to get a picture that moves,
+and checked only by booting it and looking. The crates themselves are not changed. It has only run in QEMU, never on a real Pi.
 
-![the desktop](shots/9_desktop.png)
+![the terminal has answered `help` and `count`](shots/17_terminal_count.png)
 
 ## Run it
 
+    ./run.sh [live|usb]                   # for a person: builds, and opens QEMU's window (below)
     ./build.sh OUT [scripts/NAME.txt]     # OUT/kernel8.img
     ./shot.sh [NAME] [OUT.png]            # builds scripts/NAME.txt, boots it in QEMU, saves the screen, prints the serial text
-    ./test.sh                             # boots `gfx` and `desktop` and checks them (below)
+    ./drive.py IMAGE STEPS [--usb] ...    # boots an image without a window and drives it: keys, pointer, pictures on the way
+    ./test.sh                             # boots four images and checks them (below). About 75 seconds.
 
 They need `aarch64-linux-gnu-gcc`, `qemu-system-aarch64`, a `gcc` for this computer, `python3` with Pillow, and the Rattle compiler
-that `../../arm/mir.sh` uses. The screen is 1024x768 (`SCREEN_W`, `SCREEN_H` for `build.sh`, and `--size` for `shot.py`).
+that `../../arm/mir.sh` uses. The screen is 1024x768 (`SCREEN_W`, `SCREEN_H` for `build.sh` and `run.sh`, `--size` for `shot.py`
+and `drive.py`).
 
-A script (`scripts/`) says which modules the image carries and what it does with them: `module PATH`, `init` (start the modules as
-NEos starts them), `call NAME [numbers, "texts", W, H]`, `wait MS`, `say TEXT`.
+A script (`scripts/NAME.txt`) says which modules the image carries and what it does with them: `module PATH`, `init` (start the
+modules as NEos starts them), `call NAME [numbers, "texts", W, H]`, `wait MS`, `say TEXT`, and `loop [MS]` (pump the desktop as
+NEos's kernel does, for that long or for ever).
 
-`test.sh` checks that `gfx`'s picture has the sum kept in it, that every call of `desktop` finishes, that its picture is not blank
-and has text, and for both that the sum the image prints of its canvas is the sum of the screenshot.
+### For a person
 
-## The pictures
+    ./run.sh live     # the keyboard is this terminal: what is typed here goes down the serial line as keys. No mouse.
+    ./run.sh usb      # click into QEMU's window: its keyboard and mouse are QEMU's USB keyboard and mouse. The terminal works too.
+
+which is, after `./build.sh OUT scripts/usb.txt`:
+
+    qemu-system-aarch64 -M raspi3b -kernel OUT/kernel8.img -global bcm2835-fb.xres=1024 -global bcm2835-fb.yres=768 \
+        -serial null -serial mon:stdio -usb -device usb-kbd -device usb-mouse
+
+(`live`: `scripts/live.txt`, and without the last three words.) Ctrl-A x ends QEMU. With `usb`, the keyboard is found 6 to 6.5
+seconds after the start: NEos waits 4 seconds before it starts USB, and finding the hub, the keyboard and the mouse takes the rest.
+The serial line says a line for each pump that took a key or a click, with its steps and milliseconds. QEMU's window itself was
+not opened where this was written, which has no screen: the same command line was run with `-display none`, and the pictures
+below were taken through QEMU's monitor.
+
+## The three rungs
+
+### 1. The loop
+
+`loop.c` pumps as NEos's `init/kernel_main.c` does: call `desktop_pump`, copy what was drawn to the screen, sleep until a key or
+a pointer event comes or the milliseconds that the pump answered have passed (at most 60000), and again. It sleeps as NEos does:
+the processor's timer is set and a `WFI` waits for it, 10 ms at a time while it looks for input. `shots/10_clock_a.png` and
+`shots/10_clock_b.png` are three seconds apart.
+
+A pump in which nothing changed takes 1,348 steps and 1 ms. One that draws the clock's and sysinfo's new second takes 62,000 steps
+and 35 ms. NEos also saves changed footers once the keyboard has been quiet for 1.5 seconds: this image has no card, so nothing is
+saved (below).
+
+### 2. Keys and a pointer over the serial line: A STAND-IN
+
+What the modules see is NEos's, exactly: `host_key_poll` with NEos's decoding of the ESC sequences, `host_pointer`,
+`host_pointer_event` with NEos's queue of 32, `host_person_done`, `host_input_stat` (`input.c`, copied from NEos's
+`host/host_sys.c`, `host/host_time.c` and the pointer's bookkeeping in `init/kernel_main.c`).
+
+**Where they come from is a stand-in.** NEos takes keys from the serial line too, so that half is NEos's own way. The pointer is
+not: NEos has no pointer over the serial line. Here the byte 0x1C starts a line for the glue, which ends at `;`, and
+`M X Y BUTTONS WHEEL` is what a mouse driver would say. It goes into NEos's `pointer_set` as the USB mouse's report does. The other
+lines are for tests: `S N` (pump twice and say so), `G MODULE KEY` (say a footer value), `B MODULE BLOCK` (say a data block),
+`Q` (say the tables and stop). `drive.py` sends them.
+
+The pointer on the screen is NEos's way too, and it is the one thing on the screen that no module's call drew: NEos's kernel asks
+the module that has `pointer_shape` for the shape (rows of text in the `pointer` module's data block) and puts it over the
+finished screen, never into the canvas. `loop.c` does the same.
+
+`scripts/tour.steps`, with `scripts/live.txt`:
+
+| picture | what was done | what it shows |
+|---|---|---|
+| `shots/10_clock_a.png`, `10_clock_b.png` | nothing, for three seconds | the clock, sysinfo's uptime: three seconds on |
+| `shots/11_pointer.png`, `11_pointer_moved.png` | the mouse reports 300, 300 and then 640, 420 | the pointer appears, and moves |
+| `shots/12_bar_clock_focused.png` | a click on the bar's "clock" button | the clock has the focus: its frame glows, its button is blue |
+| `shots/13_todo_dragged.png` | todo's title dragged by 120, -104, in four moves | the window is there; its footer's x, y went from 133, 473 to 253, 369 |
+| `shots/14_calc_opened_6x7.png` | a click on the calc icon, then `6*7` and Enter | calc is open and shows `6 * 7 = 42` |
+| `shots/15_launcher.png` | a click on the NEos badge | the launcher's list of all 28 modules |
+| `shots/16_terminal_help.png` | Esc, a click in the terminal, `help` and Enter | the terminal module's answer |
+| `shots/17_terminal_count.png` | `count` and Enter | `29`: the 28 modules and the native one |
+| `shots/18_terminal_wheel.png` | the wheel, three notches | the terminal scrolled back to its first line |
+| `shots/19_two_closed.png` | clicks on the x of the clock and of sysinfo | both are closed; the bar shows the keys' hints |
+
+`shots/19_tour.serial.txt` is the serial text of that run. What each cost, from it (QEMU on one core of the computer that built it;
+MMU and caches on, which QEMU does not feel):
+
+| | steps | ms |
+|---|---|---|
+| a pump in which nothing changed | 1,348 | 1 |
+| a pump that draws a new second | 62,000 | 35 |
+| a mouse press that changes the focus (everything is drawn again) | 117,000 to 146,000 | 100 to 230 |
+| a mouse release | 1,400 | 1 |
+| a move while dragging | 1,477 | 1 to 2 |
+| a key typed into the terminal, notes or calc | 1,800 to 4,300 | 1 to 5 |
+| `help` and Enter (5 keys, 18 lines printed and drawn) | 322,000 to 393,000 | 140 to 230 |
+| `count` and Enter (6 keys) | 422,858 | 179 |
+| the wheel, three notches | 118,826 | 57 |
+
+A lone Esc is known as one only after a quarter of a second, and NEos's loop does not sleep while it waits to know: it pumps about
+400 times in that time, here as in NEos.
+
+### 3. A real keyboard and mouse: NEos's USB driver module, unchanged
+
+On its exo kernel NEos has no USB driver in the kernel. The driver is a module, `usb.nb`: CherryUSB and NEos's keyboard and mouse
+glue, translated from C to NB, 1.3 MB of text. `scripts/usb.txt` carries it as the 29th module, and it works: it brings up the
+Pi's USB controller in QEMU, finds QEMU's hub, USB keyboard and USB mouse, and reads their reports.
+
+- The module reaches the hardware only through seven native functions: `host_mmio_read`, `host_mmio_write`, `host_mmio_wait`,
+  `host_dma_open`, `host_dma_put`, `host_dma_get`, `host_fw_prop` (`usb.c`). Each asks **the proven crate `hardware`** whether the
+  module's own footer allows it (`mmio: 3F980000 3F990000`, `dma: 262144`, `dma_regs: 3F980514 20 10`, `fw_tags: 28001`), and does
+  what the crate orders: `is_given`, `write`, `wait`, `firmware`, `area_for`, `may_move`, `take`, `first`. The kernel's own list of
+  registers that hold a transfer is the controller's sixteen channels (address register, size register, the size's 19 bits). In
+  a whole run the module made 56,301 reads, 60,851 writes, 2,007 waits and 7,336 copies to and from its transfer area, and **none
+  was refused**. The crate is stricter than NEos in three places (`../../README.md`, "The hardware check"), and the unchanged
+  driver stays inside all three.
+- The kernel's side is NEos's `drivers/usb/usb_call.c` and the `usb_getc` and `mouse_poll` of `init/kernel_main.c`, copied: one
+  call of the module by name for each poll, and keys and the pointer made of what it hands back, with NEos's key map.
+- `usb.nb` is the only module whose `init` copies its C data into place itself: 12 data blocks, 896,821 steps.
+
+`scripts/usb.steps`, with `scripts/usb.txt` and `drive.py --usb`, which moves QEMU's own mouse and presses QEMU's own keys through
+QEMU's monitor. Nothing but the test's questions goes over the serial line:
+
+| picture | what was done | what it shows |
+|---|---|---|
+| `shots/20_usb_before.png` | nothing | the desktop before USB is up; sysinfo says "usb keys starting" |
+| `shots/21_usb_pointer.png` | the USB mouse moved to 300, 300 | the pointer; sysinfo says "usb keys ok", "usb mouse ok" with the reports counted |
+| `shots/22_usb_clock_focused.png` | a click on the bar's "clock" button | the clock has the focus |
+| `shots/23_usb_typed_count.png` | a click in the terminal, `count` and Enter on the USB keyboard | `30`: one module more |
+| `shots/24_usb_calc.png` | a click on the calc icon, `6`, Shift-`8`, `7`, Enter | `6 * 7 = 42` |
+| `shots/25_usb_two_closed.png` | clicks on the two x | both closed |
+
+`shots/25_usb.serial.txt` is the serial text of that run, with the driver's own lines (`[module usb] ...`).
+
+**How fast.** The first `usb_kbd_init` and `usb_mouse_init` take 288,385 and 474,272 steps, and 0.8 and 1.0 seconds, most of it
+the driver's own waits for the hub. The keyboard is found 6.2 to 6.6 seconds after the start, 4 of which are NEos's wait before it
+starts USB. After that the kernel polls as NEos does, the keyboard and the mouse once in each 10 ms slice of its sleep. One poll is
+12,300 steps and 7 to 10 ms here (it depends on how busy the computer under QEMU is), so the two polls and the slice make a round
+of 24 to 30 ms: the keyboard and the mouse are looked at 33 to 42 times a second, where NEos, whose modules are machine code,
+looks 100 times. It is enough for keys and clicks: the 10
+keys and 5 clicks of the test all arrived, and the pointer follows. It is not enough for a quick Shift: NEos's kernel takes Shift
+from the last report of a poll, and at this pace the report that lets Shift go can be read in the same poll as the key's. Shift-8
+held for 0.1 s gave `8`, and held for 0.4 s gave `*`, which is what the test does. A pump with one key takes about 42,000 steps and 28 ms, of which 25,000 steps are
+the two polls inside `host_key_poll`.
+
+**The MMU and the caches.** `mmu.c` turns them on at the start, as NEos's `arch/arm64/mmu.c` does (the same table: RAM cached,
+peripherals as device memory, the framebuffer uncached, the mailbox's and the transfer area's bytes written out of the cache
+before the firmware or the controller reads them). `MMU=0 ./build.sh ...` leaves them off. **In QEMU there is no gain to report:**
+QEMU has no caches, and the same run took the same time both ways (a poll 16.8 ms on and 15.9 ms off on a busy computer, the
+modules' start 1,151 and 1,155 ms). On a real Pi the caches are what makes it tens of times faster, by NEos's own notes. Nothing
+here has run on a real Pi.
+
+## What `test.sh` checks
+
+- `gfx`: its picture has the sum kept in `test.sh`.
+- `desktop`: every call finishes, the picture is not blank and has text.
+- `live` with `tour.steps`: the clock's window differs between the two pictures three seconds apart; the pointer's white is where
+  the reports put it, and gone from where it was; the bar's clock button turns blue with the click; todo's footer moves by exactly
+  the drag; calc's footer `open` goes from 0 to 1 and a window is drawn; the terminal's block has the answers to `help` and
+  `count`; the wheel changes the terminal's picture; the x closes the clock.
+- `usb` with `usb.steps`: the module finds the keyboard and the mouse; nothing was refused; the pointer follows the USB mouse; the
+  click gives the focus; the line typed on the USB keyboard is answered.
+- In all four, no call fails, and the sum that the image says of what it shows is the sum of the last screenshot.
+
+## The first pictures
 
 Each is a screenshot of QEMU's screen. One module, or one group that only works together, was added at a time.
 
-| picture | script | what was added | stubs that were called |
-|---|---|---|---|
-| `shots/1_pattern.png` | (`pattern.c`, no module) | the framebuffer, with a test pattern drawn in C | |
-| `shots/2_gfx_demo.png` | `gfx` | `gfx_demo`: NEos's smallest module that draws | none |
-| `shots/3_desktop_wallpaper.png` | `step1` | `cas10`, `register`, `wallpaper`, `desktop` | `host_pointer_event`, `host_person_done` |
-| `shots/4_taskbar.png` | `step2` | `button`, `taskbar` | the same |
-| `shots/5_window_clock_icons.png` | `step3` | `pointer`, `scroller`, `frame`, `icon`, `winedit`, `clock` | and `host_pointer` |
-| `shots/6_sysinfo.png` | `step4` | `sysinfo` | and `host_kstat` (-1), `host_input_stat`, `host_card_status`, `host_load_failed` (-1) |
-| `shots/7_terminal_no_field.png` | `step5` | `terminal` | and `field_show`, which no carried module had |
-| `shots/8_terminal_todo.png` | `step6` | `field`, `list`, `progress`, `confirm`, `todo` | as `step4` |
-| `shots/9_desktop.png` | `desktop` | `launcher`, `openlist`, `folder`, `source`, `screenfit`, `settings`, `notes`, `calc`, `doc` | as `step4` |
+| picture | script | what was added |
+|---|---|---|
+| `shots/1_pattern.png` | (`pattern.c`, no module) | the framebuffer, with a test pattern drawn in C |
+| `shots/2_gfx_demo.png` | `gfx` | `gfx_demo`: NEos's smallest module that draws |
+| `shots/3_desktop_wallpaper.png` | `step1` | `cas10`, `register`, `wallpaper`, `desktop` |
+| `shots/4_taskbar.png` | `step2` | `button`, `taskbar` |
+| `shots/5_window_clock_icons.png` | `step3` | `pointer`, `scroller`, `frame`, `icon`, `winedit`, `clock` |
+| `shots/6_sysinfo.png` | `step4` | `sysinfo` |
+| `shots/7_terminal_no_field.png` | `step5` | `terminal` |
+| `shots/8_terminal_todo.png` | `step6` | `field`, `list`, `progress`, `confirm`, `todo` |
+| `shots/9_desktop.png` | `desktop` | `launcher`, `openlist`, `folder`, `source`, `screenfit`, `settings`, `notes`, `calc`, `doc` |
 
-`shots/9_desktop.serial.txt` is the serial text of the last one, with the whole table of calls.
+Pictures 1 to 8 are from before there was input: `host_pointer` and the others were stubs then. `shots/9_desktop.serial.txt` is the
+serial text of the ninth as it is now.
+
+**The terminal's window is not empty by a fault.** NEos's terminal shows its history and then its edit line. `term_init` starts
+with no history, nothing in NEos prints into the terminal at the start, and an empty edit line is the cursor mark alone, which
+`winedit` draws as the orange bar. That bar is all NEos's terminal shows before the first key, and it is what ours shows. No
+module or service is missing for it: `field`, which makes the edit line, is carried. With a line typed, it answers.
 
 ## What is real
 
-- The modules: 28 of NEos's, unchanged. Their text is in the image, and beside it the NBW1 bytes that NEos's own parser and
-  bytecode maker (`tool/`, copied from NEos's `nb/`) made of that text on the computer that built the image.
+- The modules: 28 of NEos's, unchanged, and `usb.nb` as the 29th in the `usb` image. Their text is in the image, and beside it
+  the NBW1 bytes that NEos's own parser and bytecode maker (`tool/`, copied from NEos's `nb/`) made of that text on the computer
+  that built the image.
 - Reading the bytes (`built::read`, `built::lay`), every step of every module, every call between modules with its texts
-  carried across the bridge, and the modules' memory: the proven crates, translated to C by `../../arm/mir2c.py`.
+  carried across the bridge, the modules' memory, and the decision on every register, transfer and firmware request of a driver
+  module (`hardware`): the proven crates, translated to C by `../../arm/mir2c.py`.
 - The drawing: `neos/draw_shapes.c` is NEos's file, and the raster in `canvas.c` is copied from NEos's `host/host_draw.c`.
   The font is NEos's 8x16 one, with its notice (`neos/font_8x16.NOTICE.txt`).
 - The start of the modules (`init`): as NEos's `shell_init_modules`, with NEos's `register` and `cas10` modules handing out
   the shared footer defaults.
+- The loop, the sleep, the keys' decoding, the pointer's queue and picture, the USB polls and the key map: NEos's code, copied.
 - These native functions, written after NEos's: all `host_draw_*`; `host_time_ms`, `host_time_us`; `host_print*` (to the
   serial line); `host_cas10_num`, `_str`, `_get`, `_has`, `_count`, `_key`, `_val`, `_set`, `_put`, `_default` and
   `host_cas9_get`, which read each module's own footer and header from its text; `host_data_read`, `_size`, `_read_at`,
   `_write`; `host_dirty_seq`; `host_kmod_count`, `_name`, `host_kfn_count`, `_name`; `host_providers`, `host_mod_domain_of`,
-  `host_call`, `host_call_ok`; `host_screen_stat`; `host_key_poll`, which always says "no key".
+  `host_call`, `host_call_ok`; `host_screen_stat`; `host_key_poll`, `host_person_done`, `host_pointer`, `host_pointer_event`,
+  `host_input_stat`; `host_mmio_read`, `_write`, `_wait`, `host_dma_open`, `_put`, `_get`, `host_fw_prop`.
+
+`host_input_stat` gives what NEos gives where this image has it: the serial bytes read as keys (4), the stand-in's pointer reports
+(7), and with the USB module its state and counters as NEos fills them. Without the USB module it says "USB not started" (-99)
+for ever, where NEos would say "looking". The firmware's power flags (15) are not read: it says 0, which sysinfo shows as "ok".
 
 ## What is a stub
 
 Every other name that a module's code asks for. A stub does nothing and answers 0. Ten of them answer -1 instead, because NEos
 answers -1 when it has nothing to give and 0 would mean something (`absent` in `services.c`; `sysinfo` counts cores with
 `host_kstat` until it says -1, and looped for ever on 0). The image counts every call of every stub and prints the table at the
-end. For the desktop:
+end. There are 20 stubs for host functions and 15 for functions of modules that are not carried, in both images:
 
-| stub | calls | |
-|---|---|---|
-| `host_pointer` | 20 | so the pointer is at 0, 0 and is a mouse |
-| `host_pointer_event` | 4 | so there is never a click |
-| `host_person_done` | 4 | |
-| `host_kstat` | 120 | answers -1: `sysinfo` shows no core's modules |
-| `host_input_stat` | 72 | `sysinfo`'s "usb" rows are zeros because of it |
-| `host_card_status` | 4 | `sysinfo`'s "card" row is empty because of it |
-| `host_load_failed` | 4 | answers -1 |
+| stub | calls in the tour | calls in the USB run | |
+|---|---|---|---|
+| `host_kstat` | 840 | 899 | answers -1: `sysinfo` shows no core's modules |
+| `host_card_status` | 28 | 29 | `sysinfo`'s "card" row is empty because of it |
+| `host_load_failed` | 28 | 29 | answers -1 |
+
+`host_pointer`, `host_pointer_event`, `host_person_done` and `host_input_stat` were stubs in the first pictures, and are real now.
 
 Asked for by the modules' code and never called: `host_post host_mod_unload host_load_source host_time_unix host_mem_stat
 host_restart_note host_run_source host_load_last host_kmod_index host_kstat_fn host_mod_lines host_mod_line host_load_genesis
 host_mod_delete host_card_append host_card_read host_card_rescan`, and these functions of modules that the image does not
 carry: `ip_filter_stat net_take net_line api_say api_grant api_state api_asking agent_info api_set_key api_use_local
-api_use_claude api_stop api_clear web_open api_tick`.
+api_use_claude api_stop api_clear web_open api_tick`. So the terminal's `load`, `run`, `new`, `try`, `read`, `web`, `>` and
+`calls` would meet a stub: none of them was typed in a test.
 
-Also not there: a keyboard, a mouse, a card. A footer value or a data block that a module writes is kept in memory and lost at the
-end. Nothing is ever drawn by the glue itself: a pixel on the screen is one that a module's call drew.
+Also not there: a card. A footer value or a data block that a module writes is kept in memory and lost at the end: the todo
+window is where it was dragged to only until the image stops. Apart from the pointer, nothing is ever drawn by the glue itself: a
+pixel on the screen is one that a module's call drew.
 
 ## How this differs from NEos
 
 - The NB text is parsed and made into bytecode when the image is built, not on the device. NEos's checker (`nb_validate`) does
-  not run. No module is parked, loaded lazily, or made into machine code.
+  not run. No module is parked, loaded lazily, or made into machine code: everything is interpreted.
 - `built` leaves "which function does this call mean" to its user. `load.c` does it as NEos's `nb_program_link` does.
 - Which numbers of a call are texts is on the caller's `extern` line in NEos. `whole` keeps it for each function. `load.c` takes
   the first caller's line.
 - NEos's `host_call` lets a native function call a module's function. `whole` has no such thing: a native function can only
-  answer. `run.c` runs the called function on a second set of stacks ("levels", up to 6) while the first waits.
+  answer. `run.c` runs the called function on a second set of stacks ("levels", up to 6) while the first waits. The USB module's
+  polls run the same way when the desktop asks for a key in the middle of its pump.
+- When NEos's kernel itself calls a module with room for an answer (`pointer_shape`, `usb_kbd_poll`), its shell puts the room into
+  the module's bridge. `whole` carries texts between modules, and has nothing for a call that starts in the kernel: `loop.c` and
+  `usb.c` write into the bridge with `memory::write` and read the module's memory back themselves.
 - A name that no module has is a counted stub here. In NEos the call fails.
-- Modules load in the script's order. All are on one domain, and no clamp is on.
+- Modules load in the script's order. All are on one domain, and no clamp is on. "The person acting" is kept as NEos keeps it,
+  and nothing asks for it: `host_mod_trust` is not there.
 - The footer's keys are listed in the text's order, not in the shared defaults' order.
 - `sin`, `cos`, `floor`, `fmod`, `trunc` and `lround` are short stand-ins (`libm.c`), not NEos's library.
-- The processor's caches and MMU stay off.
+- The hardware check is the crate's, not NEos's C. It reads the footer's numbers again only when some footer changed. There is one
+  transfer area, 1 MB at most, so one driver module. Before the driver goes on, each channel's two registers are set to an empty
+  transfer, which NEos does not do.
+- NEos shows the USB driver's status line at the screen's bottom left. Here it goes to the serial line. `host_key_held` is not
+  there (no carried module asks for it). The pointer is shown from the USB mouse's first report on, not from its first poll.
+- While a pump runs, bytes wait in the UART: QEMU holds them back. A real UART would lose bytes that come during a long pump, as
+  there is no interrupt.
 
 ## The files
 
-`start.S`, `base.c`, `fb.c` boot and bring up the serial line and the framebuffer. `pattern.c` is the first picture's program.
-`load.c` puts the modules into the kernel's tables, `run.c` runs a function through `whole`, `services.c` has the native
-functions, `files.c` reads footers and data blocks, `canvas.c` draws, `main.c` reads the script. `libc/` and `libm.c` are what
-NEos's drawing code needs of the C library. `shot.py` boots QEMU without a window and saves its screen.
+`start.S`, `base.c`, `mmu.c`, `fb.c` boot and bring up the serial line, the timer, the MMU and the framebuffer. `pattern.c` is the
+first picture's program. `load.c` puts the modules into the kernel's tables, `run.c` runs a function through `whole`,
+`services.c` has the native functions, `files.c` reads footers and data blocks, `canvas.c` draws, `input.c` has the keys, the
+pointer and the serial stand-in, `usb.c` the hardware services and the USB polls, `loop.c` the loop and the pointer's picture,
+`main.c` reads the script. `libc/` and `libm.c` are what NEos's drawing code needs of the C library. `shot.py` boots QEMU without
+a window and saves its screen, `drive.py` drives a booted image, `run.sh` is for a person.
+
+`modules/usb.nb` holds other people's work, translated: CherryUSB (Apache-2.0), parts of musl 1.2.5 (MIT) and picolibc 1.8.9's
+malloc (BSD). The file carries their sources and licences in its blocks `source` and `libc`, and `modules/usb.NOTICE.txt` says
+where they are.

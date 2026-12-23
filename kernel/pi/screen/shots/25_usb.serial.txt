@@ -1,0 +1,245 @@
+
+screen: boots, the MMU and the caches are on
+framebuffer 1024x768
+module 1 cas10: 3394 bytes built, 11 functions, 22 calls, 2 names asked, 0 globals, 3 pieces of data, 1 pages, bridge 40992 to 65536
+module 2 register: 922 bytes built, 2 functions, 8 calls, 6 names asked, 0 globals, 1 pieces of data, 1 pages, bridge 40976 to 65536
+module 3 button: 3192 bytes built, 10 functions, 37 calls, 5 names asked, 0 globals, 15 pieces of data, 1 pages, bridge 41136 to 65536
+module 4 pointer: 537 bytes built, 1 functions, 4 calls, 3 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41008 to 65536
+module 5 scroller: 13562 bytes built, 40 functions, 279 calls, 7 names asked, 0 globals, 13 pieces of data, 1 pages, bridge 41088 to 65536
+module 6 field: 3084 bytes built, 6 functions, 20 calls, 1 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41008 to 65536
+module 7 list: 866 bytes built, 2 functions, 3 calls, 1 names asked, 0 globals, 3 pieces of data, 1 pages, bridge 40976 to 65536
+module 8 progress: 2373 bytes built, 7 functions, 25 calls, 4 names asked, 0 globals, 6 pieces of data, 1 pages, bridge 41024 to 65536
+module 9 confirm: 2011 bytes built, 7 functions, 17 calls, 2 names asked, 0 globals, 9 pieces of data, 1 pages, bridge 41024 to 65536
+module 10 frame: 20678 bytes built, 47 functions, 203 calls, 16 names asked, 0 globals, 39 pieces of data, 2 pages, bridge 106912 to 131072
+module 11 icon: 7579 bytes built, 22 functions, 139 calls, 11 names asked, 1 globals, 15 pieces of data, 1 pages, bridge 41136 to 65536
+module 12 wallpaper: 2775 bytes built, 6 functions, 29 calls, 9 names asked, 0 globals, 8 pieces of data, 1 pages, bridge 41024 to 65536
+module 13 taskbar: 13442 bytes built, 37 functions, 187 calls, 17 names asked, 0 globals, 30 pieces of data, 1 pages, bridge 41296 to 65536
+module 14 winedit: 51109 bytes built, 86 functions, 460 calls, 27 names asked, 19 globals, 78 pieces of data, 3 pages, bridge 172912 to 196608
+module 15 desktop: 67738 bytes built, 158 functions, 1027 calls, 35 names asked, 0 globals, 159 pieces of data, 7 pages, bridge 436000 to 458752
+module 16 clock: 2802 bytes built, 9 functions, 25 calls, 5 names asked, 0 globals, 6 pieces of data, 1 pages, bridge 41056 to 65536
+module 17 sysinfo: 9630 bytes built, 12 functions, 147 calls, 17 names asked, 0 globals, 45 pieces of data, 1 pages, bridge 41344 to 65536
+module 18 terminal: 35247 bytes built, 65 functions, 513 calls, 40 names asked, 0 globals, 156 pieces of data, 6 pages, bridge 372496 to 393216
+module 19 todo: 1273 bytes built, 2 functions, 7 calls, 4 names asked, 0 globals, 5 pieces of data, 1 pages, bridge 41024 to 65536
+module 20 launcher: 4422 bytes built, 13 functions, 49 calls, 9 names asked, 0 globals, 18 pieces of data, 1 pages, bridge 41152 to 65536
+module 21 openlist: 3555 bytes built, 9 functions, 35 calls, 10 names asked, 0 globals, 13 pieces of data, 1 pages, bridge 41088 to 65536
+module 22 folder: 8319 bytes built, 25 functions, 102 calls, 12 names asked, 0 globals, 30 pieces of data, 1 pages, bridge 41488 to 65536
+module 23 source: 2665 bytes built, 6 functions, 20 calls, 9 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 40992 to 65536
+module 24 screenfit: 5026 bytes built, 15 functions, 44 calls, 8 names asked, 0 globals, 7 pieces of data, 1 pages, bridge 41008 to 65536
+module 25 settings: 10206 bytes built, 26 functions, 121 calls, 20 names asked, 1 globals, 31 pieces of data, 1 pages, bridge 41360 to 65536
+module 26 notes: 2008 bytes built, 5 functions, 18 calls, 11 names asked, 0 globals, 10 pieces of data, 1 pages, bridge 41056 to 65536
+module 27 calc: 2585 bytes built, 11 functions, 20 calls, 1 names asked, 0 globals, 4 pieces of data, 1 pages, bridge 41024 to 65536
+module 28 doc: 9066 bytes built, 25 functions, 117 calls, 16 names asked, 0 globals, 43 pieces of data, 1 pages, bridge 41648 to 65536
+module 29 usb: 160936 bytes built, 234 functions, 1727 calls, 11 names asked, 2 globals, 11 pieces of data, 2 pages, bridge 106576 to 131072
+loaded 29 modules: 451002 bytes, 899 functions, 161 offered by name. native: 61 real, 20 host stubs, 15 stubs for functions of modules that are not carried
+loading took 229 ms
+init: 4 modules' inits ran, 1634366 steps, 785 ms
+loop: begins, the processor sleeps between events
+[module usb] [usb] CherryUSB on DWC2 4f54294a
+
+[module usb] [usb] hub 0 port 0 intf 255: init
+
+[module usb] [usb] power on (state 1)
+
+[module usb] [I/USB] ========== dwc2 hcd params ==========
+
+[module usb] [I/USB] CID:00000000
+
+[module usb] [I/USB] GSNPSID:4f54294a
+
+[module usb] [I/USB] GHWCFG1:00000000
+
+[module usb] [I/USB] GHWCFG2:250dc016
+
+[module usb] [I/USB] GHWCFG3:10000044
+
+[module usb] [I/USB] GHWCFG4:00000000
+
+[module usb] [usb] fifo rx 774 np 256 p 500 of 4096 (power-on 1024 1024 500)
+
+[module usb] [I/USB] dwc2 has 8 channels and dfifo depth(32-bit words) is 4096
+
+[module usb] [usb] hub 1 port 1 intf 255: connected
+
+[module usb] [I/usbh_hub] New full-speed device on Bus 0, Hub 1, Port 1 connected
+
+[module usb] [I/usbh_core] New device found,idVendor:0409,idProduct:55aa,bcdDevice:0101
+
+[module usb] [I/usbh_core] The device has 1 bNumConfigurations
+
+[module usb] [I/usbh_core] The device has 1 interfaces
+
+[module usb] [I/usbh_core] Enumeration success, start loading class driver
+
+[module usb] [usb] hub 1 port 1 intf 255: configured
+
+[module usb] [I/usbh_core] Loading hub class driver on interface 0
+
+[module usb] [I/usbh_hub] Ep=81 Attr=03 Mps=2 Interval=255 Mult=00
+
+[module usb] [I/usbh_hub] Register HUB Class:/dev/hub2
+
+[module usb] [usb] hub 1 port 1 intf 0: interface start
+
+[usb status] 
+[usb] looking for a keyboard, 4778 ms since the start
+[module usb] [usb] hub 2 port 1 intf 255: connected
+
+[module usb] [I/usbh_hub] New full-speed device on Bus 0, Hub 2, Port 1 connected
+
+[module usb] [I/usbh_core] New device found,idVendor:0627,idProduct:0001,bcdDevice:0000
+
+[module usb] [I/usbh_core] The device has 1 bNumConfigurations
+
+[module usb] [I/usbh_core] The device has 1 interfaces
+
+[module usb] [I/usbh_core] Enumeration success, start loading class driver
+
+[module usb] [usb] hub 2 port 1 intf 255: configured
+
+[module usb] [I/usbh_core] Loading hid class driver on interface 0
+
+[module usb] [I/usbh_hid] Ep=81 Attr=03 Mps=8 Interval=10 Mult=00
+
+[module usb] [I/usbh_hid] Register HID Class:/dev/input0
+
+[module usb] [usb] hid 0627:0001 protocol 1
+
+[module usb] [usb] hub 2 port 1 intf 0: interface start
+
+[module usb] [usb] hub 2 port 2 intf 255: connected
+
+[module usb] [I/usbh_hub] New full-speed device on Bus 0, Hub 2, Port 2 connected
+
+[module usb] [I/usbh_core] New device found,idVendor:0627,idProduct:0001,bcdDevice:0000
+
+[module usb] [I/usbh_core] The device has 1 bNumConfigurations
+
+[module usb] [I/usbh_core] The device has 1 interfaces
+
+[module usb] [I/usbh_core] Enumeration success, start loading class driver
+
+[module usb] [usb] hub 2 port 2 intf 255: configured
+
+[module usb] [I/usbh_core] Loading hid class driver on interface 0
+
+[module usb] [I/usbh_hid] Ep=81 Attr=03 Mps=4 Interval=10 Mult=00
+
+[module usb] [I/usbh_hid] Register HID Class:/dev/input1
+
+[module usb] [usb] hid 0627:0001 protocol 2
+
+[module usb] [usb] mouse: report protocol, wheel found
+
+[module usb] [usb] mouse found
+
+[module usb] [usb] hub 2 port 2 intf 0: interface start
+
+[usb] mouse found, 6170 ms since the start
+[usb] keyboard found, 6183 ms since the start
+sync 1: the pump after it took 25413 steps, 13 ms; pointer 300 300 buttons 0
+sync 2: the pump after it took 25413 steps, 14 ms; pointer 110 751 buttons 0
+pump 15: 0 keys, 1 pointer events, 142505 steps, 1669 native calls, 109 ms
+pump 16: 0 keys, 1 pointer events, 25440 steps, 152 native calls, 13 ms
+sync 3: the pump after it took 25413 steps, 13 ms; pointer 110 751 buttons 0
+sync 4: the pump after it took 25413 steps, 13 ms; pointer 180 300 buttons 0
+pump 23: 0 keys, 1 pointer events, 144434 steps, 1690 native calls, 111 ms
+pump 25: 0 keys, 1 pointer events, 25440 steps, 152 native calls, 14 ms
+sync 5: the pump after it took 25413 steps, 13 ms; pointer 180 300 buttons 0
+pump 28: 1 keys, 0 pointer events, 42540 steps, 309 native calls, 27 ms
+pump 29: 1 keys, 0 pointer events, 43021 steps, 312 native calls, 27 ms
+pump 30: 1 keys, 0 pointer events, 131094 steps, 835 native calls, 77 ms
+pump 31: 1 keys, 0 pointer events, 42909 steps, 309 native calls, 27 ms
+pump 32: 2 keys, 0 pointer events, 82317 steps, 470 native calls, 48 ms
+sync 6: the pump after it took 25413 steps, 14 ms; pointer 180 300 buttons 0
+block terminal ~screen (10 bytes):
+| count
+| 30
+| |
+block end
+sync 7: the pump after it took 25413 steps, 14 ms; pointer 54 390 buttons 0
+pump 41: 0 keys, 1 pointer events, 36757 steps, 186 native calls, 20 ms
+pump 42: 0 keys, 1 pointer events, 165419 steps, 2061 native calls, 123 ms
+sync 8: the pump after it took 25437 steps, 14 ms; pointer 54 390 buttons 0
+pump 45: 1 keys, 0 pointer events, 37196 steps, 309 native calls, 22 ms
+pump 46: 1 keys, 0 pointer events, 36788 steps, 309 native calls, 21 ms
+pump 48: 2 keys, 0 pointer events, 128813 steps, 840 native calls, 74 ms
+sync 9: the pump after it took 25437 steps, 14 ms; pointer 54 390 buttons 0
+sync 10: the pump after it took 25437 steps, 13 ms; pointer 993 49 buttons 0
+pump 55: 0 keys, 1 pointer events, 156322 steps, 1877 native calls, 113 ms
+pump 57: 0 keys, 1 pointer events, 25418 steps, 152 native calls, 13 ms
+sync 11: the pump after it took 25391 steps, 16 ms; pointer 993 49 buttons 0
+sync 12: the pump after it took 25391 steps, 14 ms; pointer 999 228 buttons 0
+pump 63: 0 keys, 1 pointer events, 99237 steps, 1617 native calls, 82 ms
+pump 64: 0 keys, 1 pointer events, 25372 steps, 152 native calls, 14 ms
+sync 13: the pump after it took 27282 steps, 14 ms; pointer 999 228 buttons 0
+loop: ends after 26066 ms: 66 pumps, 4130242 steps, 2618 ms in them (the longest 178 ms, the most steps 270387), 10517 ms asleep or waiting
+loop: 18 pumps took keys or pointer events: 77279 steps and 51 ms each on average
+REAL native functions, and how often each was called:
+  host_data_read               83
+  host_data_write              68
+  host_dirty_seq               111
+  host_providers               178
+  host_cas10_default           2059
+  host_pointer                 164
+  host_cas10_num               7036
+  host_draw_fill               1863
+  host_draw_rrect              264
+  host_draw_str                1024
+  host_cas10_get               251
+  host_cas10_set               30
+  host_cas10_str               1368
+  host_draw_rect               1877
+  host_screen_stat             444
+  host_draw_alpha              522
+  host_draw_face               312
+  host_draw_clip               516
+  host_call                    1294
+  host_cas9_get                366
+  host_draw_text_scale         554
+  host_mod_domain_of           6
+  host_call_ok                 125
+  host_time_ms                 2317
+  host_cas10_put               6
+  host_kmod_count              83
+  host_kmod_name               304
+  host_kfn_count               60
+  host_kfn_name                161
+  host_cas10_has               374
+  host_pointer_event           76
+  host_draw_width              30
+  host_draw_height             30
+  host_key_poll                76
+  host_person_done             66
+  host_draw_present            36
+  host_input_stat              512
+  host_data_read_at            10
+  host_mmio_wait               2007
+  host_dma_put                 64
+  host_dma_get                 7272
+  host_dma_open                1
+  host_print_str               49
+  host_time_us                 3591
+  host_fw_prop                 1
+  host_mmio_read               56301
+  host_mmio_write              60851
+  (47 called, 14 asked for by a module's code and never called)
+STUBS for host functions (each call did nothing and answered 0, or the number shown):
+  host_kstat                   899   (answers -1)
+  host_card_status             29
+  host_load_failed             29   (answers -1)
+  (3 called, 17 asked for by a module's code and never called)
+  never called: host_post host_mod_unload host_load_source host_time_unix host_mem_stat host_restart_note host_run_source host_load_last host_kmod_index host_kstat_fn host_mod_lines host_mod_line host_load_genesis host_mod_delete host_card_append host_card_read host_card_rescan
+STUBS for functions of modules that this image does not carry (each call answered 0):
+  (0 called, 15 asked for by a module's code and never called)
+  never called: ip_filter_stat net_take net_line api_say api_grant api_state api_asking agent_info api_set_key api_use_local api_use_claude api_stop api_clear web_open api_tick
+USB, through the module usb:
+  usb_kbd_init: 4 calls, on average 76869 steps and 196185 us, the longest 774488 us, the most steps 288385
+  usb_kbd_poll: 853 calls, on average 12252 steps and 6817 us, the longest 16069 us, the most steps 16658
+  usb_mouse_init: 2 calls, on average 238613 steps and 442775 us, the longest 884260 us, the most steps 474272
+  usb_mouse_poll: 854 calls, on average 12436 steps and 6675 us, the longest 40512 us, the most steps 79022
+  registers: 56301 reads, 60851 writes, 2007 waits of 1232 ms in all, 7336 copies to and from the transfer area, 0 refused
+  keyboard: state 3, 22 reports, 0 errors, 10 keys; mouse: state 3, 186 reports, 0 errors
+in all: 26052999 steps of modules, 315635 turns of the loop, 155750 native calls, 27342 ms since the start
+picture: 770048 pixels differ from the first, sum f2c20c05
+screen: sum 04525ae3, with the pointer over the picture
+SCRIPT DONE

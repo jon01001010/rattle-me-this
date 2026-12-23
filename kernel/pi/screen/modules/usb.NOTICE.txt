@@ -1,0 +1,9 @@
+usb.nb is NEos's modules/shell/usb.nb, unchanged. It is C translated to NB, and most of that C is other people's work:
+
+- CherryUSB (the USB host stack, its HID and hub classes, and its DWC2 port), by sakumisu and contributors, Apache-2.0.
+- musl 1.2.5 (parts of its C library), MIT.
+- picolibc 1.8.9 (its malloc), BSD.
+
+The file's header lists every source file. The C sources are carried inside the file, in its data blocks `source` and `libc`, each
+with its own copyright lines and licence. In NEos's repository the licences are third_party/cherryusb/LICENSE and
+tools/pipeline/libc/COPYRIGHT.musl.
