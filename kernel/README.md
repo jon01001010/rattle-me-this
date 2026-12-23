@@ -210,7 +210,10 @@ gcc makes ARM64 of it. It refuses whatever it doesn't know, and names the functi
 **None of this is proven.** The proofs are about the Rattle source. Between them and the processor stand the compiler up to MIR,
 `mir2c.py` with `rt.h`, gcc, and the start-up code. What says that they agree is the comparison of outputs. A NaN has other bits on
 ARM64 than on x86-64 (13 of the 47,772 runs show it). The image runs on one core, without interrupts or the MMU, and not yet on a
-real Pi. It uses `route/` directly, not yet `whole/`.
+real Pi.
+
+`pi/loop/test.sh` boots a second image, which runs the proven loop `whole/` itself: modules that call each other by name and back, a
+clamp refusal, a fenced caller, a trap, 33 deep and a native function, with the same text on the serial line as on x86-64.
 
 ## The loop
 

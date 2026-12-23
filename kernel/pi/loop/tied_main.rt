@@ -1,0 +1,47 @@
+// Runs tied.rt as Rattle's own compiler builds it for this computer, and prints its text. The image has to print the same.
+use clamp::Count;
+use clamp::{Clamp, Level};
+use gate::{Function, Place};
+use machine::{Func, Host, Running};
+use memory::Frame;
+use registry::{Module, State};
+use route::{Allow, Open, Shape};
+use std::io::Write;
+use steps::Area;
+use tied::Pools;
+use whole::{Act, Program};
+
+fn main() {
+    let mut out = vec![0u8; 4096];
+    let (mut code, mut ends, mut elses) = (vec![0u8; 1024], vec![0u32; 1024], vec![0u32; 1024]);
+    let mut funcs = vec![Func { start: 0, len: 0, params: 0, locals: 0, returns: false, is_linked: false }; 16];
+    let (mut hosts, mut names) = (vec![Host { params: 0, returns: false }; 16], vec![0u32; 16]);
+    let mut progs = vec![Program { code_at: 0, code_len: 0, funcs_at: 0, funcs_len: 0, hosts_at: 0, hosts_len: 0, globals_at: 0, globals_len: 0, map_at: 0, map_len: 0, is_native: false }; 4];
+    let mut modules = vec![Module { name: 0, state: State::Free, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 }; 4];
+    let mut places = vec![Place::Fenced; 4];
+    let mut functions = vec![Function { owner: 0, name: 0 }; 8];
+    let mut shapes = vec![Shape { params: 0, returns: false, writes: false }; 8];
+    let mut allowed = vec![Allow { who: 0, name: 0 }; 1];
+    let mut numbers = vec![0usize; 8];
+    let mut counts = vec![Count { second: 0, calls: 0 }; 4];
+    let mut pages = vec![0usize; 4];
+    let mut maps: Vec<Option<usize>> = vec![None; 64];
+    let mut frames = vec![Frame::Free; 16];
+    let mut bytes = vec![0u8; 16 * 4096];
+    let mut globals = vec![0u32; 1];
+    let mut stack = vec![0u32; 1024];
+    let mut calls = vec![Running { func: 0, at: 0, base: 0, first: 0, areas: 0, offset: 0 }; 256];
+    let mut locals = vec![0u32; 4096];
+    let mut areas = vec![Area { again: false, start: 0, end: 0 }; 256 * 32];
+    let mut acts = vec![Act { who: 0, func: 0, to: 0, sb: 0, sp: 0, cb: 0, cd: 0, lb: 0, h: 0, is_service: false }; 40];
+    let mut path = vec![Open { caller: 0, function: 0 }; 32];
+    let pools = Pools {
+        code: &mut code, ends: &mut ends, elses: &mut elses, funcs: &mut funcs, hosts: &mut hosts, names: &mut names, progs: &mut progs,
+        modules: &mut modules, places: &mut places, functions: &mut functions, shapes: &mut shapes, allowed: &mut allowed,
+        numbers: &mut numbers, counts: &mut counts, pages: &mut pages, maps: &mut maps, frames: &mut frames, bytes: &mut bytes,
+        globals: &mut globals, stack: &mut stack, calls: &mut calls, locals: &mut locals, areas: &mut areas, acts: &mut acts,
+        path: &mut path,
+    };
+    let len = tied::run(&mut out, pools);
+    std::io::stdout().write_all(&out[..len]).unwrap();
+}

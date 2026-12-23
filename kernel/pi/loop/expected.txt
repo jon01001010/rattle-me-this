@@ -1,0 +1,14 @@
+A calls B, which calls back into A: Done 13, at most 3 activations, 0 left and 0 calls open, 5 turns
+the same with 12 steps at a time: Paused with 1 open, goes on
+the same with 12 steps at a time: Done 13, at most 3 activations, 0 left and 0 calls open, 6 turns
+each writes its own memory: Done 7, at most 2 activations, 0 left and 0 calls open, 3 turns
+A has 7 at 16, B has 107, C has 0
+A may make one call a second, and makes two: Done 3, at most 3 activations, 0 left and 0 calls open, 6 turns
+C is fenced, and calls B: Stopped Nothing, at most 1 activations, 0 left and 0 calls open, 1 turns
+B's function divides by 0: Trapped ByZero, at most 2 activations, 0 left and 0 calls open, 2 turns
+A and B call each other without end: Stopped TooDeep, at most 33 activations, 0 left and 0 calls open, 33 turns
+A asks the native module: asks native function 5 with 42
+A asks the native module: Done 42, at most 2 activations, 0 left and 0 calls open, 3 turns
+the native module can't be the first: Bad, at most 0 activations, 0 left and 0 calls open, 0 turns
+A calls B again, after all that: Done 43, at most 3 activations, 0 left and 0 calls open, 5 turns
+and then nothing runs
