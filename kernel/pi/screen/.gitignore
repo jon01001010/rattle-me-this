@@ -1,0 +1,2 @@
+# Modules of NEos that are only copied here to build the full image. Those that git tracks already stay tracked.
+/modules/*.nb
