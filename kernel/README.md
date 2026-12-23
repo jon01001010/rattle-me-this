@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) and NB's interpreter (`words/`, `steps/`, `machine/`) are proven (2026-12-22, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) NB's interpreter (`words/`, `steps/`, `machine/`) and the routing of a call (`route/`) are proven (2026-12-23, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -53,7 +53,7 @@ a module's calls to itself don't go through the gate.
 ```sh
 bazel build //gate                  # the verdict: about 5 minutes the first time, and then seconds
 bazel run //gate:gate.dev           # the quick check, while editing
-python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, `words`, in 27, `steps`, in 25, and `machine`, in 20.
+python3 break.py gate               # breaks it in 18 ways, and checks that each is refused. Also `clamp` and `registry`, in 17 each, `bridge`, in 24, `memory`, in 24, `words`, in 27, `steps`, in 25, `machine`, in 20, and `route`, in 31.
 ```
 
 A refusal by `break.py` means that the proof no longer fits the code, which a harmless change can cause too.
@@ -182,7 +182,7 @@ the steps together. The bytecode can be anything, also broken or hostile: no pro
 
 - That `machine/` as a whole gives the right answer, as opposed to a safe one: that it picks the right step each time, passes the right
   numbers to a function, and that `link` finds the right `end` and `else`. The comparison below tests that.
-- That the kernel handles `Exit::Out` through the gate. That code isn't written yet.
+- That the kernel handles `Exit::Out` through `route/` alone. The decision is proven (below); the loop around it isn't written yet.
 - Which NaN a word for `f32` gives. As in NEos, that is up to the processor.
 
 **Compared with NEos's own interpreter:**
@@ -195,6 +195,32 @@ the steps together. The bytecode can be anything, also broken or hostile: no pro
 - `reference/edges.nb` has two cases that such runs hardly reach: asking outside with a full stack, and a call with too few numbers. NEos's
   prover found both in its interpreter on 2026-12-23. Ours took the numbers of the caller's caller too, and didn't check for room before
   it asked. Both are now in the contracts. Neither let a module reach another's memory.
+
+## Routing a call
+
+A module calls a function by its name. It never names the module that provides it, and never learns which one did. `route/` decides
+where the call goes, in NEos's order: lookup, state, number of numbers, clamp, depth.
+
+| In words | Where it is proven |
+|---|---|
+| A call goes only to a function with that name whose module is on the caller's own domain, and only if exactly one such function exists. A fenced caller reaches nothing | `route`: `to`, with `Granted.reaches` and `Granted.only` |
+| The provider is ready, and the function takes as many numbers as the caller gives | `Granted.ready`, `Granted.args` |
+| The caller's own clamp lets the call go: its budget for this second, no write to another module's file from `Own` up, and only listed functions for `Hard`. The call is counted for the caller and nobody else | `Granted.clamp`, `route`: `counted`, `others` |
+| A call becomes open only in `send`, after all of the above, and at most 32 are open | `send`: `to`, `no` |
+| `finish` closes the call that was opened last, and nothing if none is open | `finish` |
+| A module with a part in an open call isn't taken out | `remove`: `gone`, `stays` |
+| A fenced module comes onto the system's domain only when the caller says that the person's own key or tap is being handled | `trust` |
+
+**Not proven, and not written:**
+
+- The loop that takes `Exit::Out` from `machine/`, calls `send`, copies with `bridge/`, runs the provider and calls `finish`. Until it
+  exists, "no other way to reach a function" holds for `route/` only: nothing else in it opens a call.
+- Who sets `is_person` for `trust`. In NEos that is the mark kept in `host_sys.c`.
+- A second core. NEos sends a call to the provider's core through a queue.
+
+**Unlike NEos:** a function shared with another domain (`kernel_share`) and relay modules aren't here yet. NEos also holds a module
+outside the system's domain to 1,000 calls a second; here such a module is fenced, and reaches nothing. Like NEos, only a call that
+goes is counted.
 
 ## Order of work
 

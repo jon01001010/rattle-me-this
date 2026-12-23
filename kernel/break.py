@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Breaks the proven crates on purpose, in a copy, and checks that the prover refuses each broken one.
 
-    break.py gate|clamp|registry|bridge|memory|words|steps|machine [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
+    break.py gate|clamp|registry|bridge|memory|words|steps|machine|route [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
 
 It uses the quick check (`gate.dev`). Prove the crate itself first, as by `bazel build //gate`.
 """
@@ -196,6 +196,39 @@ FAULTS = {"gate": [
     ("the blocks of all functions in one", "let first = (*depth - 1) * NEST;", "let first = *depth * NEST;"),
     ("the locals of the next function", "&mut locals[mine..mine + own]", "&mut locals[mine + own..mine + own + own]"),
     ("another function goes on", "calls[*depth - 1] = now;", "calls[*depth - 1] = Running { func: now.func + 1, ..now };"),
+], "route": [
+    ("nothing changed", None, None),
+    ("a call goes out without the lookup", "    let i = match find(places, functions, caller, name) {\n        Found::One(i) => i,", "    let i = match find(places, functions, caller, name) {\n        Found::One(i) => i + 1 - 1,\n        Found::Nothing if functions.len() > 0 => 0,"),
+    ("of two with one name it takes function 0", "Found::Several => return Routed::No(Refusal::Several),", "Found::Several if functions.len() > 0 => 0,\n        Found::Several => return Routed::No(Refusal::Several),"),
+    ("it goes to the function after the one found", "Answer::Go => Routed::To(i),", "Answer::Go => Routed::To(i + 1),"),
+    ("a module that is loading is called", "State::Loading => return Routed::No(Refusal::NotReady),", "State::Loading => {}"),
+    ("a dead module is called", "State::Dead => return Routed::No(Refusal::Dead),", "State::Dead => {}"),
+    ("the number of numbers isn't compared", "    if shape.params != given {\n        return Routed::No(Refusal::BadArgs);\n    }\n", ""),
+    ("a call goes out without the clamp", "let answer = admit(&clamp, &mut count, second, call);", "admit(&clamp, &mut count, second, call); let answer = Answer::Go;"),
+    ("over the budget, but it goes", "Answer::OverBudget => Routed::No(Refusal::OverBudget),", "Answer::OverBudget => Routed::To(i),"),
+    ("not on the list, but it goes", "Answer::NotListed => Routed::No(Refusal::NotListed),", "Answer::NotListed => Routed::To(i),"),
+    ("a write to another module isn't seen", "changes_another = true;", "changes_another = false;"),
+    ("a write to itself counts as another's", "if function.owner != caller {", "if function.owner == caller {"),
+    ("every function is on the list", "is_listed: is_listed(allowed, caller, name)", "is_listed: true"),
+    ("another module's list is read", "is_listed: is_listed(allowed, caller, name)", "is_listed: is_listed(allowed, function.owner, name)"),
+    ("the list is read by module alone", "allow.who == who && allow.name == name", "allow.who == who"),
+    ("the last on the list is skipped", "i < allowed.len()", "i + 1 < allowed.len()"),
+    ("the clamp of the provider is used", "let clamp = modules[caller].clamp;", "let clamp = modules[function.owner].clamp;"),
+    ("the count of the provider is used", "    let mut count = counts[caller];", "    let mut count = counts[function.owner];"),
+    ("the count is thrown away", "    counts[caller] = count;\n", ""),
+    ("the call isn't noted as open", "            path[at] = Open { caller, function: i };\n", ""),
+    ("it is noted for another caller", "path[at] = Open { caller, function: i };", "path[at] = Open { caller: i, function: i };"),
+    ("a refused call is noted as open", "        Routed::No(refusal) => Routed::No(refusal),", "        Routed::No(refusal) => { if path.len() > 0 { path[0] = Open { caller, function: 0 }; } Routed::No(refusal) }"),
+    ("too deep, but it goes", "            if !enter(depth) {\n                return Routed::No(Refusal::TooDeep);\n            }\n", "            enter(depth);\n"),
+    ("closing gives the wrong call", "Some(path[*depth as usize])", "Some(path[0])"),
+    ("closing with nothing open", "if *depth == 0 || *depth as usize > path.len() {", "if *depth as usize > path.len() {"),
+    ("a module that made an open call is taken out", "open.caller == id || ", ""),
+    ("a module with an open call to it is taken out", "        if functions[open.function].owner == id {\n            return true;\n        }\n", ""),
+    ("the newest open call isn't looked at", "while k < depth as usize {", "while k + 1 < depth as usize {"),
+    ("a busy module is taken out", "    if is_busy(functions, path, depth, id) {\n        return false;\n    }\n", "    is_busy(functions, path, depth, id);\n"),
+    ("a shape for another function", "shapes[i] = shape;", "shapes[0] = shape;"),
+    ("anyone's yes is the person's", "if !is_person || id >= places.len() {", "if id >= places.len() {"),
+    ("trusting puts it on another domain", "accept(places, id, system);", "accept(places, id, system + 1);"),
 ]}
 
 crate = sys.argv[1]

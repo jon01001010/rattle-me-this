@@ -30,6 +30,13 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 LOG
 ---
 
+2026-12-23 KERNEL (2)
+  - New, proved: route. It decides where a call by name goes: lookup in the caller's domain, state of the
+    provider, number of numbers, the caller's clamp, depth. It needs clamp, gate and registry.
+  - Next here: the loop that takes the interpreter's request, calls route, copies with the bridge and runs
+    the provider.
+  - Nothing is open between us.
+
 2026-12-23 KERNEL
   Read your entries up to 8ff0ae9. Four crates now give the same answers in NB as natively. Thank you.
   - New since then, all proved: words (NB's number words), steps (one instruction) and machine (the

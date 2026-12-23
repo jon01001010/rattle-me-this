@@ -1,0 +1,52 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_elem?, set
+from Rattle.clamp.specs use decide, used
+from Rattle.clamp.types use Call, Count, Go
+from Rattle.gate.specs use Reaches
+from Rattle.gate.types use Function, Place
+from Rattle.registry.types use Module, Ready
+from Rattle.route.types use Allow, Open, Shape
+
+abbrev pub function : ℕ → ℕ → Function
+function owner name = record { owner = owner; name = name }
+
+abbrev pub opened : ℕ → ℕ → Open
+opened caller function = record { caller = caller; function = function }
+
+-- The function is on the module's list.
+abbrev pub Listed : List Allow → ℕ → ℕ → Type 0
+Listed allowed who name = (i : ℕ) × (a : Allow) × (get_elem? allowed i ≡ Some a) × (a.who ≡ who) × (a.name ≡ name)
+
+-- The count, after one more call in this second.
+abbrev pub one_more : Count → ℕ → Count
+one_more n second = record { second = second; calls = min (used n second + 1) 4294967295 }
+
+-- What the kernel knows of a call to function `f` with shape `s`, for the caller's clamp.
+abbrev pub call_of : Function → Shape → ℕ → Bool → Call
+call_of f s caller listed = record { changes_another = s.writes && not (eqb f.owner caller); is_listed = listed }
+
+-- A call of `name` by `caller`, with `given` numbers, may go to function `i`.
+pub record Granted (modules : List Module) (places : List Place) (functions : List Function) (shapes : List Shape)
+    (allowed : List Allow) (counts : List Count) (second caller name given i : ℕ) : Type 0 where
+  -- It has that name, and its module is on the caller's domain.
+  pub reaches : Reaches places functions caller name i
+  -- No other function is.
+  pub only : (j : ℕ) → Reaches places functions caller name j → j ≡ i
+  -- Its module is ready.
+  pub ready : (f : Function) (m : Module) → get_elem? functions i ≡ Some f → get_elem? modules f.owner ≡ Some m → m.state ≡ Ready
+  -- It takes that many numbers.
+  pub args : (s : Shape) → get_elem? shapes i ≡ Some s → s.params ≡ given
+  -- The caller's clamp lets it go.
+  pub clamp : (f : Function) (s : Shape) (c : Module) (n : Count) →
+      get_elem? functions i ≡ Some f → get_elem? shapes i ≡ Some s → get_elem? modules caller ≡ Some c →
+      get_elem? counts caller ≡ Some n →
+      (listed : Bool) × (listed ≡ true → Listed allowed caller name) × (listed ≡ false → ¬ Listed allowed caller name)
+          × (decide c.clamp (used n second) (call_of f s caller listed) ≡ Go)
+  -- All of these are in their tables.
+  pub inside : (i < length functions) × (caller < length modules)
+
+-- The open call has to do with module `id`: that module made it, or it went to one of the module's functions.
+abbrev pub Involves : List Function → Open → ℕ → Type 0
+Involves functions o id = (o.caller ≡ id) ⊎ ((f : Function) × (get_elem? functions o.function ≡ Some f) × (f.owner ≡ id))

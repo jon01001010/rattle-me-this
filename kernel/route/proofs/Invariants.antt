@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_elem?, set
+from Rattle.route.crate.given use is_busy-given, is_listed-given
+from Rattle.route.specs use Involves
+from Rattle.route.types use Allow, Open
+
+abbrev pub is_listed {𝓁} : is_listed-given {𝓁, _}
+is_listed = record {
+  loop-i = λ now. (j : ℕ) (a : Allow) → j < now.i → get_elem? now.allowed.now j ≡ Some a → a.who ≡ now.who → a.name ≢ now.name;
+  loop-i-measure = λ now. length now.allowed - now.i;
+}
+
+abbrev pub is_busy {𝓁} : is_busy-given {𝓁, _}
+is_busy = record {
+  loop-k = λ now. (j : ℕ) (o : Open) → j < now.k → get_elem? now.path.now j ≡ Some o → ¬ Involves now.functions.now o now.id;
+  loop-k-measure = λ now. now.depth - now.k;
+}

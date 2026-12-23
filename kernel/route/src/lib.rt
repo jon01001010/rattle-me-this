@@ -1,0 +1,258 @@
+//! Routes a call to whoever provides the function.
+//!
+//! A module calls a function by its name, and never names or learns who provides it. `send` finds the provider in the caller's own
+//! domain, checks that it is ready and takes that many numbers, holds the caller to its clamp, and notes the call as open. It is the
+//! only way that a call becomes open. `finish` closes the last one.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem?, set };
+ghost { from Rattle.gate.types use Domain };
+ghost { from Rattle.registry.types use At };
+
+use clamp::{admit, enter, leave, Answer, Call, Count};
+use gate::{accept, find, Found, Function, Place};
+use registry::{add_function, remove_module, Added, Module, State};
+
+/// What a function takes and does. The table of these goes beside the table of functions, slot for slot.
+#[derive(Clone, Copy)]
+pub struct Shape {
+    pub params: u32,
+    pub returns: bool,
+    /// A call changes the provider's file.
+    pub writes: bool,
+}
+
+/// A function that a hard-clamped module may call.
+#[derive(Clone, Copy)]
+pub struct Allow {
+    pub who: usize,
+    pub name: u32,
+}
+
+/// A call that is open: who made it, and the function that it went to.
+#[derive(Clone, Copy)]
+pub struct Open {
+    pub caller: usize,
+    pub function: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum Refusal {
+    /// Nobody in the caller's domain provides it.
+    Nothing,
+    /// Two or more do.
+    Several,
+    NotReady,
+    Dead,
+    /// The caller gives another number of numbers than the function takes.
+    BadArgs,
+    OverBudget,
+    ChangesAnother,
+    NotListed,
+    TooDeep,
+}
+
+#[derive(Clone, Copy)]
+pub enum Routed {
+    /// The function's place in the table.
+    To(usize),
+    No(Refusal),
+}
+
+/// Whether the function is on a module's list.
+#[total]
+pub fn is_listed(allowed: &[Allow], who: usize, name: u32) -> bool
+    ensures yes { result ≡ true → specs.Listed allowed.now who name }
+    ensures no { result ≡ false → ¬ specs.Listed allowed.now who name }
+{
+    let mut i = 0;
+    while i < allowed.len() {
+        let allow = allowed[i];
+        if allow.who == who && allow.name == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Decides where a call goes, and counts it if it may go.
+#[total]
+pub fn route(
+    modules: &[Module], places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], counts: &mut [Count],
+    second: u32, caller: usize, name: u32, given: u32,
+) -> Routed
+    requires {
+        (length modules.now ≡ length places.now) × (length modules.now ≡ length counts.old)
+            × (length functions.now ≡ length shapes.now)
+    }
+    ensures to {
+        (i : ℕ) → result ≡ types.To i →
+            specs.Granted modules.now places.now functions.now shapes.now allowed.now counts.old second caller name given i
+    }
+    ensures counted {
+        (i : ℕ) (n : _) → result ≡ types.To i → get_elem? counts.old caller ≡ Some n →
+            counts.new ≡ set counts.old caller (specs.one_more n second)
+    }
+    ensures others { (j : ℕ) → j ≢ caller → get_elem? counts.new j ≡ get_elem? counts.old j }
+    ensures long { length counts.new ≡ length counts.old }
+{
+    if caller >= modules.len() {
+        return Routed::No(Refusal::Nothing);
+    }
+    let i = match find(places, functions, caller, name) {
+        Found::One(i) => i,
+        Found::Several => return Routed::No(Refusal::Several),
+        Found::Nothing => return Routed::No(Refusal::Nothing),
+    };
+    let function = functions[i];
+    let shape = shapes[i];
+    match modules[function.owner].state {
+        State::Ready => {}
+        State::Dead => return Routed::No(Refusal::Dead),
+        State::Loading => return Routed::No(Refusal::NotReady),
+        State::Free => return Routed::No(Refusal::NotReady),
+    }
+    if shape.params != given {
+        return Routed::No(Refusal::BadArgs);
+    }
+    let mut changes_another = false;
+    if shape.writes {
+        if function.owner != caller {
+            changes_another = true;
+        }
+    }
+    let call = Call { changes_another, is_listed: is_listed(allowed, caller, name) };
+    let clamp = modules[caller].clamp;
+    let mut count = counts[caller];
+    let answer = admit(&clamp, &mut count, second, call);
+    counts[caller] = count;
+    match answer {
+        Answer::Go => Routed::To(i),
+        Answer::OverBudget => Routed::No(Refusal::OverBudget),
+        Answer::ChangesAnother => Routed::No(Refusal::ChangesAnother),
+        Answer::NotListed => Routed::No(Refusal::NotListed),
+    }
+}
+
+/// Routes a call, and notes it as open if it may go. The list of open calls grows in no other way.
+#[total]
+pub fn send(
+    modules: &[Module], places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], counts: &mut [Count],
+    second: u32, path: &mut [Open], depth: &mut u32, caller: usize, name: u32, given: u32,
+) -> Routed
+    requires {
+        (length modules.now ≡ length places.now) × (length modules.now ≡ length counts.old)
+            × (length functions.now ≡ length shapes.now)
+    }
+    ensures to {
+        (i : ℕ) → result ≡ types.To i →
+            specs.Granted modules.now places.now functions.now shapes.now allowed.now counts.old second caller name given i
+            × (depth.old < 32) × (depth.new ≡ depth.old + 1)
+            × (path.new ≡ set path.old depth.old (specs.opened caller i))
+    }
+    ensures no { (r : types.Refusal) → result ≡ types.No r → (path.new ≡ path.old) × (depth.new ≡ depth.old) }
+    ensures others { (j : ℕ) → j ≢ caller → get_elem? counts.new j ≡ get_elem? counts.old j }
+    ensures long { (length counts.new ≡ length counts.old) × (length path.new ≡ length path.old) }
+{
+    let routed = route(modules, places, functions, shapes, allowed, counts, second, caller, name, given);
+    match routed {
+        Routed::To(i) => {
+            let at = *depth as usize;
+            if at >= path.len() {
+                return Routed::No(Refusal::TooDeep);
+            }
+            if !enter(depth) {
+                return Routed::No(Refusal::TooDeep);
+            }
+            path[at] = Open { caller, function: i };
+            Routed::To(i)
+        }
+        Routed::No(refusal) => Routed::No(refusal),
+    }
+}
+
+/// Closes the call that was opened last, and says which it was.
+#[total]
+pub fn finish(path: &[Open], depth: &mut u32) -> Option<Open>
+    ensures some { (o : types.Open) → result ≡ Some o → (depth.new + 1 ≡ depth.old) × (get_elem? path.now depth.new ≡ Some o) }
+    ensures none { result ≡ None → depth.new ≡ depth.old }
+{
+    if *depth == 0 || *depth as usize > path.len() {
+        return None;
+    }
+    leave(depth);
+    Some(path[*depth as usize])
+}
+
+/// Whether a module has a part in a call that is open: it made one, or one went to a function of its own.
+#[total]
+pub fn is_busy(functions: &[Function], path: &[Open], depth: u32, id: usize) -> bool
+    ensures { result ≡ false → (k : ℕ) (o : types.Open) → k < depth → get_elem? path.now k ≡ Some o → ¬ specs.Involves functions.now o id }
+{
+    let mut k = 0usize;
+    while k < depth as usize {
+        if k >= path.len() {
+            return true;
+        }
+        let open = path[k];
+        if open.caller == id || open.function >= functions.len() {
+            return true;
+        }
+        if functions[open.function].owner == id {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Takes a module out, unless it has a part in a call that is open.
+#[total]
+pub fn remove(
+    modules: &mut [Module], places: &mut [Place], functions: &mut [Function], path: &[Open], depth: u32, id: usize,
+) -> bool
+    requires { length modules.old ≡ length places.old }
+    ensures gone {
+        result ≡ true → (k : ℕ) (o : types.Open) → k < depth → get_elem? path.now k ≡ Some o → ¬ specs.Involves functions.old o id
+    }
+    ensures stays {
+        result ≡ false → (modules.new ≡ modules.old) × (places.new ≡ places.old) × (functions.new ≡ functions.old)
+    }
+{
+    if is_busy(functions, path, depth, id) {
+        return false;
+    }
+    remove_module(modules, places, functions, id)
+}
+
+/// Registers a function of a module, with what it takes and does.
+#[total]
+pub fn declare(modules: &[Module], functions: &mut [Function], shapes: &mut [Shape], owner: usize, name: u32, shape: Shape) -> Added
+    requires { length functions.old ≡ length shapes.old }
+    ensures at {
+        (i : ℕ) → result ≡ At i → (functions.new ≡ set functions.old i (specs.function owner name)) × (shapes.new ≡ set shapes.old i shape)
+    }
+    ensures refused { ((i : ℕ) → result ≢ At i) → (functions.new ≡ functions.old) × (shapes.new ≡ shapes.old) }
+    ensures long { length functions.new ≡ length shapes.new }
+{
+    let added = add_function(modules, functions, owner, name);
+    if let Added::At(i) = added {
+        shapes[i] = shape;
+    }
+    added
+}
+
+/// Puts a fenced module on the system's domain. It does so only while the person's own key or tap is handled.
+#[total]
+pub fn trust(places: &mut [Place], id: usize, system: u32, is_person: bool) -> bool
+    ensures yes { result ≡ true → (is_person ≡ true) × (id < length places.old) × (places.new ≡ set places.old id (Domain system)) }
+    ensures no { result ≡ false → places.new ≡ places.old }
+{
+    if !is_person || id >= places.len() {
+        return false;
+    }
+    accept(places, id, system);
+    true
+}

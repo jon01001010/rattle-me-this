@@ -1,0 +1,85 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.route.specs use Granted, Involves, Listed
+from Rattle.route.types use Allow, Open, Shape
+
+from Rattle.gate.specs use Reaches, Together
+from Rattle.gate.types use Function, Place
+from Rattle.registry.types use Module, Ready
+from Rattle.clamp.types use Count, Go
+from Rattle.route.crate.needs use
+    declare-in_bounds-shapes-goal, is_listed-returns-clause-no-goal, route-in_bounds-functions-goal,
+    route-in_bounds-modules-goal, route-in_bounds-shapes-goal, route-returns-clause-others-goal,
+    route-returns-clause-to-goal
+
+pub ruleset default_tactic = (auto)
+
+pub is_listed-returns-clause-no {𝓁} : is_listed-returns-clause-no-goal {𝓁}
+is_listed-returns-clause-no known _ listed =
+    let below : listed.0 < known.loop-i.i =
+          omega only (at_bound known.args.allowed.now listed.0 listed.2, known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant listed.0 listed.1 below listed.2 listed.3 listed.4
+
+pub route-in_bounds-functions {𝓁} : route-in_bounds-functions-goal {𝓁}
+route-in_bounds-functions known =
+    let r = known.find.ensures.one known.in-One.field-0 known.in-One.is in
+    at_bound known.args.functions.now known.in-One.field-0 r.0.1
+
+pub route-in_bounds-shapes {𝓁} : route-in_bounds-shapes-goal {𝓁}
+route-in_bounds-shapes known =
+    let r = known.find.ensures.one known.in-One.field-0 known.in-One.is in
+    omega only (at_bound known.args.functions.now known.in-One.field-0 r.0.1, known.requires.2)
+
+pub route-in_bounds-modules {𝓁} : route-in_bounds-modules-goal {𝓁}
+route-in_bounds-modules known =
+    let r = known.find.ensures.one known.in-One.field-0 known.in-One.is in
+    let same : r.0.0 ≡ known.element-functions.value = grind only (r.0.1, known.element-functions.is) in
+    let inside : r.0.0.owner < length known.args.places.now = at_bound known.args.places.now r.0.0.owner r.0.3.2 in
+    grind only (same, inside, known.requires.0)
+
+pub route-returns-clause-others {𝓁} : route-returns-clause-others-goal {𝓁}
+route-returns-clause-others known j differs =
+    ap (λ l. get_elem? l j) known.end-counts ∙ at_set_other known.args.counts.old known.args.caller j known.borrow-admit.new differs
+
+pub declare-in_bounds-shapes {𝓁} : declare-in_bounds-shapes-goal {𝓁}
+declare-in_bounds-shapes known =
+    let a = known.add_function-added.ensures.at known.in-At.field-0 known.in-At.is in
+    omega only (at_bound known.args.functions.old known.in-At.field-0 a.1.1, known.requires)
+
+pub route-returns-clause-to {𝓁} : route-returns-clause-to-goal {𝓁}
+route-returns-clause-to known i is =
+    let r = known.find.ensures.one known.in-One.field-0 known.in-One.is in
+    let changes : known.if-writes.changes_another ≡ known.element-shapes.value.writes && not (eqb known.element-functions.value.owner known.args.caller) =
+          elim known.if-writes.branch
+            [ inl way ↦ elim way.if-owner-caller.branch
+                [ inl deep ↦ grind only (way.if-writes.is, way.changes_another-is, deep.if-owner-caller.is, deep.changes_another-is)
+                | inr deep ↦ grind only (way.if-writes.is, way.changes_another-is, deep.if-owner-caller.is, deep.changes_another-is) ]
+            | inr way ↦ grind only (way.if-writes.is, way.changes_another-is) ] in
+    elim known.match-answer.branch
+      [ inl way ↦
+          let same : known.in-One.field-0 ≡ i = grind only (is, way.value-is) in
+          subst (λ k. Granted known.args.modules.now known.args.places.now known.args.functions.now known.args.shapes.now
+                  known.args.allowed.now known.args.counts.old known.args.second known.args.caller known.args.name known.args.given k) same
+            (record {
+              reaches = r.0;
+              only = r.1;
+              ready = λ f m gf gm. grind only (gf, gm, known.element-functions.is, known.element-modules.is, known.in-Ready.is);
+              args = λ s gs. grind only (gs, known.element-shapes.is, known.if-params-given.is);
+              clamp = λ f s c n gf gs gc gn.
+                (known.is_listed.result, known.is_listed.ensures.yes, known.is_listed.ensures.no,
+                 grind only (gf, gs, gc, gn, changes, known.element-functions.is, known.element-shapes.is, known.element-modules-2.is,
+                             known.element-counts.is, known.admit-answer.ensures.answer, way.in-Go.is));
+              inside = (at_bound known.args.functions.now known.in-One.field-0 r.0.1,
+                        omega only (known.if-caller-len.is, known.len.ensures.value));
+            })
+      | inr (inl way) ↦ absurd (grind only (is, way.value-is))
+      | inr (inr (inl way)) ↦ absurd (grind only (is, way.value-is))
+      | inr (inr (inr way)) ↦ absurd (grind only (is, way.value-is)) ]
