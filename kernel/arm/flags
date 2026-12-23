@@ -1,0 +1,1 @@
+-std=gnu11 -O2 -Wall -Wextra -Wno-unused -Wno-unused-parameter -Wno-type-limits -Werror=conversion -Werror=sign-conversion -Werror=int-conversion -Werror=incompatible-pointer-types -ffp-contract=off -fno-math-errno -fno-strict-aliasing

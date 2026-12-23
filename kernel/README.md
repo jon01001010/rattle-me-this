@@ -196,6 +196,22 @@ the steps together. The bytecode can be anything, also broken or hostile: no pro
   prover found both in its interpreter on 2026-12-23. Ours took the numbers of the caller's caller too, and didn't check for room before
   it asked. Both are now in the contracts. Neither let a module reach another's memory.
 
+## On ARM
+
+Rattle only makes x86-64 code, so the crates go to the Pi through C: `arm/mir2c.py` turns the compiler's MIR into one C file, and
+gcc makes ARM64 of it. It refuses whatever it doesn't know, and names the function.
+
+- `arm/test.sh`: the same output from Rattle's own build, the C on x86-64 and the C on ARM64 under `qemu-aarch64`, for the number
+  words, the clamps, the bridge, the registry and 47,772 runs of the interpreter.
+- `pi/rattle/test.sh`: an image for the Pi 3B+ in `qemu-system-aarch64 -M raspi3b`. On the serial line: two modules register, a call
+  is refused while they are fenced, only the person's yes trusts them, one runs as NB bytecode and calls `times(6, 7)` by name, the
+  kernel routes it, the other answers 42, and the call is closed.
+
+**None of this is proven.** The proofs are about the Rattle source. Between them and the processor stand the compiler up to MIR,
+`mir2c.py` with `rt.h`, gcc, and the start-up code. What says that they agree is the comparison of outputs. A NaN has other bits on
+ARM64 than on x86-64 (13 of the 47,772 runs show it). The image runs on one core, without interrupts or the MMU, and not yet on a
+real Pi. It uses `route/` directly, not yet `whole/`.
+
 ## The loop
 
 `whole/` is the kernel's main loop. It runs a module's function in the interpreter, and each time the module calls a function by

@@ -1,0 +1,97 @@
+// What the C from mir2c.py needs beside itself. It is for gcc: it uses statement expressions and overflow builtins.
+// A fault is what MIR calls undefined behavior. The proofs rule faults out of the Rattle source, and this C stops on
+// one instead of going on. The platform supplies rt_fault and rt_abort, and neither may return.
+#ifndef MIR2C_RT
+#define MIR2C_RT
+#include <stdint.h>
+
+_Noreturn void rt_fault(void);
+_Noreturn void rt_abort(int kind);
+
+#define RT_INTEGER(N, T, BITS) \
+    static inline T rt_add_##N(T a, T b) { T r; if (__builtin_add_overflow(a, b, &r)) rt_fault(); return r; } \
+    static inline T rt_sub_##N(T a, T b) { T r; if (__builtin_sub_overflow(a, b, &r)) rt_fault(); return r; } \
+    static inline T rt_mul_##N(T a, T b) { T r; if (__builtin_mul_overflow(a, b, &r)) rt_fault(); return r; } \
+    static inline T rt_div_##N(T a, T b) { if (b == 0 || ((T)-1 < 0 && b == (T)-1 && a == (T)((uint64_t)1 << (BITS - 1)))) rt_fault(); return (T)(a / b); } \
+    static inline T rt_rem_##N(T a, T b) { if (b == 0 || ((T)-1 < 0 && b == (T)-1 && a == (T)((uint64_t)1 << (BITS - 1)))) rt_fault(); return (T)(a % b); } \
+    static inline T rt_shl_strict_##N(T a, uint64_t by) { if (by >= BITS) rt_fault(); return (T)((uint64_t)a << by); } \
+    static inline T rt_shr_strict_##N(T a, uint64_t by) { if (by >= BITS) rt_fault(); return (T)(a >> by); } \
+    static inline T rt_shl_wrapping_##N(T a, uint64_t by) { return (T)((uint64_t)a << (by & (BITS - 1))); } \
+    static inline T rt_shr_wrapping_##N(T a, uint64_t by) { return (T)(a >> (by & (BITS - 1))); }
+
+RT_INTEGER(u8, uint8_t, 8)
+RT_INTEGER(u16, uint16_t, 16)
+RT_INTEGER(u32, uint32_t, 32)
+RT_INTEGER(u64, uint64_t, 64)
+RT_INTEGER(i8, int8_t, 8)
+RT_INTEGER(i16, int16_t, 16)
+RT_INTEGER(i32, int32_t, 32)
+RT_INTEGER(i64, int64_t, 64)
+
+// A cast that has to keep the number.
+#define RT_CAST(TO, value) ({ TO rt_r; if (__builtin_add_overflow((value), 0, &rt_r)) rt_fault(); rt_r; })
+
+// The variant that a field is read from has to be the one that the value has.
+#define RT_VARIANT(pointer, variant) ({ __typeof__(pointer) rt_p = (pointer); if (rt_p->tag != (variant)) rt_fault(); rt_p; })
+
+// An array of `count` copies.
+#define RT_REPEAT(TYPE, value, count) ({ TYPE rt_a; for (uint64_t rt_i = 0; rt_i < (count); rt_i++) rt_a.a[rt_i] = (value); rt_a; })
+
+// A strict shift by a signed amount.
+static inline uint64_t rt_amount(int64_t by) { if (by < 0) rt_fault(); return (uint64_t)by; }
+
+static inline uint64_t rt_index(uint64_t index, uint64_t length) { if (index >= length) rt_fault(); return index; }
+
+static inline void rt_copy(uint8_t *to, const uint8_t *from, uint64_t size)
+{
+    if (to <= from) { for (uint64_t i = 0; i < size; i++) to[i] = from[i]; }
+    else { for (uint64_t i = size; i > 0; i--) to[i - 1] = from[i - 1]; }
+}
+
+static inline void rt_copy_apart(uint8_t *to, const uint8_t *from, uint64_t size)
+{
+    if (size != 0 && (uintptr_t)to < (uintptr_t)from + size && (uintptr_t)from < (uintptr_t)to + size) rt_fault();
+    for (uint64_t i = 0; i < size; i++) to[i] = from[i];
+}
+
+static inline void rt_fill(uint8_t *to, uint8_t byte, uint64_t size)
+{
+    for (uint64_t i = 0; i < size; i++) to[i] = byte;
+}
+
+// The same bytes as another type. mir2c.py allows it only between types that differ by wrappers of one field.
+#define RT_TRANSMUTE(TO, FROM, value) ({ FROM rt_f = (value); TO rt_t; _Static_assert(sizeof(TO) == sizeof(FROM), "transmute"); \
+    rt_copy((uint8_t *)&rt_t, (const uint8_t *)&rt_f, sizeof(TO)); rt_t; })
+
+static inline float rt_f32_of_bits(uint32_t bits) { union { uint32_t u; float f; } x = { .u = bits }; return x.f; }
+static inline uint32_t rt_bits_of_f32(float value) { union { uint32_t u; float f; } x = { .f = value }; return x.u; }
+
+// Arithmetic on `maybe_nan` floats. MIR has one NaN there, and any bits may stand for it once it becomes bytes. So the processor's own
+// choice is right, and ARM64 and x86-64 choose differently. With RT_NAN_AS_X86 the choice is x86-64's on every processor, which is only
+// for comparing the two: the first operand's NaN if it is one, else the second's, made quiet, and else FFC00000.
+#ifdef RT_NAN_AS_X86
+static inline float rt_nan(float a, float b, float r)
+{
+    if (r == r) return r;
+    if (a != a) return rt_f32_of_bits(rt_bits_of_f32(a) | 0x00400000ul);
+    if (b != b) return rt_f32_of_bits(rt_bits_of_f32(b) | 0x00400000ul);
+    return rt_f32_of_bits(0xFFC00000ul);
+}
+#else
+static inline float rt_nan(float a, float b, float r) { (void)a; (void)b; return r; }
+#endif
+static inline float rt_add_n32(float a, float b) { return rt_nan(a, b, a + b); }
+static inline float rt_sub_n32(float a, float b) { return rt_nan(a, b, a - b); }
+static inline float rt_mul_n32(float a, float b) { return rt_nan(a, b, a * b); }
+static inline float rt_div_n32(float a, float b) { return rt_nan(a, b, a / b); }
+static inline float rt_sqrt_n32(float a) { return rt_nan(a, a, __builtin_sqrtf(a)); }
+
+// Toward zero, to the nearest end if it does not fit, and 0 for a NaN.
+static inline int32_t rt_saturate_f32_i32(float value)
+{
+    if (value != value) return 0;
+    if (value <= -2147483648.0f) return INT32_MIN;
+    if (value >= 2147483648.0f) return INT32_MAX;
+    return (int32_t)value;
+}
+#endif

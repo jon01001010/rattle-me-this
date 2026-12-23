@@ -1,0 +1,35 @@
+// Writing text into a buffer, for drivers that have no `std`: the same Rattle source is then compiled by Rattle and through C.
+#[derive(Drop)]
+pub struct Text<'a> {
+    pub bytes: &'a mut [u8],
+    pub len: usize,
+}
+
+impl<'a> Text<'a> {
+    pub fn byte(&mut self, b: u8) {
+        self.bytes[self.len] = b;
+        self.len += 1;
+    }
+    pub fn word(&mut self, word: &[u8]) {
+        let mut i = 0;
+        while i < word.len() {
+            self.byte(word[i]);
+            i += 1;
+        }
+    }
+    pub fn number(&mut self, n: u64) {
+        let mut digits = [0u8; 20];
+        let mut count = 0;
+        let mut left = n;
+        loop {
+            digits[count] = 48 + (left % 10) as u8;
+            count += 1;
+            left = left / 10;
+            if left == 0 { break; }
+        }
+        while count > 0 {
+            count -= 1;
+            self.byte(digits[count]);
+        }
+    }
+}

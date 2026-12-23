@@ -1,0 +1,243 @@
+// The questions of ../../reference/clamps.rt, bridges.rt and tables.rt, with no `std`: each function here writes the text that the
+// reference's `main` prints. The bodies are theirs, with a buffer in place of `println!` and borrowed slices in place of each `Vec`.
+use bridge::{collect, give, load, put, point, Kind, Piece};
+use clamp::{admit, enter, leave, Answer, Call, Clamp, Count, Level};
+use gate::{accept, find, Found, Function, Place};
+use memory::{write, Frame};
+use registry::{add_function, add_module, make_ready, remove_module, Added, Module, State, NOBODY};
+use text::Text;
+
+pub fn clamps(out: &mut [u8]) -> usize {
+    let mut text = Text { bytes: out, len: 0 };
+    let seconds = [5u32, 5, 5, 5, 6, 6, 9, 9, 9, 9, 9, 15, 15, 21, 21, 21, 21];
+    let levels = [Level::Open, Level::Limited, Level::Own, Level::Hard];
+    let budgets = [0u32, 1, 2, 3, 1000];
+    for level in levels { for budget in budgets { for p in 0u32..256 {
+        let clamp = Clamp { level, budget };
+        let mut count = Count { second: 0, calls: 0 };
+        let mut i = 0u32;
+        for second in seconds {
+            let call = Call { changes_another: (p >> (i % 4)) & 1 == 1, is_listed: (p >> (4 + i % 4)) & 1 == 1 };
+            text.byte(match admit(&clamp, &mut count, second, call) {
+                Answer::Go => 48, Answer::OverBudget => 49, Answer::ChangesAnother => 50, Answer::NotListed => 51,
+            });
+            i += 1;
+        }
+        text.byte(10);
+    } } }
+    let mut depth = 0u32;
+    for _ in 0u32..40 { text.byte(if enter(&mut depth) { 121 } else { 110 }); }
+    leave(&mut depth);
+    text.byte(32);
+    text.number(depth as u64);
+    text.byte(10);
+    text.len
+}
+
+fn yes(text: &mut Text<'_>, it: bool) {
+    text.word(if it { b"true" } else { b"false" });
+}
+
+const CALLEE: usize = 20000;
+const PAGE: usize = 65536;
+const WINDOW: usize = 9000;
+
+fn r(seed: &mut u64, n: u32) -> u32 {
+    *seed = (*seed * 1103515245 + 12345) % 2147483648;
+    (*seed >> 8) as u32 % n
+}
+fn hash(h: u64, v: u32) -> u64 { (h * 31 + v as u64) % 4294967291 }
+
+/// `bytes` has to be 32 * 4096 long.
+pub fn bridges(out: &mut [u8], bytes: &mut [u8]) -> usize {
+    let mut text = Text { bytes: out, len: 0 };
+    let mut seed = 1u64;
+    let mut frames = [Frame::Free; 32];
+    for i in 0usize..32 * 4096 { bytes[i] = 0; }
+    let mut caller = [None::<usize>; 16]; // Module 5's map.
+    let mut callee = [None::<usize>; 16]; // Module 9's.
+    let mut stage = [0u8; 16384];
+    let mut see = [0u8; 65536];
+    let mut used = 0usize;
+    for c in 0u32..3000 {
+        let w = if r(&mut seed, 2) == 0 { 0 } else { PAGE - WINDOW };
+        let size = if r(&mut seed, 4) == 0 { r(&mut seed, 60) } else { WINDOW as u32 };
+        let zeros = if r(&mut seed, 3) == 0 { 5000 } else { r(&mut seed, 400) + 1 };
+        for i in 0..size as usize { see[i] = if r(&mut seed, zeros) == 0 { 0 } else { r(&mut seed, 256) as u8 }; }
+        write(5, 1, &mut caller, &mut frames, bytes, w, &see[0..size as usize]);
+        let n = r(&mut seed, 9) as usize;
+        let mut kinds = [Kind::Plain; 16];
+        let mut args = [0u32; 16];
+        let mut length = false;
+        for i in 0..n {
+            let k = if length { 0 } else { r(&mut seed, 4) };
+            kinds[i] = if k == 1 { Kind::Text } else if k == 2 { Kind::Bytes } else if k == 3 { Kind::Room } else { Kind::Plain };
+            args[i] = if length {
+                let l = r(&mut seed, 8);
+                if l == 0 { 0 } else if l == 1 { 4096 + r(&mut seed, 3) } else if l == 2 { 2147483647 + r(&mut seed, 3) }
+                else if l == 3 { r(&mut seed, 9000) } else { r(&mut seed, 300) }
+            } else if r(&mut seed, 30) == 0 { 4294967295 - r(&mut seed, 5000) } else { w as u32 + r(&mut seed, size + size / 8 + 1) };
+            length = k >= 2;
+        }
+        let base = 1 + r(&mut seed, 100) as usize;
+        let top = base + 16384 + r(&mut seed, 3000) as usize;
+        if r(&mut seed, 50) == 0 { used = r(&mut seed, 30000) as usize; }
+        let has = r(&mut seed, 8) != 0;
+        let mut pieces = [Piece { argument: 0, kind: Kind::Plain, from: 0, len: 0, is_whole: true, offset: 0 }; 4];
+        let Some(job) = collect(5, 1, &caller, &frames, bytes, &kinds[0..n], &mut args[0..n], &mut pieces, &mut stage) else {
+            text.word(b"refused\n");
+            continue;
+        };
+        let mut start = 0;
+        if has {
+            let Some(at) = put(9, 1, &mut callee, &mut frames, bytes, base, top, &mut used, &pieces, job, &stage, &mut args[0..n]) else {
+                text.word(b"no room\n");
+                return text.len;
+            };
+            start = at;
+        } else { point(&pieces, job, &mut args[0..n], false, 0); }
+        let mut ha = 7u64;
+        for i in 0..n { ha = hash(ha, args[i]); }
+        let mut hm = 7u64;
+        load(9, 1, &callee, &frames, bytes, 0, &mut see, 0, CALLEE);
+        for i in 0..CALLEE { hm = hash(hm, see[i] as u32); }
+        if has {
+            for i in start..start + job.total { see[i] = ((see[i] as u32 * 3 + c) % 256) as u8; }
+            write(9, 1, &mut callee, &mut frames, bytes, start, &see[start..start + job.total]);
+            load(9, 1, &callee, &frames, bytes, start, &mut stage, 0, job.total);
+            give(5, 1, &mut caller, &mut frames, bytes, &pieces, job, &stage);
+        }
+        let mut hc = 7u64;
+        load(5, 1, &caller, &frames, bytes, w, &mut see, 0, WINDOW);
+        for i in 0..WINDOW { hc = hash(hc, see[i] as u32); }
+        // NEos also says that something was cut.
+        let mut cut = 0u32;
+        for i in 0..job.count { if !pieces[i].is_whole { cut = 1; } }
+        text.number(job.count as u64); text.byte(32); text.number(job.total as u64); text.byte(32); text.number(used as u64); text.byte(32);
+        text.number(ha); text.byte(32); text.number(hm); text.byte(32); text.number(hc); text.byte(32); text.number(cut as u64); text.byte(10);
+    }
+    let mut h = 7u64;
+    load(9, 1, &callee, &frames, bytes, 0, &mut see, 0, PAGE);
+    let mut one = [0u8; 1];
+    for i in 0..PAGE {
+        load(5, 1, &caller, &frames, bytes, i, &mut one, 0, 1);
+        h = hash(hash(h, one[0] as u32), see[i] as u32);
+    }
+    text.number(h); text.byte(10);
+
+    // A pool of one frame. The caller holds none, and asks for 8 bytes. The callee's bridge takes the frame, so there is none for the answer.
+    let mut few = [Frame::Free; 1];
+    let mut mine = [None::<usize>; 16];
+    let mut its = [None::<usize>; 16];
+    let kinds = [Kind::Room, Kind::Plain];
+    let mut args = [100u32, 8];
+    let mut pieces = [Piece { argument: 0, kind: Kind::Plain, from: 0, len: 0, is_whole: true, offset: 0 }; 4];
+    let Some(job) = collect(5, 1, &mine, &few, &bytes[0..4096], &kinds, &mut args, &mut pieces, &mut stage) else { return text.len; };
+    used = 0;
+    let first = put(9, 1, &mut its, &mut few, &mut bytes[0..4096], 0, 16384, &mut used, &pieces, job, &stage, &mut args).is_some();
+    let gave = give(5, 1, &mut mine, &mut few, &mut bytes[0..4096], &pieces, job, &stage);
+    let mut third = [None::<usize>; 16];
+    used = 0;
+    let second = put(4, 1, &mut third, &mut few, &mut bytes[0..4096], 0, 16384, &mut used, &pieces, job, &stage, &mut args).is_some();
+    yes(&mut text, first); text.byte(32); yes(&mut text, gave); text.byte(32); yes(&mut text, second); text.byte(32);
+    text.number(args[0] as u64); text.byte(10);
+    text.len
+}
+
+const MODULES: usize = 1000;
+const EACH: u32 = 7; // Six of its own, and one that every module has.
+const COMMON: u32 = 4000000;
+const SYSTEM: u32 = 7;
+
+#[derive(Drop)]
+struct Tables<'a> { modules: &'a mut [Module], places: &'a mut [Place], functions: &'a mut [Function], at: &'a mut [usize] }
+
+fn name(i: usize, j: u32) -> u32 { if j == EACH - 1 { COMMON } else { i as u32 * 10 + j } }
+
+fn add(t: &mut Tables<'_>, i: usize, trusted: bool) -> bool {
+    let clamp = Clamp { level: Level::Limited, budget: 10000 };
+    let Added::At(id) = add_module(t.modules, t.places, i as u32, clamp) else { return false; };
+    t.at[i] = id;
+    let mut j = 0;
+    while j < EACH {
+        let Added::At(_) = add_function(t.modules, t.functions, id, name(i, j)) else { return false; };
+        j += 1;
+    }
+    if trusted { accept(t.places, id, SYSTEM); }
+    make_ready(t.modules, id)
+}
+
+fn all_found(t: &Tables<'_>, from: usize, step: usize) -> bool {
+    let mut i = from;
+    while i < MODULES {
+        let mut j = 0;
+        while j < EACH - 1 {
+            match find(t.places, t.functions, t.at[from], name(i, j)) {
+                Found::One(f) => if t.functions[f].owner != t.at[i] { return false; },
+                _ => return false,
+            }
+            j += 1;
+        }
+        i += step;
+    }
+    true
+}
+
+fn remove(t: &mut Tables<'_>, i: usize) -> bool {
+    let id = t.at[i];
+    remove_module(t.modules, t.places, t.functions, id)
+}
+
+fn check(text: &mut Text<'_>, what: &[u8], ok: bool, fails: &mut u8) {
+    text.word(if ok { b"ok    " } else { b"FAILED" });
+    text.byte(32);
+    text.word(what);
+    text.byte(10);
+    if !ok { *fails += 1; }
+}
+
+/// `modules`, `places` and `at` have to be 1000 long, and `functions` 7000.
+pub fn tables(out: &mut [u8], modules: &mut [Module], places: &mut [Place], functions: &mut [Function], at: &mut [usize]) -> usize {
+    let mut text = Text { bytes: out, len: 0 };
+    let mut fails = 0u8;
+    let free = Module { name: 0, state: State::Free, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 };
+    let mut i = 0;
+    while i < MODULES { modules[i] = free; places[i] = Place::Fenced; at[i] = 0; i += 1; }
+    i = 0;
+    while i < MODULES * EACH as usize { functions[i] = Function { owner: NOBODY, name: 0 }; i += 1; }
+    let mut t = Tables { modules, places, functions, at };
+    let mut ok = true;
+    i = 0;
+    while i < MODULES { ok = ok && add(&mut t, i, true); i += 1; }
+    check(&mut text, b"1000 modules and 7000 functions registered, and both tables are full", ok, &mut fails);
+    check(&mut text, b"every function found", all_found(&t, 0, 1), &mut fails);
+    check(&mut text, b"a name that all have is refused", matches!(find(t.places, t.functions, 0, COMMON), Found::Several), &mut fails);
+    let clamp = Clamp { level: Level::Open, budget: 0 };
+    check(&mut text, b"a module twice is refused", matches!(add_module(t.modules, t.places, 7, clamp), Added::Taken), &mut fails);
+    check(&mut text, b"no room for another", matches!(add_module(t.modules, t.places, 99999, clamp), Added::Full), &mut fails);
+    check(&mut text, b"a function twice is refused", matches!(add_function(t.modules, t.functions, 3, COMMON), Added::Taken), &mut fails);
+    check(&mut text, b"no room for another function", matches!(add_function(t.modules, t.functions, 3, 9999999), Added::Full), &mut fails);
+    t.modules[4].pending = 1;
+    check(&mut text, b"a busy one stays", !remove_module(t.modules, t.places, t.functions, 4), &mut fails);
+    t.modules[4].pending = 0;
+    ok = true;
+    i = 0;
+    while i < MODULES { ok = ok && remove(&mut t, i); i += 2; }
+    check(&mut text, b"half removed", ok, &mut fails);
+    check(&mut text, b"a gone module's function is gone", matches!(find(t.places, t.functions, t.at[1], name(0, 0)), Found::Nothing), &mut fails);
+    check(&mut text, b"a gone module gets no function", matches!(add_function(t.modules, t.functions, t.at[0], 5), Added::NoSuchModule), &mut fails);
+    check(&mut text, b"the other half still found", all_found(&t, 1, 2), &mut fails);
+    ok = true;
+    i = 0;
+    while i < MODULES { ok = ok && add(&mut t, i, i != 0); i += 2; }
+    check(&mut text, b"registered again, in the same slots", ok, &mut fails);
+    check(&mut text, b"the one that nobody accepted isn't found", matches!(find(t.places, t.functions, t.at[1], name(0, 0)), Found::Nothing), &mut fails);
+    check(&mut text, b"and finds nothing, not even its own", matches!(find(t.places, t.functions, t.at[0], name(0, 0)), Found::Nothing), &mut fails);
+    accept(t.places, t.at[0], SYSTEM);
+    check(&mut text, b"once accepted, all found again", all_found(&t, 0, 1), &mut fails);
+    ok = true;
+    i = 0;
+    while i < MODULES { ok = ok && remove(&mut t, i); i += 1; }
+    check(&mut text, b"all removed", ok, &mut fails);
+    text.len
+}

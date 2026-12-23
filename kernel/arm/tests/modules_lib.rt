@@ -1,0 +1,161 @@
+// The questions of ../../reference/modules.rt, with no `std`: `run` reads the same programs from a slice, and writes the same text into a
+// buffer. Its caller lends it every array that modules.rt keeps in a `Vec`. `run` fills each before it reads it.
+use machine::{enter, link, run as go, Exit, Func, Host, Running};
+use memory::{release, write, Frame};
+use steps::{Area, Trap};
+use text::Text;
+
+const STEPS: usize = 20000;
+
+/// A piece of a module's first memory: where it goes, and where its bytes are in the input.
+#[derive(Clone, Copy)]
+pub struct Part { pub to: usize, pub at: usize, pub len: usize }
+
+#[derive(Drop)]
+struct Tape<'a> { bytes: &'a [u8], at: usize }
+impl<'a> Tape<'a> {
+    fn byte(&mut self) -> u8 { let b = self.bytes[self.at]; self.at += 1; b }
+    fn word(&mut self) -> u32 {
+        let a = self.byte() as u32; let b = self.byte() as u32; let c = self.byte() as u32; let d = self.byte() as u32;
+        a + b * 256 + c * 65536 + d * 16777216
+    }
+}
+
+fn why(trap: Trap) -> &'static [u8] {
+    match trap {
+        Trap::Underflow => b"Underflow", Trap::Overflow => b"Overflow", Trap::BadLocal => b"BadLocal", Trap::BadGlobal => b"BadGlobal",
+        Trap::ByZero => b"ByZero", Trap::TooLarge => b"TooLarge", Trap::OutOfBounds => b"OutOfBounds", Trap::OutOfMemory => b"OutOfMemory",
+        Trap::TooNested => b"TooNested", Trap::StrayElse => b"StrayElse", Trap::BadLabel => b"BadLabel", Trap::Unknown => b"Unknown",
+        Trap::Truncated => b"Truncated", Trap::TooLong => b"TooLong", Trap::TooDeep => b"TooDeep", Trap::BadFunction => b"BadFunction",
+        Trap::NoResult => b"NoResult", Trap::Malformed => b"Malformed",
+    }
+}
+
+/// The lengths that modules.rt gives its arrays are: 2048 frames, 2048 * 4096 bytes, 1024 for the stack, 65536 locals, 256 * 32 areas,
+/// 256 calls and a map of 16384. The others have to hold what one module of the input has.
+pub fn run(
+    input: &[u8], out: &mut [u8], frames: &mut [Frame], bytes: &mut [u8], stack: &mut [u32], locals: &mut [u32], areas: &mut [Area],
+    calls: &mut [Running], map: &mut [Option<usize>], first_globals: &mut [u32], globals: &mut [u32], parts: &mut [Part],
+    hosts: &mut [Host], code: &mut [u8], ends: &mut [u32], elses: &mut [u32], funcs: &mut [Func],
+) -> usize {
+    let mut text = Text { bytes: out, len: 0 };
+    let mut tape = Tape { bytes: input, at: 0 };
+    let mut i = 0;
+    while i < frames.len() { frames[i] = Frame::Free; i += 1; }
+    i = 0;
+    while i < bytes.len() { bytes[i] = 0; i += 1; }
+    i = 0;
+    while i < stack.len() { stack[i] = 0; i += 1; }
+    i = 0;
+    while i < locals.len() { locals[i] = 0; i += 1; }
+    i = 0;
+    while i < areas.len() { areas[i] = Area { again: false, start: 0, end: 0 }; i += 1; }
+    i = 0;
+    while i < calls.len() { calls[i] = Running { func: 0, at: 0, base: 0, first: 0, areas: 0, offset: 0 }; i += 1; }
+    let every = tape.word() as usize;
+    let mut module = 0u64;
+    while tape.word() == 1 {
+        let first_pages = tape.word() as usize;
+        let global_count = tape.word() as usize;
+        for g in 0..global_count { first_globals[g] = tape.word(); }
+        let part_count = tape.word() as usize;
+        for p in 0..part_count {
+            let to = tape.word() as usize;
+            let len = tape.word() as usize;
+            parts[p] = Part { to, at: tape.at, len };
+            tape.at += len;
+        }
+        let host_count = tape.word() as usize;
+        for h in 0..host_count {
+            let params = tape.word() as usize;
+            hosts[h] = Host { params, returns: tape.word() == 1 };
+        }
+        let mut code_len = 0usize;
+        let func_count = tape.word() as usize;
+        for f in 0..func_count {
+            let params = tape.word() as usize;
+            let own = tape.word() as usize;
+            let returns = tape.word() == 1;
+            let len = tape.word() as usize;
+            let start = code_len;
+            for _ in 0..len { code[code_len] = tape.byte(); ends[code_len] = 0; elses[code_len] = 0; code_len += 1; }
+            let is_linked = link(&code[start..start + len], &mut ends[start..start + len], &mut elses[start..start + len]);
+            funcs[f] = Func { start, len, params, locals: own, returns, is_linked };
+        }
+        let mut f = 0usize;
+        while f < func_count {
+            for set in 0..3u32 {
+                let mut pages = first_pages;
+                let mut m = 0;
+                while m < map.len() { map[m] = None; m += 1; }
+                for p in 0..part_count {
+                    let part = parts[p];
+                    write(7, pages, map, frames, bytes, part.to, &input[part.at..part.at + part.len]);
+                }
+                for g in 0..global_count { globals[g] = first_globals[g]; }
+                let params = funcs[f].params;
+                let mut sp = 0usize;
+                for j in 0..params as u32 {
+                    stack[sp] = if set == 0 { 0 } else if set == 1 { j + 1 } else {
+                        (4096 * (j + 1) + j * 7).wrapping_sub(if j == 2 { 70000 } else { 0 })
+                    };
+                    sp += 1;
+                }
+                let mut depth = 0usize;
+                let mut left = STEPS;
+                let mut asked = 0u32;
+                let mut how: &[u8] = b"Done";
+                let mut paused = false;
+                let mut value = 0u32;
+                if let Some(trap) = enter(f, &funcs[..func_count], calls, &mut depth, stack, &mut sp, locals) { how = why(trap); } else {
+                    loop {
+                        match go(&code[..code_len], &ends[..code_len], &elses[..code_len], &funcs[..func_count], &hosts[..host_count], 7,
+                            &mut pages, map, frames, bytes, calls, &mut depth, stack, &mut sp, locals, &mut globals[..global_count], areas,
+                            &mut left)
+                        {
+                            Exit::Done(answer) => { if let Some(v) = answer { value = v; } break; }
+                            Exit::Stopped(trap) => { how = why(trap); break; }
+                            Exit::Paused => { how = b"Paused"; paused = true; break; }
+                            Exit::Out(h) => {
+                                let n = hosts[h].params;
+                                let mut s = (h as u32).wrapping_mul(7919).wrapping_add(asked);
+                                asked += 1;
+                                for k in 0..n { s = s.wrapping_mul(31).wrapping_add(stack[sp - n + k]); }
+                                sp -= n;
+                                if hosts[h].returns { stack[sp] = if s % 5 == 0 { 0 } else { s % 1000 }; sp += 1; }
+                            }
+                        }
+                    }
+                }
+                let mut sum = 0u32;
+                for g in 0..pages * 16 {
+                    if let Some(frame) = map[g] {
+                        for i in 0..4096usize {
+                            let b = bytes[frame * 4096 + i];
+                            if b != 0 {
+                                sum = sum.wrapping_add(((g * 4096 + i) as u32).wrapping_mul(2654435761).wrapping_add(1).wrapping_mul(b as u32));
+                            }
+                        }
+                    }
+                }
+                let mut all = 0u32;
+                for g in 0..global_count { all = all.wrapping_mul(31).wrapping_add(globals[g]); }
+                // NEos counts the step that it doesn't take, too.
+                let steps = STEPS - left + if paused { 1 } else { 0 };
+                text.number(module); text.byte(32);
+                text.number(f as u64); text.byte(32);
+                text.number(set as u64); text.byte(32);
+                text.word(how); text.byte(32);
+                text.number(value as u64); text.byte(32);
+                text.number(steps as u64); text.byte(32);
+                text.number(sum as u64); text.byte(32);
+                text.number(all as u64); text.byte(32);
+                text.number(pages as u64); text.byte(10);
+                release(7, map, frames);
+            }
+            f += every;
+        }
+        module += 1;
+    }
+    text.len
+}

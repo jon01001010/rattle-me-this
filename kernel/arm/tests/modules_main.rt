@@ -1,0 +1,31 @@
+// Runs modules_lib.rt as Rattle compiles it, on the programs in the file that it is given, and prints its text.
+use machine::{Func, Host, Running};
+use memory::Frame;
+use modules_lib::Part;
+use std::io::Write;
+use steps::Area;
+
+fn main() {
+    let path = std::env::args().nth(1).unwrap();
+    let input = std::fs::read(path).unwrap();
+    let n = input.len();
+    let mut out = vec![0u8; 16 * 1024 * 1024];
+    let mut frames = vec![Frame::Free; 2048];
+    let mut bytes = vec![0u8; 2048 * 4096];
+    let mut stack = vec![0u32; 1024];
+    let mut locals = vec![0u32; 65536];
+    let mut areas = vec![Area { again: false, start: 0, end: 0 }; 256 * 32];
+    let mut calls = vec![Running { func: 0, at: 0, base: 0, first: 0, areas: 0, offset: 0 }; 256];
+    let mut map: Vec<Option<usize>> = vec![None; 16384];
+    let mut first_globals = vec![0u32; n];
+    let mut globals = vec![0u32; n];
+    let mut parts = vec![Part { to: 0, at: 0, len: 0 }; n];
+    let mut hosts = vec![Host { params: 0, returns: false }; n];
+    let mut code = vec![0u8; n];
+    let mut ends = vec![0u32; n];
+    let mut elses = vec![0u32; n];
+    let mut funcs = vec![Func { start: 0, len: 0, params: 0, locals: 0, returns: false, is_linked: false }; n];
+    let len = modules_lib::run(&input, &mut out, &mut frames, &mut bytes, &mut stack, &mut locals, &mut areas, &mut calls, &mut map,
+        &mut first_globals, &mut globals, &mut parts, &mut hosts, &mut code, &mut ends, &mut elses, &mut funcs);
+    std::io::stdout().write_all(&out[..len]).unwrap();
+}

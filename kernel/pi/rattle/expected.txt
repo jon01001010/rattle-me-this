@@ -1,0 +1,25 @@
+The proven kernel crates, from Rattle through C
+register asks: slot 3
+register maths: slot 2
+register asks again: taken
+maths provides times: slot 7
+asks is ready: yes
+maths is ready: yes
+asks calls times while fenced: refused, nobody in its domain provides it
+a module trusts asks: no
+the person trusts asks: yes
+asks calls times while maths is fenced: refused, nobody in its domain provides it
+the person trusts maths: yes
+asks calls times with three numbers: refused, the function takes another number of numbers
+the code of asks is well formed: yes
+the code of maths is well formed: yes
+asks wants function 7 with 6 and 7
+the kernel routes it: to function 7
+open calls: 1
+maths answers 42
+the call is closed: from module 3 to function 7
+asks ends with 142
+open calls: 0
+frames of memory held: 1
+calls that asks made this second: 1
+END

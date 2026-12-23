@@ -1,0 +1,267 @@
+// What the image in ../ shows on the Pi: two modules are registered, the person puts them on a domain, one runs in NB's interpreter and
+// calls a function by name, the kernel routes the call to the other, and the answer comes back. `run` writes what happened as text.
+//
+// The crates that decide are the proven ones. This file is not proven: it is the loop around them, which holds the tables, starts the
+// interpreter and carries the numbers of a call from one module's stack to the other's.
+use clamp::{Clamp, Count, Level};
+use gate::{Function, Place};
+use machine::{enter, link, run as go, Exit, Func, Host, Running};
+use memory::Frame;
+use registry::{add_module, make_ready, Added, Module, State, NOBODY};
+use route::{declare, finish, send, trust, Allow, Open, Refusal, Routed, Shape};
+use steps::{Area, Trap};
+use text::Text;
+
+/// The domain of what the person has accepted.
+const SYSTEM: u32 = 1;
+/// The names of the two modules, and of the function that one provides and the other calls.
+const ASKS: u32 = 100;
+const MATHS: u32 = 200;
+const TIMES: u32 = 7;
+
+/// What one module needs to run: its stack, its locals, its globals, the blocks and calls that are open, and its map of memory.
+#[derive(Drop)]
+pub struct Room<'a> {
+    pub stack: &'a mut [u32],
+    pub locals: &'a mut [u32],
+    pub globals: &'a mut [u32],
+    pub areas: &'a mut [Area],
+    pub calls: &'a mut [Running],
+    pub map: &'a mut [Option<usize>],
+    pub ends: &'a mut [u32],
+    pub elses: &'a mut [u32],
+}
+
+fn added(text: &mut Text<'_>, what: &[u8], it: Added) -> usize {
+    text.word(what);
+    match it {
+        Added::At(slot) => { text.word(b": slot "); text.number(slot as u64); text.byte(10); slot }
+        Added::Taken => { text.word(b": taken\n"); NOBODY }
+        Added::Full => { text.word(b": full\n"); NOBODY }
+        Added::NoSuchModule => { text.word(b": no such module\n"); NOBODY }
+    }
+}
+
+fn yes_no(text: &mut Text<'_>, what: &[u8], it: bool) {
+    text.word(what);
+    text.word(if it { b": yes\n" } else { b": no\n" });
+}
+
+fn routed(text: &mut Text<'_>, what: &[u8], it: Routed) -> usize {
+    text.word(what);
+    let why: &[u8] = match it {
+        Routed::To(i) => { text.word(b": to function "); text.number(i as u64); text.byte(10); return i; }
+        Routed::No(Refusal::Nothing) => b"nobody in its domain provides it",
+        Routed::No(Refusal::Several) => b"several provide it",
+        Routed::No(Refusal::NotReady) => b"the provider is not ready",
+        Routed::No(Refusal::Dead) => b"the provider is dead",
+        Routed::No(Refusal::BadArgs) => b"the function takes another number of numbers",
+        Routed::No(Refusal::OverBudget) => b"over its budget",
+        Routed::No(Refusal::ChangesAnother) => b"it would change another module's file",
+        Routed::No(Refusal::NotListed) => b"not on its list",
+        Routed::No(Refusal::TooDeep) => b"too deep",
+    };
+    text.word(b": refused, ");
+    text.word(why);
+    text.byte(10);
+    NOBODY
+}
+
+fn trap(text: &mut Text<'_>, trap: Trap) {
+    text.word(b"stopped: ");
+    text.word(match trap {
+        Trap::Underflow => b"Underflow", Trap::Overflow => b"Overflow", Trap::BadLocal => b"BadLocal", Trap::BadGlobal => b"BadGlobal",
+        Trap::ByZero => b"ByZero", Trap::TooLarge => b"TooLarge", Trap::OutOfBounds => b"OutOfBounds", Trap::OutOfMemory => b"OutOfMemory",
+        Trap::TooNested => b"TooNested", Trap::StrayElse => b"StrayElse", Trap::BadLabel => b"BadLabel", Trap::Unknown => b"Unknown",
+        Trap::Truncated => b"Truncated", Trap::TooLong => b"TooLong", Trap::TooDeep => b"TooDeep", Trap::BadFunction => b"BadFunction",
+        Trap::NoResult => b"NoResult", Trap::Malformed => b"Malformed",
+    });
+    text.byte(10);
+}
+
+fn clear(room: &mut Room<'_>) {
+    let mut i = 0;
+    while i < room.stack.len() { room.stack[i] = 0; i += 1; }
+    i = 0;
+    while i < room.locals.len() { room.locals[i] = 0; i += 1; }
+    i = 0;
+    while i < room.globals.len() { room.globals[i] = 0; i += 1; }
+    i = 0;
+    while i < room.areas.len() { room.areas[i] = Area { again: false, start: 0, end: 0 }; i += 1; }
+    i = 0;
+    while i < room.calls.len() { room.calls[i] = Running { func: 0, at: 0, base: 0, first: 0, areas: 0, offset: 0 }; i += 1; }
+    i = 0;
+    while i < room.map.len() { room.map[i] = None; i += 1; }
+    i = 0;
+    while i < room.ends.len() { room.ends[i] = 0; room.elses[i] = 0; i += 1; }
+}
+
+/// The bytecode of `asks`: it stores 6 at address 16 of its memory, calls `times` with what it loads from there and 7, and adds 100.
+const ASKS_CODE: [u8; 39] = [
+    1, 16, 0, 0, 0,         // push 16
+    1, 6, 0, 0, 0,          // push 6
+    41,                     // store
+    1, 16, 0, 0, 0,         // push 16
+    40,                     // load
+    1, 7, 0, 0, 0,          // push 7
+    57, 0, 0, 0, 128,       // call the first function from outside
+    1, 100, 0, 0, 0,        // push 100
+    10,                     // add
+    58,                     // return
+    0, 0, 0, 0, 0,          // room, so that no number is cut short
+];
+/// The bytecode of `maths`: its one function multiplies its two numbers.
+const MATHS_CODE: [u8; 12] = [
+    3, 0, 0, 0, 0,          // get the first
+    3, 1, 0, 0, 0,          // get the second
+    12,                     // mul
+    58,                     // return
+];
+
+/// `frames` and `bytes` are the memory that all modules share out, with 4096 bytes for each frame. The tables come as they are, and `run`
+/// fills each before it reads it. `modules`, `places` and `counts` have to be as long as each other, and so have `functions` and `shapes`.
+pub fn run(
+    out: &mut [u8], modules: &mut [Module], places: &mut [Place], counts: &mut [Count], functions: &mut [Function], shapes: &mut [Shape],
+    path: &mut [Open], frames: &mut [Frame], bytes: &mut [u8], mut asks: Room<'_>, mut maths: Room<'_>,
+) -> usize {
+    let mut text = Text { bytes: out, len: 0 };
+    text.word(b"The proven kernel crates, from Rattle through C\n");
+    let mut i = 0;
+    while i < modules.len() {
+        modules[i] = Module { name: 0, state: State::Free, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 };
+        places[i] = Place::Fenced;
+        counts[i] = Count { second: 0, calls: 0 };
+        i += 1;
+    }
+    i = 0;
+    while i < functions.len() {
+        functions[i] = Function { owner: NOBODY, name: 0 };
+        shapes[i] = Shape { params: 0, returns: false, writes: false };
+        i += 1;
+    }
+    i = 0;
+    while i < path.len() { path[i] = Open { caller: NOBODY, function: NOBODY }; i += 1; }
+    i = 0;
+    while i < frames.len() { frames[i] = Frame::Free; i += 1; }
+    i = 0;
+    while i < bytes.len() { bytes[i] = 0; i += 1; }
+    clear(&mut asks);
+    clear(&mut maths);
+    let allowed: [Allow; 0] = [];
+    let mut depth = 0u32;
+    let second = 1u32;
+
+    // Two modules register. Each is fenced, and `maths` says what it provides.
+    let open = Clamp { level: Level::Open, budget: 0 };
+    let a = added(&mut text, b"register asks", add_module(modules, places, ASKS, open));
+    let m = added(&mut text, b"register maths", add_module(modules, places, MATHS, open));
+    added(&mut text, b"register asks again", add_module(modules, places, ASKS, open));
+    added(&mut text, b"maths provides times", declare(modules, functions, shapes, m, TIMES, Shape { params: 2, returns: true, writes: false }));
+    yes_no(&mut text, b"asks is ready", make_ready(modules, a));
+    yes_no(&mut text, b"maths is ready", make_ready(modules, m));
+
+    // Fenced modules have nothing to call. Only the person takes them out of the fence.
+    routed(&mut text, b"asks calls times while fenced", send(modules, places, functions, shapes, &allowed, counts, second, path, &mut depth, a, TIMES, 2));
+    yes_no(&mut text, b"a module trusts asks", trust(places, a, SYSTEM, false));
+    yes_no(&mut text, b"the person trusts asks", trust(places, a, SYSTEM, true));
+    routed(&mut text, b"asks calls times while maths is fenced", send(modules, places, functions, shapes, &allowed, counts, second, path, &mut depth, a, TIMES, 2));
+    yes_no(&mut text, b"the person trusts maths", trust(places, m, SYSTEM, true));
+    routed(&mut text, b"asks calls times with three numbers", send(modules, places, functions, shapes, &allowed, counts, second, path, &mut depth, a, TIMES, 3));
+
+    // Each module's one function, and what `asks` may call outside.
+    let asks_funcs = [Func { start: 0, len: 39, params: 0, locals: 0, returns: true, is_linked: link(&ASKS_CODE, &mut asks.ends[..39], &mut asks.elses[..39]) }];
+    let maths_funcs = [Func { start: 0, len: 12, params: 2, locals: 0, returns: true, is_linked: link(&MATHS_CODE, &mut maths.ends[..12], &mut maths.elses[..12]) }];
+    let asks_hosts = [Host { params: 2, returns: true }];
+    let asks_names = [TIMES];
+    let maths_hosts: [Host; 0] = [];
+    yes_no(&mut text, b"the code of asks is well formed", asks_funcs[0].is_linked);
+    yes_no(&mut text, b"the code of maths is well formed", maths_funcs[0].is_linked);
+
+    // `asks` runs in the interpreter until it ends or wants something outside.
+    let mut asks_pages = 1usize;
+    let mut asks_sp = 0usize;
+    let mut asks_depth = 0usize;
+    let mut left = 1000usize;
+    if let Some(why) = enter(0, &asks_funcs, asks.calls, &mut asks_depth, asks.stack, &mut asks_sp, asks.locals) {
+        trap(&mut text, why);
+        return text.len;
+    }
+    loop {
+        match go(&ASKS_CODE, asks.ends, asks.elses, &asks_funcs, &asks_hosts, a, &mut asks_pages, asks.map, frames, bytes, asks.calls,
+            &mut asks_depth, asks.stack, &mut asks_sp, asks.locals, asks.globals, asks.areas, &mut left)
+        {
+            Exit::Done(answer) => {
+                text.word(b"asks ends");
+                if let Some(v) = answer { text.word(b" with "); text.number(v as u64); }
+                text.byte(10);
+                break;
+            }
+            Exit::Stopped(why) => { text.word(b"asks "); trap(&mut text, why); break; }
+            Exit::Paused => { text.word(b"asks ran out of steps\n"); break; }
+            Exit::Out(h) => {
+                let given = asks_hosts[h].params;
+                text.word(b"asks wants function ");
+                text.number(asks_names[h] as u64);
+                text.word(b" with ");
+                text.number(asks.stack[asks_sp - 2] as u64);
+                text.word(b" and ");
+                text.number(asks.stack[asks_sp - 1] as u64);
+                text.byte(10);
+                let to = routed(&mut text, b"the kernel routes it", send(modules, places, functions, shapes, &allowed, counts, second, path, &mut depth, a, asks_names[h], given as u32));
+                if to == NOBODY { break; }
+                text.word(b"open calls: ");
+                text.number(depth as u64);
+                text.byte(10);
+                // The numbers go to the provider's stack, and it runs in its own room, on its own memory.
+                let mut answer = 0u32;
+                if functions[to].owner == m {
+                    let mut pages = 1usize;
+                    let mut sp = 0usize;
+                    let mut deep = 0usize;
+                    let mut steps = 1000usize;
+                    for k in 0..given { maths.stack[sp] = asks.stack[asks_sp - given + k]; sp += 1; }
+                    if let Some(why) = enter(0, &maths_funcs, maths.calls, &mut deep, maths.stack, &mut sp, maths.locals) {
+                        text.word(b"maths ");
+                        trap(&mut text, why);
+                    } else {
+                        match go(&MATHS_CODE, maths.ends, maths.elses, &maths_funcs, &maths_hosts, m, &mut pages, maths.map, frames, bytes,
+                            maths.calls, &mut deep, maths.stack, &mut sp, maths.locals, maths.globals, maths.areas, &mut steps)
+                        {
+                            Exit::Done(Some(v)) => { answer = v; text.word(b"maths answers "); text.number(v as u64); text.byte(10); }
+                            Exit::Done(None) => { text.word(b"maths ends with no answer\n"); }
+                            Exit::Stopped(why) => { text.word(b"maths "); trap(&mut text, why); }
+                            Exit::Paused => { text.word(b"maths ran out of steps\n"); }
+                            Exit::Out(_) => { text.word(b"maths wants something outside\n"); }
+                        }
+                    }
+                }
+                asks_sp -= given;
+                if asks_hosts[h].returns { asks.stack[asks_sp] = answer; asks_sp += 1; }
+                match finish(path, &mut depth) {
+                    Some(open) => {
+                        text.word(b"the call is closed: from module ");
+                        text.number(open.caller as u64);
+                        text.word(b" to function ");
+                        text.number(open.function as u64);
+                        text.byte(10);
+                    }
+                    None => { text.word(b"no call was open\n"); }
+                }
+            }
+        }
+    }
+    text.word(b"open calls: ");
+    text.number(depth as u64);
+    text.word(b"\nframes of memory held: ");
+    let mut held = 0u64;
+    i = 0;
+    while i < frames.len() {
+        if let Frame::Held(_, _) = frames[i] { held += 1; }
+        i += 1;
+    }
+    text.number(held);
+    text.word(b"\ncalls that asks made this second: ");
+    text.number(counts[a].calls as u64);
+    text.word(b"\nEND\n");
+    text.len
+}

@@ -1,0 +1,20 @@
+// Runs crates_lib.rt as Rattle compiles it, and prints its three texts one after the other.
+use clamp::{Clamp, Level};
+use gate::{Function, Place};
+use registry::{Module, State};
+use std::io::Write;
+
+fn main() {
+    let mut out = vec![0u8; 1024 * 1024];
+    let mut bytes = vec![0u8; 32 * 4096];
+    let mut modules = vec![Module { name: 0, state: State::Free, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 }; 1000];
+    let mut places = vec![Place::Fenced; 1000];
+    let mut functions = vec![Function { owner: 0, name: 0 }; 7000];
+    let mut at = vec![0usize; 1000];
+    let mut len = crates_lib::clamps(&mut out);
+    std::io::stdout().write_all(&out[..len]).unwrap();
+    len = crates_lib::bridges(&mut out, &mut bytes);
+    std::io::stdout().write_all(&out[..len]).unwrap();
+    len = crates_lib::tables(&mut out, &mut modules, &mut places, &mut functions, &mut at);
+    std::io::stdout().write_all(&out[..len]).unwrap();
+}

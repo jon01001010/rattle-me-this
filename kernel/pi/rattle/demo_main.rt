@@ -1,0 +1,33 @@
+// Runs demo.rt as Rattle's own compiler builds it for this computer, and prints its text. The image has to print the same.
+use clamp::{Clamp, Count, Level};
+use demo::Room;
+use gate::{Function, Place};
+use machine::Running;
+use memory::Frame;
+use registry::{Module, State};
+use route::{Open, Shape};
+use std::io::Write;
+use steps::Area;
+
+fn main() {
+    let mut out = vec![0u8; 4096];
+    let mut modules = vec![Module { name: 0, state: State::Free, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 }; 4];
+    let mut places = vec![Place::Fenced; 4];
+    let mut counts = vec![Count { second: 0, calls: 0 }; 4];
+    let mut functions = vec![Function { owner: 0, name: 0 }; 8];
+    let mut shapes = vec![Shape { params: 0, returns: false, writes: false }; 8];
+    let mut path = vec![Open { caller: 0, function: 0 }; 8];
+    let mut frames = vec![Frame::Free; 8];
+    let mut bytes = vec![0u8; 8 * 4096];
+    let area = Area { again: false, start: 0, end: 0 };
+    let running = Running { func: 0, at: 0, base: 0, first: 0, areas: 0, offset: 0 };
+    let (mut s1, mut l1, mut g1, mut a1, mut c1) = (vec![0u32; 64], vec![0u32; 64], vec![0u32; 4], vec![area; 8 * 32], vec![running; 8]);
+    let (mut s2, mut l2, mut g2, mut a2, mut c2) = (vec![0u32; 64], vec![0u32; 64], vec![0u32; 4], vec![area; 8 * 32], vec![running; 8]);
+    let (mut m1, mut e1, mut o1): (Vec<Option<usize>>, _, _) = (vec![None; 16], vec![0u32; 64], vec![0u32; 64]);
+    let (mut m2, mut e2, mut o2): (Vec<Option<usize>>, _, _) = (vec![None; 16], vec![0u32; 64], vec![0u32; 64]);
+    let asks = Room { stack: &mut s1, locals: &mut l1, globals: &mut g1, areas: &mut a1, calls: &mut c1, map: &mut m1, ends: &mut e1, elses: &mut o1 };
+    let maths = Room { stack: &mut s2, locals: &mut l2, globals: &mut g2, areas: &mut a2, calls: &mut c2, map: &mut m2, ends: &mut e2, elses: &mut o2 };
+    let len = demo::run(&mut out, &mut modules, &mut places, &mut counts, &mut functions, &mut shapes, &mut path, &mut frames, &mut bytes,
+        asks, maths);
+    std::io::stdout().write_all(&out[..len]).unwrap();
+}
