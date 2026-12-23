@@ -1,0 +1,143 @@
+//! One call out of a module, from the interpreter's request to the answer.
+//!
+//! The interpreter stops with `Exit::Out(h)` when a module calls the function that it knows as number `h`. `ask` takes that request to
+//! `route::send`, which is the only way that a call opens. `answer` closes the call, and leaves the result where the caller expects it.
+//! The numbers that the caller gives stay on its stack meanwhile: the provider's part of the stack begins at them, as on a processor's
+//! own stack.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem?, set };
+ghost { from Rattle.machine.specs use CanAsk };
+ghost { from Rattle.route.specs use Granted };
+ghost { from Rattle.route.types use To };
+
+use clamp::Count;
+use gate::{Function, Place};
+use machine::Host;
+use registry::Module;
+use route::{finish, send, Allow, Open, Refusal, Routed, Shape};
+
+/// What a refused caller finds in place of a result, as in NEos.
+pub const REFUSED: u32 = 4294967295;
+
+#[derive(Clone, Copy)]
+pub enum Asked {
+    /// The call is open, and goes to this function. The numbers for it are the top of the caller's stack.
+    Go(usize),
+    /// The caller's clamp refused it. The caller has its answer, and goes on.
+    Refused,
+    /// The caller stops.
+    Stop(Refusal),
+}
+
+/// Takes the numbers of a finished or refused call off the caller's stack, and leaves the result, if the function has one.
+#[total]
+pub fn settle(host: Host, stack: &mut [u32], sp: &mut usize, value: u32)
+    requires { (host.params ≤ sp.old) × (sp.old ≤ length stack.old) × (host.returns ≡ true → sp.old < length stack.old + host.params) }
+    ensures none { host.returns ≡ false → (sp.new ≡ sp.old - host.params) × (stack.new ≡ stack.old) }
+    ensures some {
+        host.returns ≡ true → (sp.new ≡ sp.old - host.params + 1) × (stack.new ≡ set stack.old (sp.old - host.params) value)
+    }
+    ensures long { (length stack.new ≡ length stack.old) × (sp.new ≤ length stack.new) }
+{
+    *sp -= host.params;
+    if host.returns {
+        stack[*sp] = value;
+        *sp += 1;
+    }
+}
+
+/// Handles the request `Exit::Out(h)` of module `caller`.
+#[total]
+pub fn ask(
+    hosts: &[Host], names: &[u32], h: usize, stack: &mut [u32], sp: &mut usize,
+    modules: &[Module], places: &[Place], functions: &[Function], shapes: &[Shape], allowed: &[Allow], counts: &mut [Count],
+    second: u32, path: &mut [Open], depth: &mut u32, caller: usize,
+) -> Asked
+    requires asked { CanAsk hosts.now h sp.old (length stack.old) × (sp.old ≤ length stack.old) × (length names.now ≡ length hosts.now) }
+    requires tables {
+        (length modules.now ≡ length places.now) × (length modules.now ≡ length counts.old)
+            × (length functions.now ≡ length shapes.now)
+    }
+    ensures go {
+        (i : ℕ) (host : _) (name : ℕ) → result ≡ types.Go i → get_elem? hosts.now h ≡ Some host → get_elem? names.now h ≡ Some name →
+            Granted modules.now places.now functions.now shapes.now allowed.now counts.old second caller name host.params i
+            × (depth.new ≡ depth.old + 1) × (path.new ≡ set path.old depth.old (specs.opened caller i))
+            × (sp.new ≡ sp.old) × (stack.new ≡ stack.old)
+    }
+    ensures refused {
+        (host : _) → result ≡ types.Refused → get_elem? hosts.now h ≡ Some host →
+            (path.new ≡ path.old) × (depth.new ≡ depth.old)
+            × (host.returns ≡ false → (sp.new ≡ sp.old - host.params) × (stack.new ≡ stack.old))
+            × (host.returns ≡ true → (sp.new ≡ sp.old - host.params + 1) × (stack.new ≡ set stack.old (sp.old - host.params) 4294967295))
+    }
+    ensures stop {
+        (r : _) → result ≡ types.Stop r → (path.new ≡ path.old) × (depth.new ≡ depth.old) × (sp.new ≡ sp.old) × (stack.new ≡ stack.old)
+    }
+    ensures others { (j : ℕ) → j ≢ caller → get_elem? counts.new j ≡ get_elem? counts.old j }
+    ensures long {
+        (length counts.new ≡ length counts.old) × (length path.new ≡ length path.old) × (length stack.new ≡ length stack.old)
+            × (sp.new ≤ length stack.new)
+    }
+{
+    if h >= hosts.len() {
+        return Asked::Stop(Refusal::Nothing);
+    }
+    let host = hosts[h];
+    if host.params > 4294967295 {
+        return Asked::Stop(Refusal::BadArgs);
+    }
+    let routed = send(modules, places, functions, shapes, allowed, counts, second, path, depth, caller, names[h], host.params as u32);
+    match routed {
+        Routed::To(i) => Asked::Go(i),
+        Routed::No(refusal) => match refusal {
+            Refusal::OverBudget => {
+                settle(host, stack, sp, REFUSED);
+                Asked::Refused
+            }
+            Refusal::ChangesAnother => {
+                settle(host, stack, sp, REFUSED);
+                Asked::Refused
+            }
+            Refusal::NotListed => {
+                settle(host, stack, sp, REFUSED);
+                Asked::Refused
+            }
+            other => Asked::Stop(other),
+        },
+    }
+}
+
+/// Closes the call that the provider has finished, and gives the caller its result. A function that should give a result and gave
+/// none leaves 0.
+#[total]
+pub fn answer(hosts: &[Host], h: usize, stack: &mut [u32], sp: &mut usize, value: Option<u32>, path: &[Open], depth: &mut u32) -> Option<Open>
+    requires { CanAsk hosts.now h sp.old (length stack.old) × (sp.old ≤ length stack.old) }
+    ensures closed {
+        (o : _) → result ≡ Some o → (depth.new + 1 ≡ depth.old) × (get_elem? path.now depth.new ≡ Some o)
+    }
+    ensures nothing { result ≡ None → (depth.new ≡ depth.old) × (sp.new ≡ sp.old) × (stack.new ≡ stack.old) }
+    ensures none {
+        (o : _) (host : _) → result ≡ Some o → get_elem? hosts.now h ≡ Some host → host.returns ≡ false →
+            (sp.new ≡ sp.old - host.params) × (stack.new ≡ stack.old)
+    }
+    ensures some {
+        (o : _) (host : _) → result ≡ Some o → get_elem? hosts.now h ≡ Some host → host.returns ≡ true →
+            (sp.new ≡ sp.old - host.params + 1) × (stack.new ≡ set stack.old (sp.old - host.params) (specs.or_zero value))
+    }
+    ensures long { (length stack.new ≡ length stack.old) × (sp.new ≤ length stack.new) }
+{
+    if h >= hosts.len() {
+        return None;
+    }
+    let closed = finish(path, depth);
+    if closed.is_some() {
+        let v = match value {
+            Some(v) => v,
+            None => 0,
+        };
+        settle(hosts[h], stack, sp, v);
+    }
+    closed
+}

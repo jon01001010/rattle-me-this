@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Breaks the proven crates on purpose, in a copy, and checks that the prover refuses each broken one.
 
-    break.py gate|clamp|registry|bridge|memory|words|steps|machine|route [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
+    break.py gate|clamp|registry|bridge|memory|words|steps|machine|route|call [BAZEL OPTIONS THAT GO BEFORE THE COMMAND]..
 
 It uses the quick check (`gate.dev`). Prove the crate itself first, as by `bazel build //gate`.
 """
@@ -229,6 +229,25 @@ FAULTS = {"gate": [
     ("a shape for another function", "shapes[i] = shape;", "shapes[0] = shape;"),
     ("anyone's yes is the person's", "if !is_person || id >= places.len() {", "if id >= places.len() {"),
     ("trusting puts it on another domain", "accept(places, id, system);", "accept(places, id, system + 1);"),
+], "call": [
+    ("nothing changed", None, None),
+    ("a call starts without the routing", "        Routed::To(i) => Asked::Go(i),", "        Routed::To(i) => Asked::Go(i),\n        Routed::No(Refusal::Nothing) => Asked::Go(0),"),
+    ("it goes to another function than the one routed", "Routed::To(i) => Asked::Go(i),", "Routed::To(i) => Asked::Go(i / 2),"),
+    ("over the budget, but it goes", "            Refusal::OverBudget => {\n                settle(host, stack, sp, REFUSED);\n                Asked::Refused", "            Refusal::OverBudget => {\n                Asked::Go(0)"),
+    ("another name is asked for", "caller, names[h], host.params as u32", "caller, names[0], host.params as u32"),
+    ("another number of numbers is given", "names[h], host.params as u32)", "names[h], 0)"),
+    ("it is routed as another module", "second, path, depth, caller, names[h]", "second, path, depth, 0, names[h]"),
+    ("a refused caller keeps its numbers", "            Refusal::NotListed => {\n                settle(host, stack, sp, REFUSED);\n", "            Refusal::NotListed => {\n"),
+    ("a refused caller gets 0", "            Refusal::ChangesAnother => {\n                settle(host, stack, sp, REFUSED);", "            Refusal::ChangesAnother => {\n                settle(host, stack, sp, 0);"),
+    ("a stopped caller's stack changes", "other => Asked::Stop(other),", "other => { settle(host, stack, sp, 0); Asked::Stop(other) }"),
+    ("the numbers aren't taken off", "    *sp -= host.params;\n", ""),
+    ("one number too many is taken off", "*sp -= host.params;", "*sp -= host.params; if *sp > 0 { *sp -= 1; }"),
+    ("a result for a function without one", "    if host.returns {\n        stack[*sp] = value;", "    if true {\n        stack[*sp] = value;"),
+    ("the result goes one too high", "stack[*sp] = value;\n        *sp += 1;", "*sp += 1;\n        stack[*sp] = value;"),
+    ("the result isn't counted", "        stack[*sp] = value;\n        *sp += 1;", "        stack[*sp] = value;"),
+    ("another value is given back", "            Some(v) => v,", "            Some(v) => v + 1 - 1 + 0 * v | 1,"),
+    ("an answer without a call open", "    if closed.is_some() {", "    if true {"),
+    ("the call stays open", "let closed = finish(path, depth);", "let was = *depth; let closed = finish(path, depth); *depth = was;"),
 ]}
 
 crate = sys.argv[1]
