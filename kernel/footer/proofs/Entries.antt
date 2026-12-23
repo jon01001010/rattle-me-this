@@ -1,0 +1,180 @@
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next, written_next
+from native.List use
+    drop-drop, drop-set_of_lt, drop_of_length-le, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, length-set, lengths, replicate, set, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.footer.specs use
+    Elsewhere, Has, HasNone, Own, Put, Table, Unset, Unwritten, Written, first_line, key_of, value_of
+from Rattle.footer.types use Entry
+
+-- WHAT A NEW ENTRY CHANGES IN THE TABLE
+
+-- Place `j` of module `w` is one that it uses, and holds `e`, which is for the key `k`.
+abbrev pub Seen : List Entry → List ℕ → ℕ → List ℕ → ℕ → Entry → Type 0
+Seen sets counts w k j e = (n : ℕ) × (get_elem? counts w ≡ Some n) × (j < n) × (get_elem? sets (w * 96 + j) ≡ Some e) × (key_of e ≡ k)
+
+-- Two tables with the same entries for one module and one key.
+abbrev pub Agree : List Entry → List ℕ → List Entry → List ℕ → ℕ → List ℕ → Type 0
+Agree sets counts sets' counts' w k = (j : ℕ) (e : Entry) → Seen sets counts w k j e → Seen sets' counts' w k j e
+
+unset_seen : (sets : List Entry) (counts : List ℕ) (w : ℕ) (k : List ℕ) → Unset sets counts w k → (j : ℕ) (e : Entry) → ¬ Seen sets counts w k j e
+unset_seen sets counts w k unset j e seen = unset j seen.0 e seen.1 seen.2 seen.3 seen.4
+
+seen_unset : (sets : List Entry) (counts : List ℕ) (w : ℕ) (k : List ℕ) → ((j : ℕ) (e : Entry) → ¬ Seen sets counts w k j e) → Unset sets counts w k
+seen_unset sets counts w k none j n e at_w below at_j is = none j e (n, at_w, below, at_j, is)
+
+pub agree_unset : (sets : List Entry) (counts : List ℕ) (sets' : List Entry) (counts' : List ℕ) (w : ℕ) (k : List ℕ) →
+    Agree sets' counts' sets counts w k → Unset sets counts w k → Unset sets' counts' w k
+agree_unset sets counts sets' counts' w k agree unset =
+    seen_unset sets' counts' w k (λ j e seen. unset_seen sets counts w k unset j e (agree j e seen))
+
+pub agree_own : (sets : List Entry) (counts : List ℕ) (sets' : List Entry) (counts' : List ℕ) (w : ℕ) (k : List ℕ) →
+    Agree sets counts sets' counts' w k → Agree sets' counts' sets counts w k → (p : ℕ) (e : Entry) →
+    Own sets counts w k p → get_elem? sets p ≡ Some e → Own sets' counts' w k p × (get_elem? sets' p ≡ Some e)
+agree_own sets counts sets' counts' w k to from p e own at =
+    let j = own.0 in
+    let here : get_elem? sets (w * 96 + j) ≡ Some e = ap (λ q. get_elem? sets q) (sym own.4) ∙ at in
+    let is : key_of e ≡ k = grind only (at, own.6, own.7) in
+    let seen = to j e (own.1, own.2, own.3, here, is) in
+    let there : get_elem? sets' p ≡ Some e = ap (λ q. get_elem? sets' q) own.4 ∙ seen.3 in
+    ((j, seen.0, seen.1, seen.2, own.4, e, there, is,
+      λ i f below at_i is_f.
+        let back = from i f (seen.0, seen.1, omega only (below, seen.2), at_i, is_f) in
+        own.8 i f below back.3 back.4),
+     there)
+
+-- A new entry for `key` leaves what module `who` has for another key as it was, and all of every other module's.
+pub put_to : (sets : List Entry) (counts : List ℕ) (sets' : List Entry) (counts' : List ℕ) (who : ℕ) (key : List ℕ) (e : Entry) →
+    Table sets counts → Put sets counts sets' counts' who key e → (w : ℕ) (k : List ℕ) → (w ≢ who) ⊎ (k ≢ key) → Agree sets counts sets' counts' w k
+put_to sets counts sets' counts' who key e table did w k apart j f seen =
+    let p = did.1.0 in
+    let n = seen.0 in
+    let few : n ≤ 96 = table.1 w n seen.1 in
+    let still : p ≢ w * 96 + j → get_elem? sets' (w * 96 + j) ≡ Some f =
+          λ differs. ap (λ l. get_elem? l (w * 96 + j)) did.1.1 ∙ at_set_other sets p (w * 96 + j) e (λ s. differs (sym s)) ∙ seen.3 in
+    elim did.1.2
+      [ inl over ↦
+          let own = over.0 in
+          let mine : p ≢ w * 96 + j =
+                (λ same. elim apart
+                  [ inl other ↦ other (omega only (same, own.4, own.3, seen.2, few, table.1 who own.1 own.2))
+                  | inr other ↦ other (sym seen.4 ∙ grind only (own.6, own.7, seen.3, same)) ]) in
+          (n, ap (λ l. get_elem? l w) over.1 ∙ seen.1, seen.2, still mine, seen.4)
+      | inr more ↦
+          let m = more.1.0 in
+          let q : w ≢ who ⊎ (w ≡ who) = omega in
+          elim q
+            [ inl other ↦
+                (n, ap (λ l. get_elem? l w) more.1.4 ∙ at_set_other counts who w (m + 1) other ∙ seen.1, seen.2,
+                 still (λ same. other (omega only (same, more.1.3, more.1.2, seen.2, few))), seen.4)
+            | inr here ↦
+                let eq : n ≡ m = grind only (here, seen.1, more.1.1) in
+                (m + 1, ap (λ l. get_elem? l w) more.1.4 ∙ ap (λ x. get_elem? (set counts who (m + 1)) x) here
+                          ∙ at_set_same counts who (m + 1) (at_bound counts who more.1.1),
+                 omega only (eq, seen.2),
+                 still (λ same. omega only (same, more.1.3, here, eq, seen.2)), seen.4) ] ]
+
+pub put_from : (sets : List Entry) (counts : List ℕ) (sets' : List Entry) (counts' : List ℕ) (who : ℕ) (key : List ℕ) (e : Entry) →
+    Table sets counts → Put sets counts sets' counts' who key e → (w : ℕ) (k : List ℕ) → (w ≢ who) ⊎ (k ≢ key) → Agree sets' counts' sets counts w k
+put_from sets counts sets' counts' who key e table did w k apart j f seen =
+    let p = did.1.0 in
+    let n = seen.0 in
+    let was : get_elem? (set sets p e) (w * 96 + j) ≡ Some f = sym (ap (λ l. get_elem? l (w * 96 + j)) did.1.1) ∙ seen.3 in
+    let back : p ≢ w * 96 + j → get_elem? sets (w * 96 + j) ≡ Some f =
+          λ differs. sym (at_set_other sets p (w * 96 + j) e (λ s. differs (sym s))) ∙ was in
+    -- Where the new entry is, only `key` is found.
+    let not_new : w ≡ who → p ≢ w * 96 + j =
+          λ here same. elim (at_set sets p (w * 96 + j) e was)
+            [ inl new ↦ elim apart [ inl other ↦ other here | inr other ↦ other (sym seen.4 ∙ ap key_of new.1 ∙ did.0) ]
+            | inr old ↦ old.0 (sym same) ] in
+    let q : w ≢ who ⊎ (w ≡ who) = omega in
+    elim did.1.2
+      [ inl over ↦
+          let own = over.0 in
+          let at_w : get_elem? counts w ≡ Some n = sym (ap (λ l. get_elem? l w) over.1) ∙ seen.1 in
+          elim q
+            [ inl other ↦
+                (n, at_w, seen.2,
+                 back (λ same. other (omega only (same, own.4, own.3, seen.2, table.1 w n at_w, table.1 who own.1 own.2))), seen.4)
+            | inr here ↦ (n, at_w, seen.2, back (not_new here), seen.4) ]
+      | inr more ↦
+          let m = more.1.0 in
+          let at_w : get_elem? (set counts who (m + 1)) w ≡ Some n = sym (ap (λ l. get_elem? l w) more.1.4) ∙ seen.1 in
+          elim (at_set counts who w (m + 1) at_w)
+            [ inr other ↦
+                (n, other.1, seen.2,
+                 back (λ same. other.0 (omega only (same, more.1.3, more.1.2, seen.2, table.1 w n other.1))), seen.4)
+            | inl here ↦
+                (m, ap (λ x. get_elem? counts x) here.0 ∙ more.1.1,
+                 (let far = not_new here.0 in omega only (far, here.0, here.1, seen.2, more.1.3)),
+                 back (not_new here.0), seen.4) ] ]
+pub put_table : (sets : List Entry) (counts : List ℕ) (sets' : List Entry) (counts' : List ℕ) (who : ℕ) (key : List ℕ) (e : Entry) →
+    Table sets counts → Put sets counts sets' counts' who key e → Table sets' counts'
+put_table sets counts sets' counts' who key e table did =
+    let long : length sets' ≡ length sets = ap length did.1.1 ∙ length-set sets did.1.0 e in
+    elim did.1.2
+      [ inl over ↦ (long ∙ table.0 ∙ ap (λ l. length l * 96) (sym over.1),
+                    λ w n at. table.1 w n (sym (ap (λ l. get_elem? l w) over.1) ∙ at))
+      | inr more ↦
+          let m = more.1.0 in
+          (long ∙ table.0 ∙ ap (λ x. x * 96) (sym (ap length more.1.4 ∙ length-set counts who (m + 1))),
+           λ w n at.
+              elim (at_set counts who w (m + 1) (sym (ap (λ l. get_elem? l w) more.1.4) ∙ at))
+                [ inl here ↦ omega only (here.1, more.1.2) | inr other ↦ table.1 w n other.1 ]) ]
+
+-- The entry is there for its module and its key.
+pub put_own : (sets : List Entry) (counts : List ℕ) (sets' : List Entry) (counts' : List ℕ) (who : ℕ) (key : List ℕ) (e : Entry) →
+    Table sets counts → (did : Put sets counts sets' counts' who key e) →
+    Own sets' counts' who key did.1.0 × (get_elem? sets' did.1.0 ≡ Some e)
+put_own sets counts sets' counts' who key e table did =
+    let p = did.1.0 in
+    let before : (j : ℕ) → p ≡ who * 96 + j → (i : ℕ) (f : Entry) → i < j → get_elem? sets' (who * 96 + i) ≡ Some f → get_elem? sets (who * 96 + i) ≡ Some f =
+          λ j is i f below at. sym (at_set_other sets p (who * 96 + i) e (λ s. omega only (s, is, below)))
+            ∙ sym (ap (λ l. get_elem? l (who * 96 + i)) did.1.1) ∙ at in
+    elim did.1.2
+      [ inl over ↦
+          let own = over.0 in
+          let here : get_elem? sets' p ≡ Some e = ap (λ l. get_elem? l p) did.1.1 ∙ at_set_same sets p e (at_bound sets p own.6) in
+          ((own.0, own.1, ap (λ l. get_elem? l who) over.1 ∙ own.2, own.3, own.4, e, here, did.0,
+            λ i f below at. own.8 i f below (before own.0 own.4 i f below at)), here)
+      | inr more ↦
+          let m = more.1.0 in
+          let room : who < length counts = at_bound counts who more.1.1 in
+          let here : get_elem? sets' p ≡ Some e =
+                ap (λ l. get_elem? l p) did.1.1 ∙ at_set_same sets p e (omega only (room, table.0, more.1.2, more.1.3)) in
+          ((m, m + 1, ap (λ l. get_elem? l who) more.1.4 ∙ at_set_same counts who (m + 1) room, omega, more.1.3, e, here, did.0,
+            λ i f below at. more.0 i m f more.1.1 below (before m more.1.3 i f below at)), here) ]
+
+has_to : (sets : List Entry) (counts : List ℕ) (sets' : List Entry) (counts' : List ℕ) (w : ℕ) (k : List ℕ) →
+    Agree sets counts sets' counts' w k → Agree sets' counts' sets counts w k → (text : List ℕ) (foot : ℕ) (bytes : List ℕ) →
+    Has text foot sets counts w k bytes → Has text foot sets' counts' w k bytes
+has_to sets counts sets' counts' w k to from text foot bytes (inl own) =
+    let there = agree_own sets counts sets' counts' w k to from own.0 own.1 own.2 own.3 in
+    inl (own.0, own.1, there.0, there.1, own.4)
+has_to sets counts sets' counts' w k to from text foot bytes (inr said) = inr (agree_unset sets counts sets' counts' w k from said.0, said.1)
+
+pub elsewhere : (sets : List Entry) (counts : List ℕ) (sets' : List Entry) (counts' : List ℕ) (who : ℕ) (key : List ℕ) (e : Entry) →
+    Table sets counts → Put sets counts sets' counts' who key e → Elsewhere sets counts sets' counts' who key
+elsewhere sets counts sets' counts' who key e table did text foot w k apart =
+    let to = put_to sets counts sets' counts' who key e table did w k apart in
+    let from = put_from sets counts sets' counts' who key e table did w k apart in
+    (λ bytes. (has_to sets counts sets' counts' w k to from text foot bytes, has_to sets' counts' sets counts w k from to text foot bytes),
+     (λ none. (agree_unset sets counts sets' counts' w k from none.0, none.1),
+      λ none. (agree_unset sets' counts' sets counts w k to none.0, none.1)))
+
+pub elsewhere_same : (sets : List Entry) (counts : List ℕ) (sets' : List Entry) (counts' : List ℕ) (who : ℕ) (key : List ℕ) →
+    sets' ≡ sets → counts' ≡ counts → Elsewhere sets counts sets' counts' who key
+elsewhere_same sets counts sets' counts' who key same_sets same_counts text foot w k apart =
+    let to : Agree sets counts sets' counts' w k = λ j e seen. rw (same_sets, same_counts) seen in
+    let from : Agree sets' counts' sets counts w k = λ j e seen. rw (sym same_sets, sym same_counts) seen in
+    (λ bytes. (has_to sets counts sets' counts' w k to from text foot bytes, has_to sets' counts' sets counts w k from to text foot bytes),
+     (λ none. (agree_unset sets counts sets' counts' w k from none.0, none.1),
+      λ none. (agree_unset sets' counts' sets counts w k to none.0, none.1)))

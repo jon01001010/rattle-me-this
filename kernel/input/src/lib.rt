@@ -1,0 +1,286 @@
+//! Keys and the pointer, between the devices and the modules.
+//!
+//! What a device says is outside data: any byte may come on the serial line, and any report from a mouse. Here are the queues that keys
+//! and the pointer's events wait in, the bytes of an ESC sequence turned into one key, and what a report of the mouse changes. The
+//! behaviour is NEos's (`drain` in host/host_sys.c, `pointer_set` in init/kernel_main.c, `pointer_push` in host/host_time.c). The
+//! contracts say:
+//!
+//! - What is put comes out once, in order, and nothing else does (`put`, `take`). A full queue changes nothing.
+//! - A report adds its events behind those that wait, as many as there is room for, and drops the rest (`report`).
+//! - A byte that is no ESC, and stands in no sequence, comes out as itself (`step`, `plain`).
+//!
+//! Which sequence means which key is not a contract. ../reference/inputs.c compares it with the C that did it before.
+//!
+//! The caller's part, which nothing here checks: a `Ring` starts as zero, and it and its slice are given back as they were left.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem?, get_or, replicate, set };
+
+/// What waits in a slice: `n` entries from `head` on, and around its end.
+#[derive(Clone, Copy)]
+pub struct Ring {
+    pub head: usize,
+    pub n: usize,
+}
+
+/// Whether there is no room for one more.
+#[total]
+pub fn is_full(items: &[u32], ring: &Ring) -> bool
+    requires { specs.Sound items.now ring.now }
+    ensures yes { result ≡ true → length (specs.inside items.now ring.now) ≡ length items.now }
+    ensures no { result ≡ false → length (specs.inside items.now ring.now) < length items.now }
+{
+    ring.n >= items.len()
+}
+
+/// Puts one entry behind the others. `false`: there is no room, and nothing changed.
+#[total]
+pub fn put(items: &mut [u32], ring: &mut Ring, value: u32) -> bool
+    requires { specs.Sound items.old ring.old }
+    ensures put { result ≡ true → specs.inside items.new ring.new ≡ specs.inside items.old ring.old ++ [ value ] }
+    ensures full {
+        result ≡ false → (length (specs.inside items.old ring.old) ≡ length items.old) × (items.new ≡ items.old) × (ring.new ≡ ring.old)
+    }
+    ensures sound { specs.Sound items.new ring.new }
+{
+    if ring.n >= items.len() {
+        return false;
+    }
+    let mut at = ring.head + ring.n;
+    if at >= items.len() {
+        at -= items.len();
+    }
+    items[at] = value;
+    ring.n += 1;
+    true
+}
+
+/// Takes the entry that waits longest.
+#[total]
+pub fn take(items: &[u32], ring: &mut Ring) -> Option<u32>
+    requires { specs.Sound items.now ring.old }
+    ensures entry { (v : ℕ) → result ≡ Some v → specs.inside items.now ring.old ≡ v ∷ specs.inside items.now ring.new }
+    ensures nothing { result ≡ None → (specs.inside items.now ring.old ≡ []) × (ring.new ≡ ring.old) }
+    ensures sound { specs.Sound items.now ring.new }
+{
+    if ring.n == 0 {
+        return None;
+    }
+    let value = items[ring.head];
+    let next = ring.head + 1;
+    ring.head = if next >= items.len() { 0 } else { next };
+    ring.n -= 1;
+    Some(value)
+}
+
+/// Puts the entry in if `is` holds. If there is no room it is dropped.
+#[total]
+fn add(items: &mut [u32], ring: &mut Ring, is: bool, value: u32)
+    requires { specs.Sound items.old ring.old }
+    ensures { specs.Adds items.old ring.old items.new ring.new (specs.when is value) }
+{
+    if is {
+        put(items, ring, value);
+    }
+}
+
+/// Puts the same entry in `times` times, as far as there is room.
+#[total]
+fn add_times(items: &mut [u32], ring: &mut Ring, times: u32, value: u32)
+    requires { specs.Sound items.old ring.old }
+    ensures { specs.Adds items.old ring.old items.new ring.new (replicate times value) }
+{
+    let mut i = 0;
+    while i < times {
+        if !put(items, ring, value) {
+            return;
+        }
+        i += 1;
+    }
+}
+
+/// What a mouse says: where the pointer is, which buttons are held, which were pressed and released just now (1 the left one, 2 the
+/// right one), and how far the wheel turned.
+#[derive(Clone, Copy)]
+pub struct Report {
+    pub x: u32,
+    pub y: u32,
+    pub buttons: u32,
+    pub pressed: u32,
+    pub released: u32,
+    pub up: u32,
+    pub down: u32,
+}
+
+/// An event, in one number.
+#[total]
+fn event(kind: u32, x: u32, y: u32) -> u32
+    requires { kind ≤ 5 }
+    ensures { result ≡ specs.event kind x y }
+{
+    kind * 16777216 + y % 4096 * 4096 + x % 4096
+}
+
+/// Puts the events of a report behind those that wait.
+#[total]
+pub fn report(items: &mut [u32], ring: &mut Ring, r: Report)
+    requires { specs.Sound items.old ring.old }
+    ensures { specs.Adds items.old ring.old items.new ring.new (specs.made r) }
+{
+    add(items, ring, r.pressed % 2 == 1, event(1, r.x, r.y));
+    add(items, ring, r.released % 2 == 1, event(2, r.x, r.y));
+    add(items, ring, r.pressed / 2 % 2 == 1, event(3, r.x, r.y));
+    add_times(items, ring, r.up, event(4, r.x, r.y));
+    add_times(items, ring, r.down, event(5, r.x, r.y));
+}
+
+/// How far the bytes of an ESC sequence have come: `stage` 0 is no sequence, 1 is behind ESC, 2 is behind `ESC [`.
+#[derive(Clone, Copy)]
+pub struct Escape {
+    pub stage: u32,
+    /// The numbers in `ESC [ first ; second`, and how many.
+    pub numbers: u32,
+    pub first: u32,
+    pub second: u32,
+    /// When the ESC came, in milliseconds.
+    pub since: u32,
+}
+
+/// What a byte makes.
+#[derive(Clone, Copy)]
+pub enum Made {
+    /// A key.
+    Key(u32),
+    /// Nothing yet. The next byte tells more.
+    More,
+    /// Nothing, and no byte came.
+    Nothing,
+}
+
+/// How long an ESC waits for the rest of a sequence, in milliseconds.
+pub const WAIT: u32 = 250;
+
+/// One digit more, up to four of them.
+#[total]
+fn with_digit(n: u32, c: u32) -> u32
+    requires { (48 ≤ c) × (c ≤ 57) }
+    ensures { n < 10000 → result < 10000 }
+{
+    if n < 1000 { n * 10 + (c - 48) } else { n }
+}
+
+/// What `ESC [ .. c` means, or 0.
+#[total]
+fn meaning(c: u32, first: u32, is_shift: bool) -> u32 {
+    if c == 126 {
+        return match first {
+            1 | 7 => 256,
+            4 | 8 => 257,
+            5 => 258,
+            6 => 259,
+            3 => 262,
+            _ => 0,
+        };
+    }
+    match c {
+        65 => 1,
+        66 => 2,
+        67 => if is_shift { 261 } else { 3 },
+        68 => if is_shift { 260 } else { 4 },
+        72 => 256,
+        70 => 257,
+        _ => 0,
+    }
+}
+
+/// Takes the next byte from the console, or none, at time `now`, and gives what it makes. A number of 256 and more is a key already.
+#[total]
+pub fn step(escape: &mut Escape, got: Option<u32>, now: u32) -> Made
+    ensures plain { (c : ℕ) → got ≡ Some c → escape.old.stage ≡ 0 → c ≢ 27 → (result ≡ types.Key c) × (escape.new ≡ escape.old) }
+    ensures quiet { got ≡ None → escape.old.stage ≡ 0 → (result ≡ types.Nothing) × (escape.new ≡ escape.old) }
+    ensures nothing { result ≡ types.Nothing → got ≡ None }
+{
+    let c = match got {
+        Some(c) => c,
+        None => {
+            // An ESC alone is a key once nothing has followed for a while. The rest of a sequence that stops is dropped.
+            if escape.stage != 0 && now > escape.since && now - escape.since > WAIT {
+                let is_alone = escape.stage == 1;
+                escape.stage = 0;
+                if is_alone {
+                    return Made::Key(27);
+                }
+            }
+            return Made::Nothing;
+        }
+    };
+    if escape.stage == 1 {
+        if c == 91 || c == 79 {
+            *escape = Escape { stage: 2, numbers: 0, first: 0, second: 0, since: escape.since };
+            return Made::More;
+        }
+        escape.stage = 0;
+        if c == 27 {
+            escape.stage = 1;
+            escape.since = now;
+        }
+        return Made::Key(27);
+    }
+    if escape.stage == 2 {
+        escape.since = now;
+        if c >= 48 && c <= 57 {
+            if escape.numbers == 2 {
+                escape.second = with_digit(escape.second, c);
+            } else {
+                escape.numbers = 1;
+                escape.first = with_digit(escape.first, c);
+            }
+            return Made::More;
+        }
+        if c == 59 {
+            escape.numbers = 2;
+            return Made::More;
+        }
+        escape.stage = 0;
+        let key = meaning(c, escape.first, escape.numbers == 2 && escape.second == 2);
+        return if key == 0 { Made::More } else { Made::Key(key) };
+    }
+    if c == 27 {
+        escape.stage = 1;
+        escape.since = now;
+        return Made::More;
+    }
+    Made::Key(c)
+}
+
+/// What a report changes about the pointer.
+#[derive(Clone, Copy)]
+pub struct Follows {
+    /// It is somewhere else.
+    pub is_moved: bool,
+    /// It is, and the left button is held.
+    pub is_dragged: bool,
+}
+
+/// Brings the pointer's state up to a report: x, y, the buttons that are held, that there is a pointer, and that it is a mouse (1).
+#[total]
+pub fn follow(state: &mut [u32], r: Report) -> Follows
+    requires { length state.old ≡ 5 }
+    ensures { state.new ≡ [ r.x, r.y, r.buttons, 1, 1 ] }
+    ensures still {
+        result.is_moved ≡ false → (get_or state.old 0 0 ≡ r.x) × (get_or state.old 1 0 ≡ r.y) × (result.is_dragged ≡ false)
+    }
+    ensures moved {
+        result.is_moved ≡ true → ((get_or state.old 0 0 ≢ r.x) ⊎ (get_or state.old 1 0 ≢ r.y))
+            × (result.is_dragged ≡ eqb (r.buttons % 2) 1)
+    }
+{
+    let is_moved = r.x != state[0] || r.y != state[1];
+    state[0] = r.x;
+    state[1] = r.y;
+    state[2] = r.buttons;
+    state[3] = 1;
+    state[4] = 1;
+    Follows { is_moved, is_dragged: is_moved && r.buttons % 2 == 1 }
+}

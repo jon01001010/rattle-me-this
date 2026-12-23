@@ -23,19 +23,17 @@ static int shape_w, shape_h;
 static int drawn, drawn_x, drawn_y, drawn_w, drawn_h;
 
 void cursor_load(void) {
-    static char text[2048], room[2048];
+    static char text[2048];
     shape_w = shape_h = 0;
     long f = function_named(name_id((const uint8_t*)"pointer_shape", 13, 0));
     if (f < 0 || functions[f].f0 == 0 || shapes[f].f0 != 2) { say("pointer: no carried module has pointer_shape: no pointer is shown\n"); return; }
-    /* The room for the answer is put into the module's bridge as a text of blanks, and read back from there. */
-    size_t who = functions[f].f0;
-    memset(room, ' ', sizeof room - 1);
-    const char* texts[2] = {room, NULL};
-    uint32_t args[2] = {0, sizeof room - 1};
-    extern whole_Bridge bridges[];
-    struct ran r = run_function(0, who, numbers[f], args, 2, texts);
+    /* The room for the answer is in the module's bridge while it runs. */
+    memset(text, ' ', sizeof text - 1);
+    struct give gives[2] = {{text, text, sizeof text}, {0}};
+    uint32_t args[2] = {0, sizeof text - 1};
+    struct ran r = run_function(AS_KERNEL, f, args, 2, gives);
     int n = r.how == RAN_DONE && r.has_value ? (int32_t)r.value : 0;
-    if (n <= 0 || n > (int)sizeof text - 1 || mem_get(who, (uint32_t)bridges[who].f0, (uint8_t*)text, (size_t)n) != 0) {
+    if (n <= 0 || n > (int)sizeof text - 1) {
         say("pointer: pointer_shape gave nothing: no pointer is shown\n");
         return;
     }
@@ -89,7 +87,7 @@ static int32_t pump(long f) {
     uint64_t steps = steps_taken, calls = service_calls, start = milliseconds();
     uint64_t keys = input_keys_taken, events = input_events_taken;
     input_person_clear();
-    struct ran ran = run_function(0, functions[f].f0, numbers[f], NULL, 0, NULL);
+    struct ran ran = run_function(AS_KERNEL, f, NULL, 0, NULL);
     canvas_show();
     cursor_show();
     uint64_t took = milliseconds() - start, did = steps_taken - steps;

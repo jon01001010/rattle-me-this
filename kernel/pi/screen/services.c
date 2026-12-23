@@ -221,8 +221,8 @@ static int32_t was_ok(const struct call* c, int op) {
 static int32_t call_by_name(const struct call* c, int op) {
     (void)op;
     uint32_t args[16];
-    static char texts[LEVELS][16][256];
-    const char* text_at[16] = {0};
+    char texts[16][256];
+    struct give gives[16] = {{0}};
     int32_t n = (int32_t)c->args[2];
     long f = provider(c, c->args[0]);
     call_ok = 0;
@@ -242,13 +242,12 @@ static int32_t call_by_name(const struct call* c, int op) {
         call_ok = 1;
         return s->fn(&inner, s->op);
     }
-    if (c->level + 1 >= LEVELS) { say("host_call: too many levels\n"); return -1; }
     for (int32_t i = 0; i < n; i++)
         if (c->args[3] >> i & 1) {
-            mem_text(c->caller, args[i], texts[c->level][i], 256);
-            text_at[i] = texts[c->level][i];
+            gives[i].len = mem_text(c->caller, args[i], texts[i], 256) + 1;
+            gives[i].from = texts[i];
         }
-    struct ran ran = run_function(c->level + 1, functions[f].f0, numbers[f], args, (size_t)n, text_at);
+    struct ran ran = run_function(AS_CALLER, f, args, (size_t)n, gives);
     if (ran.how != RAN_DONE) {
         char name[64];
         say("host_call: ");

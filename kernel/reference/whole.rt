@@ -1,5 +1,6 @@
 // The loop of `whole/`, on four small modules: A and B call each other by name, C is fenced, and the fourth is native.
 // A and B also hand each other texts and room to write in, which the loop carries through their bridges.
+// The native one also calls in to B, for itself and in B's name, and a fifth module, D, waits until it is called.
 // It prints how each run ended. `whole.txt` has what it should print.
 use bridge::{Kind, Piece};
 use clamp::{Clamp, Count, Level};
@@ -9,7 +10,7 @@ use memory::{read_byte, Frame};
 use registry::{Module, State};
 use route::{Allow, Open, Refusal, Shape};
 use steps::{Area, Trap};
-use whole::{drive, resume, start, turn, Act, Began, Bridge, Carried, Program, Turn};
+use whole::{call_in, drive, give_up, resume, start, turn, Act, Began, Bridge, Called, Carried, Program, Turn};
 
 const OUT: u32 = 2147483648;
 
@@ -37,7 +38,7 @@ struct World {
     modules: Vec<Module>, places: Vec<Place>, functions: Vec<Function>, shapes: Vec<Shape>, allowed: Vec<Allow>, numbers: Vec<usize>,
     counts: Vec<Count>, pages: Vec<usize>, maps: Vec<Option<usize>>, frames: Vec<Frame>, bytes: Vec<u8>, globals: Vec<u32>,
     stack: Vec<u32>, calls: Vec<Running>, locals: Vec<u32>, areas: Vec<Area>, acts: Vec<Act>, n: usize, path: Vec<Open>, depth: u32,
-    left: usize,
+    left: usize, turns: usize, most: usize,
     bridges: Vec<Bridge>, kinds: Vec<Kind>, kinds_at: Vec<usize>, used: Vec<usize>, pieces: Vec<Piece>, jobs: Vec<Carried>, stage: Vec<u8>,
 }
 
@@ -139,43 +140,137 @@ impl World {
             sp = 1;
         }
         self.left = steps;
-        let mut most = 0;
-        let mut turns = 0;
-        let mut end = String::new();
-        match start(&self.funcs, &self.progs, &self.stack, &mut self.calls, &mut self.locals, &mut self.acts, &mut self.n, &mut self.jobs, self.depth, who, func, sp) {
-            Began::Yes => {}
-            Began::Busy => end = "Busy".to_string(),
-            Began::Bad => end = "Bad".to_string(),
-            Began::Stopped(trap) => end = format!("can't begin, {}", why(trap)),
-        }
-        while end.len() == 0 {
-            if self.n > most {
-                most = self.n;
+        self.most = 0;
+        self.turns = 0;
+        let end = match start(&self.funcs, &self.progs, &self.stack, &mut self.calls, &mut self.locals, &mut self.acts, &mut self.n, &mut self.jobs, self.depth, who, func, sp) {
+            Began::Yes => match self.until(what) {
+                Turn::Done(Some(value)) => format!("Done {}", value),
+                Turn::Done(None) => "Done".to_string(),
+                Turn::Trapped(trap) => format!("Trapped {}", why(trap)),
+                Turn::Stopped(refusal) => format!("Stopped {}", no(refusal)),
+                Turn::Idle => "Idle".to_string(),
+                _ => "?".to_string(),
+            },
+            Began::Busy => "Busy".to_string(),
+            Began::Bad => "Bad".to_string(),
+            Began::Stopped(trap) => format!("can't begin, {}", why(trap)),
+        };
+        println!("{}: {}, at most {} activations, {} left and {} calls open, {} turns", what, end, self.most, self.n, self.depth, self.turns);
+    }
+
+    // Turn after turn, until what was begun last is done or stopped. It answers for the native module, and wakes who waits.
+    fn until(&mut self, what: &str) -> Turn {
+        loop {
+            if self.n > self.most {
+                self.most = self.n;
             }
-            turns += 1;
+            self.turns += 1;
             match self.turn() {
                 Turn::Go => {}
-                Turn::Done(Some(value)) => end = format!("Done {}", value),
-                Turn::Done(None) => end = "Done".to_string(),
-                Turn::Trapped(trap) => end = format!("Trapped {}", why(trap)),
-                Turn::Stopped(refusal) => end = format!("Stopped {}", no(refusal)),
                 Turn::Paused => {
                     println!("{}: Paused with {} open, goes on", what, self.depth);
                     self.left = 1000;
                 }
                 Turn::Service(function) => {
                     let top = self.acts[self.n - 1];
-                    println!("{}: asks native function {} with {}", what, function, self.stack[top.sb]);
+                    let given = self.stack[top.sb];
+                    println!("{}: asks native function {} with {}", what, function, given);
+                    let answer = if self.numbers[function] == 1 { Some(self.serve(what, given)) } else { None };
                     resume(
                         &self.funcs, &self.hosts, &self.names, &self.progs, &self.places, &self.functions, &self.numbers, &self.bridges,
                         &self.pages, &mut self.maps, &mut self.frames, &mut self.bytes, &mut self.used, &self.pieces, &self.jobs,
-                        &mut self.stage, &mut self.stack, &self.calls, &self.locals, &mut self.acts, &mut self.n, &self.path, &mut self.depth, None,
+                        &mut self.stage, &mut self.stack, &self.calls, &self.locals, &mut self.acts, &mut self.n, &self.path, &mut self.depth, answer,
                     );
                 }
-                Turn::Idle => end = "Idle".to_string(),
+                Turn::Wake(who) => self.wake(what, who),
+                other => return other,
             }
         }
-        println!("{}: {}, at most {} activations, {} left and {} calls open, {} turns", what, end, most, self.n, self.depth, turns);
+    }
+
+    // The native function `ask`: it calls in to a module, one way or another, and answers with what it got.
+    fn serve(&mut self, what: &str, kind: u32) -> u32 {
+        if kind == 1 {
+            self.stage[0] = 79; self.stage[1] = 122; self.stage[2] = 0;
+            return self.within(what, Some(3), 17, &[0], &[true], 3); // b_first("Oz")
+        }
+        if kind == 2 {
+            for i in 0..4 { self.stage[i] = 0; }
+            let got = self.within(what, Some(3), 18, &[0, 4], &[true, false], 4); // b_fill(room of 4)
+            println!("{}: the room has {}, {}, {}, {}", what, self.stage[0], self.stage[1], self.stage[2], self.stage[3]);
+            return got;
+        }
+        if kind == 3 {
+            return self.within(what, Some(3), 12, &[], &[], 0); // b_trap()
+        }
+        if kind == 4 {
+            return self.within(what, None, 11, &[41], &[false], 0); // a_inc(41), in the name of B, which asks
+        }
+        if kind == 5 {
+            return self.within(what, None, 25, &[20], &[false], 0); // d_twice(20), in the name of B
+        }
+        if kind == 6 {
+            return self.within(what, Some(3), 14, &[0], &[false], 0); // b_deep(0)
+        }
+        if kind == 7 {
+            return self.within(what, Some(3), 17, &[0], &[true], 16384); // more than B's bridge has room for
+        }
+        self.within(what, Some(1), 11, &[1], &[false], 0) // in the name of a module that is not native
+    }
+
+    // Calls in to function `name`, and runs until it is done. 9999 stands for no result.
+    fn within(&mut self, what: &str, own: Option<usize>, name: u32, args: &[u32], is_text: &[bool], total: usize) -> u32 {
+        loop {
+            let called = call_in(
+                &self.funcs, &self.hosts, &self.names, &self.progs, &self.modules, &self.places, &self.functions, &self.shapes,
+                &self.allowed, &self.numbers, &mut self.counts, 7, &self.bridges, &self.pages, &mut self.maps, &mut self.frames,
+                &mut self.bytes, &mut self.used, &self.pieces, &mut self.jobs, &self.stage, &mut self.stack, &mut self.calls,
+                &mut self.locals, &mut self.acts, &mut self.n, &mut self.path, &mut self.depth, own, name, args, is_text, total,
+            );
+            let end = match called {
+                Called::Yes => match self.until(what) {
+                    Turn::Answered(Some(value)) => {
+                        println!("{}: the native module gets {}", what, value);
+                        return value;
+                    }
+                    Turn::Answered(None) => "nothing".to_string(),
+                    Turn::Failed(trap) => format!("Failed {}", why(trap)),
+                    Turn::Barred(refusal) => format!("Barred {}", no(refusal)),
+                    _ => "?".to_string(),
+                },
+                Called::Wake(who) => {
+                    self.wake(what, who);
+                    continue;
+                }
+                Called::No(refusal) => format!("No {}", no(refusal)),
+                Called::Full => "Full".to_string(),
+                Called::Bad => "Bad".to_string(),
+                Called::Stopped(trap) => format!("can't begin, {}", why(trap)),
+            };
+            println!("{}: the native module gets {}, with {} open", what, end, self.depth);
+            return 9999;
+        }
+    }
+
+    // A module that waited is ready, and begins with what it does first.
+    fn wake(&mut self, what: &str, who: usize) {
+        println!("{}: module {} wakes, with {} open and {} counted for A", what, who, self.depth, self.counts[0].calls);
+        self.modules[who].state = State::Ready;
+        self.within(what, Some(3), 26, &[], &[], 0);
+    }
+
+    // Begins a function, lets it run for some steps, and gives it all up.
+    fn abandon(&mut self, who: usize, func: usize, steps: usize) {
+        start(&self.funcs, &self.progs, &self.stack, &mut self.calls, &mut self.locals, &mut self.acts, &mut self.n, &mut self.jobs, self.depth, who, func, 0);
+        self.left = steps;
+        let ended = self.drive();
+        match ended {
+            Turn::Paused => {}
+            _ => println!("it was over already"),
+        }
+        println!("after {} steps: {} activations, {} calls open, B's bridge in use up to {}", steps, self.n, self.depth, self.used[1]);
+        give_up(&self.path, &mut self.depth, &mut self.n, &self.bridges, &mut self.used);
+        println!("given up: {} activations, {} calls open, B's bridge in use up to {}", self.n, self.depth, self.used[1]);
     }
 }
 
@@ -186,14 +281,14 @@ fn main() {
         numbers: Vec::new(), counts: Vec::new(), pages: Vec::new(), maps: Vec::new(), frames: vec![Frame::Free; 16],
         bytes: vec![0u8; 16 * 4096], globals: Vec::new(), stack: vec![0u32; 1024], calls: vec![Running { func: 0, at: 0, base: 0, first: 0, areas: 0, offset: 0 }; 256],
         locals: vec![0u32; 4096], areas: vec![Area { again: false, start: 0, end: 0 }; 256 * 32],
-        acts: vec![Act { who: 0, func: 0, to: 0, sb: 0, sp: 0, cb: 0, cd: 0, lb: 0, h: 0, is_service: false }; 40], n: 0,
-        path: vec![Open { caller: 0, function: 0 }; 32], depth: 0, left: 0,
+        acts: vec![Act { who: 0, func: 0, to: 0, sb: 0, sp: 0, cb: 0, cd: 0, lb: 0, h: 0, is_service: false, is_asking: false }; 40], n: 0,
+        path: vec![Open { caller: 0, function: 0 }; 32], depth: 0, left: 0, turns: 0, most: 0,
         bridges: Vec::new(), kinds: Vec::new(), kinds_at: Vec::new(), used: Vec::new(),
         pieces: vec![Piece { argument: 0, kind: Kind::Plain, from: 0, len: 0, is_whole: false, offset: 0 }; 40 * 4],
         jobs: vec![Carried { count: 0, total: 0, start: 0, is_placed: false }; 40], stage: vec![0u8; 16384],
     };
     // The names: 10 b_double, 11 a_inc, 12 b_trap, 13 a_deep, 14 b_deep, 15 print, 16 b_store, 17 b_first, 18 b_fill, 19 b_keep,
-    // 20 a_again, 21 b_big, 22 a_first, 23 b_relay.
+    // 20 a_again, 21 b_big, 22 a_first, 23 b_relay, 24 ask, 25 d_twice, 26 d_begin, 27 b_ask.
     // Words: 1 push, 3 get, 10 add, 12 mul, 13 div, 40 load, 41 store, 42 load a byte, 52 end, 57 call.
     let (push, get, call) = (1u8, 3u8, 57u8);
 
@@ -236,15 +331,20 @@ fn main() {
     World::with(&mut a_first, get, 0); a_first.push(42); a_first.push(52);
     let mut a_relay = Vec::new(); // b_relay([64..])
     World::with(&mut a_relay, push, 64); World::with(&mut a_relay, call, OUT + 9); a_relay.push(52);
+    let mut a_ask = Vec::new(); // b_ask([64..], x)
+    World::with(&mut a_ask, push, 64); World::with(&mut a_ask, get, 0); World::with(&mut a_ask, call, OUT + 10); a_ask.push(52);
+    let mut a_twice = Vec::new(); // d_twice(x) + d_twice(x)
+    World::with(&mut a_twice, get, 0); World::with(&mut a_twice, call, OUT + 11); World::with(&mut a_twice, get, 0);
+    World::with(&mut a_twice, call, OUT + 11); a_twice.push(10); a_twice.push(52);
     w.load(
         vec![
             (10, 1, true), (12, 0, true), (14, 1, true), (15, 1, false), (16, 1, false), (17, 1, true), (18, 2, false), (19, 1, true),
-            (21, 8, true), (23, 1, true),
+            (21, 8, true), (23, 1, true), (27, 2, true), (25, 1, true),
         ],
         vec![
             (1, true, a_main), (1, true, a_inc), (0, true, a_trapcall), (1, true, a_deep), (1, true, a_print), (1, true, a_mem),
             (0, true, a_budget), (0, true, a_text), (0, true, a_out), (0, true, a_far), (0, true, a_nest), (1, true, a_again),
-            (0, true, a_big), (1, true, a_first), (0, true, a_relay),
+            (0, true, a_big), (1, true, a_first), (0, true, a_relay), (1, true, a_ask), (1, true, a_twice),
         ],
         false, Place::Domain(1),
     );
@@ -271,11 +371,14 @@ fn main() {
     let mut b_relay = Vec::new(); // a_first(its text from the second byte on)
     World::with(&mut b_relay, get, 0); World::with(&mut b_relay, push, 1); b_relay.push(10); World::with(&mut b_relay, call, OUT + 3);
     b_relay.push(52);
+    let mut b_ask = Vec::new(); // ask(x) * 1000 + the first byte of its own text, which has to be there still
+    World::with(&mut b_ask, get, 1); World::with(&mut b_ask, call, OUT + 4); World::with(&mut b_ask, push, 1000); b_ask.push(12);
+    World::with(&mut b_ask, get, 0); b_ask.push(42); b_ask.push(10); b_ask.push(52);
     w.load(
-        vec![(11, 1, true), (13, 1, true), (20, 1, true), (22, 1, true)],
+        vec![(11, 1, true), (13, 1, true), (20, 1, true), (22, 1, true), (24, 1, true)],
         vec![
             (1, true, b_double), (0, true, b_trap), (1, true, b_deep), (1, false, b_store), (1, true, b_first), (2, false, b_fill),
-            (1, true, b_keep), (8, true, b_big), (1, true, b_relay),
+            (1, true, b_keep), (8, true, b_big), (1, true, b_relay), (2, true, b_ask),
         ],
         false, Place::Domain(1),
     );
@@ -287,6 +390,16 @@ fn main() {
 
     // Module 3, the kernel's own printing.
     w.load(Vec::new(), Vec::new(), true, Place::Domain(1));
+
+    // Module 4, D, which waits.
+    let mut d_twice = Vec::new(); // x * 2 + [16]
+    World::with(&mut d_twice, get, 0); World::with(&mut d_twice, push, 2); d_twice.push(12); World::with(&mut d_twice, push, 16);
+    d_twice.push(40); d_twice.push(10); d_twice.push(52);
+    let mut d_begin = Vec::new(); // [16] = [16] + 3
+    World::with(&mut d_begin, push, 16); World::with(&mut d_begin, push, 16); d_begin.push(40); World::with(&mut d_begin, push, 3);
+    d_begin.push(10); d_begin.push(41); d_begin.push(52);
+    w.load(Vec::new(), vec![(1, true, d_twice), (0, false, d_begin)], false, Place::Domain(1));
+    w.modules[4].state = State::Loading;
 
     w.offer(1, 10, 0, 1, true);
     w.offer(0, 11, 1, 1, true);
@@ -302,6 +415,10 @@ fn main() {
     w.offer(1, 21, 7, 8, true); w.kind(0, Kind::Bytes); w.kind(2, Kind::Bytes); w.kind(4, Kind::Bytes); w.kind(6, Kind::Bytes);
     w.offer(0, 22, 13, 1, true); w.kind(0, Kind::Text);
     w.offer(1, 23, 8, 1, true); w.kind(0, Kind::Text);
+    w.offer(3, 24, 1, 1, true);
+    w.offer(4, 25, 0, 1, true);
+    w.offer(4, 26, 1, 0, false);
+    w.offer(1, 27, 9, 2, true); w.kind(0, Kind::Text);
 
     w.go("A calls B, which calls back into A", 0, 0, Some(5), 1000);
     w.go("the same with 12 steps at a time", 0, 0, Some(5), 12);
@@ -328,6 +445,24 @@ fn main() {
     w.go("B hands A's text on to A", 0, 14, None, 1000);
     println!("A's bridge begins with {}", w.byte(0, 16384));
     w.go("A hands B a text again, after all that", 0, 7, None, 1000);
+    w.go("B, with A's text, asks the native module, which hands B a text", 0, 15, Some(1), 1000);
+    println!("B's bridge has {} and {}, and above that {} and {}", w.byte(1, 16384), w.byte(1, 16385), w.byte(1, 16387), w.byte(1, 16388));
+    w.go("the native module hands B room to write in", 0, 15, Some(2), 1000);
+    w.go("the native module calls in, and that divides by 0", 0, 15, Some(3), 1000);
+    w.go("the native module calls A in B's name", 0, 15, Some(4), 1000);
+    w.go("the native module calls in, and that calls without end", 0, 15, Some(6), 100000);
+    w.go("the native module hands B more than there is room for", 0, 15, Some(7), 1000);
+    w.go("the native module calls in the name of a module that isn't native", 0, 15, Some(8), 1000);
+    w.counts[0] = Count { second: 7, calls: 0 };
+    w.modules[0].clamp = Clamp { level: Level::Limited, budget: 2 };
+    w.go("A calls D twice, which waits, and may make two calls a second", 0, 16, Some(5), 1000);
+    w.modules[0].clamp = Clamp { level: Level::Open, budget: 0 };
+    println!("D has {} at 16", w.byte(4, 16));
+    w.modules[4].state = State::Loading;
+    w.go("the native module calls D, which waits again", 0, 15, Some(5), 1000);
+    println!("D has {} at 16", w.byte(4, 16));
+    w.abandon(0, 10, 12);
+    w.go("A hands B a text, after that", 0, 7, None, 1000);
     w.left = 1000;
     match w.drive() {
         Turn::Idle => println!("and then nothing runs"),

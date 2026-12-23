@@ -1,0 +1,101 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.built.types use Built, Extern, Piece, Site, Function as BuiltFunction
+from Rattle.load.specs use Before, DataBelow, EntriesKept, Home, Homes, Inside, Kept, Loaded, OwnOf, Placed, Taken, part_of, prog_of, with_new
+from Rattle.load.types use Part, Used
+from Rattle.machine.types use Func
+from Rattle.whole.types use Bridge, Program
+
+-- Tables that keep what is used have for a module what they had.
+pub own_kept : (u : Used) (p : Program) (q : Part) (fs fs' : List Func) (bs bs' : List BuiltFunction) (es es' : List Extern) (ss ss' : List Site)
+    (ds ds' : List Piece) → Inside u p q → EntriesKept u fs bs es ss ds fs' bs' es' ss' ds' → OwnOf p q fs bs es ss ds → OwnOf p q fs' bs' es' ss' ds'
+own_kept u p q fs fs' bs bs' es es' ss ss' ds ds' inside kept own = record {
+    small = own.small;
+    codes = λ i g lt at. own.codes i g lt (sym (kept.0 (p.funcs_at + i) (omega only (lt, inside.funcs))) ∙ at);
+    func_names = λ i g lt at. own.func_names i g lt (sym (kept.1 (p.funcs_at + i) (omega only (lt, inside.funcs))) ∙ at);
+    extern_names = λ i g lt at. own.extern_names i g lt (sym (kept.2 (q.externs_at + i) (omega only (lt, inside.externs))) ∙ at);
+    calls = λ i g lt at. own.calls i g lt (sym (kept.3 (q.sites_at + i) (omega only (lt, inside.sites))) ∙ at);
+    order = λ j k s t before lt at_j at_k. own.order j k s t before lt
+        (sym (kept.3 (q.sites_at + j) (omega only (before, lt, inside.sites))) ∙ at_j) (sym (kept.3 (q.sites_at + k) (omega only (lt, inside.sites))) ∙ at_k);
+    filled = λ i g lt at. own.filled i g lt (sym (kept.4 (q.pieces_at + i) (omega only (lt, inside.pieces))) ∙ at) }
+
+-- One more module, behind all others.
+mod _ (u : Used) (progs : List Program) (parts : List Part) (pages : List ℕ) (bridges : List Bridge)
+    (fs fs' : List Func) (bs bs' : List BuiltFunction) (es es' : List Extern) (ss ss' : List Site) (ds ds' : List Piece)
+    (len : ℕ) (b : Built) (map_len : ℕ)
+    (good : Loaded u progs parts fs bs es ss ds)
+    (kept : EntriesKept u fs bs es ss ds fs' bs' es' ss' ds')
+    (taken : Taken u len b fs' bs' es' ss' ds') where
+
+  abbrev pub P : Program
+  P = prog_of u len b map_len
+
+  abbrev pub Q : Part
+  Q = part_of u b
+
+  abbrev pub u' : Used
+  u' = with_new u len b map_len
+
+  look : {A : Type 0} (xs : List A) (x y : A) (m : ℕ) → get_elem? (set xs u.mods x) m ≡ Some y → ((m ≡ u.mods) × (y ≡ x)) ⊎ ((m ≢ u.mods) × (get_elem? xs m ≡ Some y))
+  look xs x y m at = at_set xs u.mods m x at
+
+  P_inside : Inside u' P Q
+  P_inside = record { code = omega only; funcs = omega only; hosts = omega only; globals = omega only; map = omega only; externs = omega only;
+      sites = omega only; pieces = omega only }
+
+  wider : (p : Program) (q : Part) → Inside u p q → Inside u' p q
+  wider p q w = record { code = omega only (w.code); funcs = omega only (w.funcs); hosts = omega only (w.hosts); globals = omega only (w.globals);
+      map = omega only (w.map); externs = omega only (w.externs); sites = omega only (w.sites); pieces = omega only (w.pieces) }
+
+  both : (m : ℕ) (p : Program) (q : Part) → m < u.mods + 1 → get_elem? (set progs u.mods P) m ≡ Some p → get_elem? (set parts u.mods Q) m ≡ Some q →
+      ((p ≡ P) × (q ≡ Q) × (m ≡ u.mods)) ⊎ ((m < u.mods) × (get_elem? progs m ≡ Some p) × (get_elem? parts m ≡ Some q))
+  both m p q lt at_p at_q = elim (look progs P p m at_p) [
+      inl a ↦ elim (look parts Q q m at_q) [ inl b ↦ inl (a.1, b.1, a.0) | inr b ↦ absurd (b.0 a.0) ]
+    | inr a ↦ elim (look parts Q q m at_q) [ inl b ↦ absurd (a.0 b.0) | inr b ↦ inr (omega only (lt, a.0), a.1, b.1) ] ]
+
+  pub one_more : length parts ≡ length progs → Loaded u' (set progs u.mods P) (set parts u.mods Q) fs' bs' es' ss' ds'
+  one_more same = record {
+      inside = λ m p q lt at_p at_q. elim (both m p q lt at_p at_q) [
+          inl new ↦ subst (λ x. Inside u' x q) (sym new.0) (subst (λ y. Inside u' P y) (sym new.1) P_inside)
+        | inr old ↦ wider p q (good.inside m p q old.0 old.1 old.2) ];
+      own = λ m p q lt at_p at_q. elim (both m p q lt at_p at_q) [
+          inl new ↦ subst (λ x. OwnOf x q fs' bs' es' ss' ds') (sym new.0) (subst (λ y. OwnOf P y fs' bs' es' ss' ds') (sym new.1) taken.own)
+        | inr old ↦ own_kept u p q fs fs' bs bs' es es' ss ss' ds ds' (good.inside m p q old.0 old.1 old.2) kept (good.own m p q old.0 old.1 old.2) ];
+      apart = λ j k p q before lt at_p at_q.
+          let old_p : get_elem? progs j ≡ Some p = elim (look progs P p j at_p) [ inl a ↦ absurd (omega only (a.0, before, lt)) | inr a ↦ a.1 ] in
+          elim (look progs P q k at_q) [
+              inl a ↦
+                let part_there : (y : Part) × (get_elem? parts j ≡ Some y) = has_some parts j (omega only (at_bound progs j old_p, same)) in
+                let within = good.inside j p part_there.0 (omega only (before, lt)) old_p part_there.1 in
+                subst (λ y. Before p y) (sym a.1) (within.code, within.funcs, within.globals, within.map)
+            | inr a ↦ good.apart j k p q before (omega only (lt, a.0)) old_p a.1 ];
+      behind = λ j k p q before lt at_p at_q.
+          let old_p : get_elem? parts j ≡ Some p = elim (look parts Q p j at_p) [ inl a ↦ absurd (omega only (a.0, before, lt)) | inr a ↦ a.1 ] in
+          elim (look parts Q q k at_q) [
+              inl a ↦
+                let prog_there : (y : Program) × (get_elem? progs j ≡ Some y) = has_some progs j (omega only (at_bound parts j old_p, same)) in
+                let within = good.inside j prog_there.0 p (omega only (before, lt)) prog_there.1 old_p in
+                subst (λ y. p.sites_at + p.sites_len ≤ y.sites_at) (sym a.1) within.sites
+            | inr a ↦ good.behind j k p q before (omega only (lt, a.0)) old_p a.1 ] }
+
+  pub one_home : Homes u.mods progs parts pages bridges ds → (pg end : ℕ) (bridge : Bridge) → (0 < pg) × (pg ≤ 1024) × (pg * 16 ≤ map_len) →
+      end ≤ pg * 65536 → DataBelow ds' u.pieces b.pieces end → Placed pg end bridge →
+      Homes (u.mods + 1) (set progs u.mods P) (set parts u.mods Q) (set pages u.mods pg) (set bridges u.mods bridge) ds'
+  one_home homes pg end bridge size below reach placed m p q pg' b' lt at_p at_q at_pg at_b = elim (both m p q lt at_p at_q) [
+      inl new ↦
+        let pg_new : pg' ≡ pg = elim (look pages pg pg' m at_pg) [ inl a ↦ a.1 | inr a ↦ absurd (a.0 new.2) ] in
+        let b_new : b' ≡ bridge = elim (look bridges bridge b' m at_b) [ inl a ↦ a.1 | inr a ↦ absurd (a.0 new.2) ] in
+        subst (λ x. Home pg' x q b' ds') (sym new.0) (subst (λ y. Home pg' P y b' ds') (sym new.1)
+          (subst (λ x. Home x P Q b' ds') (sym pg_new) (subst (λ x. Home pg P Q x ds') (sym b_new) (record {
+            size = size; bridge = (omega only (placed.1), omega only (placed.0)); filled = λ i d lt at. omega only (reach i d lt at, below) }))))
+    | inr old ↦
+        let pg_old : get_elem? pages m ≡ Some pg' = elim (look pages pg pg' m at_pg) [ inl a ↦ absurd (omega only (a.0, old.0)) | inr a ↦ a.1 ] in
+        let b_old : get_elem? bridges m ≡ Some b' = elim (look bridges bridge b' m at_b) [ inl a ↦ absurd (omega only (a.0, old.0)) | inr a ↦ a.1 ] in
+        let home = homes m p q pg' b' old.0 old.1 old.2 pg_old b_old in
+        let within = good.inside m p q old.0 old.1 old.2 in
+        record { size = home.size; bridge = home.bridge;
+            filled = λ i d lt at. home.filled i d lt (sym (kept.4 (q.pieces_at + i) (omega only (lt, within.pieces))) ∙ at) } ]

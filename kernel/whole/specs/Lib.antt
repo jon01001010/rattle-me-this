@@ -66,10 +66,16 @@ Fit progs funcs calls ns nl acts n = (n ≤ length acts)
     × ((k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → Fine progs funcs calls ns nl a)
     × ((k l : ℕ) (a b : Act) → k < l → l < n → get_elem? acts k ≡ Some a → get_elem? acts l ≡ Some b → a.cb + a.cd ≤ b.cb)
 
--- Each activation but the newest waits for the answer to a call that it could make.
+-- What activation `a` asked for is a call that it could make.
+abbrev pub Asks : List Program → List Host → ℕ → Act → Type 0
+Asks progs hosts ns a = (p : Program) → get_elem? progs a.who ≡ Some p → CanAsk (part hosts p.hosts_at p.hosts_len) a.h a.sp (ns - a.sb)
+
+-- Each activation but the newest waits for the answer to a call that it could make. Only a native function's asks for nothing: what
+-- is above it, the kernel began for it. The newest may still have to make its call: its provider's module has to wake first.
 abbrev pub Wait : List Program → List Host → ℕ → List Act → ℕ → Type 0
-Wait progs hosts ns acts n = (k : ℕ) (a : Act) (p : Program) → k + 1 < n → get_elem? acts k ≡ Some a → get_elem? progs a.who ≡ Some p →
-    CanAsk (part hosts p.hosts_at p.hosts_len) a.h a.sp (ns - a.sb)
+Wait progs hosts ns acts n =
+    ((k : ℕ) (a : Act) → k + 1 < n → get_elem? acts k ≡ Some a → (a.is_service ≡ false) ⊎ (a.is_asking ≡ true) → Asks progs hosts ns a)
+    × ((a : Act) → 0 < n → get_elem? acts (n - 1) ≡ Some a → a.is_asking ≡ true → Asks progs hosts ns a)
 
 -- THE GATE, for one activation `b` and the one below it, `a`. `b` was begun for a call that is open: `a` asked for a name, the call
 -- went to function `b.to`, which that name reaches from `a`'s own domain, and what runs is that function's own module and number.
@@ -86,12 +92,41 @@ pub record Link (progs : List Program) (names : List ℕ) (places : List Place) 
   pub asked : get_elem? (part names prog.hosts_at prog.hosts_len) a.h ≡ Some name
   pub reaches : Reaches places functions a.who name b.to
 
+-- Module `m` is native: the kernel's own code answers its functions.
+abbrev pub IsNative : List Program → ℕ → Type 0
+IsNative progs m = (p : Program) × (get_elem? progs m ≡ Some p) × (p.is_native ≡ true)
+
+-- Open call `j` was made in the name of module `m`.
+abbrev pub MadeBy : List Open → ℕ → ℕ → Type 0
+MadeBy path j m = (o : Open) × (get_elem? path j ≡ Some o) × (o.caller ≡ m)
+
+-- THE SAME GATE, where the kernel itself began `b`, above a native function `a` that it answers, or above an activation `a` whose
+-- call goes to a module that has to wake first. The call was made in the name of module `whose`: a native one, so the kernel's own, or
+-- the very module that called the native function. `b` runs what the call went to, and the name reaches that from that one's domain.
+pub record LinkIn (progs : List Program) (places : List Place) (functions : List Function) (numbers : List ℕ)
+    (path : List Open) (k : ℕ) (a b : Act) : Type 0 where
+  pub function : Function
+  pub whose : ℕ
+  pub name : ℕ
+  pub begun : (a.is_service ≡ true) ⊎ (a.is_asking ≡ true)
+  pub by : IsNative progs whose ⊎ ((a.is_service ≡ true) × ((j : ℕ) × (j + 1 ≡ k) × MadeBy path j whose))
+  pub noted : get_elem? path k ≡ Some (opened whose b.to)
+  pub found : get_elem? functions b.to ≡ Some function
+  pub owned : function.owner ≡ b.who
+  pub number : get_elem? numbers b.to ≡ Some b.func
+  pub reaches : Reaches places functions whose name b.to
+
+-- Above a module's own activation only `Link` will do.
+abbrev pub Gate : List Program → List ℕ → List Place → List Function → List ℕ → List Open → ℕ → Act → Act → Type 0
+Gate progs names places functions numbers path k a b =
+    Link progs names places functions numbers path k a b ⊎ LinkIn progs places functions numbers path k a b
+
 -- Every activation but the first has its link, and there is one open call for each.
 abbrev pub Linked : List Program → List ℕ → List Place → List Function → List ℕ → List Act → ℕ → List Open → ℕ → Type 0
 Linked progs names places functions numbers acts n path depth =
     (0 < n → depth + 1 ≡ n)
     × ((k : ℕ) (a b : Act) → k + 1 < n → get_elem? acts k ≡ Some a → get_elem? acts (k + 1) ≡ Some b →
-        Link progs names places functions numbers path k a b)
+        Gate progs names places functions numbers path k a b)
 
 -- The tables that no call changes go together.
 pub record Tables (funcs : List Func) (hosts : List Host) (names : List ℕ) (progs : List Program) (modules : List Module)

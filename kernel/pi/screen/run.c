@@ -2,10 +2,10 @@
  * each native function. This file only hands the tables over and carries the native functions' answers: every step of a module,
  * every call between modules, and every byte that crosses between them is the crates' work.
  *
- * One thing here is not in the crates at all. NEos's host_call lets a native service call a module's function by a name that is
- * data. The loop has no such thing: a native function can only answer. So each level of host_call gets a list of activations, a
- * stack and a list of open calls of its own, and whole::start begins the named function there while the level below waits in
- * `Turn::Service`. The tables and the modules' memory are the same for all levels. Nothing is proven about levels together. */
+ * A native function may itself call a module's function (NEos's host_call, and the USB module that is asked for a key): then
+ * whole::call_in begins it above the native function's activation, on the same stack and in the same list of open calls, and this
+ * file takes turns again until it is done. When a call goes to a module that waits, the loop says so before anything is counted:
+ * the module's own init runs then, and the call goes again. */
 #include "glue.h"
 
 extern uint8_t code[];
@@ -28,23 +28,19 @@ extern memory_Frame frames[];
 extern uint8_t bytes[FRAMES * 4096ull];
 extern uint32_t globals[];
 
-static struct level {
-    uint32_t stack[STACK];
-    machine_Running calls[CALLS];
-    uint32_t locals[LOCALS];
-    steps_Area areas[CALLS * 32];
-    whole_Act acts[ACTS];
-    route_Open path[PATH];
-    bridge_Piece pieces[ACTS * 4];
-    whole_Carried jobs[ACTS];
-    uint64_t used[MODS];
-    uint64_t n;
-    uint32_t depth;
-} levels[LEVELS];
+static uint32_t stack[STACK], locals[LOCALS];
+static machine_Running calls[CALLS];
+static steps_Area areas[CALLS * 32];
+static whole_Act acts[ACTS];
+static route_Open path[PATH];
+static bridge_Piece pieces[ACTS * 4];
+static whole_Carried jobs[ACTS];
+static uint64_t used[MODS], acts_n;
+static uint32_t depth;
 static uint8_t stage[16384];
 static route_Allow allowed[1];
 
-uint64_t steps_taken, turns_taken, service_calls;
+uint64_t steps_taken, turns_taken, service_calls, woken_n;
 static const struct service* lately[8];
 static unsigned lately_n;
 
@@ -58,7 +54,7 @@ const char* trap_name(int trap) {
 
 const char* ran_text(const struct ran* ran) {
     return ran->how == RAN_TRAPPED ? trap_name(ran->detail) : ran->how == RAN_STOPPED ? refusal_name(ran->detail)
-         : ran->how == RAN_BUDGET ? "out of steps" : ran->how == RAN_TOO_DEEP ? "too many levels of host_call" : "not started";
+         : ran->how == RAN_BUDGET ? "out of steps" : ran->how == RAN_FULL ? "no room in the bridge" : "not started";
 }
 
 const char* refusal_name(int refusal) {
@@ -97,7 +93,7 @@ int mem_put(size_t who, uint32_t addr, const uint8_t* from, size_t n) {
     return wrote.tag == 0 ? 0 : -1;
 }
 
-static whole_Turn turn(struct level* l, uint64_t* left) {
+static whole_Turn turn(uint64_t* left) {
     return whole_turn(
         REF(u8, code, code_n), REF(u32, ends, code_n), REF(u32, elses, code_n), REF(machine_Func, funcs, funcs_n),
         REF(machine_Host, hosts, hosts_n), REF(u32, host_names, hosts_n), REF(whole_Program, progs, mods_n),
@@ -105,103 +101,206 @@ static whole_Turn turn(struct level* l, uint64_t* left) {
         REF(route_Shape, shapes, offers_n), REF(route_Allow, allowed, 0), REF(usize, numbers, offers_n), MUT(clamp_Count, counts, mods_n),
         (uint32_t)(milliseconds() / 1000), REF(whole_Bridge, bridges, mods_n), REF(bridge_Kind, kinds, kinds_n), REF(usize, kinds_at, offers_n),
         MUT(usize, pages, mods_n), MUT(core_option_Option_of_usize, maps, maps_n), MUT(memory_Frame, frames, FRAMES),
-        MUT(u8, bytes, sizeof bytes), MUT(usize, l->used, mods_n), MUT(bridge_Piece, l->pieces, ACTS * 4), MUT(whole_Carried, l->jobs, ACTS),
-        MUT(u8, stage, sizeof stage), MUT(u32, globals, globals_n), MUT(u32, l->stack, STACK), MUT(machine_Running, l->calls, CALLS),
-        MUT(u32, l->locals, LOCALS), MUT(steps_Area, l->areas, CALLS * 32), MUT(whole_Act, l->acts, ACTS), (uint8_t*)&l->n,
-        MUT(route_Open, l->path, PATH), (uint8_t*)&l->depth, (uint8_t*)left);
+        MUT(u8, bytes, sizeof bytes), MUT(usize, used, mods_n), MUT(bridge_Piece, pieces, ACTS * 4), MUT(whole_Carried, jobs, ACTS),
+        MUT(u8, stage, sizeof stage), MUT(u32, globals, globals_n), MUT(u32, stack, STACK), MUT(machine_Running, calls, CALLS),
+        MUT(u32, locals, LOCALS), MUT(steps_Area, areas, CALLS * 32), MUT(whole_Act, acts, ACTS), (uint8_t*)&acts_n,
+        MUT(route_Open, path, PATH), (uint8_t*)&depth, (uint8_t*)left);
 }
 
-static whole_Turn resume(struct level* l, int returns, uint32_t value) {
+static whole_Turn resume(int returns, uint32_t value) {
     core_option_Option_of_u32 answer = {returns ? 1u : 0u, {{value}}};
     return whole_resume(
         REF(machine_Func, funcs, funcs_n), REF(machine_Host, hosts, hosts_n), REF(u32, host_names, hosts_n), REF(whole_Program, progs, mods_n),
         REF(gate_Place, places, mods_n), REF(gate_Function, functions, offers_n), REF(usize, numbers, offers_n), REF(whole_Bridge, bridges, mods_n),
         REF(usize, pages, mods_n), MUT(core_option_Option_of_usize, maps, maps_n), MUT(memory_Frame, frames, FRAMES), MUT(u8, bytes, sizeof bytes),
-        MUT(usize, l->used, mods_n), REF(bridge_Piece, l->pieces, ACTS * 4), REF(whole_Carried, l->jobs, ACTS), MUT(u8, stage, sizeof stage),
-        MUT(u32, l->stack, STACK), REF(machine_Running, l->calls, CALLS), REF(u32, l->locals, LOCALS), MUT(whole_Act, l->acts, ACTS),
-        (uint8_t*)&l->n, REF(route_Open, l->path, PATH), (uint8_t*)&l->depth, answer);
+        MUT(usize, used, mods_n), REF(bridge_Piece, pieces, ACTS * 4), REF(whole_Carried, jobs, ACTS), MUT(u8, stage, sizeof stage),
+        MUT(u32, stack, STACK), REF(machine_Running, calls, CALLS), REF(u32, locals, LOCALS), MUT(whole_Act, acts, ACTS),
+        (uint8_t*)&acts_n, REF(route_Open, path, PATH), (uint8_t*)&depth, answer);
+}
+
+static whole_Called call_in(enum in_name as, uint32_t name, const uint32_t* args, const uint8_t* is_text, size_t n, uint64_t total) {
+    core_option_Option_of_usize own = {as == AS_KERNEL ? 1u : 0u, {{0}}};      /* module 0 is the native one */
+    return whole_call_in(
+        REF(machine_Func, funcs, funcs_n), REF(machine_Host, hosts, hosts_n), REF(u32, host_names, hosts_n), REF(whole_Program, progs, mods_n),
+        REF(registry_Module, modules, mods_n), REF(gate_Place, places, mods_n), REF(gate_Function, functions, offers_n),
+        REF(route_Shape, shapes, offers_n), REF(route_Allow, allowed, 0), REF(usize, numbers, offers_n), MUT(clamp_Count, counts, mods_n),
+        (uint32_t)(milliseconds() / 1000), REF(whole_Bridge, bridges, mods_n), REF(usize, pages, mods_n),
+        MUT(core_option_Option_of_usize, maps, maps_n), MUT(memory_Frame, frames, FRAMES), MUT(u8, bytes, sizeof bytes),
+        MUT(usize, used, mods_n), REF(bridge_Piece, pieces, ACTS * 4), MUT(whole_Carried, jobs, ACTS), REF(u8, stage, sizeof stage),
+        MUT(u32, stack, STACK), MUT(machine_Running, calls, CALLS), MUT(u32, locals, LOCALS), MUT(whole_Act, acts, ACTS),
+        (uint8_t*)&acts_n, MUT(route_Open, path, PATH), (uint8_t*)&depth, own, name, REF(u32, args, n), REF(bool, is_text, n), total);
 }
 
 /* The most steps that one call from the script, with all that it calls, may take. */
 #ifndef BUDGET
 #define BUDGET 300000000ull
 #endif
+static uint64_t budget;
+static int inside;              /* how many calls of `run_function` are under way */
+static int given_up;            /* the steps are used up: nothing runs any more, and all of them end */
 
-struct ran run_function(int level, size_t who, size_t func, const uint32_t* args, size_t n, const char* const* texts) {
+/* Out of steps. Says who was running, and gives all of it up. */
+static void abandon(void) {
+    say("\nout of steps in:");
+    for (uint64_t a = 0; a < acts_n; a++) {
+        const struct module* m = &mods[acts[a].f0];
+        say(" "); say_bytes((const uint8_t*)m->name, m->name_len); say(".");
+        if (acts[a].f0 == 0) say("(native)"); else say_function(acts[a].f0, acts[a].f1);
+    }
+    say("; the last native calls:");
+    for (int k = 0; k < 8; k++) {
+        const struct service* s = lately[(lately_n + (unsigned)k) % 8];
+        if (s) { say(" "); say_bytes((const uint8_t*)s->name, s->name_len); }
+    }
+    say("\n");
+    whole_give_up(REF(route_Open, path, PATH), (uint8_t*)&depth, (uint8_t*)&acts_n, REF(whole_Bridge, bridges, mods_n), MUT(usize, used, mods_n));
+    given_up = 1;
+}
+
+/* A module that waited: it is ready from here on, and its init runs first. As in NEos, one that does not finish is said, and the
+ * call that woke the module goes on. */
+static void wake(size_t who) {
+    modules[who].f1.tag = READY;
+    woken_n++;
+    long f = init_function(who);
+    if (f < 0) return;
+    uint64_t start = milliseconds(), steps = steps_taken, turns = turns_taken;
+    struct ran ran = run_function(AS_KERNEL, f, NULL, 0, NULL);
+    uint64_t took = milliseconds() - start;
+    if (ran.how == RAN_DONE && took < 500) return;
+    say("wake: "); say_bytes((const uint8_t*)mods[who].name, mods[who].name_len); say("'s init took "); say_number(took); say(" ms, ");
+    say_number(steps_taken - steps); say(" steps, "); say_number(turns_taken - turns); say(" turns");
+    if (ran.how != RAN_DONE) { say(", and did not finish: "); say(ran_text(&ran)); }
+    say("\n");
+}
+
+/* Turn after turn, until the function that was begun last is done or stopped. */
+static struct ran until_done(void) {
     struct ran ran = {RAN_DONE, 0, 0, 0};
-    if (level >= LEVELS) { ran.how = RAN_TOO_DEEP; return ran; }
-    struct level* l = &levels[level];
-    if (l->n != 0 || l->depth != 0 || n > STACK) { ran.how = RAN_BUSY; return ran; }
-    for (size_t i = 0; i < n; i++) l->stack[i] = args[i];
-    /* whole::start asks that every bridge's mark is at its base. */
-    for (size_t m = 0; m < mods_n; m++) l->used[m] = bridges[m].f0;
-    /* A text for the function goes into its module's bridge, above the base, as NEos's shell does for its own calls. The
-     * module is the one that runs, and the loop asks nothing of the mark of a module that runs until it is done. */
-    for (size_t i = 0; texts && i < n; i++) {
-        if (!texts[i]) continue;
-        size_t len = strlen(texts[i]) + 1;
-        uint64_t at = l->used[who];
-        if (len > bridges[who].f1 - at || mem_put(who, (uint32_t)at, (const uint8_t*)texts[i], len) != 0) {
-            say("run: no room in the bridge for a text\n");
-            l->stack[i] = 0xffffff00u;
+    for (;;) {
+        uint64_t left = budget > 100000000 ? 100000000 : budget, before = left;
+        whole_Turn t = turn(&left);
+        steps_taken += before - left;
+        budget -= before - left;
+        turns_taken++;
+        const core_option_Option_of_u32* value = NULL;
+        switch (t.tag) {
+        case 0: continue;
+        case 1: value = &t.u.v1.f0; break;                                                    /* Done */
+        case 8: value = &t.u.v8.f0; break;                                                    /* Answered */
+        case 2: ran.how = RAN_TRAPPED; ran.detail = (int)t.u.v2.f0.tag; return ran;
+        case 9: ran.how = RAN_TRAPPED; ran.detail = (int)t.u.v9.f0.tag; return ran;           /* Failed */
+        case 3: ran.how = RAN_STOPPED; ran.detail = (int)t.u.v3.f0.tag; return ran;
+        case 10: ran.how = RAN_STOPPED; ran.detail = (int)t.u.v10.f0.tag; return ran;         /* Barred */
+        case 4:
+            if (budget > 0) continue;
+            abandon();
+            ran.how = RAN_BUDGET;
+            return ran;
+        case 5: {
+            /* A native function is asked for. Its numbers are the newest activation's part of the stack. */
+            size_t f = t.u.v5.f0;
+            struct service* s = &services[numbers[f]];
+            const whole_Act* top = &acts[acts_n - 1];
+            struct call c = {inside, acts[acts_n - 2].f0, stack + top->f3, top->f4};
+            s->calls++;
+            service_calls++;
+            lately[lately_n++ % 8] = s;
+            int32_t answer = s->fn ? s->fn(&c, s->op) : s->answer;
+            if (given_up) { ran.how = RAN_BUDGET; return ran; }
+            resume(shapes[f].f1, (uint32_t)answer);
             continue;
         }
-        l->stack[i] = (uint32_t)at;
-        l->used[who] = at + len;
+        case 7:
+            wake(t.u.v7.f0);
+            if (given_up) { ran.how = RAN_BUDGET; return ran; }
+            continue;
+        default: ran.how = RAN_BAD; return ran;
+        }
+        ran.has_value = value->tag == 1;
+        ran.value = ran.has_value ? value->u.v1.f0 : 0;
+        return ran;
     }
-    whole_Began began = whole_start(REF(machine_Func, funcs, funcs_n), REF(whole_Program, progs, mods_n), REF(u32, l->stack, STACK),
-                                    MUT(machine_Running, l->calls, CALLS), MUT(u32, l->locals, LOCALS), MUT(whole_Act, l->acts, ACTS),
-                                    (uint8_t*)&l->n, MUT(whole_Carried, l->jobs, ACTS), l->depth, who, func, n);
+}
+
+/* Nothing runs yet: whole::start begins the function. A text for it goes into its module's bridge, above the base, as NEos's shell
+ * does for its own calls. The module is the one that runs, and the loop asks nothing of the mark of a module that runs until it is
+ * done. */
+static struct ran run_first(size_t f, const uint32_t* args, size_t n, const struct give* gives) {
+    struct ran ran = {RAN_DONE, 0, 0, 0};
+    size_t who = functions[f].f0;
+    if (depth != 0 || n > STACK) { ran.how = RAN_BUSY; return ran; }
+    if (modules[who].f1.tag == WAITS) {
+        wake(who);
+        if (given_up) { ran.how = RAN_BUDGET; return ran; }
+    }
+    for (size_t m = 0; m < mods_n; m++) used[m] = bridges[m].f0;
+    for (size_t i = 0; i < n; i++) {
+        stack[i] = args[i];
+        if (!gives || !gives[i].len) continue;
+        uint64_t at = used[who];
+        if (gives[i].len > bridges[who].f1 - at || mem_put(who, (uint32_t)at, gives[i].from, gives[i].len) != 0) { ran.how = RAN_FULL; return ran; }
+        stack[i] = (uint32_t)at;
+        used[who] = at + gives[i].len;
+    }
+    whole_Began began = whole_start(REF(machine_Func, funcs, funcs_n), REF(whole_Program, progs, mods_n), REF(u32, stack, STACK),
+                                    MUT(machine_Running, calls, CALLS), MUT(u32, locals, LOCALS), MUT(whole_Act, acts, ACTS),
+                                    (uint8_t*)&acts_n, MUT(whole_Carried, jobs, ACTS), depth, who, numbers[f], n);
     if (began.tag != 0) {
         ran.how = began.tag == 1 ? RAN_BUSY : began.tag == 2 ? RAN_BAD : RAN_TRAPPED;
         if (began.tag == 3) ran.detail = (int)began.u.v3.f0.tag;
         return ran;
     }
-    uint64_t budget = BUDGET;
+    ran = until_done();
+    uint64_t at = bridges[who].f0;
+    for (size_t i = 0; gives && ran.how == RAN_DONE && i < n; i++) {
+        if (gives[i].back) mem_get(who, (uint32_t)at, gives[i].back, gives[i].len);
+        at += gives[i].len;
+    }
+    return ran;
+}
+
+/* A native function calls in, or a module that waited begins under a call. */
+static struct ran run_above(enum in_name as, size_t f, const uint32_t* args, size_t n, const struct give* gives) {
+    struct ran ran = {RAN_DONE, 0, 0, 0};
+    uint32_t values[32];
+    uint8_t is_text[32];
+    if (n > 32) { ran.how = RAN_BAD; return ran; }
     for (;;) {
-        uint64_t left = budget > 100000000 ? 100000000 : budget, before = left;
-        whole_Turn t = turn(l, &left);
-        steps_taken += before - left;
-        budget -= before - left;
-        turns_taken++;
-        if (t.tag == 5) {
-            /* A native function is asked for. Its numbers are the newest activation's part of the stack. */
-            size_t f = t.u.v5.f0;
-            struct service* s = &services[numbers[f]];
-            const whole_Act* top = &l->acts[l->n - 1];
-            struct call c = {level, l->acts[l->n - 2].f0, l->stack + top->f3, top->f4};
-            s->calls++;
-            service_calls++;
-            lately[lately_n++ % 8] = s;
-            int32_t value = s->fn ? s->fn(&c, s->op) : s->answer;
-            t = resume(l, shapes[f].f1, (uint32_t)value);
+        size_t total = 0;
+        for (size_t i = 0; i < n; i++) {
+            is_text[i] = gives && gives[i].len;
+            values[i] = is_text[i] ? (uint32_t)total : args[i];
+            if (!is_text[i]) continue;
+            if (gives[i].len > sizeof stage - total) { ran.how = RAN_FULL; return ran; }
+            memcpy(stage + total, gives[i].from, gives[i].len);
+            total += gives[i].len;
         }
-        switch (t.tag) {
-        case 0: continue;
-        case 1: ran.has_value = t.u.v1.f0.tag == 1; ran.value = ran.has_value ? t.u.v1.f0.u.v1.f0 : 0; return ran;
-        case 2: ran.how = RAN_TRAPPED; ran.detail = (int)t.u.v2.f0.tag; return ran;
-        case 3: ran.how = RAN_STOPPED; ran.detail = (int)t.u.v3.f0.tag; return ran;
-        case 4:
-            if (budget == 0) {
-                /* Out of steps. Says who was running, and forgets the activations, which the loop has no function for. */
-                say("\nout of steps in:");
-                for (uint64_t a = 0; a < l->n; a++) {
-                    const struct module* m = &mods[l->acts[a].f0];
-                    say(" "); say_bytes((const uint8_t*)m->name, m->name_len); say(".");
-                    if (l->acts[a].f0 == 0) say("(native)"); else say_function(l->acts[a].f0, l->acts[a].f1);
-                }
-                say("; the last native calls:");
-                for (int k = 0; k < 8; k++) {
-                    const struct service* s = lately[(lately_n + (unsigned)k) % 8];
-                    if (s) { say(" "); say_bytes((const uint8_t*)s->name, s->name_len); }
-                }
-                say("\n");
-                l->n = 0; l->depth = 0;
-                ran.how = RAN_BUDGET;
-                return ran;
-            }
+        whole_Called called = call_in(as, functions[f].f1, values, is_text, n, total);
+        switch (called.tag) {
+        case 0: break;
+        case 1:
+            wake(called.u.v1.f0);
+            if (given_up) { ran.how = RAN_BUDGET; return ran; }
             continue;
+        case 2: ran.how = RAN_STOPPED; ran.detail = (int)called.u.v2.f0.tag; return ran;
+        case 3: ran.how = RAN_FULL; return ran;
+        case 5: ran.how = RAN_TRAPPED; ran.detail = (int)called.u.v5.f0.tag; return ran;
         default: ran.how = RAN_BAD; return ran;
         }
+        ran = until_done();
+        /* What it was given is on the stage again. */
+        for (size_t i = 0; gives && ran.how == RAN_DONE && i < n; i++)
+            if (gives[i].back) memcpy(gives[i].back, stage + values[i], gives[i].len);
+        return ran;
     }
+}
+
+struct ran run_function(enum in_name as, long f, const uint32_t* args, size_t n, const struct give* gives) {
+    if (inside == 0) { budget = BUDGET; given_up = 0; }
+    if (given_up) return (struct ran){RAN_BUDGET, 0, 0, 0};
+    inside++;
+    struct ran ran = acts_n == 0 ? run_first((size_t)f, args, n, gives) : run_above(as, (size_t)f, args, n, gives);
+    inside--;
+    return ran;
 }

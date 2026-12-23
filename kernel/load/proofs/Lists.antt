@@ -1,0 +1,105 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, at_take, at_drop, at_front, at_back, same_elements
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set, drop-drop, length-take_of_le, drop_left, take-append-drop, length-drop, length-take, length-append, take_left
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.whole.specs use part
+from Rattle.load.specs use Kept
+
+-- What is at `i` after the first `n` are dropped.
+pub at_dropped : {A : Type 0} (xs : List A) (n i : ℕ) → get_elem? (drop n xs) i ≡ get_elem? xs (n + i)
+at_dropped xs n i = sym (at_drop (drop n xs) i) ∙ ap (λ l. get_elem? l 0) (drop-drop i n xs) ∙ at_drop xs (n + i)
+
+-- What is at `i` in a part of a pool.
+pub part_at : {A : Type 0} (xs : List A) (lo n i : ℕ) → i < n → get_elem? (part xs lo n) i ≡ get_elem? xs (lo + i)
+part_at xs lo n i lt = at_dropped (take (lo + n) xs) lo i ∙ at_take xs (lo + n) (lo + i) (omega only (lt))
+
+pub part_past : {A : Type 0} (xs : List A) (lo n i : ℕ) → n ≤ i → get_elem? (part xs lo n) i ≡ None
+part_past xs lo n i le = at_dropped (take (lo + n) xs) lo i ∙ get_elem?-eq-none (take (lo + n) xs) (omega only (length-take (lo + n) xs, le))
+
+pub part_length : {A : Type 0} (xs : List A) (lo n : ℕ) → lo + n ≤ length xs → length (part xs lo n) ≡ n
+part_length xs lo n inside = omega only (length-drop lo (take (lo + n) xs), length-take_of_le (lo + n) xs inside)
+
+-- A part is a list if they agree at each place.
+pub part_is : {A : Type 0} (xs : List A) (lo : ℕ) (ys : List A) →
+    ((i : ℕ) → i < length ys → get_elem? xs (lo + i) ≡ get_elem? ys i) → part xs lo (length ys) ≡ ys
+part_is xs lo ys each = same_elements (part xs lo (length ys)) ys (λ i.
+    let cases : (i < length ys) ⊎ (length ys ≤ i) = omega only in
+    elim cases [
+        inl lt ↦ part_at xs lo (length ys) i lt ∙ each i lt
+      | inr ge ↦ part_past xs lo (length ys) i ge ∙ sym (get_elem?-eq-none ys ge) ])
+
+-- Two pools that agree there have the same part.
+pub part_same : {A : Type 0} (xs xs' : List A) (lo n : ℕ) →
+    ((i : ℕ) → lo ≤ i → i < lo + n → get_elem? xs' i ≡ get_elem? xs i) → part xs' lo n ≡ part xs lo n
+part_same xs xs' lo n each = same_elements (part xs' lo n) (part xs lo n) (λ i.
+    let cases : (i < n) ⊎ (n ≤ i) = omega only in
+    elim cases [
+        inl lt ↦ part_at xs' lo n i lt ∙ each (lo + i) (omega only) (omega only lt) ∙ sym (part_at xs lo n i lt)
+      | inr ge ↦ part_past xs' lo n i ge ∙ sym (part_past xs lo n i ge) ])
+
+-- A table whose first `i` entries are right gets the next one.
+pub next_one : {A : Type 0} (P : ℕ → A → Type 0) (xs : List A) (i : ℕ) (v : A) →
+    ((j : ℕ) (x : A) → j < i → get_elem? xs j ≡ Some x → P j x) → P i v →
+    (j : ℕ) (x : A) → j < i + 1 → get_elem? (set xs i v) j ≡ Some x → P j x
+next_one P xs i v before new j x below found =
+    elim (at_set xs i j v found) [
+        inl is ↦ subst (λ k. P k x) (sym is.0) (subst (P i) (sym is.1) new)
+      | inr other ↦ before j x (omega only (below, other.0)) other.1 ]
+
+-- The same for entries that are all one value.
+pub next_same : {A : Type 0} (xs : List A) (i : ℕ) (v : A) → i < length xs →
+    ((j : ℕ) → j < i → get_elem? xs j ≡ Some v) → (j : ℕ) → j < i + 1 → get_elem? (set xs i v) j ≡ Some v
+next_same xs i v inside before j below =
+    let cases : (j < i) ⊎ (j ≡ i) = omega only (below) in
+    elim cases [
+        inl lt ↦ at_set_other xs i j v (λ e. omega only (e, lt)) ∙ before j lt
+      | inr same ↦ ap (λ k. get_elem? (set xs i v) k) same ∙ at_set_same xs i v inside ]
+
+-- A pool whose end from `a` on was lent out and came back as `new`.
+pub tail_low : {A : Type 0} (xs new ys : List A) (a : ℕ) → a ≤ length xs → ys ≡ take a xs ++ new → Kept a xs ys
+tail_low xs new ys a inside is i below = ap (λ l. get_elem? l i) is
+    ∙ at_front (take a xs) new i (omega only (length-take_of_le a xs inside, below)) ∙ at_take xs a i below
+
+pub tail_at : {A : Type 0} (xs new ys : List A) (a i : ℕ) → a ≤ length xs → ys ≡ take a xs ++ new → get_elem? ys (a + i) ≡ get_elem? new i
+tail_at xs new ys a i inside is = ap (λ l. get_elem? l (a + i)) is
+    ∙ at_back (take a xs) new (a + i) i (omega only (length-take_of_le a xs inside))
+
+-- A pool of which the part from `a`, `n` long, was lent out and came back as `new`.
+pub part_low : {A : Type 0} (xs new ys : List A) (a n : ℕ) → a + n ≤ length xs → length new ≡ n →
+    ys ≡ (take a (take (a + n) xs) ++ new) ++ drop (a + n) xs → Kept a xs ys
+part_low xs new ys a n inside len is j low =
+    let front = take a (take (a + n) xs) in
+    let back = drop (a + n) xs in
+    let lf : length front ≡ a = length-take_of_le a (take (a + n) xs) (omega only (length-take_of_le (a + n) xs inside)) in
+    let lfn : length (front ++ new) ≡ a + n = omega only (length-append front new, lf, len) in
+    ap (λ l. get_elem? l j) is ∙ at_front (front ++ new) back j (omega only (lfn, low)) ∙ at_front front new j (omega only (lf, low))
+      ∙ at_take (take (a + n) xs) a j low ∙ at_take xs (a + n) j (omega only (low))
+
+pub part_new : {A : Type 0} (xs new ys : List A) (a n i : ℕ) → a + n ≤ length xs → length new ≡ n → i < n →
+    ys ≡ (take a (take (a + n) xs) ++ new) ++ drop (a + n) xs → get_elem? ys (a + i) ≡ get_elem? new i
+part_new xs new ys a n i inside len lt is =
+    let front = take a (take (a + n) xs) in
+    let back = drop (a + n) xs in
+    let lf : length front ≡ a = length-take_of_le a (take (a + n) xs) (omega only (length-take_of_le (a + n) xs inside)) in
+    let lfn : length (front ++ new) ≡ a + n = omega only (length-append front new, lf, len) in
+    ap (λ l. get_elem? l (a + i)) is ∙ at_front (front ++ new) back (a + i) (omega only (lfn, lt))
+      ∙ at_back front new (a + i) i (omega only (lf))
+
+-- What was so of the entries before `n` still is, in a pool that keeps them.
+pub kept_step : {A : Type 0} (n : ℕ) (xs ys zs : List A) → Kept n xs ys → Kept n ys zs → Kept n xs zs
+kept_step n xs ys zs a b i lt = b i lt ∙ a i lt
+
+pub kept_less : {A : Type 0} (m n : ℕ) (xs ys : List A) → m ≤ n → Kept n xs ys → Kept m xs ys
+kept_less m n xs ys le a i lt = a i (omega only (lt, le))
+
+pub part_high : {A : Type 0} (xs new ys : List A) (a n j : ℕ) → a + n ≤ length xs → length new ≡ n → a + n ≤ j →
+    ys ≡ (take a (take (a + n) xs) ++ new) ++ drop (a + n) xs → get_elem? ys j ≡ get_elem? xs j
+part_high xs new ys a n j inside len high is =
+    let front = take a (take (a + n) xs) in
+    let back = drop (a + n) xs in
+    let lf : length front ≡ a = length-take_of_le a (take (a + n) xs) (omega only (length-take_of_le (a + n) xs inside)) in
+    let lfn : length (front ++ new) ≡ a + n = omega only (length-append front new, lf, len) in
+    ap (λ l. get_elem? l j) is ∙ at_back (front ++ new) back j (j - (a + n)) (omega only (lfn, high))
+      ∙ at_dropped xs (a + n) (j - (a + n)) ∙ ap (λ k. get_elem? xs k) (omega only (high))

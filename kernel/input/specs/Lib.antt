@@ -1,0 +1,44 @@
+from RattleGenerated.Prelude use ThisTarget
+mod specs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min, take, true,
+    ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from Rattle.input.types use Report, Ring
+
+-- The next place in a ring of `size` places.
+abbrev pub next : ℕ → ℕ → ℕ
+next size place = cond (ltb (suc place) size) (suc place) 0
+
+-- The `n` entries from `place` on, in order, and around the end.
+abbrev pub window : List ℕ → ℕ → ℕ → List ℕ
+window items place zero = []
+window items place (suc n) = get_or items place 0 ∷ window items (next (length items) place) n
+
+-- WHAT WAITS, the longest first.
+abbrev pub inside : List ℕ → Ring → List ℕ
+inside items ring = window items ring.head ring.n
+
+abbrev pub Sound : List ℕ → Ring → Type 0
+Sound items ring = (ring.n ≤ length items) × ((ring.head < length items) ⊎ ((ring.head ≡ 0) × (length items ≡ 0)))
+
+-- An event of the pointer, in one number: what it is, and where.
+abbrev pub event : ℕ → ℕ → ℕ → ℕ
+event type x y = type * 16777216 + (y % 4096) * 4096 + x % 4096
+
+abbrev pub when : Bool → ℕ → List ℕ
+when true v = [ v ]
+when false v = []
+
+-- What a report of the mouse adds: the left button's press (1) and release (2), the right one's press (3), and one event for each step
+-- of the wheel, up (4) or down (5).
+abbrev pub made : Report → List ℕ
+made r = when (eqb (r.pressed % 2) 1) (event 1 r.x r.y) ++ (when (eqb (r.released % 2) 1) (event 2 r.x r.y)
+    ++ (when (eqb (r.pressed / 2 % 2) 1) (event 3 r.x r.y) ++ (replicate r.up (event 4 r.x r.y) ++ replicate r.down (event 5 r.x r.y))))
+
+-- As many as there is room for.
+abbrev pub Adds : List ℕ → Ring → List ℕ → Ring → List ℕ → Type 0
+Adds items ring items' ring' more = Sound items' ring' × (length items' ≡ length items)
+    × (inside items' ring' ≡ take (length items) (inside items ring ++ more))

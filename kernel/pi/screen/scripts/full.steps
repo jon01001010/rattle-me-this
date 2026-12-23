@@ -1,0 +1,25 @@
+# All of NEos's modules (scripts/full.txt, SCREEN_W=1024 SCREEN_H=600), with QEMU's USB keyboard and mouse: a line typed in the
+# terminal, and an icon whose module waits until it is clicked. For drive.py --usb --size 1024x600.
+wait loop: begins 150
+wait mouse found 60
+wait keyboard found 60
+sleep 2
+qclick 400 200
+qkey c
+qkey o
+qkey u
+qkey n
+qkey t
+qkey ret
+sleep 2
+sync
+qclick 54 442
+sleep 6
+sync
+shot help
+qclick 420 584
+sleep 1
+sync
+shot terminal
+block terminal ~screen
+quit

@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate.types use Function
+from Rattle.load.specs use Kept, Offers, Says, Table
+from Rattle.load.types use Nobody, Offer, One, Several, Used
+from Rattle.route.types use Shape
+
+-- One more function behind the first `n` is offered under `name`.
+mod _ (functions : List Function) (n owner name : ℕ) (inside : n < length functions) where
+
+  abbrev pub functions' : List Function
+  functions' = set functions n (record { owner = owner; name = name })
+
+  here : Offers functions' (n + 1) name n
+  here = (omega only, record { owner = owner; name = name }, at_set_same functions n _ inside, refl)
+
+  up : (m i : ℕ) → Offers functions n m i → Offers functions' (n + 1) m i
+  up m i o = (omega only (o.0), o.1, at_set_other functions n i _ (λ e. omega only (e, o.0)) ∙ o.2, o.3)
+
+  -- What has a name now is the new one, or had it before.
+  down : (m i : ℕ) → Offers functions' (n + 1) m i → ((i ≡ n) × (m ≡ name)) ⊎ Offers functions n m i
+  down m i o = elim (at_set functions n i _ o.2) [
+      inl is ↦ inl (is.0, sym o.3 ∙ ap (λ f. f.name) is.1)
+    | inr other ↦ inr (omega only (o.0, other.0), o.1, other.1, o.3) ]
+
+  pub says_other : (m : ℕ) (o : Offer) → m ≢ name → Says functions n m o → Says functions' (n + 1) m o
+  says_other m Nobody differ none = λ i there. elim (down m i there) [ inl new ↦ differ new.1 | inr old ↦ none i old ]
+  says_other m (One i) differ one =
+      (up m i one.0, λ j there. elim (down m j there) [ inl new ↦ absurd (differ new.1) | inr old ↦ one.1 j old ])
+  says_other m Several differ two = (two.0, two.1, two.2, up m two.0 two.3, up m two.1 two.4)
+
+  pub says_first : Says functions n name Nobody → Says functions' (n + 1) name (One n)
+  says_first none = (here, λ j there. elim (down name j there) [ inl new ↦ new.0 | inr old ↦ absurd (none j old) ])
+
+  pub says_next : (o : Offer) → o ≢ Nobody → Says functions n name o → Says functions' (n + 1) name Several
+  says_next Nobody some _ = absurd (some refl)
+  says_next (One i) _ one = (i, n, (λ e. omega only (e, one.0.0)), up name i one.0, here)
+  says_next Several _ two = (two.0, two.1, two.2, up name two.0 two.3, up name two.1 two.4)

@@ -259,6 +259,47 @@ queue. The pool of frames in `memory/` is shared, so it needs a lock or a pool f
 **Unlike NEos:** an entry is a number and not a pointer. The reader is proven to need no lock against a writer; the image takes it
 all the same, as NEos does.
 
+## Loading modules
+
+`load/` reads each module's built bytes, gives it its place in every pool, turns the names in its calls into numbers, and offers its
+functions by name. The loop asks for much of its tables, and this is what makes them so.
+
+| In words | Where it is proven |
+|---|---|
+| Any built bytes are taken or refused, in bounds, and a full pool is refused | `begin`, `add`, `offer_all`, `name_calls`, `link`, `place_data` are total |
+| After any list of files, the tables are what the loop asks for. No two modules share memory maps or globals | `load_all`: `shelf`, `index`, `sound`; `run_first` calls `whole::start` and `whole::drive` with them |
+| A call in the bytes became a function of the same module with that name, or a place in that module's own list, with that name | `patched`, `only` |
+| A name that two modules offer goes nowhere | `goes_to`: `several` |
+
+`python3 load/faults.py` plants 111 faults. 97 are refused. 14 pass, and the file lists them: they are what is not proven here.
+`reference/loads.sh` compares the tables with those of the C that did this before.
+
+**Not proven:** the C that calls these in order (`pi/screen/load.c`); the contents of placed data and the first values of globals;
+which numbers are texts; that exactly the exported functions are offered.
+
+**Unlike NEos:** a module whose call sites overlap or are out of order is left out.
+
+## Footers, data blocks and input
+
+What comes from outside is a module's text, keys and the pointer. `footer/` reads and sets a module's footer (cas10) and header
+(cas9), `blocks/` its data blocks, and `input/` holds the queues of keys and pointer events. All are total and in bounds.
+
+| In words | Where it is proven |
+|---|---|
+| A footer value is a line of that module's own footer, or was set for that module and key | `footer::current`, `read` |
+| A set changes only that module's key. A default never replaces a value | `change`: `elsewhere`; `give_default`: `kept` |
+| **The hardware that a module may touch is exactly what its footer writes** (the first 16 `mmio` numbers, 12 of `dma_regs`, 8 tags) | `grants`, against `specs.Granted` |
+| A block's bytes are that block's. A write changes only that block | `blocks::read`, `size`, `write`: `done`, `elsewhere` |
+| Keys and events come out in order, once. A full queue refuses | `input` |
+
+`faults.py` of each: 58 of 58, 45 of 45 and 39 of 41 are refused. The two that pass are which arrow key a sequence means, and the wait
+after ESC: these are compared with NEos's C and not proven. `reference/footers.sh` and `inputs.sh` compare.
+
+**Not proven:** that `nth` lists all keys in order; that the C passes the right module's text; the two caches in C (`usb.c` keeps the
+grants, `files.c` where a block was found).
+
+No key is locked: a system module may change any, as in NEos.
+
 ## The desktop on screen
 
 `pi/screen/` is an image for the Pi 3B in which 28 of NEos's modules, unchanged, draw their desktop on this kernel: wallpaper, icons,
@@ -267,8 +308,8 @@ proven loop. `pi/screen/test.sh` boots it in QEMU and checks the picture; `shots
 
 **All of that folder is unproven glue**, and much is a stand-in: there is no pointer, no keyboard and no card, and services that
 aren't there yet answer "none" and are counted on the serial line. Its `README.md` lists what is real and what is a stub, and what the
-proven crates can't do yet for real modules: a kernel service that calls back into a module, call-site names, and a stop for a
-module that runs away.
+proven crates can't do yet for real modules. The loading of modules, the footers and data blocks, and the queues of keys and
+pointer events are proven crates since: see "Loading modules" and "Footers, data blocks and input".
 
 ## On ARM
 
@@ -312,7 +353,16 @@ to the caller. A module's bridge starts again from its base when no call into th
 | When it ends, with a result, a trap or a refusal, no call is left open | `ended` |
 | It ends: `drive` takes at most the steps that it is given | `drive` is total, `steps` |
 
-`python3 whole/faults.py` plants 69 faults, and each is refused. It runs (`reference/whole.rt`, with the output expected in
+**A kernel service can call into a module.** `call_in` begins the function above the service, on the same stack, through the same
+routing and clamps (`yes`, `no`, `others`, `above`). What an outer call put into a bridge stays where it was (`carrying`, `moved`).
+When the inner call is done, trapped or refused, the service goes on (`answered`, `fall`).
+
+**A module can wait.** A call to one that isn't ready gives `Wake(module)`, with nothing opened or counted (`wake`). The glue starts
+the module, and the next turn asks again.
+
+**A program that runs too long can be stopped.** `give_up` leaves nothing open and every bridge's mark at its base (`all`).
+
+`python3 whole/faults.py` plants 112 faults, and each is refused. It runs (`reference/whole.rt`, with the output expected in
 `whole.txt`): A calls B, which calls back into A; a clamp refusal; a fenced caller; a trap in the provider; 33 deep; a native function;
 a text handed over; room that the provider fills; a text outside the caller's memory; a call with texts inside a call with texts; a
 full bridge.
@@ -326,6 +376,8 @@ full bridge.
 - That a module without a bridge gets pointers to nowhere and its call goes on. It does so, and no clause says it.
 - Separation is stated for each turn, and not yet as one sentence about a whole `drive`.
 - Inside one module, that an outer function's blocks survive its inner calls.
+- Which modules wait, and the waking itself: that is C (`pi/screen/main.c`, `run.c`).
+- That a number which `call_in` marks as a text points at the right place.
 
 **Unlike NEos:**
 

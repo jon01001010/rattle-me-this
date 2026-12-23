@@ -1,5 +1,6 @@
 // What the image in this folder runs: the kernel's proven loop, `whole/`, on four small modules. A and B call each other by name, C is
-// fenced, and the fourth is native, and A and B hand each other texts and room to write in. `run` writes how each run ended as text, the same text as ../../reference/whole.rt prints.
+// fenced, and the fourth is native, and A and B hand each other texts and room to write in. The native one
+// also calls in to B, for itself and in B's name, and a fifth, D, waits until it is called. `run` writes how each run ended as text, the same text as ../../reference/whole.rt prints.
 //
 // The loop and everything that it decides with are the proven crates. This file is not proven: it fills the tables and reads the answers.
 use bridge::{Kind, Piece};
@@ -11,7 +12,7 @@ use registry::{Module, State};
 use route::{Allow, Open, Refusal, Shape};
 use steps::{Area, Trap};
 use text::Text;
-use whole::{drive, resume, start, turn, Act, Began, Bridge, Carried, Program, Turn};
+use whole::{call_in, drive, give_up, resume, start, turn, Act, Began, Bridge, Called, Carried, Program, Turn};
 
 const OUT: u32 = 2147483648;
 
@@ -79,7 +80,7 @@ struct World<'a> {
     code: usize, funcs: usize, hosts: usize, mods: usize, maps: usize, offers: usize, kinds: usize,
     // Where the module that is being loaded begins in each.
     code_at: usize, funcs_at: usize, hosts_at: usize,
-    n: usize, depth: u32, left: usize,
+    n: usize, depth: u32, left: usize, turns: usize, most: usize,
 }
 
 impl<'a> World<'a> {
@@ -113,7 +114,7 @@ impl<'a> World<'a> {
         self.funcs += 1;
     }
 
-    fn end(&mut self, is_native: bool, place: Place) {
+    fn done(&mut self, is_native: bool, place: Place) {
         let who = self.mods;
         let map_at = self.maps;
         let mut i = 0;
@@ -197,9 +198,8 @@ impl<'a> World<'a> {
             sp = 1;
         }
         self.left = steps;
-        let mut most = 0;
-        let mut turns = 0;
-        let mut is_over = false;
+        self.most = 0;
+        self.turns = 0;
         let mut kind: &[u8] = b"";
         let mut detail: &[u8] = b"";
         let mut value: Option<u32> = None;
@@ -207,21 +207,52 @@ impl<'a> World<'a> {
             &self.p.funcs[..self.funcs], &self.p.progs[..self.mods], self.p.stack, self.p.calls, self.p.locals, self.p.acts,
             &mut self.n, self.p.jobs, self.depth, who, func, sp,
         ) {
-            Began::Yes => {}
-            Began::Busy => { kind = b"Busy"; is_over = true; }
-            Began::Bad => { kind = b"Bad"; is_over = true; }
-            Began::Stopped(trap) => { kind = b"can't begin,"; detail = why(trap); is_over = true; }
+            Began::Yes => match self.until(what) {
+                Turn::Done(result) => { kind = b"Done"; value = result; }
+                Turn::Trapped(trap) => { kind = b"Trapped"; detail = why(trap); }
+                Turn::Stopped(refusal) => { kind = b"Stopped"; detail = no(refusal); }
+                Turn::Idle => { kind = b"Idle"; }
+                _ => { kind = b"?"; }
+            },
+            Began::Busy => { kind = b"Busy"; }
+            Began::Bad => { kind = b"Bad"; }
+            Began::Stopped(trap) => { kind = b"can't begin,"; detail = why(trap); }
         }
-        while !is_over {
-            if self.n > most {
-                most = self.n;
+        self.text.word(what);
+        self.text.word(b": ");
+        self.end(kind, detail);
+        if let Some(v) = value {
+            self.text.byte(32);
+            self.text.number(v as u64);
+        }
+        self.text.word(b", at most ");
+        self.text.number(self.most as u64);
+        self.text.word(b" activations, ");
+        self.text.number(self.n as u64);
+        self.text.word(b" left and ");
+        self.text.number(self.depth as u64);
+        self.text.word(b" calls open, ");
+        self.text.number(self.turns as u64);
+        self.text.word(b" turns\n");
+    }
+
+    fn end(&mut self, kind: &[u8], detail: &[u8]) {
+        self.text.word(kind);
+        if detail.len() > 0 {
+            self.text.byte(32);
+            self.text.word(detail);
+        }
+    }
+
+    // Turn after turn, until what was begun last is done or stopped. It answers for the native module, and wakes who waits.
+    fn until(&mut self, what: &[u8]) -> Turn {
+        loop {
+            if self.n > self.most {
+                self.most = self.n;
             }
-            turns += 1;
+            self.turns += 1;
             match self.turn() {
                 Turn::Go => {}
-                Turn::Done(result) => { kind = b"Done"; value = result; is_over = true; }
-                Turn::Trapped(trap) => { kind = b"Trapped"; detail = why(trap); is_over = true; }
-                Turn::Stopped(refusal) => { kind = b"Stopped"; detail = no(refusal); is_over = true; }
                 Turn::Paused => {
                     self.text.word(what);
                     self.text.word(b": Paused with ");
@@ -231,43 +262,162 @@ impl<'a> World<'a> {
                 }
                 Turn::Service(function) => {
                     let top = self.p.acts[self.n - 1];
+                    let given = self.p.stack[top.sb];
                     self.text.word(what);
                     self.text.word(b": asks native function ");
                     self.text.number(function as u64);
                     self.text.word(b" with ");
-                    self.text.number(self.p.stack[top.sb] as u64);
+                    self.text.number(given as u64);
                     self.text.byte(10);
+                    let answer = if self.p.numbers[function] == 1 { Some(self.serve(what, given)) } else { None };
                     resume(
                         &self.p.funcs[..self.funcs], &self.p.hosts[..self.hosts], &self.p.names[..self.hosts], &self.p.progs[..self.mods],
                         &self.p.places[..self.mods], &self.p.functions[..self.offers], &self.p.numbers[..self.offers],
                         &self.p.bridges[..self.mods], &self.p.pages[..self.mods], &mut self.p.maps[..self.maps], self.p.frames,
                         self.p.bytes, &mut self.p.used[..self.mods], self.p.pieces, self.p.jobs, self.p.stage, self.p.stack,
-                        self.p.calls, self.p.locals, self.p.acts, &mut self.n, self.p.path, &mut self.depth, None,
+                        self.p.calls, self.p.locals, self.p.acts, &mut self.n, self.p.path, &mut self.depth, answer,
                     );
                 }
-                Turn::Idle => { kind = b"Idle"; is_over = true; }
+                Turn::Wake(who) => self.wake(what, who),
+                other => return other,
             }
         }
+    }
+
+    // The native function `ask`: it calls in to a module, one way or another, and answers with what it got.
+    fn serve(&mut self, what: &[u8], kind: u32) -> u32 {
+        if kind == 1 {
+            self.p.stage[0] = 79;
+            self.p.stage[1] = 122;
+            self.p.stage[2] = 0;
+            return self.within(what, Some(3), 17, &[0], &[true], 3); // b_first("Oz")
+        }
+        if kind == 2 {
+            let mut i = 0;
+            while i < 4 {
+                self.p.stage[i] = 0;
+                i += 1;
+            }
+            let got = self.within(what, Some(3), 18, &[0, 4], &[true, false], 4); // b_fill(room of 4)
+            self.text.word(what);
+            self.text.word(b": the room has ");
+            let mut i = 0;
+            while i < 4 {
+                self.text.number(self.p.stage[i] as u64);
+                if i < 3 {
+                    self.text.word(b", ");
+                }
+                i += 1;
+            }
+            self.text.byte(10);
+            return got;
+        }
+        if kind == 3 {
+            return self.within(what, Some(3), 12, &[], &[], 0); // b_trap()
+        }
+        if kind == 4 {
+            return self.within(what, None, 11, &[41], &[false], 0); // a_inc(41), in the name of B, which asks
+        }
+        if kind == 5 {
+            return self.within(what, None, 25, &[20], &[false], 0); // d_twice(20), in the name of B
+        }
+        if kind == 6 {
+            return self.within(what, Some(3), 14, &[0], &[false], 0); // b_deep(0)
+        }
+        if kind == 7 {
+            return self.within(what, Some(3), 17, &[0], &[true], 16384); // more than B's bridge has room for
+        }
+        self.within(what, Some(1), 11, &[1], &[false], 0) // in the name of a module that is not native
+    }
+
+    // Calls in to function `name`, and runs until it is done. 9999 stands for no result.
+    fn within(&mut self, what: &[u8], own: Option<usize>, name: u32, args: &[u32], is_text: &[bool], total: usize) -> u32 {
+        loop {
+            let called = call_in(
+                &self.p.funcs[..self.funcs], &self.p.hosts[..self.hosts], &self.p.names[..self.hosts], &self.p.progs[..self.mods],
+                &self.p.modules[..self.mods], &self.p.places[..self.mods], &self.p.functions[..self.offers],
+                &self.p.shapes[..self.offers], &self.p.allowed[..0], &self.p.numbers[..self.offers], &mut self.p.counts[..self.mods], 7,
+                &self.p.bridges[..self.mods], &self.p.pages[..self.mods], &mut self.p.maps[..self.maps], self.p.frames, self.p.bytes,
+                &mut self.p.used[..self.mods], self.p.pieces, self.p.jobs, self.p.stage, self.p.stack, self.p.calls, self.p.locals,
+                self.p.acts, &mut self.n, self.p.path, &mut self.depth, own, name, args, is_text, total,
+            );
+            let mut kind: &[u8] = b"nothing";
+            let mut detail: &[u8] = b"";
+            match called {
+                Called::Yes => match self.until(what) {
+                    Turn::Answered(Some(value)) => {
+                        self.text.word(what);
+                        self.text.word(b": the native module gets ");
+                        self.text.number(value as u64);
+                        self.text.byte(10);
+                        return value;
+                    }
+                    Turn::Answered(None) => {}
+                    Turn::Failed(trap) => { kind = b"Failed"; detail = why(trap); }
+                    Turn::Barred(refusal) => { kind = b"Barred"; detail = no(refusal); }
+                    _ => { kind = b"?"; }
+                },
+                Called::Wake(who) => {
+                    self.wake(what, who);
+                    continue;
+                }
+                Called::No(refusal) => { kind = b"No"; detail = no(refusal); }
+                Called::Full => { kind = b"Full"; }
+                Called::Bad => { kind = b"Bad"; }
+                Called::Stopped(trap) => { kind = b"can't begin,"; detail = why(trap); }
+            }
+            self.text.word(what);
+            self.text.word(b": the native module gets ");
+            self.end(kind, detail);
+            self.text.word(b", with ");
+            self.text.number(self.depth as u64);
+            self.text.word(b" open\n");
+            return 9999;
+        }
+    }
+
+    // A module that waited is ready, and begins with what it does first.
+    fn wake(&mut self, what: &[u8], who: usize) {
         self.text.word(what);
-        self.text.word(b": ");
-        self.text.word(kind);
-        if detail.len() > 0 {
-            self.text.byte(32);
-            self.text.word(detail);
-        }
-        if let Some(v) = value {
-            self.text.byte(32);
-            self.text.number(v as u64);
-        }
-        self.text.word(b", at most ");
-        self.text.number(most as u64);
-        self.text.word(b" activations, ");
-        self.text.number(self.n as u64);
-        self.text.word(b" left and ");
+        self.text.word(b": module ");
+        self.text.number(who as u64);
+        self.text.word(b" wakes, with ");
         self.text.number(self.depth as u64);
-        self.text.word(b" calls open, ");
-        self.text.number(turns as u64);
-        self.text.word(b" turns\n");
+        self.text.word(b" open and ");
+        self.text.number(self.p.counts[0].calls as u64);
+        self.text.word(b" counted for A\n");
+        self.p.modules[who].state = State::Ready;
+        self.within(what, Some(3), 26, &[], &[], 0);
+    }
+
+    fn open(&mut self) {
+        self.text.number(self.n as u64);
+        self.text.word(b" activations, ");
+        self.text.number(self.depth as u64);
+        self.text.word(b" calls open, B's bridge in use up to ");
+        self.text.number(self.p.used[1] as u64);
+        self.text.byte(10);
+    }
+
+    // Begins a function, lets it run for some steps, and gives it all up.
+    fn abandon(&mut self, who: usize, func: usize, steps: usize) {
+        start(
+            &self.p.funcs[..self.funcs], &self.p.progs[..self.mods], self.p.stack, self.p.calls, self.p.locals, self.p.acts,
+            &mut self.n, self.p.jobs, self.depth, who, func, 0,
+        );
+        self.left = steps;
+        let ended = self.drive();
+        match ended {
+            Turn::Paused => {}
+            _ => self.text.word(b"it was over already\n"),
+        }
+        self.text.word(b"after ");
+        self.text.number(steps as u64);
+        self.text.word(b" steps: ");
+        self.open();
+        give_up(self.p.path, &mut self.depth, &mut self.n, &self.p.bridges[..self.mods], &mut self.p.used[..self.mods]);
+        self.text.word(b"given up: ");
+        self.open();
     }
 }
 
@@ -275,17 +425,18 @@ impl<'a> World<'a> {
 pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     let mut w = World {
         p: pools, text: Text { bytes: out, len: 0 }, code: 0, funcs: 0, hosts: 0, mods: 0, maps: 0, offers: 0, kinds: 0,
-        code_at: 0, funcs_at: 0, hosts_at: 0, n: 0, depth: 0, left: 0,
+        code_at: 0, funcs_at: 0, hosts_at: 0, n: 0, depth: 0, left: 0, turns: 0, most: 0,
     };
     // The names: 10 b_double, 11 a_inc, 12 b_trap, 13 a_deep, 14 b_deep, 15 print, 16 b_store, 17 b_first, 18 b_fill, 19 b_keep,
-    // 20 a_again, 21 b_big, 22 a_first, 23 b_relay.
+    // 20 a_again, 21 b_big, 22 a_first, 23 b_relay, 24 ask, 25 d_twice, 26 d_begin, 27 b_ask.
     // Words: 1 push, 3 get, 10 add, 12 mul, 13 div, 40 load, 41 store, 42 load a byte, 52 end, 57 call.
     let (push, get, call) = (1u8, 3u8, 57u8);
 
     // Module 0, A.
     w.begin();
     w.ask(10, 1, true); w.ask(12, 0, true); w.ask(14, 1, true); w.ask(15, 1, false); w.ask(16, 1, false);
-    w.ask(17, 1, true); w.ask(18, 2, false); w.ask(19, 1, true); w.ask(21, 8, true); w.ask(23, 1, true);
+    w.ask(17, 1, true); w.ask(18, 2, false); w.ask(19, 1, true); w.ask(21, 8, true); w.ask(23, 1, true); w.ask(27, 2, true);
+    w.ask(25, 1, true);
     let mut b = body(); // b_double(x) + 1
     with(&mut b, get, 0); with(&mut b, call, OUT); with(&mut b, push, 1); one(&mut b, 10); one(&mut b, 52);
     w.func(1, true, &b);
@@ -338,11 +489,17 @@ pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     let mut b = body(); // b_relay([64..])
     with(&mut b, push, 64); with(&mut b, call, OUT + 9); one(&mut b, 52);
     w.func(0, true, &b);
-    w.end(false, Place::Domain(1));
+    let mut b = body(); // b_ask([64..], x)
+    with(&mut b, push, 64); with(&mut b, get, 0); with(&mut b, call, OUT + 10); one(&mut b, 52);
+    w.func(1, true, &b);
+    let mut b = body(); // d_twice(x) + d_twice(x)
+    with(&mut b, get, 0); with(&mut b, call, OUT + 11); with(&mut b, get, 0); with(&mut b, call, OUT + 11); one(&mut b, 10); one(&mut b, 52);
+    w.func(1, true, &b);
+    w.done(false, Place::Domain(1));
 
     // Module 1, B.
     w.begin();
-    w.ask(11, 1, true); w.ask(13, 1, true); w.ask(20, 1, true); w.ask(22, 1, true);
+    w.ask(11, 1, true); w.ask(13, 1, true); w.ask(20, 1, true); w.ask(22, 1, true); w.ask(24, 1, true);
     let mut b = body(); // a_inc(x) * 2
     with(&mut b, get, 0); with(&mut b, call, OUT); with(&mut b, push, 2); one(&mut b, 12); one(&mut b, 52);
     w.func(1, true, &b);
@@ -371,7 +528,11 @@ pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     let mut b = body(); // a_first(its text from the second byte on)
     with(&mut b, get, 0); with(&mut b, push, 1); one(&mut b, 10); with(&mut b, call, OUT + 3); one(&mut b, 52);
     w.func(1, true, &b);
-    w.end(false, Place::Domain(1));
+    let mut b = body(); // ask(x) * 1000 + the first byte of its own text, which has to be there still
+    with(&mut b, get, 1); with(&mut b, call, OUT + 4); with(&mut b, push, 1000); one(&mut b, 12); with(&mut b, get, 0); one(&mut b, 42);
+    one(&mut b, 10); one(&mut b, 52);
+    w.func(2, true, &b);
+    w.done(false, Place::Domain(1));
 
     // Module 2, C, which nobody has accepted.
     w.begin();
@@ -379,11 +540,22 @@ pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     let mut b = body(); // b_double(x)
     with(&mut b, get, 0); with(&mut b, call, OUT); one(&mut b, 52);
     w.func(1, true, &b);
-    w.end(false, Place::Fenced);
+    w.done(false, Place::Fenced);
 
     // Module 3, the kernel's own printing.
     w.begin();
-    w.end(true, Place::Domain(1));
+    w.done(true, Place::Domain(1));
+
+    // Module 4, D, which waits.
+    w.begin();
+    let mut b = body(); // x * 2 + [16]
+    with(&mut b, get, 0); with(&mut b, push, 2); one(&mut b, 12); with(&mut b, push, 16); one(&mut b, 40); one(&mut b, 10); one(&mut b, 52);
+    w.func(1, true, &b);
+    let mut b = body(); // [16] = [16] + 3
+    with(&mut b, push, 16); with(&mut b, push, 16); one(&mut b, 40); with(&mut b, push, 3); one(&mut b, 10); one(&mut b, 41); one(&mut b, 52);
+    w.func(0, false, &b);
+    w.done(false, Place::Domain(1));
+    w.p.modules[4].state = State::Loading;
 
     w.offer(1, 10, 0, 1, true);
     w.offer(0, 11, 1, 1, true);
@@ -399,6 +571,10 @@ pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     w.offer(1, 21, 7, 8, true); w.kind(0, Kind::Bytes); w.kind(2, Kind::Bytes); w.kind(4, Kind::Bytes); w.kind(6, Kind::Bytes);
     w.offer(0, 22, 13, 1, true); w.kind(0, Kind::Text);
     w.offer(1, 23, 8, 1, true); w.kind(0, Kind::Text);
+    w.offer(3, 24, 1, 1, true);
+    w.offer(4, 25, 0, 1, true);
+    w.offer(4, 26, 1, 0, false);
+    w.offer(1, 27, 9, 2, true); w.kind(0, Kind::Text);
 
     w.go(b"A calls B, which calls back into A", 0, 0, Some(5), 1000);
     w.go(b"the same with 12 steps at a time", 0, 0, Some(5), 12);
@@ -441,6 +617,28 @@ pub fn run<'a>(out: &'a mut [u8], pools: Pools<'a>) -> usize {
     let first = w.byte(0, 16384);
     w.text.word(b"A's bridge begins with "); w.text.number(first as u64); w.text.byte(10);
     w.go(b"A hands B a text again, after all that", 0, 7, None, 1000);
+    w.go(b"B, with A's text, asks the native module, which hands B a text", 0, 15, Some(1), 1000);
+    let (a, c, d, e) = (w.byte(1, 16384), w.byte(1, 16385), w.byte(1, 16387), w.byte(1, 16388));
+    w.text.word(b"B's bridge has "); w.text.number(a as u64); w.text.word(b" and "); w.text.number(c as u64);
+    w.text.word(b", and above that "); w.text.number(d as u64); w.text.word(b" and "); w.text.number(e as u64); w.text.byte(10);
+    w.go(b"the native module hands B room to write in", 0, 15, Some(2), 1000);
+    w.go(b"the native module calls in, and that divides by 0", 0, 15, Some(3), 1000);
+    w.go(b"the native module calls A in B's name", 0, 15, Some(4), 1000);
+    w.go(b"the native module calls in, and that calls without end", 0, 15, Some(6), 100000);
+    w.go(b"the native module hands B more than there is room for", 0, 15, Some(7), 1000);
+    w.go(b"the native module calls in the name of a module that isn't native", 0, 15, Some(8), 1000);
+    w.p.counts[0] = Count { second: 7, calls: 0 };
+    w.p.modules[0].clamp = Clamp { level: Level::Limited, budget: 2 };
+    w.go(b"A calls D twice, which waits, and may make two calls a second", 0, 16, Some(5), 1000);
+    w.p.modules[0].clamp = Clamp { level: Level::Open, budget: 0 };
+    let d = w.byte(4, 16);
+    w.text.word(b"D has "); w.text.number(d as u64); w.text.word(b" at 16\n");
+    w.p.modules[4].state = State::Loading;
+    w.go(b"the native module calls D, which waits again", 0, 15, Some(5), 1000);
+    let d = w.byte(4, 16);
+    w.text.word(b"D has "); w.text.number(d as u64); w.text.word(b" at 16\n");
+    w.abandon(0, 10, 12);
+    w.go(b"A hands B a text, after that", 0, 7, None, 1000);
     w.left = 1000;
     match w.drive() {
         Turn::Idle => w.text.word(b"and then nothing runs\n"),

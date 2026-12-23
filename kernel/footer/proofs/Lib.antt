@@ -1,0 +1,226 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next, written_next
+from native.List use
+    drop-drop, drop-set_of_lt, drop_of_length-le, length-drop, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, length-set, lengths, replicate, set, take-length, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.footer.specs use Elsewhere
+from Rattle.hardware.types use Range, Regs
+from Rattle.footer.specs use
+    Comment, ranges, groups, words, hex, Reaches, Says, Unwritten, Written, blanks, byte, colon_at, key_at, line, line_end, part, trimmed, until, value, value_at, value_end
+
+from Rattle.footer.crate.needs use
+    hex-loop-n-preserved-goal, hex-returns-then-at-len-clause-read-goal, hex-returns-then-d-ge16-clause-read-goal, ranges-loop-n-preserved-goal, ranges-returns-then-len-lt2-clause-read-goal, groups-loop-n-preserved-goal, groups-returns-then-len-lt3-clause-read-goal,
+    copy-loop-i-preserved-goal, entry-returns-goal, find-lines-preserved-goal, front-returns-goal, nth-lines-preserved-goal, put-returns-clause-done-goal, put-returns-clause-elsewhere-goal, put-returns-clause-table-goal,
+    same-returns-clause-yes-goal
+
+from Rattle.footer.crate.proofs.Entries use elsewhere, elsewhere_same, put_own, put_table
+from Rattle.footer.crate.proofs.Numbers use a_word, blanks_stop, few_groups, few_ranges, finish, further, no_word, three_groups, two_ranges, words_at
+pub mod Entries
+pub mod Numbers
+
+pub ruleset default_tactic = (with_elements, drop_next, drop_of_length-le, take_next)
+
+pub same-returns-clause-yes {𝓁} : same-returns-clause-yes-goal {𝓁}
+same-returns-clause-yes known _ =
+    sym (take_of_length-le known.args.a.now {i = known.loop-i.i} omega) ∙ known.loop-i.invariant.1
+      ∙ take_of_length-le known.args.b.now {i = known.loop-i.i} omega
+
+true_or_false : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_false true = inl refl
+true_or_false false = inr refl
+
+-- One more line behind the search.
+pub find-lines-preserved {𝓁} : find-lines-preserved-goal {𝓁}
+find-lines-preserved known =
+    let inv = known.lines.invariant in
+    let none : known.says-found.result ≡ None = grind in
+    let to : known.at.result ≡ line known.args.text.now known.args.from (suc inv.1) =
+          known.at.is ∙ ap (λ n. n + 1) known.until.ensures.value ∙ ap (λ a. line_end known.args.text.now a + 1) inv.2 in
+    let now = known.is_comment.ensures.yes known.lines-test.is in
+    let not = known.says-found.ensures.no none in
+    (omega only (known.at.is, known.until.ensures.inside), suc inv.1, to,
+     λ m below.
+        let cases : (m < inv.1) ⊎ (m ≡ inv.1) = omega only (below) in
+        elim cases
+          [ inl lt ↦ inv.3 m lt
+          | inr same ↦
+              let here : known.lines.at ≡ line known.args.text.now known.args.from m =
+                    inv.2 ∙ ap (λ k. line known.args.text.now known.args.from k) (sym same) in
+              (subst (λ a. Comment known.args.text.now a) here now.0, subst (λ a. ¬ Says known.args.text.now a known.args.key.now) here not) ])
+
+pub copy-loop-i-preserved {𝓁} : copy-loop-i-preserved-goal {𝓁}
+copy-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let below : i < length known.loop-i.to = grind in
+    (omega, inv.1, omega only (length-set known.loop-i.to i known.element-from.value, inv.2),
+     ap (λ n. take n (set known.loop-i.to i known.element-from.value)) known.i.is ∙ written_next known.loop-i.to i known.element-from.value below
+       ∙ ap (λ l. l ++ [ known.element-from.value ]) inv.3 ∙ sym (take_next known.args.from.now i known.element-from.is)
+       ∙ ap (λ n. take n known.args.from.now) (sym known.i.is),
+     drop-set_of_lt known.i.result known.loop-i.to i known.element-from.value (omega only (known.i.is))
+       ∙ ap (λ n. drop n known.loop-i.to) known.i.is ∙ sym (drop-drop 1 i known.loop-i.to) ∙ ap (drop 1) inv.4
+       ∙ drop-drop 1 i known.args.to.old ∙ ap (λ n. drop n known.args.to.old) (sym known.i.is))
+
+pub front-returns {𝓁} : front-returns-goal {𝓁}
+front-returns known =
+    elim known.if-n-len.branch
+      [ inl way ↦ grind
+      | inr way ↦
+          let all : take known.args.n known.args.whole.now ≡ known.args.whole.now =
+                take_of_length-le known.args.whole.now {i = known.args.n} (omega only (way.if-n-len.is, known.len.ensures.value)) in
+          grind ]
+
+pub entry-returns {𝓁} : entry-returns-goal {𝓁}
+entry-returns known =
+    let k : known.copy-key_len.result ≡ length known.args.key.now = grind in
+    let v : known.copy-value_len.result ≡ length known.args.value.now = grind in
+    (known.copy-key_len.ensures.copied ∙ ap (λ n. take n known.args.key.now) k ∙ take-length known.args.key.now,
+     known.copy-value_len.ensures.copied ∙ ap (λ n. take n known.args.value.now) v ∙ take-length known.args.value.now, refl)
+
+pub put-returns-clause-done {𝓁} : put-returns-clause-done-goal {𝓁}
+put-returns-clause-done known went =
+    let did = known.write.ensures.done went in
+    let own = put_own known.args.sets.old known.args.counts.old known.borrow-write.new known.borrow-write-2.new known.args.who
+          known.args.key.now did.0 known.requires.table did.1 in
+    rw (known.end-sets, known.end-counts) (did.1.1.0, did.0, own.0, own.1, did.2, did.3)
+
+pub put-returns-clause-elsewhere {𝓁} : put-returns-clause-elsewhere-goal {𝓁}
+put-returns-clause-elsewhere known =
+    let cases : (known.write.result ≡ true) ⊎ (known.write.result ≡ false) = true_or_false known.write.result in
+    rw (known.end-sets, known.end-counts) (elim cases
+      [ inl went ↦
+          let did = known.write.ensures.done went in
+          elsewhere known.args.sets.old known.args.counts.old known.borrow-write.new known.borrow-write-2.new known.args.who
+            known.args.key.now did.0 known.requires.table did.1
+      | inr not ↦
+          let same = known.write.ensures.refused not in
+          elsewhere_same known.args.sets.old known.args.counts.old known.borrow-write.new known.borrow-write-2.new known.args.who
+            known.args.key.now same.0 same.1 ])
+
+pub put-returns-clause-table {𝓁} : put-returns-clause-table-goal {𝓁}
+put-returns-clause-table known =
+    let cases : (known.write.result ≡ true) ⊎ (known.write.result ≡ false) = true_or_false known.write.result in
+    rw (known.end-sets, known.end-counts) (elim cases
+      [ inl went ↦
+          let did = known.write.ensures.done went in
+          put_table known.args.sets.old known.args.counts.old known.borrow-write.new known.borrow-write-2.new known.args.who
+            known.args.key.now did.0 known.requires.table did.1
+      | inr not ↦
+          let same = known.write.ensures.refused not in
+          rw (same.0, same.1) known.requires.table ])
+
+pub nth-lines-preserved {𝓁} : nth-lines-preserved-goal {𝓁}
+nth-lines-preserved known =
+    let inv = known.lines.invariant in
+    let n = inv.3 in
+    let to : known.at.result ≡ line known.args.text.now known.first.result (suc n) =
+          known.at.is ∙ ap (λ x. x + 1) known.until-2.ensures.value ∙ ap (λ a. line_end known.args.text.now a + 1) inv.4 in
+    let now = known.is_comment.ensures.yes known.lines-test.is in
+    (omega only (known.at.is, known.until-2.ensures.inside),
+     elim known.after-match-key_in.branch
+       [ inl way ↦ omega only (way.seen-is, way.seen.is, way.if-seen-index.is, inv.1) | inr way ↦ omega only (way.seen-is, inv.1) ],
+     inv.2, suc n, to,
+     λ m below.
+        let cases : (m < n) ⊎ (m ≡ n) = omega only (below) in
+        elim cases
+          [ inl lt ↦ inv.5 m lt
+          | inr same ↦
+              subst (λ a. Comment known.args.text.now a) (inv.4 ∙ ap (λ k. line known.args.text.now known.first.result k) (sym same)) now.0 ])
+
+-- READING NUMBERS
+
+pub hex-returns-then-at-len-clause-read {𝓁} : hex-returns-then-at-len-clause-read-goal {𝓁}
+hex-returns-then-at-len-clause-read known =
+    let inv = known.loop-n.invariant in
+    let v = known.args.value.now in
+    let stop : drop known.after_blanks-at.result v ≡ [] = drop_of_length-le v {i = known.after_blanks-at.result} omega in
+    let none : words None (drop known.loop-n.i v) ≡ [] =
+          words_at v known.loop-n.i known.after_blanks-at.result known.after_blanks-at.ensures.value ∙ ap (λ l. words None l) stop in
+    rw known.end-out (finish known.loop-n.n (length known.args.out.old) known.loop-n.out (words None (drop known.loop-n.i v)) (hex v)
+      (omega only (inv.1, inv.2)) inv.3 none)
+
+pub hex-returns-then-d-ge16-clause-read {𝓁} : hex-returns-then-d-ge16-clause-read-goal {𝓁}
+hex-returns-then-d-ge16-clause-read known =
+    let inv = known.loop-n.invariant in
+    let v = known.args.value.now in
+    let i = known.loop-n.i in
+    let at = known.after_blanks-at.result in
+    let c = known.element-value.value in
+    let next : drop (blanks (drop i v)) (drop i v) ≡ c ∷ drop (at + 1) v =
+          drop-drop (blanks (drop i v)) i v ∙ ap (λ n. drop n v) (sym known.after_blanks-at.ensures.value) ∙ drop_next v at known.element-value.is in
+    let none : words None (drop i v) ≡ [] =
+          words_at v i at known.after_blanks-at.ensures.value
+            ∙ no_word v at c known.element-value.is (omega only (known.if-d-ge16.is, known.digit-d.ensures.value)) (blanks_stop (drop i v) c (drop (at + 1) v) next) in
+    rw known.end-out (finish known.loop-n.n (length known.args.out.old) known.loop-n.out (words None (drop i v)) (hex v)
+      (omega only (inv.1, inv.2)) inv.3 none)
+
+pub hex-loop-n-preserved {𝓁} : hex-loop-n-preserved-goal {𝓁}
+hex-loop-n-preserved known =
+    let inv = known.loop-n.invariant in
+    let v = known.args.value.now in
+    let i = known.loop-n.i in
+    let at = known.after_blanks-at.result in
+    let x = known.word-read.result.value in
+    let room : known.loop-n.n < length known.loop-n.out = omega only (known.loop-n-test.is, known.len.ensures.value) in
+    let next : words None (drop i v) ≡ x ∷ words None (drop known.word-read.result.end v) =
+          words_at v i at known.after_blanks-at.ensures.value
+            ∙ a_word v at known.element-value.value known.element-value.is (omega only (known.if-d-ge16.is, known.digit-d.ensures.value))
+            ∙ ap (λ d. words (Some d) (drop (at + 1) v)) (sym known.digit-d.ensures.value) ∙ known.word-read.ensures.read in
+    (known.word-read.ensures.inside, omega only (known.n.is, room, length-set known.loop-n.out known.loop-n.n x),
+     length-set known.loop-n.out known.loop-n.n x ∙ inv.2,
+     rw known.n.is (further known.loop-n.n known.loop-n.out (words None (drop i v)) (words None (drop known.word-read.result.end v)) (hex v) x
+       room inv.3 next))
+
+pub ranges-returns-then-len-lt2-clause-read {𝓁} : ranges-returns-then-len-lt2-clause-read-goal {𝓁}
+ranges-returns-then-len-lt2-clause-read known =
+    let inv = known.loop-n.invariant in
+    let left = drop known.loop-n.i known.args.numbers.now in
+    rw known.end-out (finish known.loop-n.n (length known.args.out.old) known.loop-n.out (ranges left) (ranges known.args.numbers.now)
+      (omega only (inv.1, inv.2)) inv.3
+      (few_ranges left (omega only (length-drop known.loop-n.i known.args.numbers.now, known.if-len-lt2.is, known.len-2.ensures.value))))
+
+pub ranges-loop-n-preserved {𝓁} : ranges-loop-n-preserved-goal {𝓁}
+ranges-loop-n-preserved known =
+    let inv = known.loop-n.invariant in
+    let l = known.args.numbers.now in
+    let n = known.loop-n.n in
+    let i = known.loop-n.i in
+    let x : Range = record { start = known.element-numbers.value; end = known.element-numbers-2.value } in
+    let room : n < length known.loop-n.out = omega only (known.loop-n-test.is, known.len.ensures.value) in
+    (omega only (known.i.is, known.if-len-lt2.is, known.len-2.ensures.value, inv.0), omega only (known.n.is, room, length-set known.loop-n.out n x),
+     length-set known.loop-n.out n x ∙ inv.2,
+     rw (known.n.is, known.i.is) (further n known.loop-n.out (ranges (drop i l)) (ranges (drop (i + 2) l)) (ranges l) x room inv.3
+       (two_ranges l i known.element-numbers.value known.element-numbers-2.value known.element-numbers.is known.element-numbers-2.is)))
+
+pub groups-returns-then-len-lt3-clause-read {𝓁} : groups-returns-then-len-lt3-clause-read-goal {𝓁}
+groups-returns-then-len-lt3-clause-read known =
+    let inv = known.loop-n.invariant in
+    let left = drop known.loop-n.i known.args.numbers.now in
+    rw known.end-out (finish known.loop-n.n (length known.args.out.old) known.loop-n.out (groups left) (groups known.args.numbers.now)
+      (omega only (inv.1, inv.2)) inv.3
+      (few_groups left (omega only (length-drop known.loop-n.i known.args.numbers.now, known.if-len-lt3.is, known.len-2.ensures.value))))
+
+pub groups-loop-n-preserved {𝓁} : groups-loop-n-preserved-goal {𝓁}
+groups-loop-n-preserved known =
+    let inv = known.loop-n.invariant in
+    let l = known.args.numbers.now in
+    let n = known.loop-n.n in
+    let i = known.loop-n.i in
+    let x : Regs = record { first = known.element-numbers.value; step = known.element-numbers-2.value; count = known.element-numbers-3.value } in
+    let room : n < length known.loop-n.out = omega only (known.loop-n-test.is, known.len.ensures.value) in
+    (omega only (known.i.is, known.if-len-lt3.is, known.len-2.ensures.value, inv.0), omega only (known.n.is, room, length-set known.loop-n.out n x),
+     length-set known.loop-n.out n x ∙ inv.2,
+     rw (known.n.is, known.i.is) (further n known.loop-n.out (groups (drop i l)) (groups (drop (i + 3) l)) (groups l) x room inv.3
+       (three_groups l i known.element-numbers.value known.element-numbers-2.value known.element-numbers-3.value
+         known.element-numbers.is known.element-numbers-2.is known.element-numbers-3.is)))

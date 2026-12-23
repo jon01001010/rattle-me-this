@@ -14,14 +14,16 @@
  *       G MODULE KEY          say a footer value
  *       B MODULE BLOCK        say a data block's text
  *       Q                     say the tables of calls and stop
- * Nothing here is proven. */
+ * The queues, the ESC sequences and what a report of the mouse changes are in the proven crate `input`. Where the bytes and the reports
+ * come from, which module asks, and the lines for the glue are here, and not proven. */
 #include "glue.h"
 #include "canvas.h"
 #include "input.h"
 
 /* ── The serial line ────────────────────────────────────────────────── */
-static uint8_t keys[1024];
-static unsigned keys_head, keys_n;
+#define KEYS 1024
+static uint32_t keys[KEYS];
+static input_Ring keys_ring;
 static char line[96];
 static int line_n = -1;                /* -1: not in a line for the glue */
 int input_stats[20] = {-99, 0, 0, 0, 0, 0, -99, 0};
@@ -97,93 +99,45 @@ static void glue_line(void) {
 /* Takes what has come in on the serial line: keys into their queue, and lines for the glue done at once. */
 void input_poll(void) {
     for (;;) {
-        if (keys_n >= sizeof keys) return;
+        if (input_is_full(REF(u32, keys, KEYS), (uint8_t*)&keys_ring)) return;
         int c = uart_take();
         if (c < 0) return;
         if (line_n >= 0) {
             if (c == ';') { line[line_n] = 0; line_n = -1; glue_line(); }
             else if (line_n + 1 < (int)sizeof line) line[line_n++] = (char)c;
         } else if (c == 0x1c) line_n = 0;
-        else { keys[(keys_head + keys_n++) % sizeof keys] = (uint8_t)c; input_stats[4]++; }
+        else { input_put(MUT(u32, keys, KEYS), (uint8_t*)&keys_ring, (uint32_t)c & 0xff); input_stats[4]++; }
     }
 }
 
 /* The next key: from the serial line, else from the USB keyboard, as NEos's console_getc. */
 static int key_byte(void) {
     input_poll();
-    if (!keys_n) return usb_getc();
-    int c = keys[keys_head];
-    keys_head = (keys_head + 1) % sizeof keys;
-    keys_n--;
-    return c;
+    core_option_Option_of_u32 key = input_take(REF(u32, keys, KEYS), (uint8_t*)&keys_ring);
+    return key.tag ? (int)key.u.v1.f0 : usb_getc();
 }
 
 /* ── Keys: NEos's host/host_sys.c ───────────────────────────────────── */
-static int g_esc;        /* 0 none, 1 saw ESC, 2 saw ESC [ */
-static int g_esc_p[2];   /* the numbers of ESC [ n ; m, and how many */
-static int g_esc_np;
-static int32_t g_esc_ms; /* when the ESC arrived */
-static int g_peek = -1;  /* decoded key waiting to be read */
-#define ESC_TIMEOUT_MS 250
+static input_Escape esc;   /* how far an ESC sequence has come */
+static int g_peek = -1;    /* decoded key waiting to be read */
 
 static int32_t now_ms(void) { return (int32_t)(milliseconds() & 0x7fffffff); }
 
 /* Pull bytes from the console and decode at most one key. */
+enum { KEY, MORE, NOTHING };
 static int decode(void) {
     for (;;) {
         int c = key_byte();
-        if (c < 0) {
-            /* A lone ESC is reported once no follow-up byte arrives. */
-            if (g_esc && now_ms() - g_esc_ms > ESC_TIMEOUT_MS) {
-                int lone = g_esc == 1;
-                g_esc = 0;
-                if (lone) return 27;    /* an unfinished sequence is dropped */
-            }
-            return -1;
-        }
-        if (g_esc == 1) {
-            if (c == '[' || c == 'O') { g_esc = 2; g_esc_np = 0; g_esc_p[0] = g_esc_p[1] = 0; continue; }
-            g_esc = 0;
-            if (c == 27) { g_esc = 1; g_esc_ms = now_ms(); }
-            return 27;
-        }
-        if (g_esc == 2) {
-            g_esc_ms = now_ms();
-            if (c >= '0' && c <= '9') {
-                if (g_esc_np == 0) g_esc_np = 1;
-                if (g_esc_p[g_esc_np - 1] < 1000) g_esc_p[g_esc_np - 1] = g_esc_p[g_esc_np - 1] * 10 + (c - '0');
-                continue;
-            }
-            if (c == ';') { g_esc_np = 2; continue; }
-            g_esc = 0;
-            int shift = g_esc_np == 2 && g_esc_p[1] == 2;
-            switch (c) {
-                case 'A': return 1;
-                case 'B': return 2;
-                case 'C': return shift ? 261 : 3;
-                case 'D': return shift ? 260 : 4;
-                case 'H': return 256;
-                case 'F': return 257;
-                case '~':
-                    switch (g_esc_p[0]) {
-                        case 1: case 7: return 256;
-                        case 4: case 8: return 257;
-                        case 5: return 258;
-                        case 6: return 259;
-                        case 3: return 262;          /* Delete */
-                    }
-                    continue;
-                default: continue;   /* unknown sequence: drop it */
-            }
-        }
-        if (c == 27) { g_esc = 1; g_esc_ms = now_ms(); continue; }
-        return c < 256 ? c & 0xff : c;   /* the USB keyboard gives 256 and up */
+        core_option_Option_of_u32 got = {c >= 0, {{(uint32_t)c}}};
+        input_Made made = input_step((uint8_t*)&esc, got, (uint32_t)now_ms());
+        if (made.tag == KEY) return (int)made.u.v0.f0;
+        if (made.tag == NOTHING) return -1;
     }
 }
 
 int input_key_pending(void) {
     if (g_peek < 0) g_peek = decode();
-    return g_peek >= 0 || g_esc != 0;
+    return g_peek >= 0 || esc.f0 != 0;
 }
 
 /* The person acting: set when the module that has desktop_pump takes a real key or a press or release, cleared when it says its
@@ -200,9 +154,7 @@ static int32_t key_poll(const struct call* c, int op) {
     (void)op;
     int k = g_peek;
     g_peek = -1;
-    usb_level = c->level + 1;          /* the USB module, if it is asked now, runs above the desktop that asks for the key */
     if (k < 0) k = decode();
-    usb_level = 0;
     if (k >= 0) { person_note(c); input_keys_taken++; }
     return k;
 }
@@ -216,28 +168,19 @@ static int32_t person_done(const struct call* c, int op) {
 /* ── The pointer: NEos's host/host_time.c and init/kernel_main.c ────── */
 int pointer_state[5];
 int pointer_moved, pointer_dragged;
-static int g_pev[32], g_pev_head, g_pev_n;
+#define EVENTS 32
+static uint32_t events[EVENTS];
+static input_Ring events_ring;
 
-static void pointer_push(int type, int x, int y) {
-    if (g_pev_n >= 32) return;
-    g_pev[(g_pev_head + g_pev_n++) % 32] = (type << 24) | ((y & 0xFFF) << 12) | (x & 0xFFF);
-}
-
-int input_pointer_pending(void) { return g_pev_n; }
+int input_pointer_pending(void) { return (int)events_ring.f1; }
 
 void input_pointer_set(int x, int y, int buttons, int pressed, int released, int wheel) {
-    if (x != pointer_state[0] || y != pointer_state[1]) {
-        pointer_moved = 1;
-        if (buttons & 1) pointer_dragged = 1;      /* dragging: the desktop follows */
-    }
-    pointer_state[0] = x; pointer_state[1] = y;
-    pointer_state[2] = buttons; pointer_state[3] = 1;
-    pointer_state[4] = 1;                  /* a mouse (a touch driver sets 2) */
-    if (pressed & 1)  pointer_push(1, x, y);
-    if (released & 1) pointer_push(2, x, y);
-    if (pressed & 2)  pointer_push(3, x, y);
-    for (; wheel > 0; wheel--) pointer_push(4, x, y);
-    for (; wheel < 0; wheel++) pointer_push(5, x, y);
+    input_Report report = {(uint32_t)x, (uint32_t)y, (uint32_t)buttons, (uint32_t)pressed, (uint32_t)released,
+                           wheel > 0 ? (uint32_t)wheel : 0, wheel < 0 ? 0u - (uint32_t)wheel : 0};
+    input_Follows follows = input_follow(MUT(u32, pointer_state, 5), report);
+    if (follows.f0) pointer_moved = 1;
+    if (follows.f1) pointer_dragged = 1;           /* dragging: the desktop follows */
+    input_report(MUT(u32, events, EVENTS), (uint8_t*)&events_ring, report);
 }
 
 /* host_pointer(which): 0 x, 1 y, 2 buttons held, 3 present, 4 where the last pointer input came from (0 none yet, 1 a mouse,
@@ -255,8 +198,9 @@ static int32_t pointer(const struct call* c, int op) {
  * 3 right press, 4 wheel up, 5 wheel down. */
 static int32_t pointer_event(const struct call* c, int op) {
     (void)op;
-    int v = 0;
-    if (g_pev_n > 0) { v = g_pev[g_pev_head]; g_pev_head = (g_pev_head + 1) % 32; g_pev_n--; input_events_taken++; }
+    core_option_Option_of_u32 event = input_take(REF(u32, events, EVENTS), (uint8_t*)&events_ring);
+    int v = event.tag ? (int)event.u.v1.f0 : 0;
+    if (event.tag) input_events_taken++;
     int t = (int)((unsigned)v >> 24);
     if (t >= 1 && t <= 3) person_note(c);
     return v;

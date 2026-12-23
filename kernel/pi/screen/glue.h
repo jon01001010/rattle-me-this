@@ -19,10 +19,10 @@
 #define OFFERS 16384              /* functions that can be called by name: modules' exports and native services */
 #define KINDS 131072
 #define NAMES 131072
+#define TEXTS (4u << 20)            /* bytes of all names together, each once */
 #define MAPS 262144               /* granules of address space, all modules together: 1 GB */
 #define FRAMES 32768              /* granules of memory that can be held: 128 MB */
 #define SERVICES 4096
-#define LEVELS 6                  /* a call by name from a native service (host_call) runs one level up */
 #define STACK 16384
 #define CALLS 1024
 #define LOCALS 65536
@@ -54,7 +54,7 @@ struct refused { const char* path; const char* name; size_t name_len; const char
 extern struct refused refused[MODS];
 extern size_t refused_n;
 
-/* A function of the native module. */
+/* A function of the native module. `level`: nothing uses it any more, services.c only passes it on. */
 struct call { int level; size_t caller; const uint32_t* args; size_t n; };
 typedef int32_t (*service_fn)(const struct call* call, int op);
 enum { REAL, STUB_HOST, STUB_ABSENT };
@@ -80,14 +80,21 @@ extern uint64_t numbers[OFFERS];
 extern whole_Program progs[MODS];
 
 /* run.c */
-enum { RAN_DONE, RAN_TRAPPED, RAN_STOPPED, RAN_BUSY, RAN_BAD, RAN_TOO_DEEP, RAN_BUDGET };
+enum { RAN_DONE, RAN_TRAPPED, RAN_STOPPED, RAN_BUSY, RAN_BAD, RAN_FULL, RAN_BUDGET };
 struct ran { int how; int detail; int has_value; uint32_t value; };
-/* Runs function `func` of module `who` to its end. A text in `texts[i]` is put into the module's bridge, and its address
- * takes the place of number `i`. */
-struct ran run_function(int level, size_t who, size_t func, const uint32_t* args, size_t n, const char* const* texts);
+/* What a number of a call stands for, if `len` is not 0: `from` is put into the module's bridge, and its address there takes the
+ * place of the number. If `back` is not NULL, what the function left there is copied to it afterwards. */
+struct give { const void* from; void* back; size_t len; };
+/* Under a native function: in whose name the call is routed, counted and clamped. The kernel's own, or the module's that called
+ * the native function. When nothing runs, the function is simply the first. */
+enum in_name { AS_KERNEL, AS_CALLER };
+/* Runs a function, by its place in the table of functions, to its end. */
+struct ran run_function(enum in_name as, long f, const uint32_t* args, size_t n, const struct give* gives);
+/* A module's state in the registry. One that waits is woken by the first call to it: its init runs, and then the call. */
+enum { WAITS = 1, READY = 2 };
 const char* trap_name(int trap);
 const char* refusal_name(int refusal);
-extern uint64_t steps_taken, turns_taken, service_calls;
+extern uint64_t steps_taken, turns_taken, service_calls, woken_n;
 
 /* A module's memory, for the services. */
 uint64_t mem_size(size_t who);
@@ -113,5 +120,6 @@ long block_size(const struct module* m, const char* name);                      
 long block_read(const struct module* m, const char* name, size_t offset, uint8_t* to, size_t n);
 int block_write(const struct module* m, const char* name, const uint8_t* from, size_t n);
 int header_get(const struct module* m, const char* key, char* to, size_t max);
+footer_Grant footer_grant(const struct module* m);                                      /* the hardware that its footer gives it */
 extern uint32_t dirty_seq;
 #endif

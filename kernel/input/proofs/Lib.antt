@@ -1,0 +1,221 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next, written_next
+from native.List use
+    take-take, take-append, length-append, replicate, drop-drop, drop-set_of_lt, drop_of_length-le, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, length-take, replicate-append-replicate, take-append_of_le, get_or-eq_default, length-set, lengths, set, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.input.specs use Adds, Sound, event, made, when, inside, next, window
+from Rattle.input.types use Report, Ring
+
+from Rattle.input.crate.needs use
+    is_full-returns-clause-no-goal, is_full-returns-clause-yes-goal, put-returns-clause-put-goal, put-returns-then-n-len-clause-full-goal,
+    add-returns-goal, add_times-loop-i-init-goal, add_times-loop-i-preserved-goal, add_times-returns-goal, add_times-returns-then-not-put-goal, report-returns-goal
+
+pub ruleset default_tactic = (with_elements)
+
+-- As many are inside as the ring says.
+as_many : (items : List ℕ) (place n : ℕ) → length (window items place n) ≡ n
+as_many items place zero = refl
+as_many items place (suc n) = ap suc (as_many items (next (length items) place) n)
+
+-- Place `at` is `n` places on from `place`, around the end.
+abbrev pub Slot : ℕ → ℕ → ℕ → ℕ → Type 0
+Slot size place n at = (at ≡ place + n) ⊎ (at + size ≡ place + n)
+
+last_in : (items : List ℕ) (v : ℕ) (n place at : ℕ) → place < length items → n < length items → at < length items → Slot (length items) place n at →
+    window (set items at v) place (suc n) ≡ window items place n ++ [ v ]
+last_in items v zero place at below few inside slot =
+    let same : at ≡ place = elim slot [ inl here ↦ omega only (here) | inr around ↦ omega only (around, below, inside) ] in
+    let value : get_or (set items at v) place 0 ≡ v = ap (λ p. get_or (set items at v) p 0) (sym same) ∙ get_or-set_same items at v 0 inside in
+    ap (λ x. [ x ]) value
+last_in items v (suc n) place at below few inside slot =
+    let size = length items in
+    let far : place ≢ at = λ same. elim slot [ inl here ↦ omega only (here, same) | inr around ↦ omega only (around, same, few) ] in
+    let same : get_or (set items at v) place 0 ≡ get_or items place 0 = get_or-set-ne items at place v 0 (λ s. far (sym s)) in
+    let on : (next size place < size) × Slot size (next size place) n at =
+          (let cases : (suc place < size) ⊎ (suc place ≡ size) = omega only (below) in
+           elim cases
+             [ inl more ↦
+                 let is : next size place ≡ suc place = grind in
+                 (omega only (is, more), elim slot [ inl here ↦ inl (omega only (is, here)) | inr around ↦ inr (omega only (is, around)) ])
+             | inr end ↦
+                 let is : next size place ≡ 0 = grind in
+                 (omega only (is, below), elim slot
+                   [ inl here ↦ absurd (omega only (here, inside, end)) | inr around ↦ inl (omega only (is, around, end)) ]) ]) in
+    let rest = last_in items v n (next size place) at on.0 (omega only (few)) inside on.1 in
+    ap (λ x. x ∷ window (set items at v) (next (length (set items at v)) place) (suc n)) same
+      ∙ ap (λ l. get_or items place 0 ∷ window (set items at v) (next l place) (suc n)) (length-set items at v)
+      ∙ ap (λ l. get_or items place 0 ∷ l) rest
+
+pub is_full-returns-clause-yes {𝓁} : is_full-returns-clause-yes-goal {𝓁}
+is_full-returns-clause-yes known full? =
+    let ring = known.args.ring.now in
+    let many = as_many known.args.items.now ring.head ring.n in
+    let full : known.len.result ≤ ring.n = grind only (full?) in
+    omega only (many, full, known.len.ensures.value, known.requires.0)
+
+pub is_full-returns-clause-no {𝓁} : is_full-returns-clause-no-goal {𝓁}
+is_full-returns-clause-no known room? =
+    let ring = known.args.ring.now in
+    let many = as_many known.args.items.now ring.head ring.n in
+    let room : ring.n < known.len.result = grind only (room?) in
+    omega only (many, room, known.len.ensures.value)
+
+pub put-returns-then-n-len-clause-full {𝓁} : put-returns-then-n-len-clause-full-goal {𝓁}
+put-returns-then-n-len-clause-full known _ =
+    let ring = known.args.ring.old in
+    (omega only (as_many known.args.items.old ring.head ring.n, known.if-n-len.is, known.len.ensures.value, known.requires.0), known.end-items, known.end-ring)
+
+pub put-returns-clause-put {𝓁} : put-returns-clause-put-goal {𝓁}
+put-returns-clause-put known _ =
+    let ring = known.args.ring.old in
+    let items = known.args.items.old in
+    let at = known.if-at-len.at in
+    let inside : at < length items = at_bound items at known.element-items.is in
+    let few : ring.n < length items = omega only (known.if-n-len.is, known.len.ensures.value) in
+    let below : ring.head < length items = elim known.requires.1 [ inl is ↦ is | inr none ↦ absurd (omega only (none, few)) ] in
+    let slot : Slot (length items) ring.head ring.n at = elim known.if-at-len.branch
+          [ inl way ↦ inr (omega only (way.at-is, way.at-2.is, way.if-at-len.is, way.len-then-at-len.ensures.value, known.at.is, known.len-2.ensures.value))
+          | inr way ↦ inl (omega only (way.at-is, known.at.is)) ] in
+    let one : ring.n + 1 ≡ suc ring.n = omega in
+    rw (known.end-items, known.end-ring)
+      (ap (λ n. window (set items at known.args.value) ring.head n) one ∙ last_in items known.args.value ring.n ring.head at below few inside slot)
+
+-- ADDING, AS FAR AS THERE IS ROOM
+
+take_twice : (size : ℕ) (xs ys : List ℕ) → take size (take size xs ++ ys) ≡ take size (xs ++ ys)
+take_twice size xs ys =
+    let long = length-take size xs in
+    let same : min size size ≡ size = omega in
+    let left : size - length (take size xs) ≡ size - length xs = omega only (long) in
+    take-append size (take size xs) ys
+      ∙ ap (λ l. l ++ take (size - length (take size xs)) ys) (take-take size size xs ∙ ap (λ n. take n xs) same)
+      ∙ ap (λ n. take size xs ++ take n ys) left ∙ sym (take-append size xs ys)
+
+then : (a : List ℕ) (ring : Ring) (b : List ℕ) (ring' : Ring) (c : List ℕ) (ring'' : Ring) (more more' : List ℕ) →
+    Adds a ring b ring' more → Adds b ring' c ring'' more' → Adds a ring c ring'' (more ++ more')
+then a ring b ring' c ring'' more more' first second =
+    (second.0, second.1 ∙ first.1,
+     second.2 ∙ ap (λ n. take n (inside b ring' ++ more')) first.1 ∙ ap (λ l. take (length a) (l ++ more')) first.2
+       ∙ take_twice (length a) (inside a ring ++ more) more' ∙ ap (take (length a)) (append_assoc (inside a ring) more more'))
+
+none : (a : List ℕ) (ring : Ring) → Sound a ring → Adds a ring a ring []
+none a ring sound =
+    let short : length (inside a ring) ≤ length a = omega only (as_many a ring.head ring.n, sound.0) in
+    (sound, refl, sym (ap (take (length a)) (append-nil (inside a ring)) ∙ take_of_length-le (inside a ring) {i = length a} short))
+
+-- A full ring stays as it is.
+no_more : (a : List ℕ) (ring : Ring) (more : List ℕ) → Sound a ring → length (inside a ring) ≡ length a → Adds a ring a ring more
+no_more a ring more sound full =
+    (sound, refl, sym (take-append_of_le (length a) (inside a ring) more (omega only (full))
+      ∙ take_of_length-le (inside a ring) {i = length a} (omega only (full))))
+
+one : (a : List ℕ) (ring : Ring) (b : List ℕ) (ring' : Ring) (v : ℕ) → Sound b ring' → length b ≡ length a →
+    inside b ring' ≡ inside a ring ++ [ v ] → Adds a ring b ring' [ v ]
+one a ring b ring' v sound long is =
+    let short : length (inside a ring ++ [ v ]) ≤ length a = omega only (as_many b ring'.head ring'.n, sound.0, ap length is, long) in
+    (sound, long, is ∙ sym (take_of_length-le (inside a ring ++ [ v ]) {i = length a} short))
+
+true_or_false : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_false true = inl refl
+true_or_false false = inr refl
+
+-- One of `n + 1` equal ones is the last as well as the first.
+last_of : (n v : ℕ) → replicate (n + 1) v ≡ replicate n v ++ [ v ]
+unfolding replicate
+last_of n v = sym (replicate-append-replicate n 1 v)
+
+pub add-returns {𝓁} : add-returns-goal {𝓁}
+add-returns known =
+    let a = known.args in
+    elim known.if-is.branch
+      [ inl way ↦
+          let cases : (way.put.result ≡ true) ⊎ (way.put.result ≡ false) = true_or_false way.put.result in
+          let to : Adds a.items.old a.ring.old way.borrow-put-then-is.new a.ring.new [ a.value ] =
+                elim cases
+                  [ inl went ↦ one a.items.old a.ring.old way.borrow-put-then-is.new a.ring.new a.value way.put.ensures.sound
+                      way.borrow-put-then-is.length (way.put.ensures.put went)
+                  | inr not ↦
+                      let is = way.put.ensures.full not in
+                      rw (is.1, is.2) (no_more a.items.old a.ring.old [ a.value ] known.requires is.0) ] in
+          rw (known.end-items, way.items-is, way.if-is.is) to
+      | inr way ↦ rw (known.end-items, way.items-is, way.if-is.is, way.end-ring) (none a.items.old a.ring.old known.requires) ]
+
+pub add_times-loop-i-init {𝓁} : add_times-loop-i-init-goal {𝓁}
+unfolding replicate
+add_times-loop-i-init known = (omega, none known.args.items.old known.args.ring.old known.requires)
+
+pub add_times-loop-i-preserved {𝓁} : add_times-loop-i-preserved-goal {𝓁}
+add_times-loop-i-preserved known =
+    let a = known.args in
+    let inv = known.loop-i.invariant in
+    let step = one known.loop-i.items known.loop-i.ring known.borrow-put-2.new known.borrow-put.new a.value known.put.ensures.sound
+          known.borrow-put-2.length (known.put.ensures.put known.if-not-put.is) in
+    let both = then a.items.old a.ring.old known.loop-i.items known.loop-i.ring known.borrow-put-2.new known.borrow-put.new
+          (replicate known.loop-i.i a.value) [ a.value ] inv.1 step in
+    (omega only (known.i.is, known.loop-i-test.is),
+     rw known.i.is (subst (λ l. Adds a.items.old a.ring.old known.borrow-put-2.new known.borrow-put.new l) (sym (last_of known.loop-i.i a.value)) both))
+
+pub add_times-returns-then-not-put {𝓁} : add_times-returns-then-not-put-goal {𝓁}
+add_times-returns-then-not-put known =
+    let a = known.args in
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let is = known.put.ensures.full known.if-not-put.is in
+    let left = replicate (a.times - i) a.value in
+    let full = no_more known.loop-i.items known.loop-i.ring left inv.1.0 is.0 in
+    let both = then a.items.old a.ring.old known.loop-i.items known.loop-i.ring known.loop-i.items known.loop-i.ring
+          (replicate i a.value) left inv.1 full in
+    let sum : i + (a.times - i) ≡ a.times = omega only (inv.0) in
+    let all : replicate i a.value ++ left ≡ replicate a.times a.value =
+          replicate-append-replicate i (a.times - i) a.value ∙ ap (λ n. replicate n a.value) sum in
+    rw (known.end-items, known.end-ring, is.1, is.2)
+      (subst (λ l. Adds a.items.old a.ring.old known.loop-i.items known.loop-i.ring l) all both)
+
+pub add_times-returns {𝓁} : add_times-returns-goal {𝓁}
+add_times-returns known =
+    let a = known.args in
+    let inv = known.loop-i.invariant in
+    let end : known.loop-i.i ≡ a.times = omega only (inv.0, known.loop-i-test.is) in
+    rw (known.end-items, known.end-ring)
+      (subst (λ n. Adds a.items.old a.ring.old known.loop-i.items known.loop-i.ring (replicate n a.value)) end inv.1)
+
+pub report-returns {𝓁} : report-returns-goal {𝓁}
+report-returns known =
+    let r = known.args.r in
+    let i0 = known.args.items.old in
+    let r0 = known.args.ring.old in
+    let i1 = known.borrow-add.new in
+    let r1 = known.borrow-add-2.new in
+    let i2 = known.borrow-add-3.new in
+    let r2 = known.borrow-add-4.new in
+    let i3 = known.borrow-add-5.new in
+    let r3 = known.borrow-add-6.new in
+    let i4 = known.borrow-add_times.new in
+    let r4 = known.borrow-add_times-2.new in
+    let i5 = known.borrow-add_times-3.new in
+    let r5 = known.args.ring.new in
+    let m1 = when (eqb (r.pressed % 2) 1) (event 1 r.x r.y) in
+    let m2 = when (eqb (r.released % 2) 1) (event 2 r.x r.y) in
+    let m3 = when (eqb (r.pressed / 2 % 2) 1) (event 3 r.x r.y) in
+    let m4 = replicate r.up (event 4 r.x r.y) in
+    let m5 = replicate r.down (event 5 r.x r.y) in
+    let s1 : Adds i0 r0 i1 r1 m1 = subst (λ v. Adds i0 r0 i1 r1 (when (eqb (r.pressed % 2) 1) v)) known.event.ensures.value known.add.ensures.value in
+    let s2 : Adds i1 r1 i2 r2 m2 = subst (λ v. Adds i1 r1 i2 r2 (when (eqb (r.released % 2) 1) v)) known.event-2.ensures.value known.add-2.ensures.value in
+    let s3 : Adds i2 r2 i3 r3 m3 = subst (λ v. Adds i2 r2 i3 r3 (when (eqb (r.pressed / 2 % 2) 1) v)) known.event-3.ensures.value known.add-3.ensures.value in
+    let s4 : Adds i3 r3 i4 r4 m4 = subst (λ v. Adds i3 r3 i4 r4 (replicate r.up v)) known.event-4.ensures.value known.add_times.ensures.value in
+    let s5 : Adds i4 r4 i5 r5 m5 = subst (λ v. Adds i4 r4 i5 r5 (replicate r.down v)) known.event-5.ensures.value known.add_times-2.ensures.value in
+    let t4 = then i3 r3 i4 r4 i5 r5 m4 m5 s4 s5 in
+    let t3 = then i2 r2 i3 r3 i5 r5 m3 (m4 ++ m5) s3 t4 in
+    let t2 = then i1 r1 i2 r2 i5 r5 m2 (m3 ++ (m4 ++ m5)) s2 t3 in
+    rw known.end-items (then i0 r0 i1 r1 i5 r5 m1 (m2 ++ (m3 ++ (m4 ++ m5))) s1 t2)

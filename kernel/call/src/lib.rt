@@ -10,7 +10,7 @@
 ghost { from native.List use get_elem?, set };
 ghost { from Rattle.machine.specs use CanAsk };
 ghost { from Rattle.route.specs use Granted };
-ghost { from Rattle.route.types use To };
+ghost { from Rattle.route.types use NotReady, To };
 
 use clamp::Count;
 use gate::{Function, Place};
@@ -76,6 +76,7 @@ pub fn ask(
         (r : _) → result ≡ types.Stop r → (path.new ≡ path.old) × (depth.new ≡ depth.old) × (sp.new ≡ sp.old) × (stack.new ≡ stack.old)
     }
     ensures others { (j : ℕ) → j ≢ caller → get_elem? counts.new j ≡ get_elem? counts.old j }
+    ensures unready { result ≡ types.Stop NotReady → counts.new ≡ counts.old }
     ensures long {
         (length counts.new ≡ length counts.old) × (length path.new ≡ length path.old) × (length stack.new ≡ length stack.old)
             × (sp.new ≤ length stack.new)

@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.built.types use Site
+from Rattle.gate.types use Function
+from Rattle.load.specs use CallsInside, Goes, Holds, InOrder, Kept, OnlyCalls, Patched, SameBut, Table
+from Rattle.load.types use Offer, Part, Used
+from Rattle.machine.types use Host
+from Rattle.route.types use Shape
+from Rattle.whole.types use Program
+
+pub same_but_step : (u u' u'' : Used) → SameBut u u' → SameBut u' u'' → SameBut u u''
+same_but_step u u' u'' a b =
+    b ∙ ap (λ x. record x { offers = u''.offers; kinds = u''.kinds; natives = u''.natives; hosts = u''.hosts }) a
+
+-- Calls that don't share bytes need 4 bytes each.
+pub spaced : (sites : List Site) (first n s : ℕ) (x : Site) → InOrder sites first n → first + n ≤ length sites → s < n →
+    get_elem? sites (first + s) ≡ Some x → s * 4 ≤ x.at
+spaced sites first n zero x order long lt at = omega only
+spaced sites first n (suc s) x order long lt at =
+    let y : (y : Site) × (get_elem? sites (first + s) ≡ Some y) = has_some sites (first + s) (omega only (lt, long)) in
+    omega only (spaced sites first n s y.0 order long (omega only (lt)) y.1, order s (suc s) y.0 x (omega only) lt y.1 at)
+
+pub holds_same : (code code' : List ℕ) (at v : ℕ) → ((j : ℕ) → at ≤ j → j < at + 4 → get_elem? code' j ≡ get_elem? code j) → Holds code at v → Holds code' at v
+holds_same code code' at v same it =
+    ( same at (omega only) (omega only) ∙ it.0, same (at + 1) (omega only) (omega only) ∙ it.1
+    , same (at + 2) (omega only) (omega only) ∙ it.2, same (at + 3) (omega only) (omega only) ∙ it.3 )
+
+-- One more call is patched. The list of functions to ask for outside may have grown.
+mod _ (p : Program) (q : Part) (sites : List Site) (s : ℕ) (site : Site) (code code' : List ℕ)
+    (order : InOrder sites q.sites_at q.sites_len) (lt : s < q.sites_len) (at_s : get_elem? sites (q.sites_at + s) ≡ Some site)
+    (elsewhere : (j : ℕ) → (j < p.code_at + site.at) ⊎ (p.code_at + site.at + 4 ≤ j) → get_elem? code' j ≡ get_elem? code j) where
+
+  pub patched_next : (site_names func_names : List ℕ) (first m m' : ℕ) (host_names host_names' : List ℕ) (name : ℕ) →
+      get_elem? site_names (q.sites_at + s) ≡ Some name → m ≤ m' → Kept (first + m) host_names host_names' →
+      Goes p.funcs_at p.funcs_len func_names first m' host_names' code' (p.code_at + site.at) name →
+      Patched p q s sites site_names func_names first m host_names code → Patched p q (s + 1) sites site_names func_names first m' host_names' code'
+  patched_next site_names func_names first m m' host_names host_names' name named more kept goes old j n x below at_x at_n =
+      let cases : (j < s) ⊎ (j ≡ s) = omega only (below) in
+      elim cases [
+          inl before ↦
+            let there : (i : ℕ) → p.code_at + x.at ≤ i → i < p.code_at + x.at + 4 → get_elem? code' i ≡ get_elem? code i
+                  = λ i low high. elsewhere i (inl (omega only (high, order j s x site before lt at_x at_s))) in
+            elim (old j n x before at_x at_n) [
+                inl own ↦ inl (own.0, own.1, own.2, own.3, holds_same code code' _ _ there own.4)
+              | inr out ↦ inr (out.0, (out.1.0, omega only (out.1.1, more), out.1.2, kept (first + out.1.0) (omega only (out.1.1)) ∙ out.1.3
+                    , holds_same code code' _ _ there out.1.4)) ]
+        | inr same ↦
+            let one : site ≡ x = grind only (at_s, at_x, ap (λ k. get_elem? sites (q.sites_at + k)) same) in
+            let its : name ≡ n = grind only (named, at_n, ap (λ k. get_elem? site_names (q.sites_at + k)) same) in
+            subst (λ y. Goes p.funcs_at p.funcs_len func_names first m' host_names' code' (p.code_at + y.at) n) one
+              (subst (Goes p.funcs_at p.funcs_len func_names first m' host_names' code' (p.code_at + site.at)) its goes) ]
+
+  pub only_next : (code0 : List ℕ) → OnlyCalls p q s sites code0 code → OnlyCalls p q (s + 1) sites code0 code'
+  only_next code0 old x away = elsewhere x (away s site (omega only) at_s) ∙ old x (λ j t below at_t. away j t (omega only (below)) at_t)
+
+-- What one call may do to the tables. `h` is the place of `name` in the list from `first` on.
+pub record Asked (first name h : ℕ) (u u' : Used) (hosts hosts' : List Host) (host_names host_names' : List ℕ) (functions functions' : List Function)
+    (shapes' : List Shape) (numbers numbers' kinds_at' : List ℕ) (nkinds nkinds' : ℕ) (offered offered' : List Offer) : Type 0 where
+  pub table : Table u' functions' shapes' numbers' kinds_at' nkinds' offered'
+  pub same : SameBut u u' × (u.offers ≤ u'.offers) × (u.hosts ≤ u'.hosts) × (u'.hosts ≤ u.hosts + 1) × (u'.hosts ≤ length hosts)
+  pub long : (length hosts' ≡ length hosts) × (length host_names' ≡ length host_names) × (length functions' ≡ length functions)
+      × (nkinds' ≡ nkinds) × (length offered' ≡ length offered)
+  pub kept : Kept u.hosts hosts hosts' × Kept u.hosts host_names host_names' × Kept u.offers functions functions' × Kept u.offers numbers numbers'
+  pub here : (first + h < u'.hosts) × (get_elem? host_names' (first + h) ≡ Some name)

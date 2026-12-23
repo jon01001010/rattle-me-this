@@ -21,7 +21,6 @@ void input_pointer_set(int x, int y, int buttons, int pressed, int released, int
 /* usb.c: the hardware services for a driver module, and the USB keyboard and mouse through the module usb.nb. */
 struct usb_times { uint64_t calls, steps, us, worst_us, worst_steps, failed; };
 extern struct usb_times usb_times[4];
-extern int usb_level;
 extern uint64_t usb_keys;
 service_fn usb_service(const uint8_t* name, size_t len);
 void usb_start(void);

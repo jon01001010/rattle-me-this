@@ -1,0 +1,1334 @@
+//! Loads built modules into the tables that the loop (`whole/`) runs on, and links their calls.
+//!
+//! 1. `begin` clears the tables, and makes module 0, the native one.
+//! 2. `add` reads a module's bytes with `built::read` and `built::lay`, and gives it its place in every pool. A module that can't be
+//!    loaded is left out, and changes nothing that counts. `offer_all` then offers its exported functions by name.
+//! 3. When all are there, `name_calls` and `link` turn the names in a module's calls into numbers: a function of its own, or an entry of
+//!    its own list of functions to ask for outside. A name that no module offers becomes a function of module 0.
+//! 4. `place_data` puts its pieces of data into its memory, and `rest` puts every bridge's mark at its base.
+//!
+//! All tables are the caller's, and nothing is ever taken back: what is used of each pool only grows. Texts aren't written anywhere
+//! here. What the person should know about a link goes into a list of notes.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem?, set };
+ghost { from Rattle.gate.types use Domain, Nothing, One };
+ghost { from Rattle.memory.types use Free };
+ghost { from Rattle.whole.specs use AllSound, MapsApart, part };
+
+use bridge::{Kind, Piece as BridgePiece};
+use built::{lay, read, Built, Extern, Function as BuiltFunction, Piece, Piece as BuiltPiece, Site};
+use clamp::{Clamp, Count, Level};
+use gate::{find as find_function, Found, Function, Place};
+use machine::{Func, Host, Running};
+use memory::{write, Frame, Wrote};
+use registry::{Module, State};
+use route::{Allow, Open, Shape};
+use steps::Area;
+use whole::{drive, start, Act, Began, Bridge, Carried, Program, Turn};
+
+/// In a call's 4 bytes: the function is outside. The rest is its place in the module's list.
+pub const OUT: u32 = 2147483648;
+/// The pages that a module can grow by, beyond those that it asks for.
+pub const SPARE: usize = 16;
+
+/// How much of each pool the modules have.
+#[derive(Clone, Copy)]
+pub struct Used {
+    pub mods: usize, pub code: usize, pub funcs: usize, pub hosts: usize, pub externs: usize, pub sites: usize, pub pieces: usize,
+    pub offers: usize, pub kinds: usize, pub maps: usize, pub globals: usize, pub natives: usize,
+}
+
+/// Where a module's extern lines, call sites and pieces of data are. Its functions are where `Program` says.
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub externs_at: usize, pub externs_len: usize, pub sites_at: usize, pub sites_len: usize, pub pieces_at: usize, pub pieces_len: usize,
+}
+
+/// A name: its text in the pool of texts, its slot, and the name before it that has the same slot, or 0.
+#[derive(Clone, Copy)]
+pub struct Name { pub at: usize, pub len: usize, pub slot: usize, pub next: usize }
+
+/// How many names there are, with number 0, which is none, and how many bytes their texts have.
+#[derive(Clone, Copy)]
+pub struct Known { pub names: usize, pub texts: usize }
+
+/// Who offers a name: nobody, one function, or two and more. Then the name is of no use, since it isn't clear which is meant.
+#[derive(Clone, Copy)]
+pub enum Offer { Nobody, One(usize), Several }
+
+/// What the person should know. Nothing depends on it.
+#[derive(Clone, Copy)]
+pub enum What {
+    /// Two functions have the name.
+    Twice,
+    /// The module asks for it with `gives` numbers, and it takes `takes`, or it gives no result where one is expected.
+    Unlike,
+    /// The module's line and an earlier module's don't agree on which of its numbers are texts.
+    OtherTexts,
+}
+
+#[derive(Clone, Copy)]
+pub struct Note { pub what: What, pub who: usize, pub name: u32, pub gives: usize, pub takes: u32 }
+
+/// Why a module is left out, or that a pool is full, which no other module could help.
+#[derive(Clone, Copy)]
+pub enum Added {
+    /// It is loaded.
+    At(Built),
+    NotRead,
+    NotLaid,
+    /// It asks for more pages than a module can have, with those to grow by.
+    TooManyPages,
+    /// A piece of its data is outside its memory.
+    DataOutside,
+    /// Two of its calls share bytes.
+    CallsOverlap,
+    NoSlot,
+    NoCode,
+    NoMemory,
+}
+
+#[derive(Clone, Copy)]
+pub enum Linked {
+    Yes,
+    /// It calls this name, has no extern line for it, and no module offers it.
+    Unknown(u32),
+    TooManyOffers,
+    TooManyNatives,
+    TooManyHosts,
+}
+
+// THE NAMES.
+
+/// The slot of a text.
+#[total]
+fn slot_of(text: &[u8], slots: usize) -> usize
+    requires { 0 < slots }
+    ensures { (result ≡ specs.slot_of text.now slots) × (result < slots) }
+{
+    let mut h = 0usize;
+    let mut i = 0usize;
+    while i < text.len() {
+        h = (h * 33 + text[i] as usize) % 4294967291;
+        i += 1;
+    }
+    h % slots
+}
+
+/// Whether the text is the one at `at` in the pool.
+#[total]
+fn is_text(text: &[u8], texts: &[u8], at: usize) -> bool
+    requires { at + length text.now ≤ length texts.now }
+    ensures yes { result ≡ true → part texts.now at (length text.now) ≡ text.now }
+    ensures no { result ≡ false → part texts.now at (length text.now) ≢ text.now }
+{
+    let mut i = 0usize;
+    while i < text.len() {
+        if texts[at + i] != text[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The number of a text, or 0 if it has none.
+#[total]
+pub fn find(text: &[u8], texts: &[u8], names: &[Name], slots: &[usize]) -> usize
+    requires { (k : types.Known) × specs.Names k texts.now names.now slots.now }
+    ensures some { result ≢ 0 → specs.Named texts.now names.now result text.now }
+    ensures inside { (k : types.Known) → specs.Names k texts.now names.now slots.now → result < k.names }
+    ensures none {
+        result ≡ 0 → 0 < length slots.now → (k : types.Known) → specs.Names k texts.now names.now slots.now →
+            (id : ℕ) → 0 < id → id < k.names → ¬ specs.Named texts.now names.now id text.now
+    }
+{
+    if slots.len() == 0 {
+        return 0;
+    }
+    let mut id = slots[slot_of(text, slots.len())];
+    while id != 0 {
+        let name = names[id];
+        if name.len == text.len() {
+            if is_text(text, texts, name.at) {
+                return id;
+            }
+        }
+        id = name.next;
+    }
+    0
+}
+
+/// Copies all of `from` to `at`.
+#[total]
+fn copy(from: &[u8], to: &mut [u8], at: usize)
+    requires { at + length from.now ≤ length to.old }
+    ensures long { length to.new ≡ length to.old }
+    ensures inside { (i : ℕ) → i < length from.now → get_elem? to.new (at + i) ≡ get_elem? from.now i }
+    ensures outside { (i : ℕ) → (i < at) ⊎ (at + length from.now ≤ i) → get_elem? to.new i ≡ get_elem? to.old i }
+{
+    let mut i = 0usize;
+    while i < from.len() {
+        to[at + i] = from[i];
+        i += 1;
+    }
+}
+
+/// The number of a text. A new one gets the next number. 0: there is no room for it.
+#[total]
+pub fn name_of(text: &[u8], texts: &mut [u8], names: &mut [Name], slots: &mut [usize], known: &mut Known) -> u32
+    requires { specs.Names known.old texts.old names.old slots.old }
+    ensures good { specs.Names known.new texts.new names.new slots.new }
+    ensures named { result ≢ 0 → (result < known.new.names) × specs.Named texts.new names.new result text.now }
+    ensures kept { specs.NamesKept known.old texts.old names.old known.new texts.new names.new }
+    ensures long {
+        (length texts.new ≡ length texts.old) × (length names.new ≡ length names.old) × (length slots.new ≡ length slots.old)
+    }
+{
+    let old = find(text, texts, names, slots);
+    if old != 0 {
+        return old as u32;
+    }
+    let id = known.names;
+    let at = known.texts;
+    if slots.len() == 0 || id >= names.len() || id >= 4294967295 || text.len() > texts.len() - at {
+        return 0;
+    }
+    copy(text, texts, at);
+    let slot = slot_of(text, slots.len());
+    names[id] = Name { at, len: text.len(), slot, next: slots[slot] };
+    slots[slot] = id;
+    known.names = id + 1;
+    known.texts = at + text.len();
+    id as u32
+}
+
+/// Forgets all names.
+#[total]
+pub fn begin_names(slots: &mut [usize]) -> Known
+    ensures {
+        (texts : _) (names : _) → 0 < length names → specs.Names result texts names slots.new
+    }
+    ensures long { length slots.new ≡ length slots.old }
+{
+    let mut i = 0usize;
+    while i < slots.len() {
+        slots[i] = 0;
+        i += 1;
+    }
+    Known { names: 1, texts: 0 }
+}
+
+// THE TABLES.
+
+/// Every module's bridge starts at its base.
+#[total]
+pub fn rest(bridges: &[Bridge], marks: &mut [usize])
+    ensures all { (m : ℕ) (b : _) → m < length marks.old → get_elem? bridges.now m ≡ Some b → get_elem? marks.new m ≡ Some b.base }
+    ensures long { length marks.new ≡ length marks.old }
+{
+    let mut m = 0usize;
+    while m < marks.len() {
+        if m < bridges.len() {
+            marks[m] = bridges[m].base;
+        }
+        m += 1;
+    }
+}
+
+/// Clears what has to be clear before the first module: no granule has a frame, and no name is offered.
+#[total]
+fn clear(maps: &mut [Option<usize>], frames: &mut [Frame], offered: &mut [Offer])
+    ensures maps { (length maps.new ≡ length maps.old) × ((g : ℕ) → g < length maps.old → get_elem? maps.new g ≡ Some None) }
+    ensures frames { (length frames.new ≡ length frames.old) × ((f : ℕ) → f < length frames.old → get_elem? frames.new f ≡ Some Free) }
+    ensures offered {
+        (length offered.new ≡ length offered.old) × ((id : ℕ) → id < length offered.old → get_elem? offered.new id ≡ Some types.Nobody)
+    }
+{
+    let mut g = 0usize;
+    while g < maps.len() {
+        maps[g] = None;
+        g += 1;
+    }
+    let mut f = 0usize;
+    while f < frames.len() {
+        frames[f] = Frame::Free;
+        f += 1;
+    }
+    let mut id = 0usize;
+    while id < offered.len() {
+        offered[id] = Offer::Nobody;
+        id += 1;
+    }
+}
+
+/// What every new module starts with, native or not: it is ready, on domain 1, with no clamp, as NEos's own modules are.
+#[total]
+fn settle(who: usize, name: u32, modules: &mut [Module], places: &mut [Place], counts: &mut [Count])
+    requires { (who < length modules.old) × (length places.old ≡ length modules.old) × (length counts.old ≡ length modules.old) }
+    ensures long {
+        (length modules.new ≡ length modules.old) × (length places.new ≡ length places.old) × (length counts.new ≡ length counts.old)
+    }
+    ensures open { places.new ≡ set places.old who (Domain 1) }
+{
+    modules[who] = Module { name, state: State::Ready, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 };
+    places[who] = Place::Domain(1);
+    counts[who] = Count { second: 0, calls: 0 };
+}
+
+/// Empties all tables, and makes module 0, the native one, whose functions the kernel's own code answers. `None`: a table is too short.
+#[total]
+pub fn begin(
+    name: u32, progs: &mut [Program], parts: &mut [Part], pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module],
+    places: &mut [Place], counts: &mut [Count], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &[u8], offered: &mut [Offer],
+) -> Option<Used>
+    ensures long {
+        (length progs.new ≡ length progs.old) × (length parts.new ≡ length parts.old) × (length pages.new ≡ length pages.old)
+            × (length bridges.new ≡ length bridges.old) × (length modules.new ≡ length modules.old) × (length places.new ≡ length places.old)
+            × (length counts.new ≡ length counts.old) × (length maps.new ≡ length maps.old) × (length frames.new ≡ length frames.old)
+            × (length offered.new ≡ length offered.old)
+    }
+    ensures used { (u : _) → result ≡ Some u → u ≡ specs.first_used }
+    ensures slots {
+        result ≢ None → specs.Slots specs.first_used (length progs.new) (length parts.new) (length pages.new) (length bridges.new)
+            (length modules.new) (length places.new) (length counts.new)
+    }
+    ensures loaded {
+        result ≢ None → (funcs : _) (bfuncs : _) (externs : _) (sites : _) (pieces : _) →
+            specs.Loaded specs.first_used progs.new parts.new funcs bfuncs externs sites pieces
+    }
+    ensures homes {
+        result ≢ None → (pieces : _) → specs.Homes specs.first_used.mods progs.new parts.new pages.new bridges.new pieces
+    }
+    ensures memory {
+        result ≢ None → specs.Blank maps.new × (16 ≤ length maps.new) × (length bytes.now ≡ length frames.new * 4096)
+            × ((f : ℕ) → f < length frames.new → get_elem? frames.new f ≡ Some Free)
+    }
+    ensures free { result ≢ None → specs.AllOpen specs.first_used.mods places.new }
+    ensures offered { result ≢ None → (name : ℕ) (o : _) → get_elem? offered.new name ≡ Some o → o ≡ types.Nobody }
+{
+    let n = progs.len();
+    if n == 0 || parts.len() != n || pages.len() != n || bridges.len() != n || modules.len() != n || places.len() != n || counts.len() != n {
+        return None;
+    }
+    if maps.len() < 16 || bytes.len() / 4096 != frames.len() || bytes.len() % 4096 != 0 {
+        return None;
+    }
+    clear(maps, frames, offered);
+    progs[0] = Program {
+        code_at: 0, code_len: 0, funcs_at: 0, funcs_len: 0, hosts_at: 0, hosts_len: 0, globals_at: 0, globals_len: 0, map_at: 0, map_len: 16,
+        is_native: true,
+    };
+    parts[0] = Part { externs_at: 0, externs_len: 0, sites_at: 0, sites_len: 0, pieces_at: 0, pieces_len: 0 };
+    pages[0] = 1;
+    bridges[0] = Bridge { base: 0, top: 0 };
+    settle(0, name, modules, places, counts);
+    Some(Used {
+        mods: 1, code: 0, funcs: 0, hosts: 0, externs: 0, sites: 0, pieces: 0, offers: 0, kinds: 0, maps: 16, globals: 0, natives: 0,
+    })
+}
+
+// ONE MODULE.
+
+/// Whether each call site from `first` on is inside the `len` bytes, with its name, and ends before the next one begins.
+#[total]
+fn in_order(sites: &[Site], first: usize, n: usize, len: usize) -> bool
+    requires { first + n ≤ length sites.now }
+    ensures order { result ≡ true → specs.InOrder sites.now first n }
+    ensures inside { result ≡ true → specs.CallsInside sites.now first n len }
+{
+    let mut floor = 0usize;
+    let mut j = 0usize;
+    while j < n {
+        let site = sites[first + j];
+        if len < 4 || site.at > len - 4 || site.name.len > len || site.name.at > len - site.name.len || site.at < floor {
+            return false;
+        }
+        floor = site.at + 4;
+        j += 1;
+    }
+    true
+}
+
+/// Where the module's data ends, if all of it is below `top`.
+#[total]
+fn data_end(pieces: &[Piece], first: usize, n: usize, top: usize) -> Option<usize>
+    requires { first + n ≤ length pieces.now }
+    ensures { (end : ℕ) → result ≡ Some end → (end ≤ top) × specs.DataBelow pieces.now first n end }
+{
+    let mut end = 0usize;
+    let mut i = 0usize;
+    while i < n {
+        let piece = pieces[first + i];
+        let to = piece.to as usize;
+        if to > top || piece.len > top - to {
+            return None;
+        }
+        if to + piece.len > end {
+            end = to + piece.len;
+        }
+        i += 1;
+    }
+    Some(end)
+}
+
+/// The bridge, as NEos's `bridge_place`: the top 16 KB, and below that down to the end of the module's data, if that is in the last
+/// 24 KB, where a module's texts are.
+#[total]
+fn bridge_for(pages: usize, end: usize) -> Bridge
+    requires { (0 < pages) × (pages ≤ 1024) × (end ≤ pages * 65536) }
+    ensures { specs.Placed pages end result }
+{
+    let top = pages * 65536;
+    let mut base = top - 16384;
+    if end > top - 24576 && end <= base {
+        base = (end + 15) / 16 * 16;
+    }
+    Bridge { base, top }
+}
+
+/// The number that begins at `at`, lowest byte first.
+#[total]
+fn get(bytes: &[u8], at: usize) -> u32
+    requires { at + 4 ≤ length bytes.now }
+    ensures { specs.Holds bytes.now at result }
+{
+    bytes[at] as u32 + bytes[at + 1] as u32 * 256 + bytes[at + 2] as u32 * 65536 + bytes[at + 3] as u32 * 16777216
+}
+
+/// Writes a number at `at`, lowest byte first.
+#[total]
+fn put(bytes: &mut [u8], at: usize, value: u32)
+    requires { at + 4 ≤ length bytes.old }
+    ensures long { length bytes.new ≡ length bytes.old }
+    ensures here { specs.Holds bytes.new at value }
+    ensures elsewhere { (j : ℕ) → (j < at) ⊎ (at + 4 ≤ j) → get_elem? bytes.new j ≡ get_elem? bytes.old j }
+{
+    bytes[at] = (value % 256) as u8;
+    bytes[at + 1] = (value / 256 % 256) as u8;
+    bytes[at + 2] = (value / 65536 % 256) as u8;
+    bytes[at + 3] = (value / 16777216) as u8;
+}
+
+/// The first values of a module's globals: `n` numbers of its bytes, from `from` on.
+#[total]
+fn first_values(bytes: &[u8], from: usize, globals: &mut [u32], at: usize, n: usize)
+    requires { (from + n * 4 ≤ length bytes.now) × (at + n ≤ length globals.old) }
+    ensures long { length globals.new ≡ length globals.old }
+    ensures values { (i v : ℕ) → i < n → get_elem? globals.new (at + i) ≡ Some v → specs.Holds bytes.now (from + i * 4) v }
+    ensures before { specs.Kept at globals.old globals.new }
+{
+    let mut i = 0usize;
+    while i < n {
+        globals[at + i] = get(bytes, from + i * 4);
+        i += 1;
+    }
+}
+
+/// Copies a module's bytes behind those of the others, and reads them there. The tables get its entries behind the others'.
+#[total]
+fn take_in(
+    file: &[u8], code: &mut [u8], ends: &mut [u32], elses: &mut [u32], externs: &mut [Extern], bfuncs: &mut [BuiltFunction],
+    sites: &mut [Site], pieces: &mut [Piece], funcs: &mut [Func], used: Used,
+) -> Added
+    requires room {
+        (used.code + length file.now ≤ length code.old) × (length ends.old ≡ length code.old) × (length elses.old ≡ length code.old)
+            × (length bfuncs.old ≡ length funcs.old) × (used.funcs ≤ length funcs.old) × (used.externs ≤ length externs.old)
+            × (used.sites ≤ length sites.old) × (used.pieces ≤ length pieces.old)
+    }
+    ensures long {
+        (length code.new ≡ length code.old) × (length ends.new ≡ length ends.old) × (length elses.new ≡ length elses.old)
+            × (length bfuncs.new ≡ length bfuncs.old) × (length funcs.new ≡ length funcs.old) × (length externs.new ≡ length externs.old)
+            × (length sites.new ≡ length sites.old) × (length pieces.new ≡ length pieces.old)
+    }
+    ensures code { specs.Kept used.code code.old code.new }
+    ensures kept {
+        specs.EntriesKept used funcs.old bfuncs.old externs.old sites.old pieces.old funcs.new bfuncs.new externs.new sites.new pieces.new
+    }
+    ensures taken {
+        (b : _) → result ≡ types.At b → specs.Taken used (length file.now) b funcs.new bfuncs.new externs.new sites.new pieces.new
+    }
+{
+    let at = used.code;
+    let end = at + file.len();
+    copy(file, code, at);
+    let b = match read(
+        &code[at..end], &mut externs[used.externs..], &mut bfuncs[used.funcs..], &mut sites[used.sites..], &mut pieces[used.pieces..],
+    ) {
+        Some(b) => b,
+        None => return Added::NotRead,
+    };
+    let last = used.funcs + b.funcs;
+    let is_laid = lay(
+        &code[at..end], &bfuncs[used.funcs..last], &mut ends[at..end], &mut elses[at..end], &mut funcs[used.funcs..last],
+    );
+    if !is_laid {
+        return Added::NotLaid;
+    }
+    if !in_order(sites, used.sites, b.sites, file.len()) {
+        return Added::CallsOverlap;
+    }
+    Added::At(b)
+}
+
+/// Loads one module: it gets its place in every pool, behind all others. Unless the answer is `At`, `used` stays as it was, so
+/// whatever was written into the tables is behind what counts.
+#[total]
+pub fn add(
+    file: &[u8], name: u32, code: &mut [u8], ends: &mut [u32], elses: &mut [u32], externs: &mut [Extern], bfuncs: &mut [BuiltFunction],
+    sites: &mut [Site], pieces: &mut [Piece], funcs: &mut [Func], globals: &mut [u32], maps: &[Option<usize>], progs: &mut [Program],
+    parts: &mut [Part], pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module], places: &mut [Place], counts: &mut [Count],
+    used: &mut Used,
+) -> Added
+    requires room {
+        specs.Room used.old (length code.old) (length ends.old) (length elses.old) (length externs.old) (length bfuncs.old)
+            (length sites.old) (length pieces.old) (length funcs.old) (length globals.old) (length maps.now)
+    }
+    requires slots {
+        specs.Slots used.old (length progs.old) (length parts.old) (length pages.old) (length bridges.old) (length modules.old)
+            (length places.old) (length counts.old)
+    }
+    requires loaded { specs.Loaded used.old progs.old parts.old funcs.old bfuncs.old externs.old sites.old pieces.old }
+    requires homes { specs.Homes used.old.mods progs.old parts.old pages.old bridges.old pieces.old }
+    requires free { specs.AllOpen used.old.mods places.old }
+    ensures room {
+        specs.Room used.new (length code.new) (length ends.new) (length elses.new) (length externs.new) (length bfuncs.new)
+            (length sites.new) (length pieces.new) (length funcs.new) (length globals.new) (length maps.now)
+    }
+    ensures slots {
+        specs.Slots used.new (length progs.new) (length parts.new) (length pages.new) (length bridges.new) (length modules.new)
+            (length places.new) (length counts.new)
+    }
+    ensures loaded { specs.Loaded used.new progs.new parts.new funcs.new bfuncs.new externs.new sites.new pieces.new }
+    ensures homes { specs.Homes used.new.mods progs.new parts.new pages.new bridges.new pieces.new }
+    ensures free { specs.AllOpen used.new.mods places.new }
+    ensures long {
+        (length code.new ≡ length code.old) × (length progs.new ≡ length progs.old) × (length funcs.new ≡ length funcs.old)
+            × (length bfuncs.new ≡ length bfuncs.old) × (length externs.new ≡ length externs.old) × (length sites.new ≡ length sites.old)
+            × (length pieces.new ≡ length pieces.old) × (length globals.new ≡ length globals.old)
+    }
+    ensures kept { specs.Kept used.old.mods progs.old progs.new × specs.Kept used.old.code code.old code.new }
+    ensures added {
+        (b : _) → result ≡ types.At b → (pg end map_len : ℕ) × (bridge : _)
+            × (used.new ≡ specs.with_new used.old (length file.now) b map_len)
+            × (get_elem? progs.new used.old.mods ≡ Some (specs.prog_of used.old (length file.now) b map_len))
+            × (get_elem? pages.new used.old.mods ≡ Some pg) × (get_elem? bridges.new used.old.mods ≡ Some bridge)
+            × specs.DataBelow pieces.new used.old.pieces b.pieces end × specs.Placed pg end bridge
+    }
+    ensures left_out { ((b : _) → result ≢ types.At b) → used.new ≡ used.old }
+{
+    let old = *used;
+    let who = old.mods;
+    if who >= progs.len() {
+        return Added::NoSlot;
+    }
+    let len = file.len();
+    if len > code.len() - old.code || len >= 4294967295 - old.code {
+        return Added::NoCode;
+    }
+    let b = match take_in(file, code, ends, elses, externs, bfuncs, sites, pieces, funcs, old) {
+        Added::At(b) => b,
+        why => return why,
+    };
+    let wanted = b.memory as usize;
+    let pg = if wanted > 0 { wanted } else { 1 };
+    if pg > memory::MOST - SPARE {
+        return Added::TooManyPages;
+    }
+    let map_len = (pg + SPARE) * 16;
+    if map_len > maps.len() - old.maps || b.globals > globals.len() - old.globals {
+        return Added::NoMemory;
+    }
+    let end = match data_end(pieces, old.pieces, b.pieces, pg * 65536) {
+        Some(end) => end,
+        None => return Added::DataOutside,
+    };
+    first_values(&code[old.code..old.code + len], b.globals_at, globals, old.globals, b.globals);
+    progs[who] = Program {
+        code_at: old.code, code_len: len, funcs_at: old.funcs, funcs_len: b.funcs, hosts_at: 0, hosts_len: 0, globals_at: old.globals,
+        globals_len: b.globals, map_at: old.maps, map_len, is_native: false,
+    };
+    parts[who] = Part {
+        externs_at: old.externs, externs_len: b.externs, sites_at: old.sites, sites_len: b.sites, pieces_at: old.pieces,
+        pieces_len: b.pieces,
+    };
+    pages[who] = pg;
+    bridges[who] = bridge_for(pg, end);
+    settle(who, name, modules, places, counts);
+    *used = Used {
+        mods: who + 1, code: old.code + len, funcs: old.funcs + b.funcs, hosts: old.hosts, externs: old.externs + b.externs,
+        sites: old.sites + b.sites, pieces: old.pieces + b.pieces, offers: old.offers, kinds: old.kinds, maps: old.maps + map_len,
+        globals: old.globals + b.globals, natives: old.natives,
+    };
+    Added::At(b)
+}
+
+// WHAT CAN BE CALLED BY NAME.
+
+/// Adds a note, if there is room.
+#[total]
+fn note(notes: &mut [Note], notes_n: &mut usize, new: Note)
+    ensures { length notes.new ≡ length notes.old }
+{
+    if *notes_n < notes.len() {
+        notes[*notes_n] = new;
+        *notes_n += 1;
+    }
+}
+
+/// Offers function `number` of module `owner` under a name. The answer is its place in the table, or `None`: there is no room.
+#[total]
+fn offer(
+    owner: usize, name: u32, number: usize, params: u32, returns: bool, functions: &mut [Function], shapes: &mut [Shape],
+    numbers: &mut [usize], kinds_at: &mut [usize], kinds: &mut [Kind], offered: &mut [Offer], used: &mut Used,
+) -> Option<usize>
+    requires table { specs.Table used.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old) offered.old }
+    requires name { (name < length offered.old) × (owner < used.old.mods) }
+    ensures table { specs.Table used.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new) offered.new }
+    ensures long {
+        (length functions.new ≡ length functions.old) × (length kinds.new ≡ length kinds.old) × (length offered.new ≡ length offered.old)
+    }
+    ensures same {
+        specs.SameBut used.old used.new × (used.new.hosts ≡ used.old.hosts) × (used.new.natives ≡ used.old.natives)
+            × (used.old.offers ≤ used.new.offers) × (used.old.kinds ≤ used.new.kinds)
+    }
+    ensures kept {
+        specs.Kept used.old.offers functions.old functions.new × specs.Kept used.old.offers numbers.old numbers.new
+            × specs.Kept used.old.offers shapes.old shapes.new × specs.Kept used.old.offers kinds_at.old kinds_at.new
+    }
+    ensures is {
+        (i : ℕ) → result ≡ Some i → (i ≡ used.old.offers) × (used.new.offers ≡ i + 1)
+            × specs.IsOffer functions.new numbers.new i owner name number
+    }
+{
+    let i = used.offers;
+    let first = used.kinds;
+    let given = params as usize;
+    if i >= functions.len() || given > kinds.len() - first {
+        return None;
+    }
+    functions[i] = Function { owner, name };
+    shapes[i] = Shape { params, returns, writes: false };
+    numbers[i] = number;
+    kinds_at[i] = first;
+    let mut k = 0usize;
+    while k < given {
+        kinds[first + k] = Kind::Plain;
+        k += 1;
+    }
+    offered[name as usize] = match offered[name as usize] {
+        Offer::Nobody => Offer::One(i),
+        _ => Offer::Several,
+    };
+    used.offers = i + 1;
+    used.kinds = first + given;
+    Some(i)
+}
+
+/// Whether somebody offers the name.
+#[total]
+fn is_offered(offer: Offer) -> bool {
+    match offer {
+        Offer::Nobody => false,
+        _ => true,
+    }
+}
+
+/// Offers all functions that module `who` exports. `false`: there is no room for them, or for their names.
+#[total]
+pub fn offer_all(
+    who: usize, code: &[u8], bfuncs: &[BuiltFunction], progs: &[Program], texts: &mut [u8], names: &mut [Name], slots: &mut [usize],
+    known: &mut Known, functions: &mut [Function], shapes: &mut [Shape], numbers: &mut [usize], kinds_at: &mut [usize],
+    kinds: &mut [Kind], offered: &mut [Offer], notes: &mut [Note], notes_n: &mut usize, used: &mut Used,
+) -> bool
+    requires mine { specs.OwnFuncs used.old who progs.now bfuncs.now (length code.now) × (used.old.mods ≤ length progs.now) }
+    requires names { specs.Names known.old texts.old names.old slots.old × (length offered.old ≡ length names.old) }
+    requires table { specs.Table used.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old) offered.old }
+    ensures names { specs.Names known.new texts.new names.new slots.new }
+    ensures table { specs.Table used.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new) offered.new }
+    ensures kept {
+        specs.NamesKept known.old texts.old names.old known.new texts.new names.new × specs.Kept used.old.offers functions.old functions.new
+            × specs.Kept used.old.offers numbers.old numbers.new
+    }
+    ensures same { specs.SameBut used.old used.new × (used.new.hosts ≡ used.old.hosts) }
+    ensures long {
+        (length texts.new ≡ length texts.old) × (length names.new ≡ length names.old) × (length slots.new ≡ length slots.old)
+            × (length functions.new ≡ length functions.old) × (length kinds.new ≡ length kinds.old) × (length offered.new ≡ length offered.old)
+    }
+{
+    if who >= used.mods {
+        return false;
+    }
+    let p = progs[who];
+    let mut i = 0usize;
+    while i < p.funcs_len {
+        let f = bfuncs[p.funcs_at + i];
+        if f.is_exported {
+            let at = p.code_at + f.name.at;
+            let id = name_of(&code[at..at + f.name.len], texts, names, slots, known);
+            if id == 0 || f.params > 4294967295 {
+                return false;
+            }
+            if is_offered(offered[id as usize]) {
+                note(notes, notes_n, Note { what: What::Twice, who, name: id, gives: 0, takes: 0 });
+            }
+            match offer(who, id, i, f.params as u32, f.returns, functions, shapes, numbers, kinds_at, kinds, offered, used) {
+                Some(_) => {}
+                None => return false,
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+// THE CALLS.
+
+/// Gives each name that module `who` uses its number: those of its functions, then its extern lines, then its calls.
+#[total]
+pub fn name_calls(
+    who: usize, code: &[u8], bfuncs: &[BuiltFunction], externs: &[Extern], sites: &[Site], progs: &[Program], parts: &[Part],
+    func_names: &mut [u32], extern_names: &mut [u32], site_names: &mut [u32], texts: &mut [u8], names: &mut [Name],
+    slots: &mut [usize], known: &mut Known, used: Used,
+) -> bool
+    requires mine { specs.TextsOf used who progs.now parts.now (length code.now) bfuncs.now externs.now sites.now }
+    requires room {
+        (used.mods ≤ length progs.now) × (used.mods ≤ length parts.now) × (length func_names.old ≡ length bfuncs.now)
+            × (length extern_names.old ≡ length externs.now) × (length site_names.old ≡ length sites.now)
+    }
+    requires names { specs.Names known.old texts.old names.old slots.old }
+    ensures names { specs.Names known.new texts.new names.new slots.new }
+    ensures kept { specs.NamesKept known.old texts.old names.old known.new texts.new names.new }
+    ensures long {
+        (length func_names.new ≡ length func_names.old) × (length extern_names.new ≡ length extern_names.old)
+            × (length site_names.new ≡ length site_names.old) × (length texts.new ≡ length texts.old)
+            × (length names.new ≡ length names.old) × (length slots.new ≡ length slots.old)
+    }
+    ensures before {
+        (p : _) (q : _) → get_elem? progs.now who ≡ Some p → get_elem? parts.now who ≡ Some q →
+            specs.Kept p.funcs_at func_names.old func_names.new × specs.Kept q.sites_at site_names.old site_names.new
+    }
+    ensures numbered {
+        result ≡ true → (p : _) (q : _) → get_elem? progs.now who ≡ Some p → get_elem? parts.now who ≡ Some q →
+            specs.AllNumbered p q code.now bfuncs.now externs.now sites.now func_names.new extern_names.new site_names.new known.new texts.new
+                names.new
+    }
+{
+    if who >= used.mods {
+        return false;
+    }
+    let p = progs[who];
+    let q = parts[who];
+    let mut i = 0usize;
+    while i < p.funcs_len {
+        let t = bfuncs[p.funcs_at + i].name;
+        let at = p.code_at + t.at;
+        let id = name_of(&code[at..at + t.len], texts, names, slots, known);
+        if id == 0 {
+            return false;
+        }
+        func_names[p.funcs_at + i] = id;
+        i += 1;
+    }
+    let mut e = 0usize;
+    while e < q.externs_len {
+        let t = externs[q.externs_at + e].name;
+        let at = p.code_at + t.at;
+        let id = name_of(&code[at..at + t.len], texts, names, slots, known);
+        if id == 0 {
+            return false;
+        }
+        extern_names[q.externs_at + e] = id;
+        e += 1;
+    }
+    let mut s = 0usize;
+    while s < q.sites_len {
+        let t = sites[q.sites_at + s].name;
+        let at = p.code_at + t.at;
+        let id = name_of(&code[at..at + t.len], texts, names, slots, known);
+        if id == 0 {
+            return false;
+        }
+        site_names[q.sites_at + s] = id;
+        s += 1;
+    }
+    true
+}
+
+/// Notes for each name where it is first among the `n` from `first` on. What `at` says of a name counts only if `at_of` agrees.
+#[total]
+fn index(names: &[u32], first: usize, n: usize, at: &mut [usize])
+    requires room { first + n ≤ length names.now }
+    requires below { (i name : ℕ) → i < n → get_elem? names.now (first + i) ≡ Some name → name < length at.old }
+    ensures marked { specs.Marked names.now first n at.new }
+    ensures long { length at.new ≡ length at.old }
+{
+    let mut i = n;
+    while i > 0 {
+        i -= 1;
+        at[names[first + i] as usize] = i;
+    }
+}
+
+/// Where a name is among the `n` from `first` on.
+#[total]
+fn at_of(names: &[u32], first: usize, n: usize, at: &[usize], name: u32) -> Option<usize>
+    requires { (first + n ≤ length names.now) × (name < length at.now) }
+    ensures some { (i : ℕ) → result ≡ Some i → (i < n) × (get_elem? names.now (first + i) ≡ Some name) }
+    ensures none { result ≡ None → specs.Marked names.now first n at.now → (i : ℕ) → i < n → get_elem? names.now (first + i) ≢ Some name }
+{
+    let i = at[name as usize];
+    if i < n {
+        if names[first + i] == name {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// What the numbers of a function are, as an extern line's three masks say.
+#[total]
+fn kind_of(line: Extern, bit: u32) -> Kind
+    requires { 0 < bit }
+{
+    if line.strs / bit % 2 == 1 {
+        Kind::Text
+    } else if line.bufs / bit % 2 == 1 {
+        Kind::Bytes
+    } else if line.outs / bit % 2 == 1 {
+        Kind::Room
+    } else {
+        Kind::Plain
+    }
+}
+
+/// As a number, for comparing.
+#[total]
+fn rank(kind: Kind) -> u32 {
+    match kind {
+        Kind::Plain => 0,
+        Kind::Text => 1,
+        Kind::Bytes => 2,
+        Kind::Room => 3,
+    }
+}
+
+/// Which numbers of a function are texts and buffers is on the caller's line in NEos, and in the kernel's table for the function here.
+/// So the first caller's line with such numbers sets them for all callers. `true`: a line before said something else.
+#[total]
+fn set_kinds(line: Extern, kinds: &mut [Kind], first: usize, n: usize) -> bool
+    requires { first + n ≤ length kinds.old }
+    ensures { length kinds.new ≡ length kinds.old }
+{
+    let mut is_other = false;
+    let mut bit = 1u32;
+    let mut a = 0usize;
+    while a < n && a < 32 {
+        let kind = kind_of(line, bit);
+        let now = kinds[first + a];
+        if rank(now) != 0 && rank(now) != rank(kind) {
+            is_other = true;
+        } else if rank(kind) != 0 {
+            kinds[first + a] = kind;
+        }
+        if bit < 2147483648 {
+            bit *= 2;
+        }
+        a += 1;
+    }
+    is_other
+}
+
+/// Puts a name on the list of functions that module `who` asks for outside. What it gives and takes is on the module's own extern line,
+/// as in NEos. Without a line, it is what the function that has the name gives and takes. A name that nobody offers becomes a
+/// function of module 0.
+#[total]
+fn ask_for(
+    who: usize, name: u32, line: Option<Extern>, most_natives: usize, hosts: &mut [Host], host_names: &mut [u32],
+    functions: &mut [Function], shapes: &mut [Shape], numbers: &mut [usize], kinds_at: &mut [usize], kinds: &mut [Kind],
+    offered: &mut [Offer], notes: &mut [Note], notes_n: &mut usize, used: &mut Used,
+) -> Linked
+    requires table { specs.Table used.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old) offered.old }
+    requires name { (name < length offered.old) × (length host_names.old ≡ length hosts.old) × (0 < used.old.mods) }
+    ensures table { specs.Table used.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new) offered.new }
+    ensures long {
+        (length hosts.new ≡ length hosts.old) × (length host_names.new ≡ length host_names.old) × (length functions.new ≡ length functions.old)
+            × (length kinds.new ≡ length kinds.old) × (length offered.new ≡ length offered.old)
+    }
+    ensures same { specs.SameBut used.old used.new × (used.old.offers ≤ used.new.offers) }
+    ensures kept {
+        specs.Kept used.old.hosts hosts.old hosts.new × specs.Kept used.old.hosts host_names.old host_names.new
+            × specs.Kept used.old.offers functions.old functions.new × specs.Kept used.old.offers numbers.old numbers.new
+    }
+    ensures asked {
+        result ≡ types.Yes → (used.old.hosts < length hosts.old) × (used.new.hosts ≡ used.old.hosts + 1)
+            × (get_elem? host_names.new used.old.hosts ≡ Some name)
+    }
+    ensures refused { result ≢ types.Yes → used.new.hosts ≡ used.old.hosts }
+{
+    let h = used.hosts;
+    if h >= hosts.len() {
+        return Linked::TooManyHosts;
+    }
+    let found = offered[name as usize];
+    let host = match line {
+        Some(line) => Host { params: line.params as usize, returns: line.ret != 0 },
+        None => match found {
+            Offer::One(i) => Host { params: shapes[i].params as usize, returns: shapes[i].returns },
+            _ => return Linked::Unknown(name),
+        },
+    };
+    match found {
+        Offer::Several => {}
+        Offer::Nobody => {
+            if used.natives >= most_natives {
+                return Linked::TooManyNatives;
+            }
+            // A name that nobody offers has a line here.
+            let params = match line {
+                Some(line) => line.params,
+                None => 0,
+            };
+            match offer(0, name, used.natives, params, host.returns, functions, shapes, numbers, kinds_at, kinds, offered, used) {
+                Some(_) => used.natives += 1,
+                None => return Linked::TooManyOffers,
+            }
+        }
+        Offer::One(i) => {
+            let shape = shapes[i];
+            let is_alike = shape.params as usize == host.params;
+            if !is_alike || (host.returns && !shape.returns) {
+                note(notes, notes_n, Note { what: What::Unlike, who, name, gives: host.params, takes: shape.params });
+            }
+            if let Some(line) = line {
+                if is_alike && functions[i].owner != 0 && (line.strs != 0 || line.bufs != 0 || line.outs != 0) {
+                    if set_kinds(line, kinds, kinds_at[i], shape.params as usize) {
+                        note(notes, notes_n, Note { what: What::OtherTexts, who, name, gives: 0, takes: 0 });
+                    }
+                }
+            }
+        }
+    }
+    hosts[h] = host;
+    host_names[h] = name;
+    used.hosts = h + 1;
+    Linked::Yes
+}
+
+/// Turns the names in a module's calls into numbers, after `name_calls`: a function of the same module with that name, or else an entry
+/// of the module's own list of functions to ask for outside, which is made here.
+#[total]
+pub fn link(
+    who: usize, most_natives: usize, code: &mut [u8], externs: &[Extern], sites: &[Site], progs: &mut [Program], parts: &[Part],
+    func_names: &[u32], extern_names: &[u32], site_names: &[u32], func_at: &mut [usize], extern_at: &mut [usize], host_at: &mut [usize],
+    hosts: &mut [Host], host_names: &mut [u32], functions: &mut [Function], shapes: &mut [Shape], numbers: &mut [usize],
+    kinds_at: &mut [usize], kinds: &mut [Kind], offered: &mut [Offer], notes: &mut [Note], notes_n: &mut usize, used: &mut Used,
+) -> Linked
+    requires here { (who < length progs.old) × (who < length parts.now) }
+    requires mine {
+        (p : _) (q : _) → get_elem? progs.old who ≡ Some p → get_elem? parts.now who ≡ Some q →
+            specs.Linkable p q (length code.old) externs.now sites.now
+                × specs.Below func_names.now p.funcs_at p.funcs_len (length offered.old)
+                × specs.Below extern_names.now q.externs_at q.externs_len (length offered.old)
+                × specs.Below site_names.now q.sites_at q.sites_len (length offered.old)
+    }
+    requires room {
+        (used.old.hosts ≤ length hosts.old) × (length host_names.old ≡ length hosts.old) × (length func_at.old ≡ length offered.old)
+            × (length extern_at.old ≡ length offered.old) × (length host_at.old ≡ length offered.old) × (0 < used.old.mods)
+    }
+    requires table { specs.Table used.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old) offered.old }
+    ensures table { specs.Table used.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new) offered.new }
+    ensures long {
+        (length code.new ≡ length code.old) × (length progs.new ≡ length progs.old) × (length hosts.new ≡ length hosts.old)
+            × (length host_names.new ≡ length host_names.old) × (length functions.new ≡ length functions.old)
+            × (length kinds.new ≡ length kinds.old) × (length offered.new ≡ length offered.old) × (length func_at.new ≡ length func_at.old)
+            × (length extern_at.new ≡ length extern_at.old) × (length host_at.new ≡ length host_at.old)
+    }
+    ensures same {
+        specs.SameBut used.old used.new × (used.old.offers ≤ used.new.offers) × (used.old.hosts ≤ used.new.hosts)
+            × (used.new.hosts ≤ length hosts.new)
+    }
+    ensures kept {
+        specs.Kept used.old.hosts hosts.old hosts.new × specs.Kept used.old.hosts host_names.old host_names.new
+            × specs.Kept used.old.offers functions.old functions.new × specs.Kept used.old.offers numbers.old numbers.new
+    }
+    ensures refused { result ≢ types.Yes → progs.new ≡ progs.old }
+    ensures listed {
+        result ≡ types.Yes → (p : _) → get_elem? progs.old who ≡ Some p →
+            progs.new ≡ set progs.old who (specs.with_hosts p used.old.hosts (used.new.hosts - used.old.hosts))
+    }
+    ensures patched {
+        result ≡ types.Yes → (p : _) (q : _) → get_elem? progs.old who ≡ Some p → get_elem? parts.now who ≡ Some q →
+            specs.Patched p q q.sites_len sites.now site_names.now func_names.now used.old.hosts (used.new.hosts - used.old.hosts) host_names.new
+                code.new
+    }
+    ensures only {
+        (p : _) (q : _) → get_elem? progs.old who ≡ Some p → get_elem? parts.now who ≡ Some q →
+            specs.OnlyCalls p q q.sites_len sites.now code.old code.new
+    }
+{
+    let p = progs[who];
+    let q = parts[who];
+    let first = used.hosts;
+    index(func_names, p.funcs_at, p.funcs_len, func_at);
+    index(extern_names, q.externs_at, q.externs_len, extern_at);
+    let mut s = 0usize;
+    while s < q.sites_len {
+        let at = p.code_at + sites[q.sites_at + s].at;
+        let name = site_names[q.sites_at + s];
+        match at_of(func_names, p.funcs_at, p.funcs_len, func_at, name) {
+            Some(i) => put(code, at, i as u32),
+            None => {
+                let mut h = used.hosts - first;
+                match at_of(host_names, first, h, host_at, name) {
+                    Some(there) => h = there,
+                    None => {
+                        let line = match at_of(extern_names, q.externs_at, q.externs_len, extern_at, name) {
+                            Some(e) => Some(externs[q.externs_at + e]),
+                            None => None,
+                        };
+                        match ask_for(
+                            who, name, line, most_natives, hosts, host_names, functions, shapes, numbers, kinds_at, kinds, offered,
+                            notes, notes_n, used,
+                        ) {
+                            Linked::Yes => {}
+                            why => return why,
+                        }
+                        host_at[name as usize] = h;
+                    }
+                }
+                put(code, at, OUT + h as u32);
+            }
+        }
+        s += 1;
+    }
+    progs[who] = Program {
+        code_at: p.code_at, code_len: p.code_len, funcs_at: p.funcs_at, funcs_len: p.funcs_len, hosts_at: first,
+        hosts_len: used.hosts - first, globals_at: p.globals_at, globals_len: p.globals_len, map_at: p.map_at, map_len: p.map_len,
+        is_native: p.is_native,
+    };
+    Linked::Yes
+}
+
+/// Puts a module's pieces of data into its memory. `false`: no frame is free for one of them.
+#[total]
+pub fn place_data(
+    who: usize, code: &[u8], pieces: &[Piece], progs: &[Program], parts: &[Part], pages: &[usize], maps: &mut [Option<usize>],
+    frames: &mut [Frame], bytes: &mut [u8],
+) -> bool
+    requires here { (who < length progs.now) × (who < length parts.now) × (who < length pages.now) }
+    requires mine {
+        (p : _) (q : _) → get_elem? progs.now who ≡ Some p → get_elem? parts.now who ≡ Some q → specs.Filling p q pieces.now (length code.now)
+    }
+    requires maps {
+        ((m : ℕ) (p : _) → get_elem? progs.now m ≡ Some p → p.map_at + p.map_len ≤ length maps.old) × MapsApart progs.now
+    }
+    requires sound { AllSound progs.now pages.now maps.old frames.old bytes.old }
+    ensures sound { AllSound progs.now pages.now maps.new frames.new bytes.new }
+    ensures long { (length maps.new ≡ length maps.old) × (length frames.new ≡ length frames.old) }
+{
+    let p = progs[who];
+    let q = parts[who];
+    let pg = pages[who];
+    let mut i = 0usize;
+    while i < q.pieces_len {
+        let piece = pieces[q.pieces_at + i];
+        let from = p.code_at + piece.at;
+        let end = p.map_at + p.map_len;
+        match write(who, pg, &mut maps[p.map_at..end], frames, bytes, piece.to as usize, &code[from..from + piece.len]) {
+            Wrote::Done => {}
+            _ => return false,
+        }
+        i += 1;
+    }
+    true
+}
+
+// ALL OF IT, ONE STEP AFTER THE OTHER, in the order in which the image does it. The contracts together are what the loop asks
+// for: `load_all` gives the tables that `run_first` takes, and that one hands them to `whole::start` and `whole::drive`.
+
+/// Loads one module after the other, and offers its functions. A module that can't be loaded is left out. `false`: a pool is full.
+#[total]
+pub fn add_all(
+    files: &[&[u8]], ids: &[u32], code: &mut [u8], ends: &mut [u32], elses: &mut [u32], externs: &mut [Extern],
+    bfuncs: &mut [BuiltFunction], sites: &mut [Site], pieces: &mut [Piece], funcs: &mut [Func], globals: &mut [u32], maps: &[Option<usize>],
+    progs: &mut [Program], parts: &mut [Part], pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module], places: &mut [Place],
+    counts: &mut [Count], texts: &mut [u8], names: &mut [Name], slots: &mut [usize], known: &mut Known, functions: &mut [Function],
+    shapes: &mut [Shape], numbers: &mut [usize], kinds_at: &mut [usize], kinds: &mut [Kind], offered: &mut [Offer], hosts: &[Host],
+    host_names: &[u32], notes: &mut [Note], notes_n: &mut usize, used: &mut Used,
+) -> bool
+    requires shelf {
+        specs.Shelf used.old progs.old parts.old pages.old bridges.old places.old funcs.old bfuncs.old externs.old sites.old pieces.old
+            (length code.old) (length ends.old) (length elses.old) (length globals.old) (length maps.now) (length modules.old)
+            (length counts.old)
+    }
+    requires index {
+        specs.Index used.old known.old texts.old names.old slots.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old)
+            offered.old (length hosts.now) host_names.now
+    }
+    ensures shelf {
+        specs.Shelf used.new progs.new parts.new pages.new bridges.new places.new funcs.new bfuncs.new externs.new sites.new pieces.new
+            (length code.new) (length ends.new) (length elses.new) (length globals.new) (length maps.now) (length modules.new)
+            (length counts.new)
+    }
+    ensures index {
+        specs.Index used.new known.new texts.new names.new slots.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new)
+            offered.new (length hosts.now) host_names.now
+    }
+    ensures long {
+        (length bfuncs.new ≡ length bfuncs.old) × (length externs.new ≡ length externs.old) × (length sites.new ≡ length sites.old)
+            × (length offered.new ≡ length offered.old)
+    }
+{
+    let mut i = 0usize;
+    while i < files.len() && i < ids.len() {
+        let who = used.mods;
+        match add(
+            files[i], ids[i], code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges,
+            modules, places, counts, used,
+        ) {
+            Added::At(_) => {
+                if !offer_all(
+                    who, code, bfuncs, progs, texts, names, slots, known, functions, shapes, numbers, kinds_at, kinds, offered, notes,
+                    notes_n, used,
+                ) {
+                    return false;
+                }
+            }
+            Added::NoSlot | Added::NoCode | Added::NoMemory => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Turns the names in the calls of every module into numbers. `false`: a name can't be found, or a pool is full. What is only read here
+/// and not used (`ends` and so on) is there for the contract, which is about all tables together.
+#[total]
+pub fn link_all(
+    most_natives: usize, code: &mut [u8], ends: &[u32], elses: &[u32], externs: &[Extern], bfuncs: &[BuiltFunction], sites: &[Site],
+    pieces: &[Piece], funcs: &[Func], globals: &[u32], maps: &[Option<usize>], progs: &mut [Program], parts: &[Part], pages: &[usize],
+    bridges: &[Bridge], modules: &[Module], places: &[Place], counts: &[Count], func_names: &mut [u32], extern_names: &mut [u32],
+    site_names: &mut [u32], texts: &mut [u8], names: &mut [Name], slots: &mut [usize], known: &mut Known, func_at: &mut [usize],
+    extern_at: &mut [usize], host_at: &mut [usize], hosts: &mut [Host], host_names: &mut [u32], functions: &mut [Function],
+    shapes: &mut [Shape], numbers: &mut [usize], kinds_at: &mut [usize], kinds: &mut [Kind], offered: &mut [Offer], notes: &mut [Note],
+    notes_n: &mut usize, used: &mut Used,
+) -> bool
+    requires shelf {
+        specs.Shelf used.old progs.old parts.now pages.now bridges.now places.now funcs.now bfuncs.now externs.now sites.now pieces.now
+            (length code.old) (length ends.now) (length elses.now) (length globals.now) (length maps.now) (length modules.now)
+            (length counts.now)
+    }
+    requires index {
+        specs.Index used.old known.old texts.old names.old slots.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old)
+            offered.old (length hosts.old) host_names.old
+    }
+    requires room {
+        (length func_names.old ≡ length bfuncs.now) × (length extern_names.old ≡ length externs.now)
+            × (length site_names.old ≡ length sites.now) × (length func_at.old ≡ length offered.old)
+            × (length extern_at.old ≡ length offered.old) × (length host_at.old ≡ length offered.old)
+    }
+    ensures shelf {
+        specs.Shelf used.new progs.new parts.now pages.now bridges.now places.now funcs.now bfuncs.now externs.now sites.now pieces.now
+            (length code.new) (length ends.now) (length elses.now) (length globals.now) (length maps.now) (length modules.now)
+            (length counts.now)
+    }
+    ensures index {
+        specs.Index used.new known.new texts.new names.new slots.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new)
+            offered.new (length hosts.new) host_names.new
+    }
+    ensures patched {
+        result ≡ true → specs.AllPatched used.new.mods progs.new parts.now sites.now site_names.new func_names.new host_names.new code.new
+    }
+    ensures long { length code.new ≡ length code.old }
+{
+    let mut who = 1usize;
+    while who < used.mods {
+        if !name_calls(
+            who, code, bfuncs, externs, sites, progs, parts, func_names, extern_names, site_names, texts, names, slots, known, *used,
+        ) {
+            return false;
+        }
+        match link(
+            who, most_natives, code, externs, sites, progs, parts, func_names, extern_names, site_names, func_at, extern_at, host_at, hosts,
+            host_names, functions, shapes, numbers, kinds_at, kinds, offered, notes, notes_n, used,
+        ) {
+            Linked::Yes => {}
+            _ => return false,
+        }
+        who += 1;
+    }
+    true
+}
+
+/// Puts the data of every module into its memory. `false`: no frame is free.
+#[total]
+pub fn place_all(
+    code: &[u8], ends: &[u32], elses: &[u32], externs: &[Extern], bfuncs: &[BuiltFunction], sites: &[Site], pieces: &[Piece],
+    funcs: &[Func], globals: &[u32], progs: &[Program], parts: &[Part], pages: &[usize], bridges: &[Bridge], modules: &[Module],
+    places: &[Place], counts: &[Count], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], used: Used,
+) -> bool
+    requires shelf {
+        specs.Shelf used progs.now parts.now pages.now bridges.now places.now funcs.now bfuncs.now externs.now sites.now pieces.now
+            (length code.now) (length ends.now) (length elses.now) (length globals.now) (length maps.old) (length modules.now)
+            (length counts.now)
+    }
+    requires blank { specs.Blank maps.old × (length bytes.old ≡ length frames.old * 4096) }
+    ensures sound { AllSound (take used.mods progs.now) (take used.mods pages.now) maps.new frames.new bytes.new }
+    ensures long { length maps.new ≡ length maps.old }
+{
+    let shown = &progs[..used.mods];
+    let sizes = &pages[..used.mods];
+    let mut who = 1usize;
+    while who < used.mods {
+        if !place_data(who, code, pieces, shown, parts, sizes, maps, frames, bytes) {
+            return false;
+        }
+        who += 1;
+    }
+    true
+}
+
+/// Calls function `func` of module `who`, with the `given` numbers at the bottom of the stack, on the tables as they were filled. Each
+/// table goes to the loop as far as it is used, as `run.c` does it.
+#[total]
+pub fn run_first(
+    code: &[u8], ends: &[u32], elses: &[u32], externs: &[Extern], bfuncs: &[BuiltFunction], sites: &[Site], built_pieces: &[BuiltPiece],
+    funcs: &[Func], globals: &mut [u32], progs: &[Program], parts: &[Part], pages: &mut [usize], bridges: &[Bridge], modules: &[Module],
+    places: &[Place], counts: &mut [Count], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], texts: &[u8],
+    names: &[Name], slots: &[usize], known: Known, hosts: &[Host], host_names: &[u32], functions: &[Function], shapes: &[Shape],
+    numbers: &[usize], kinds_at: &[usize], kinds: &[Kind], offered: &[Offer], allowed: &[Allow], used: Used, marks: &mut [usize],
+    pieces: &mut [BridgePiece], jobs: &mut [Carried], stage: &mut [u8], stack: &mut [u32], calls: &mut [Running], locals: &mut [u32],
+    areas: &mut [Area], acts: &mut [Act], path: &mut [Open], who: usize, func: usize, given: usize, second: u32, left: &mut usize,
+) -> Option<Turn>
+    requires shelf {
+        specs.Shelf used progs.now parts.now pages.old bridges.now places.now funcs.now bfuncs.now externs.now sites.now built_pieces.now
+            (length code.now) (length ends.now) (length elses.now) (length globals.old) (length maps.old) (length modules.now)
+            (length counts.old)
+    }
+    requires index {
+        specs.Index used known texts.now names.now slots.now functions.now shapes.now numbers.now kinds_at.now (length kinds.now)
+            offered.now (length hosts.now) host_names.now
+    }
+    requires sound { AllSound (take used.mods progs.now) (take used.mods pages.old) maps.old frames.old bytes.old }
+{
+    // The loop's own tables are the caller's, so their sizes are asked for here.
+    if marks.len() < used.mods || jobs.len() != acts.len() || pieces.len() / 4 != acts.len() || pieces.len() % 4 != 0 {
+        return None;
+    }
+    if stage.len() < 16384 || areas.len() / 32 < calls.len() {
+        return None;
+    }
+    let mods = used.mods;
+    rest(&bridges[..mods], &mut marks[..mods]);
+    let mut n = 0usize;
+    let mut depth = 0u32;
+    match start(&funcs[..used.funcs], &progs[..mods], stack, calls, locals, acts, &mut n, jobs, depth, who, func, given) {
+        Began::Yes => {}
+        _ => return None,
+    }
+    if acts[0].is_asking {
+        return None;
+    }
+    Some(drive(
+        &code[..used.code], &ends[..used.code], &elses[..used.code], &funcs[..used.funcs], &hosts[..used.hosts], &host_names[..used.hosts],
+        &progs[..mods], &modules[..mods], &places[..mods], &functions[..used.offers], &shapes[..used.offers], allowed,
+        &numbers[..used.offers], &mut counts[..mods], second, &bridges[..mods], &kinds[..used.kinds], &kinds_at[..used.offers],
+        &mut pages[..mods], &mut maps[..used.maps], frames, bytes, &mut marks[..mods], pieces, jobs, stage, &mut globals[..used.globals],
+        stack, calls, locals, areas, acts, &mut n, path, &mut depth, left,
+    ))
+}
+
+/// Loading and linking, whole: from tables with anything in them to tables that `run_first` takes. `None`: a table is too short or doesn't
+/// fit the others, a pool is full, or a call's name can't be found. `ids` are the names of the modules, and `native` that of module 0.
+#[total]
+pub fn load_all(
+    files: &[&[u8]], ids: &[u32], native: u32, most_natives: usize, code: &mut [u8], ends: &mut [u32], elses: &mut [u32],
+    externs: &mut [Extern], bfuncs: &mut [BuiltFunction], sites: &mut [Site], pieces: &mut [Piece], funcs: &mut [Func],
+    globals: &mut [u32], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], progs: &mut [Program], parts: &mut [Part],
+    pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module], places: &mut [Place], counts: &mut [Count],
+    func_names: &mut [u32], extern_names: &mut [u32], site_names: &mut [u32], texts: &mut [u8], names: &mut [Name], slots: &mut [usize],
+    known: &mut Known, func_at: &mut [usize], extern_at: &mut [usize], host_at: &mut [usize], hosts: &mut [Host], host_names: &mut [u32],
+    functions: &mut [Function], shapes: &mut [Shape], numbers: &mut [usize], kinds_at: &mut [usize], kinds: &mut [Kind],
+    offered: &mut [Offer], notes: &mut [Note], notes_n: &mut usize,
+) -> Option<Used>
+    requires names { specs.Names known.old texts.old names.old slots.old }
+    ensures shelf {
+        (used : _) → result ≡ Some used →
+            specs.Shelf used progs.new parts.new pages.new bridges.new places.new funcs.new bfuncs.new externs.new sites.new pieces.new
+                (length code.new) (length ends.new) (length elses.new) (length globals.new) (length maps.new) (length modules.new)
+                (length counts.new)
+    }
+    ensures index {
+        (used : _) → result ≡ Some used →
+            specs.Index used known.new texts.new names.new slots.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new)
+                offered.new (length hosts.new) host_names.new
+    }
+    ensures patched {
+        (used : _) → result ≡ Some used →
+            specs.AllPatched used.mods progs.new parts.new sites.new site_names.new func_names.new host_names.new code.new
+    }
+    ensures sound {
+        (used : _) → result ≡ Some used →
+            AllSound (take used.mods progs.new) (take used.mods pages.new) maps.new frames.new bytes.new
+    }
+{
+    if ends.len() != code.len() || elses.len() != code.len() || bfuncs.len() != funcs.len() || offered.len() != names.len() {
+        return None;
+    }
+    if shapes.len() != functions.len() || numbers.len() != functions.len() || kinds_at.len() != functions.len() {
+        return None;
+    }
+    if host_names.len() != hosts.len() || func_names.len() != bfuncs.len() || extern_names.len() != externs.len() {
+        return None;
+    }
+    if site_names.len() != sites.len() || func_at.len() != offered.len() || extern_at.len() != offered.len() || host_at.len() != offered.len() {
+        return None;
+    }
+    let mut used = match begin(native, progs, parts, pages, bridges, modules, places, counts, maps, frames, bytes, offered) {
+        Some(used) => used,
+        None => return None,
+    };
+    if !add_all(
+        files, ids, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges, modules, places,
+        counts, texts, names, slots, known, functions, shapes, numbers, kinds_at, kinds, offered, hosts, host_names, notes, notes_n,
+        &mut used,
+    ) {
+        return None;
+    }
+    if !link_all(
+        most_natives, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges, modules,
+        places, counts, func_names, extern_names, site_names, texts, names, slots, known, func_at, extern_at, host_at, hosts, host_names,
+        functions, shapes, numbers, kinds_at, kinds, offered, notes, notes_n, &mut used,
+    ) {
+        return None;
+    }
+    if !place_all(
+        code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, progs, parts, pages, bridges, modules, places, counts, maps,
+        frames, bytes, used,
+    ) {
+        return None;
+    }
+    Some(used)
+}
+
+/// Where a call of `name` goes, as the gate says. It is what `offered` says: a name that two modules offer goes nowhere. The image asks
+/// the gate itself, at each call. This is here for what it proves.
+#[total]
+pub fn goes_to(caller: usize, name: u32, places: &[Place], functions: &[Function], offered: &[Offer], used: Used) -> Found
+    requires says {
+        (name : ℕ) (o : _) → get_elem? offered.now name ≡ Some o → specs.Says functions.now used.offers name o
+    }
+    requires owned { (i : ℕ) (f : _) → i < used.offers → get_elem? functions.now i ≡ Some f → f.owner < used.mods }
+    requires room { (used.mods ≤ length places.now) × (used.offers ≤ length functions.now) × specs.AllOpen used.mods places.now }
+    ensures several { get_elem? offered.now name ≡ Some types.Several → (i : ℕ) → result ≢ One i }
+    ensures one {
+        caller < used.mods → (i : ℕ) → get_elem? offered.now name ≡ Some (types.One i) → result ≡ One i
+    }
+    ensures nobody { get_elem? offered.now name ≡ Some types.Nobody → result ≡ Nothing }
+{
+    find_function(&places[..used.mods], &functions[..used.offers], caller, name)
+}

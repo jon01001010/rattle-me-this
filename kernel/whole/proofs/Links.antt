@@ -8,8 +8,9 @@ from Rattle.gate.specs use Reaches
 from Rattle.gate.types use Function, Place
 from Rattle.machine.types use Func, Host, Running
 from Rattle.route.types use Open
-from Rattle.whole.specs use Fine, Fit, Good, Link, Linked, Wait, opened, part
+from Rattle.whole.specs use Fine, Fit, Gate, Good, Link, LinkIn, Linked, Wait, opened, part
 from Rattle.whole.types use Act, Program
+from Rattle.whole.crate.proofs.Fits use fit_less, wait_less
 
 -- A link reads only who the two are, what the lower one asked for, and which function the upper one is.
 pub link_alike : (progs : List Program) (names : List ℕ) (places : List Place) (functions : List Function) (numbers : List ℕ)
@@ -28,12 +29,43 @@ link_alike progs names places functions numbers path path' k a b a' b' link who 
     reaches = subst (λ x. Reaches places functions x link.name b'.to) who
         (subst (λ x. Reaches places functions a.who link.name x) bto link.reaches) }
 
+-- The other kind of link reads also why the kernel began the upper one, and in whose name the call below it was made.
+pub link_in_alike : (progs : List Program) (places : List Place) (functions : List Function) (numbers : List ℕ)
+    (path path' : List Open) (k : ℕ) (a b a' b' : Act) →
+    LinkIn progs places functions numbers path k a b →
+    a.is_service ≡ a'.is_service → a.is_asking ≡ a'.is_asking → b.who ≡ b'.who → b.func ≡ b'.func → b.to ≡ b'.to →
+    ((j : ℕ) → j ≤ k → get_elem? path' j ≡ get_elem? path j) → LinkIn progs places functions numbers path' k a' b'
+link_in_alike progs places functions numbers path path' k a b a' b' link service asking bwho bfunc bto same = record {
+    function = link.function; whose = link.whose; name = link.name;
+    begun = elim link.begun [ inl w ↦ inl (sym service ∙ w) | inr w ↦ inr (sym asking ∙ w) ];
+    by = elim link.by [
+        inl own ↦ inl own
+      | inr w ↦ inr (sym service ∙ w.0, (w.1.0, w.1.1, (w.1.2.0, same w.1.0 (omega only (w.1.1)) ∙ w.1.2.1, w.1.2.2)))
+      ];
+    noted = same k (omega only) ∙ link.noted ∙ ap (λ x. Some (opened link.whose x)) bto;
+    found = ap (λ x. get_elem? functions x) (sym bto) ∙ link.found;
+    owned = link.owned ∙ bwho;
+    number = ap (λ x. get_elem? numbers x) (sym bto) ∙ link.number ∙ ap (λ x. Some x) bfunc;
+    reaches = subst (λ x. Reaches places functions link.whose link.name x) bto link.reaches }
+
+pub gate_alike : (progs : List Program) (names : List ℕ) (places : List Place) (functions : List Function) (numbers : List ℕ)
+    (path path' : List Open) (k : ℕ) (a b a' b' : Act) →
+    Gate progs names places functions numbers path k a b →
+    a.who ≡ a'.who → (a.h ≡ a'.h) × (a.is_service ≡ a'.is_service) × (a.is_asking ≡ a'.is_asking) →
+    b.who ≡ b'.who → b.func ≡ b'.func → b.to ≡ b'.to →
+    ((j : ℕ) → j ≤ k → get_elem? path' j ≡ get_elem? path j) → Gate progs names places functions numbers path' k a' b'
+gate_alike progs names places functions numbers path path' k a b a' b' gate who same_a bwho bfunc bto same = elim gate [
+      inl link ↦ inl (link_alike progs names places functions numbers path path' k a b a' b' link who same_a.0 bwho bfunc bto (same k (omega only)))
+    | inr link ↦ inr (link_in_alike progs places functions numbers path path' k a b a' b' link same_a.1 same_a.2 bwho bfunc bto same)
+    ]
+
 -- The links stay, if each activation is still who it was.
 pub linked_keep : (progs : List Program) (names : List ℕ) (places : List Place) (functions : List Function) (numbers : List ℕ)
     (acts acts' : List Act) (n m : ℕ) (path path' : List Open) (depth depth' : ℕ) →
     Linked progs names places functions numbers acts n path depth → m ≤ n → (0 < m → depth' + 1 ≡ m) →
     ((k : ℕ) (c : Act) → k < m → get_elem? acts' k ≡ Some c →
-        (a : Act) × (get_elem? acts k ≡ Some a) × (a.who ≡ c.who) × (a.func ≡ c.func) × (a.to ≡ c.to) × (k + 1 < m → a.h ≡ c.h)) →
+        (a : Act) × (get_elem? acts k ≡ Some a) × (a.who ≡ c.who) × (a.func ≡ c.func) × (a.to ≡ c.to)
+            × (k + 1 < m → (a.h ≡ c.h) × (a.is_service ≡ c.is_service) × (a.is_asking ≡ c.is_asking))) →
     ((k : ℕ) → k + 1 < m → get_elem? path' k ≡ get_elem? path k) →
     Linked progs names places functions numbers acts' m path' depth'
 linked_keep progs names places functions numbers acts acts' n m path path' depth depth' linked le deep alike same =
@@ -41,18 +73,19 @@ linked_keep progs names places functions numbers acts acts' n m path path' depth
     , λ k a' b' lt at_a at_b.
         let ha = alike k a' (omega only (lt)) at_a in
         let hb = alike (k + 1) b' lt at_b in
-        link_alike progs names places functions numbers path path' k ha.0 hb.0 a' b'
-          (linked.1 k ha.0 hb.0 (omega only (lt, le)) ha.1 hb.1) ha.2 (ha.5 lt) hb.2 hb.3 hb.4 (same k lt) )
+        gate_alike progs names places functions numbers path path' k ha.0 hb.0 a' b'
+          (linked.1 k ha.0 hb.0 (omega only (lt, le)) ha.1 hb.1) ha.2 (ha.5 lt) hb.2 hb.3 hb.4 (λ j le. same j (omega only (le, lt))) )
 
 -- The newest activation is replaced by one that is the same function of the same module.
 pub alike_top : (acts : List Act) (n : ℕ) (t t' : Act) → 0 < n → get_elem? acts (n - 1) ≡ Some t →
     t.who ≡ t'.who → t.func ≡ t'.func → t.to ≡ t'.to →
     (k : ℕ) (c : Act) → k < n → get_elem? (set acts (n - 1) t') k ≡ Some c →
-        (a : Act) × (get_elem? acts k ≡ Some a) × (a.who ≡ c.who) × (a.func ≡ c.func) × (a.to ≡ c.to) × (k + 1 < n → a.h ≡ c.h)
+        (a : Act) × (get_elem? acts k ≡ Some a) × (a.who ≡ c.who) × (a.func ≡ c.func) × (a.to ≡ c.to)
+            × (k + 1 < n → (a.h ≡ c.h) × (a.is_service ≡ c.is_service) × (a.is_asking ≡ c.is_asking))
 alike_top acts n t t' some at_t who func to k c lt at_k = elim (at_set acts (n - 1) k t' at_k) [
       inl p ↦ ( t, subst (λ x. get_elem? acts x ≡ Some t) (sym p.0) at_t, who ∙ ap (λ x. x.who) (sym p.1), func ∙ ap (λ x. x.func) (sym p.1)
               , to ∙ ap (λ x. x.to) (sym p.1), λ more. absurd (omega only (more, p.0, some)) )
-    | inr p ↦ (c, p.1, refl, refl, refl, λ more. refl)
+    | inr p ↦ (c, p.1, refl, refl, refl, λ more. (refl, refl, refl))
     ]
 
 -- With nothing running, all of it holds.
@@ -61,7 +94,7 @@ pub good_none : (progs : List Program) (funcs : List Func) (hosts : List Host) (
     Good progs funcs hosts names places functions numbers calls ns nl acts 0 path 0
 good_none progs funcs hosts names places functions numbers calls ns nl acts path = record {
     fit = (omega only, λ k a lt at_k. absurd (omega only (lt)), λ k l a b lt ltn at_k at_l. absurd (omega only (ltn)));
-    wait = λ k a p lt at_k at_p. absurd (omega only (lt));
+    wait = (λ k a lt at_k plain. absurd (omega only (lt)), λ a lt at_k asks. absurd (omega only (lt)));
     linked = (λ some. absurd (omega only (some)), λ k a b lt at_a at_b. absurd (omega only (lt)));
     deep = omega only }
 
@@ -87,14 +120,14 @@ link_make progs names places functions numbers path k a b f p name i noted found
 
 -- A call went out: the asker notes what it asked for, and the provider's activation comes on top, with its link.
 pub linked_push : (progs : List Program) (names : List ℕ) (places : List Place) (functions : List Function) (numbers : List ℕ)
-    (acts acts2 : List Act) (n : ℕ) (path path' : List Open) (depth : ℕ) (t t1 c : Act) →
+    (acts acts2 : List Act) (n : ℕ) (path path' : List Open) (depth whose : ℕ) (t t1 c : Act) →
     Linked progs names places functions numbers acts n path depth → 0 < n →
     get_elem? acts (n - 1) ≡ Some t → t.who ≡ t1.who → t.func ≡ t1.func → t.to ≡ t1.to →
     n < length acts → acts2 ≡ set (set acts (n - 1) t1) n c →
-    path' ≡ set path depth (opened t1.who c.to) →
-    Link progs names places functions numbers path' (n - 1) t1 c →
+    path' ≡ set path depth (opened whose c.to) →
+    Gate progs names places functions numbers path' (n - 1) t1 c →
     Linked progs names places functions numbers acts2 (n + 1) path' (depth + 1)
-linked_push progs names places functions numbers acts acts2 n path path' depth t t1 c linked some at_t who func to room is2 pis link =
+linked_push progs names places functions numbers acts acts2 n path path' depth whose t t1 c linked some at_t who func to room is2 pis link =
     let acts1 = set acts (n - 1) t1 in
     ( λ more. omega only (linked.0 some)
     , λ k a b lt at_a at_b.
@@ -107,8 +140,9 @@ linked_push progs names places functions numbers acts acts2 n path path' depth t
               let a0 : get_elem? acts k ≡ Some a = sym (at_set_other acts (n - 1) k t1 (omega only (low))) ∙ a1 in
               let b1 : get_elem? acts1 (k + 1) ≡ Some b = sym (at_set_other acts1 n (k + 1) c (omega only (low))) ∙ at_b2 in
               let hb = alike_top acts n t t1 some at_t who func to (k + 1) b low b1 in
-              link_alike progs names places functions numbers path path' k a hb.0 a b (linked.1 k a hb.0 low a0 hb.1) refl refl hb.2 hb.3 hb.4
-                (ap (λ l. get_elem? l k) pis ∙ at_set_other path depth k (opened t1.who c.to) (omega only (low, linked.0 some)))
+              gate_alike progs names places functions numbers path path' k a hb.0 a b (linked.1 k a hb.0 low a0 hb.1) refl (refl, refl, refl)
+                hb.2 hb.3 hb.4
+                (λ j le. ap (λ l. get_elem? l j) pis ∙ at_set_other path depth j (opened whose c.to) (omega only (le, low, linked.0 some)))
           | inr high ↦
               let a1 : get_elem? acts1 (n - 1) ≡ Some a
                     = sym (at_set_other acts1 n (n - 1) c (omega only (some))) ∙ subst (λ x. get_elem? (set acts1 n c) x ≡ Some a) high at_a2 in
@@ -116,8 +150,42 @@ linked_push progs names places functions numbers acts acts2 n path path' depth t
               let long : n < length acts1 = grind only (lengths, room) in
               let next : k + 1 ≡ n = omega only (high, some) in
               let eb : b ≡ c = grind only (subst (λ x. get_elem? (set acts1 n c) x ≡ Some b) next at_b2, at_set_same acts1 n c long) in
-              subst (λ x. Link progs names places functions numbers path' x a b) (sym high)
-                (subst (λ x. Link progs names places functions numbers path' (n - 1) x b) (sym ea)
-                  (subst (λ y. Link progs names places functions numbers path' (n - 1) t1 y) (sym eb) link))
+              subst (λ x. Gate progs names places functions numbers path' x a b) (sym high)
+                (subst (λ x. Gate progs names places functions numbers path' (n - 1) x b) (sym ea)
+                  (subst (λ y. Gate progs names places functions numbers path' (n - 1) t1 y) (sym eb) link))
           ]
     )
+
+-- The newest activation is gone, and its call is closed.
+pub good_less : (progs : List Program) (funcs : List Func) (hosts : List Host) (names : List ℕ) (places : List Place)
+    (functions : List Function) (numbers : List ℕ) (calls : List Running) (ns nl : ℕ) (acts : List Act) (n m : ℕ) (path : List Open)
+    (depth depth' : ℕ) → Good progs funcs hosts names places functions numbers calls ns nl acts n path depth → m + 1 ≡ n →
+    (0 < m → depth' + 1 ≡ m) → depth' ≤ length path →
+    Good progs funcs hosts names places functions numbers calls ns nl acts m path depth'
+good_less progs funcs hosts names places functions numbers calls ns nl acts n m path depth depth' good less deep inside = record {
+    fit = fit_less progs funcs calls ns nl acts n m good.fit (omega only (less));
+    wait = wait_less progs hosts ns acts n m good.wait less;
+    linked = linked_keep progs names places functions numbers acts acts n m path path depth depth' good.linked (omega only (less)) deep
+        (λ k c lt at_k. (c, at_k, refl, refl, refl, λ more. (refl, refl, refl))) (λ k lt. refl);
+    deep = inside }
+
+-- A call was noted as open, and is closed again.
+pub good_path : (progs : List Program) (funcs : List Func) (hosts : List Host) (names : List ℕ) (places : List Place)
+    (functions : List Function) (numbers : List ℕ) (calls : List Running) (ns nl : ℕ) (acts : List Act) (n : ℕ) (path path' : List Open)
+    (depth depth' : ℕ) (o : Open) → Good progs funcs hosts names places functions numbers calls ns nl acts n path depth → 0 < n →
+    path' ≡ set path depth o → length path' ≡ length path → depth' ≡ depth →
+    Good progs funcs hosts names places functions numbers calls ns nl acts n path' depth'
+good_path progs funcs hosts names places functions numbers calls ns nl acts n path path' depth depth' o good some is long same = record {
+    fit = good.fit;
+    wait = good.wait;
+    linked = linked_keep progs names places functions numbers acts acts n n path path' depth depth' good.linked (omega only)
+        (λ more. omega only (same, good.linked.0 some)) (λ k c lt at_k. (c, at_k, refl, refl, refl, λ more. (refl, refl, refl)))
+        (λ k lt. ap (λ l. get_elem? l k) is ∙ at_set_other path depth k o (λ e. absurd (omega only (e, lt, good.linked.0 some))));
+    deep = omega only (same, long, good.deep) }
+
+-- What closed the call that was just opened: it was the last one.
+pub closed_one : {A : Type 0} (r : Option A) (P : A → Type 0) (size depth opened closed : ℕ) → opened ≡ depth + 1 → depth < size →
+    ((o : A) → r ≡ Some o → (closed + 1 ≡ opened) × P o) → (r ≡ None → (closed ≡ opened) × ((opened ≡ 0) ⊎ (size < opened))) → closed ≡ depth
+closed_one r P size depth opened closed is room some none =
+    let s = is_some r (λ e. elim (none e).1 [ inl zero ↦ omega only (zero, is) | inr short ↦ omega only (short, is, room) ]) in
+    omega only ((some s.0 s.1).0, is)

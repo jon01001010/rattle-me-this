@@ -1,0 +1,143 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take, has_some
+from native.List use elements, get_elem?, lengths, length-take, length-take_of_le
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.built.types use Extern, Piece, Site, Function as BuiltFunction
+from Rattle.bridge.types use Kind
+from Rattle.clamp.types use Count
+from Rattle.gate.types use Function, Place
+from Rattle.load.crate.proofs.Lists use part_at, part_length, part_past, part_same
+from Rattle.load.crate.proofs.Sounds use blank_sound
+from Rattle.load.specs use Blank, Filling, Index, Shelf, Table
+from Rattle.load.types use Known, Name, Offer, Part, Used
+from Rattle.machine.types use Func, Host
+from Rattle.memory.types use Frame
+from Rattle.registry.types use Module
+from Rattle.route.types use Shape
+from Rattle.whole.specs use AllSound, Kinded, MapsApart, Pools, Tables, part
+from Rattle.whole.types use Bridge, Program
+
+-- What is among the first `n` is in the whole list, at the same place.
+pub in_take : {A : Type 0} (n : ℕ) (xs : List A) (i : ℕ) (x : A) → get_elem? (take n xs) i ≡ Some x → (i < n) × (get_elem? xs i ≡ Some x)
+in_take n xs i x at =
+    let low : i < n = omega only (at_bound (take n xs) i at, length-take n xs) in
+    (low, sym (at_take xs n i low) ∙ at)
+
+-- A part of a pool that is among the first `n` entries is a part of those.
+pub part_take : {A : Type 0} (xs : List A) (n lo m : ℕ) → lo + m ≤ n → part (take n xs) lo m ≡ part xs lo m
+part_take xs n lo m inside = part_same xs (take n xs) lo m (λ i _ high. at_take xs n i (omega only (high, inside)))
+
+mod _ (u : Used) (progs : List Program) (parts : List Part) (pages : List ℕ) (bridges : List Bridge) (places : List Place)
+    (fs : List Func) (bs : List BuiltFunction) (es : List Extern) (ss : List Site) (ds : List Piece) (a b c d e f g : ℕ)
+    (it : Shelf u progs parts pages bridges places fs bs es ss ds a b c d e f g) where
+
+  part_of_it : (m : ℕ) → m < u.mods → (q : Part) × (get_elem? parts m ≡ Some q)
+  part_of_it m lt = has_some parts m (omega only (lt, it.slots.1, it.slots.2))
+
+  pub maps_inside : (m : ℕ) (p : Program) → get_elem? (take u.mods progs) m ≡ Some p → p.map_at + p.map_len ≤ u.maps
+  maps_inside m p at = let old = in_take u.mods progs m p at in
+      let q = part_of_it m old.0 in (it.loaded.inside m p q.0 old.0 old.1 q.1).map
+
+  pub maps_apart : MapsApart (take u.mods progs)
+  maps_apart j k p q differ at_j at_k =
+      let x = in_take u.mods progs j p at_j in
+      let y = in_take u.mods progs k q at_k in
+      let cases : (j < k) ⊎ (k < j) = omega only (differ) in
+      elim cases [
+          inl lt ↦ inl (it.loaded.apart j k p q lt y.0 x.1 y.1).3
+        | inr gt ↦ inr (it.loaded.apart k j q p gt x.0 y.1 x.1).3 ]
+
+  pub filling : (m : ℕ) (p : Program) (q : Part) → get_elem? (take u.mods progs) m ≡ Some p → get_elem? parts m ≡ Some q → Filling p q ds a
+  filling m p q at_p at_q =
+      let old = in_take u.mods progs m p at_p in
+      let within = it.loaded.inside m p q old.0 old.1 at_q in
+      (omega only (within.code, it.room.code.0), omega only (within.pieces, it.room.entries.2), (it.loaded.own m p q old.0 old.1 at_q).filled)
+
+  pub sound_first : (maps : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) → e ≡ length maps → Blank maps → length bytes ≡ length frames * 4096 →
+      AllSound (take u.mods progs) (take u.mods pages) maps frames bytes
+  sound_first maps frames bytes long blank pool = blank_sound (take u.mods progs) (take u.mods pages) maps frames bytes
+      (λ m pg p at_p at_pg.
+        let old = in_take u.mods progs m p at_p in
+        let page = in_take u.mods pages m pg at_pg in
+        let q = part_of_it m old.0 in
+        let br = has_some bridges m (omega only (old.0, it.slots.1, it.slots.4)) in
+        let home = it.homes m p q.0 pg br.0 old.0 old.1 q.1 page.1 br.1 in
+        (home.size.1, home.size.2, omega only (maps_inside m p at_p, it.room.values.1, long))) blank pool
+
+  pub sound_taken : (maps : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) → AllSound (take u.mods progs) (take u.mods pages) maps frames bytes →
+      AllSound (take u.mods progs) (take u.mods pages) (take u.maps maps) frames bytes
+  sound_taken maps frames bytes sound m pg p at_p at_pg = rw (part_take maps u.maps p.map_at p.map_len (maps_inside m p at_p)) (sound m pg p at_p at_pg)
+
+  pub funcs_inside : (m : ℕ) (p : Program) → get_elem? (take u.mods progs) m ≡ Some p → p.funcs_at + p.funcs_len ≤ length (take u.funcs fs)
+  funcs_inside m p at = let old = in_take u.mods progs m p at in
+      let q = part_of_it m old.0 in
+      omega only ((it.loaded.inside m p q.0 old.0 old.1 q.1).funcs, length-take_of_le u.funcs fs it.room.funcs.0)
+
+  -- WHAT THE LOOP ASKS OF THE TABLES IS SO.
+  pub tables : (k : Known) (texts : List ℕ) (names : List Name) (slots : List ℕ) (functions : List Function) (shapes : List Shape)
+      (numbers kinds_at : List ℕ) (nkinds : ℕ) (offered : List Offer) (hosts : List Host) (host_names : List ℕ) (modules : List Module) (counts : List Count) →
+      Index u k texts names slots functions shapes numbers kinds_at nkinds offered (length hosts) host_names → f ≡ length modules → g ≡ length counts →
+      Tables (take u.funcs fs) (take u.hosts hosts) (take u.hosts host_names) (take u.mods progs) (take u.mods modules) (take u.mods places)
+        (take u.offers functions) (take u.offers shapes) (take u.offers numbers) (length (take u.mods counts))
+  tables k texts names slots functions shapes numbers kinds_at nkinds offered hosts host_names modules counts index lm lc =
+      let t = index.table.room in
+      record {
+        named = omega only (length-take u.hosts hosts, length-take u.hosts host_names, index.long.2);
+        placed = omega only (length-take u.mods modules, length-take u.mods places, it.slots, lm);
+        counted = omega only (length-take u.mods modules, length-take u.mods counts, it.slots, lm, lc);
+        shaped = omega only (length-take u.offers functions, length-take u.offers shapes, t.1);
+        numbered = omega only (length-take u.offers functions, length-take u.offers numbers, t.2);
+        loaded = omega only (length-take u.mods progs, length-take u.mods modules, it.slots, lm);
+        laid = λ m p at.
+          let old = in_take u.mods progs m p at in
+          let q = part_of_it m old.0 in
+          let within = it.loaded.inside m p q.0 old.0 old.1 q.1 in
+          let own = it.loaded.own m p q.0 old.0 old.1 q.1 in
+          ( funcs_inside m p at
+          , omega only (within.hosts, length-take_of_le u.hosts hosts index.long.1)
+          , λ i x at_x.
+              let there : get_elem? (part fs p.funcs_at p.funcs_len) i ≡ Some x
+                    = ap (λ l. get_elem? l i) (sym (part_take fs u.funcs p.funcs_at p.funcs_len within.funcs)) ∙ at_x in
+              let lt : i < p.funcs_len = omega only (at_bound (part fs p.funcs_at p.funcs_len) i there,
+                    part_length fs p.funcs_at p.funcs_len (omega only (within.funcs, it.room.funcs.0))) in
+              own.codes i x lt (sym (part_at fs p.funcs_at p.funcs_len i lt) ∙ there) ) }
+
+  pub pools : (code ends elses globals : List ℕ) (maps : List (Option ℕ)) (ncalls nareas : ℕ) → a ≡ length code → b ≡ length ends → c ≡ length elses →
+      d ≡ length globals → e ≡ length maps → ncalls * 32 ≤ nareas →
+      Pools (take u.mods progs) (length (take u.code code)) (length (take u.code ends)) (length (take u.code elses)) (length (take u.globals globals))
+        (length (take u.maps maps)) (length (take u.mods pages)) ncalls nareas
+  pools code ends elses globals maps ncalls nareas la lb lc ld le nest =
+      let r = it.room.code in
+      record {
+        ended = omega only (length-take u.code code, length-take u.code ends, la, lb, r.2);
+        elsed = omega only (length-take u.code code, length-take u.code elses, la, lc, r.3);
+        small = omega only (length-take u.code code, r.1);
+        paged = omega only (length-take u.mods progs, length-take u.mods pages, it.slots);
+        nested = nest;
+        room = λ m p at.
+          let old = in_take u.mods progs m p at in
+          let q = part_of_it m old.0 in
+          let within = it.loaded.inside m p q.0 old.0 old.1 q.1 in
+          ( omega only (within.code, length-take u.code code, la, r.0)
+          , omega only (within.globals, length-take u.globals globals, ld, it.room.values.0)
+          , omega only (within.map, length-take u.maps maps, le, it.room.values.1) );
+        apart = maps_apart;
+        own = λ j k p q differ at_j at_k.
+          let x = in_take u.mods progs j p at_j in
+          let y = in_take u.mods progs k q at_k in
+          let cases : (j < k) ⊎ (k < j) = omega only (differ) in
+          elim cases [
+              inl lt ↦ inl (it.loaded.apart j k p q lt y.0 x.1 y.1).2
+            | inr gt ↦ inr (it.loaded.apart k j q p gt x.0 y.1 x.1).2 ] }
+
+pub kinded_first : (u : Used) (functions : List Function) (shapes : List Shape) (numbers kinds_at : List ℕ) (kinds : List Kind) (offered : List Offer) →
+    Table u functions shapes numbers kinds_at (length kinds) offered →
+    Kinded (take u.offers kinds_at) (take u.offers shapes) (length (take u.offers functions)) (length (take u.kinds kinds))
+kinded_first u functions shapes numbers kinds_at kinds offered it =
+    ( omega only (length-take u.offers kinds_at, length-take u.offers functions, it.room.3)
+    , λ i at s at_i s_i.
+        let x = in_take u.offers kinds_at i at at_i in
+        let y = in_take u.offers shapes i s s_i in
+        omega only (it.kinded i at s x.0 x.1 y.1, length-take_of_le u.kinds kinds it.room.4) )

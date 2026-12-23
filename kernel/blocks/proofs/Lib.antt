@@ -1,0 +1,255 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next, written_next
+from native.List use
+    drop-drop, length-append, length-take, drop-set_of_lt, drop_of_length-le, length-drop, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, length-set, lengths, replicate, set, take-length, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.footer.specs use line, line_end, part, trimmed
+from Rattle.blocks.specs use Marks, Marked, Unmarked, after, body, is_row, marker, row_end, row_start, rows
+
+from Rattle.blocks.crate.proofs.Texts use copied, cut, ended, filled, no_row, one_more, one_row, row_length, skipped, uncut
+from Rattle.blocks.crate.proofs.Written use elsewhere, elsewhere_same, sound_after, written
+pub mod Texts
+pub mod Written
+
+from Rattle.blocks.crate.needs use
+    find-lines-preserved-goal, find-returns-clause-none-goal, append-loop-i-init-goal, append-loop-i-preserved-goal,
+    append-returns-then-n-len-clause-bytes-goal, append-returns-clause-bytes-goal, append-returns-clause-all-goal, size-returns-in-Some-clause-some-goal, read-returns-in-Some-clause-some-goal,
+    place-returns-clause-done-goal, place-returns-clause-elsewhere-goal, place-returns-clause-sound-goal, entry-returns-goal, append-returns-clause-fits-goal,
+    size_in-lines-init-goal, size_in-lines-preserved-goal, size_in-returns-goal, read_in-lines-init-goal, read_in-lines-preserved-goal,
+    read_in-returns-then-done-len-clause-bytes-goal, read_in-returns-clause-bytes-goal
+
+pub ruleset default_tactic = (with_elements, drop_next, drop_of_length-le, take_next)
+
+later : (text : List ℕ) (n more : ℕ) → line text 0 n ≤ line text 0 (n + more)
+later text n zero = grind
+later text n (suc more) = 
+    let before = later text n more in
+    let sum : n + suc more ≡ suc (n + more) = omega in
+    let is : line text 0 (n + suc more) ≡ line_end text (line text 0 (n + more)) + 1 = ap (λ k. line text 0 k) sum in
+    let far : line text 0 (n + more) ≤ line_end text (line text 0 (n + more)) = grind in
+    omega only (before, is, far)
+
+pub find-lines-preserved {𝓁} : find-lines-preserved-goal {𝓁}
+find-lines-preserved known =
+    let inv = known.lines.invariant in
+    let to : known.at.result ≡ line known.args.text.now 0 (suc inv.1) =
+          known.at.is ∙ ap (λ n. n + 1) known.until-2.ensures.value ∙ ap (λ a. line_end known.args.text.now a + 1) inv.2 in
+    (omega only (known.at.is, known.until-2.ensures.inside), suc inv.1, to,
+     λ m below.
+        let cases : (m < inv.1) ⊎ (m ≡ inv.1) = omega only (below) in
+        elim cases
+          [ inl lt ↦ inv.3 m lt
+          | inr same ↦
+              subst (λ a. ¬ Marks known.args.text.now a known.args.name.now) (inv.2 ∙ ap (λ k. line known.args.text.now 0 k) (sym same))
+                (known.marks.ensures.no known.if-marks.is) ])
+
+pub find-returns-clause-none {𝓁} : find-returns-clause-none-goal {𝓁}
+find-returns-clause-none known _ n marked =
+    let inv = known.lines.invariant in
+    let cases : (n < inv.1) ⊎ (inv.1 ≤ n) = omega in
+    elim cases
+      [ inl lt ↦ inv.3 n lt marked
+      | inr far ↦
+          let ahead = later known.args.text.now inv.1 (n - inv.1) in
+          let there : inv.1 + (n - inv.1) ≡ n = omega only (far) in
+          let behind : known.lines.at ≤ line known.args.text.now 0 n = rw (inv.2, sym there) ahead in
+          omega only (behind, marked.0, known) ]
+
+pub append-loop-i-init {𝓁} : append-loop-i-init-goal {𝓁}
+append-loop-i-init known =
+    let none : known.args.n + 0 ≡ known.args.n = omega in
+    (omega, omega only (known.requires), refl,
+     ap (λ k. take k known.args.to.old) none ∙ sym (append-nil (take known.args.n known.args.to.old)), refl)
+
+pub append-loop-i-preserved {𝓁} : append-loop-i-preserved-goal {𝓁}
+append-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let to = known.loop-i.to in
+    let at = known.args.n + known.loop-i.i in
+    let x = known.element-from.value in
+    let room : at < length to = omega in
+    let found : known.loop-i.i < length known.args.from.now = at_bound known.args.from.now known.loop-i.i known.element-from.is in
+    (omega only (known.i.is, found), omega only (known.i.is, room, length-set to at x), length-set to at x ∙ inv.2,
+     rw known.i.is (one_more known.args.to.old known.args.from.now to known.args.n known.loop-i.i x room known.element-from.is inv.3),
+     (let sum : at + 1 ≡ known.args.n + known.i.result = omega only (known.i.is) in
+      ap (λ k. drop k (set to at x)) (sym sum) ∙ drop-set_of_lt (at + 1) to at x omega ∙ sym (drop-drop 1 at to) ∙ ap (drop 1) inv.4
+        ∙ drop-drop 1 at known.args.to.old ∙ ap (λ k. drop k known.args.to.old) sum))
+
+pub append-returns-then-n-len-clause-bytes {𝓁} : append-returns-then-n-len-clause-bytes-goal {𝓁}
+append-returns-then-n-len-clause-bytes known =
+    let inv = known.loop-i.invariant in
+    rw known.end-to (cut known.args.to.old known.args.from.now known.loop-i.to known.args.n known.loop-i.i omega inv.3)
+
+pub append-returns-clause-bytes {𝓁} : append-returns-clause-bytes-goal {𝓁}
+append-returns-clause-bytes known =
+    let inv = known.loop-i.invariant in
+    rw known.end-to
+      (uncut known.args.to.old known.args.from.now known.loop-i.to known.args.n known.loop-i.i (omega only (inv.1, inv.2)) omega inv.0 inv.3).1
+
+pub append-returns-clause-all {𝓁} : append-returns-clause-all-goal {𝓁}
+append-returns-clause-all known _ =
+    let inv = known.loop-i.invariant in
+    rw known.end-to
+      (uncut known.args.to.old known.args.from.now known.loop-i.to known.args.n known.loop-i.i (omega only (inv.1, inv.2)) omega inv.0 inv.3).0
+
+pub size_in-lines-init {𝓁} : size_in-lines-init-goal {𝓁}
+size_in-lines-init known = (known.requires, length known.args.text.now, omega, omega, omega)
+
+pub size_in-lines-preserved {𝓁} : size_in-lines-preserved-goal {𝓁}
+size_in-lines-preserved known =
+    let inv = known.lines.invariant in
+    let text = known.args.text.now in
+    let at = known.lines.at in
+    let is : is_row text at ≡ true = sym known.is_row.ensures.value ∙ known.lines-test.is in
+    let one = one_row text at inv.1 is (known.is_row.ensures.inside known.lines-test.is) inv.2 in
+    let piece = part text (row_start text at) (row_end text at) in
+    let to : known.at.result ≡ after text at = known.at.is ∙ ap (λ a. a + 1) known.until.ensures.value in
+    let n : known.n.result ≡ known.lines.n + length piece = known.n.is ∙ ap (λ l. known.lines.n + l) (known.len.ensures.value ∙ ap length known.row.ensures.value) in
+    let long = length-append piece (rows text (after text at) one.0) in
+    (omega only (known.at.is, known.until.ensures.inside), one.0, rw to one.1, rw (to, n) (omega only (row_length text at, inv.3)),
+     rw (to, n) (omega only (long, inv.4, ap length one.3)))
+
+pub size_in-returns {𝓁} : size_in-returns-goal {𝓁}
+size_in-returns known =
+    let inv = known.lines.invariant in
+    let not = no_row known.args.text.now known.lines.at inv.1 (sym known.is_row.ensures.value ∙ known.lines-test.is) in
+    let none : length (rows known.args.text.now known.lines.at inv.1) ≡ 0 = ap length not in
+    omega only (none, inv.4)
+
+pub read_in-lines-init {𝓁} : read_in-lines-init-goal {𝓁}
+read_in-lines-init known = (known.requires, length known.args.text.now, omega, omega, refl, refl)
+
+pub read_in-lines-preserved {𝓁} : read_in-lines-preserved-goal {𝓁}
+read_in-lines-preserved known =
+    let inv = known.lines.invariant in
+    let text = known.args.text.now in
+    let at = known.lines.at in
+    let is : is_row text at ≡ true = sym known.is_row.ensures.value ∙ known.lines-test.is in
+    let one = one_row text at inv.1 is (known.is_row.ensures.inside known.lines-test.is) inv.2 in
+    let piece = part text (row_start text at) (row_end text at) in
+    let rest = rows text (after text at) one.0 in
+    let all = drop known.args.offset (body text known.args.start) in
+    let to : known.at.result ≡ after text at = known.at.is ∙ ap (λ a. a + 1) known.until.ensures.value in
+    let same : known.row-piece.result.now ≡ piece = known.row-piece.ensures.value in
+    let long : known.len.result ≡ length piece = known.len.ensures.value ∙ ap length same in
+    let so_far : take known.lines.done known.lines.out ++ drop known.lines.skip (piece ++ rest) ≡ all =
+          ap (λ l. take known.lines.done known.lines.out ++ drop known.lines.skip l) (sym one.3) ∙ inv.5 in
+    (omega only (known.at.is, known.until.ensures.inside), one.0, rw to one.1,
+     elim known.if-skip-len.branch
+       [ inl way ↦ rw (way.done-is, way.out-is) inv.3
+       | inr way ↦ rw (way.done-is, way.out-is) (way.append-done.ensures.long.1) ],
+     known.if-skip-len.out-keeps_length ∙ inv.4,
+     rw to (elim known.if-skip-len.branch
+       [ inl way ↦
+           let left : way.skip.result ≡ known.lines.skip - length piece =
+                 way.skip.is ∙ ap (λ l. known.lines.skip - l) (way.len-then-skip-len.ensures.value ∙ ap length same) in
+           rw (way.done-is, way.out-is, way.skip-is, left)
+             (skipped piece rest known.lines.out all known.lines.done known.lines.skip (omega only (way.if-skip-len.is, long)) so_far)
+       | inr way ↦
+           let cut_off : way.index.result.now ≡ drop known.lines.skip piece = way.index.ensures.value ∙ ap (drop known.lines.skip) same in
+           rw (way.done-is, way.out-is, way.skip-is)
+             (copied piece rest known.lines.out way.borrow-append.new all known.lines.done known.lines.skip way.append-done.result
+               (omega only (way.if-skip-len.is, long)) so_far
+               (way.append-done.ensures.all omega ∙ ap (λ l. take known.lines.done known.lines.out ++ l) cut_off)) ]))
+
+pub read_in-returns-then-done-len-clause-bytes {𝓁} : read_in-returns-then-done-len-clause-bytes-goal {𝓁}
+read_in-returns-then-done-len-clause-bytes known =
+    let inv = known.lines.invariant in
+    let text = known.args.text.now in
+    let at = known.lines.at in
+    let is : is_row text at ≡ true = sym known.is_row.ensures.value ∙ known.lines-test.is in
+    let one = one_row text at inv.1 is (known.is_row.ensures.inside known.lines-test.is) inv.2 in
+    let piece = part text (row_start text at) (row_end text at) in
+    let rest = rows text (after text at) one.0 in
+    let all = drop known.args.offset (body text known.args.start) in
+    let same : known.row-piece.result.now ≡ piece = known.row-piece.ensures.value in
+    let long : known.len.result ≡ length piece = known.len.ensures.value ∙ ap length same in
+    let so_far : take known.lines.done known.lines.out ++ drop known.lines.skip (piece ++ rest) ≡ all =
+          ap (λ l. take known.lines.done known.lines.out ++ drop known.lines.skip l) (sym one.3) ∙ inv.5 in
+    let cut_off : known.index.result.now ≡ drop known.lines.skip piece = known.index.ensures.value ∙ ap (drop known.lines.skip) same in
+    let new = known.borrow-append.new in
+    let r = known.append-done.result in
+    let full : length (take r new) ≡ length known.lines.out = omega only (length-take r new, known.append-done.ensures.long, known.if-done-len.is,
+          known.len-else-skip-len.ensures.value) in
+    rw known.end-out (filled piece rest known.lines.out new all known.lines.done known.lines.skip r (omega only (known.if-skip-len.is, long)) so_far
+        (known.append-done.ensures.bytes ∙ ap (λ l. take (length known.lines.out) (take known.lines.done known.lines.out ++ l)) cut_off) full
+      ∙ ap (λ n. take n all) inv.4)
+
+pub read_in-returns-clause-bytes {𝓁} : read_in-returns-clause-bytes-goal {𝓁}
+read_in-returns-clause-bytes known =
+    let inv = known.lines.invariant in
+    let rest = rows known.args.text.now known.lines.at inv.1 in
+    let all = drop known.args.offset (body known.args.text.now known.args.start) in
+    let not = no_row known.args.text.now known.lines.at inv.1 (sym known.is_row.ensures.value ∙ known.lines-test.is) in
+    rw known.end-out (ended rest known.lines.out all known.lines.done known.lines.skip inv.3 not inv.5 ∙ ap (λ n. take n all) inv.4)
+
+pub append-returns-clause-fits {𝓁} : append-returns-clause-fits-goal {𝓁}
+append-returns-clause-fits known room =
+    let inv = known.loop-i.invariant in
+    (omega,
+     rw known.end-to
+      (uncut known.args.to.old known.args.from.now known.loop-i.to known.args.n known.loop-i.i (omega only (inv.1, inv.2)) omega inv.0 inv.3).0)
+
+pub entry-returns {𝓁} : entry-returns-goal {𝓁}
+entry-returns known =
+    let n : known.copy-name_len.result ≡ length known.args.name.now = grind in
+    ((refl, known.copy-name_len.ensures.copied ∙ ap (λ n. take n known.args.name.now) n ∙ take-length known.args.name.now), refl, refl, refl)
+
+pub size-returns-in-Some-clause-some {𝓁} : size-returns-in-Some-clause-some-goal {𝓁}
+size-returns-in-Some-clause-some known n is =
+    let same : n ≡ length known.held.result.now = grind in
+    (known.held.result.now, known.held.ensures.value known.args.text.now, same)
+
+pub read-returns-in-Some-clause-some {𝓁} : read-returns-in-Some-clause-some-goal {𝓁}
+read-returns-in-Some-clause-some known n is =
+    let bytes = known.held.result.now in
+    let out = known.args.out.old in
+    let new = known.borrow-copy.new in
+    let same : n ≡ known.copy.result = grind in
+    let from = known.behind.result.now in
+    let tail : from ≡ drop known.args.offset bytes = known.behind.ensures.value in
+    let m : known.copy.result ≡ min (length from) (length out) = known.copy.ensures.value in
+    let cut_off : take (min (length from) (length out)) from ≡ take (length out) from =
+          (let cases : (length from ≤ length out) ⊎ (length out ≤ length from) = omega in
+           elim cases
+             [ inl short ↦ take_of_length-le from {i = min (length from) (length out)} omega ∙ sym (take_of_length-le from {i = length out} short)
+             | inr long ↦ (let is : min (length from) (length out) ≡ length out = omega in ap (λ k. take k from) is) ]) in
+    (bytes, known.held.ensures.value known.args.text.now,
+     rw (known.end-out, same) (known.copy.ensures.copied ∙ ap (λ k. take k from) m ∙ cut_off ∙ ap (take (length out)) tail),
+     rw (known.end-out, same) (omega only (m, known.borrow-copy.length)))
+
+pub place-returns-clause-done {𝓁} : place-returns-clause-done-goal {𝓁}
+place-returns-clause-done known =
+    let e = known.put.ensures.entry in
+    rw (known.end-blocks, known.end-memory)
+      (written known.args.blocks.old known.args.store.old known.args.memory.old known.borrow-put.new known.args.store.new known.borrow-put-3.new
+        known.args.who known.args.name.now known.args.from.now known.args.s e.0 known.requires.fits
+        (e.1, e.2, e.3, e.4, e.5, known.put.ensures.store.0, known.put.ensures.store.1, known.put.ensures.bytes, known.put.ensures.rest))
+
+pub place-returns-clause-elsewhere {𝓁} : place-returns-clause-elsewhere-goal {𝓁}
+place-returns-clause-elsewhere known =
+    let e = known.put.ensures.entry in
+    rw (known.end-blocks, known.end-memory)
+      (elsewhere known.args.blocks.old known.args.store.old known.args.memory.old known.borrow-put.new known.args.store.new known.borrow-put-3.new
+        known.args.who known.args.name.now known.args.from.now known.args.s e.0 known.requires.sound known.requires.fits
+        (e.1, e.2, e.3, e.4, e.5, known.put.ensures.store.0, known.put.ensures.store.1, known.put.ensures.bytes, known.put.ensures.rest))
+
+pub place-returns-clause-sound {𝓁} : place-returns-clause-sound-goal {𝓁}
+place-returns-clause-sound known =
+    let e = known.put.ensures.entry in
+    rw (known.end-blocks, known.end-memory)
+      (sound_after known.args.blocks.old known.args.store.old known.args.memory.old known.borrow-put.new known.args.store.new known.borrow-put-3.new
+        known.args.who known.args.name.now known.args.from.now known.args.s e.0 known.requires.sound known.requires.fits
+        (e.1, e.2, e.3, e.4, e.5, known.put.ensures.store.0, known.put.ensures.store.1, known.put.ensures.bytes, known.put.ensures.rest)
+        known.borrow-put-3.length)

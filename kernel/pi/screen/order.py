@@ -13,7 +13,7 @@ The order is that of NEos's init/kernel_main.c and shell/shell_host.c (boot_stor
      folder), then the others, each group smallest file first.
 
 modules/gfx_demo.nb is not one of NEos's modules/shell and is left out. --list FILE also writes one line a module: its name, its
-group, category, bytes, and whether NEos would let it wait for its first call (the image decides that itself, at its start)."""
+group, category, bytes, and whether NEos lets it wait for its first call (main.c decides the same in the image, at its start)."""
 import os, re, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -42,12 +42,28 @@ def short(name):
     """The start of the file's name on the card, as NEos compares them (8.3, capitals)."""
     return name.upper()
 
+def has_init(h, text):
+    """Whether NEos starts the module: by the function its header names, its `init`, or its only `.._init` without numbers."""
+    if "init" in h: return h["init"] != ""
+    alone = re.findall(r"^export func ([A-Za-z0-9_]+)(?![^\n]*\bparam\b)[^\n]*\n(?![ \t]*param )", text, re.M)
+    return "init" in alone or len([n for n in alone if n.endswith("_init")]) == 1
+
+def waits(name, group, h, ft, size, exports, text):
+    """NEos's app_parkable, app_lazy_at_load and `exports nothing` (shell/shell_host.c), with `disk: 1` in ramload's footer."""
+    if group not in ("pass 1", "pass 2"): return False
+    if exports == 0: return True
+    if ft.get("open", "0") not in ("", "0") or h.get("unload", "").startswith("no"): return False
+    if ft.get("park") == "1": return True
+    if "category" not in h or h["category"] == "service": return False
+    return not (h["category"] in ("system", "device", "input") and has_init(h, text))
+
 def main():
-    mods = {}
+    mods, text_of = {}, {}
     for f in sorted(os.listdir(folder)):
         if not f.endswith(".nb") or f == "gfx_demo.nb": continue
         text = open(os.path.join(folder, f), "rb").read().decode("latin1")
         h = header(text)
+        text_of[h["name"]] = text
         mods[h["name"]] = (f, h, footer(text), len(text), len(re.findall(r"^export func ", text, re.M)))
     ram = mods["ramload"][2]
     order, group = [], {}
@@ -65,7 +81,7 @@ def main():
     rest.sort(key=lambda n: (0 if mods[n][1].get("category") in OPENED else 1, mods[n][3], short(mods[n][0])))
     for name in rest: take(name, "pass 2")
     print("# Every module of NEos that this folder carries, in the order that NEos's exo kernel loads them. Written by order.py: do not")
-    print("# change it by hand. NEos lets many of these wait until they are first called. This image starts them all: see README.md.")
+    print("# change it by hand. As in NEos, most of these wait until they are first called: main.c picks them when it comes to `init`.")
     for name in order: print("module modules/" + mods[name][0])
     print("init")
     print("loop")
@@ -75,9 +91,7 @@ def main():
                 for name in order:
                     f, h, ft, size, exports = mods[name]
                     cat = h.get("category", "-")
-                    has_init = h.get("init", "?") != ""
-                    lazy = (group[name] in ("pass 1", "pass 2") and ft.get("open", "0") in ("", "0") and not h.get("unload", "").startswith("no")
-                            and "category" in h and cat != "service" and not (has_init and cat in ("system", "device", "input")))
+                    lazy = waits(name, group[name], h, ft, size, exports, text_of[name])
                     out.write("%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\n" % (name, group[name], cat, size, exports, "waits" if lazy else "starts",
                                                              ft.get("open", "-"), "stub" if "stub" in ft else "-"))
 

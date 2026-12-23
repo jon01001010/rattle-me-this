@@ -3,8 +3,8 @@
  * footer says (`mmio`, `dma`, `dma_regs`, `fw_tags`).
  *
  *   - What the module may do is decided by the proven crate `hardware` (is_given, write, wait, firmware, area_for, may_move, take,
- *     first), translated to C like the others. This file reads the footer's numbers, asks the crate, and does the read or write that
- *     it allows. NEos's own check is in shell/shell_host.c (hs_mmio_read and the functions after it); the crate is stricter in three
+ *     first), translated to C like the others. The crate `footer` reads the footer's numbers (grants). This file hands them to
+ *     `hardware`, and does the read or write that it allows. NEos's own check is in shell/shell_host.c (hs_mmio_read and the functions after it); the crate is stricter in three
  *     places, which kernel/README.md lists.
  *   - How the kernel uses the module is NEos's: drivers/usb/usb_call.c (one call of the module by name for each poll) and
  *     init/kernel_main.c (usb_getc, mouse_poll: keys and the pointer out of the reports), copied with the kernel's own types taken
@@ -32,49 +32,22 @@ static uint32_t area_len;
 static hardware_Pair pairs[PAIRS];
 static hardware_Span spans[PAIRS];
 
-struct grant { hardware_Range mmio[8]; size_t mmio_n; hardware_Regs regs[4]; size_t regs_n; uint32_t tags[8]; size_t tags_n; int has_dma; uint32_t dma; };
-
-static size_t hex_list(const struct module* m, const char* key, uint32_t* to, size_t max) {
-    char value[128];
-    size_t n = 0;
-    if (footer_get(m, key, value, sizeof value) < 0) return 0;
-    for (const char* p = value; *p && n < max; ) {
-        while (*p == ' ') p++;
-        uint64_t v = 0;
-        const char* start = p;
-        for (;; p++) {
-            int d = *p >= '0' && *p <= '9' ? *p - '0' : *p >= 'a' && *p <= 'f' ? *p - 'a' + 10 : *p >= 'A' && *p <= 'F' ? *p - 'A' + 10 : -1;
-            if (d < 0) break;
-            if (v <= 0xffffffffull) v = v * 16 + (uint64_t)d;
-        }
-        if (p == start) break;
-        to[n++] = v > 0xffffffffull ? 0xffffffffu : (uint32_t)v;
-    }
-    return n;
-}
+/* What the footer gives (footer::grants), as hardware's checks take it. */
+#define MMIO(g) REF(hardware_Range, (g)->f0.a, (g)->f1)
+#define REGS(g) REF(hardware_Regs, (g)->f2.a, (g)->f3)
+#define TAGS(g) REF(u32, (g)->f4.a, (g)->f5)
+#define DMA(g) (g)->f6
 
 /* What the footer gives, kept until any footer changes (dirty_seq counts every change): NEos keeps the numbers too, and looks on
  * every call whether the footer's text is still the same. */
-static void grant_of(size_t who, struct grant* g) {
-    static struct grant kept;
+static const footer_Grant* grant_of(size_t who) {
+    static footer_Grant kept;
     static size_t kept_who;
     static uint32_t kept_seq;
     static int kept_any;
-    if (kept_any && kept_who == who && kept_seq == dirty_seq) { *g = kept; return; }
-    const struct module* m = &mods[who];
-    uint32_t v[16];
-    char value[128];
-    size_t n = hex_list(m, "mmio", v, 16);
-    g->mmio_n = 0;
-    for (size_t i = 0; i + 1 < n; i += 2) g->mmio[g->mmio_n++] = (hardware_Range){v[i], v[i + 1]};
-    n = hex_list(m, "dma_regs", v, 12);
-    g->regs_n = 0;
-    for (size_t i = 0; i + 2 < n; i += 3) g->regs[g->regs_n++] = (hardware_Regs){v[i], v[i + 1], v[i + 2]};
-    g->tags_n = hex_list(m, "fw_tags", g->tags, 8);
-    g->has_dma = footer_get(m, "dma", value, sizeof value) > 0;
-    g->dma = 0;
-    for (const char* p = value; g->has_dma && *p >= '0' && *p <= '9'; p++) if (g->dma < 400000000u) g->dma = g->dma * 10 + (uint32_t)(*p - '0');
-    kept = *g; kept_who = who; kept_seq = dirty_seq; kept_any = 1;
+    if (kept_any && kept_who == who && kept_seq == dirty_seq) return &kept;
+    kept = footer_grant(&mods[who]); kept_who = who; kept_seq = dirty_seq; kept_any = 1;
+    return &kept;
 }
 
 static uint64_t hw_refused;
@@ -97,10 +70,9 @@ uint64_t hw_reads, hw_writes, hw_waits, hw_waited_us, hw_moves;
 /* host_mmio_read(addr): a 32-bit register, if the footer gives it. */
 static int32_t mmio_read(const struct call* c, int op) {
     (void)op;
-    struct grant g;
-    grant_of(c->caller, &g);
+    const footer_Grant* g = grant_of(c->caller);
     uint32_t addr = c->args[0];
-    if (!hardware_is_given(REF(hardware_Range, g.mmio, g.mmio_n), addr)) { refuse(c->caller, "read", addr); return 0; }
+    if (!hardware_is_given(MMIO(g), addr)) { refuse(c->caller, "read", addr); return 0; }
     hw_reads++;
     DMB();
     uint32_t v = REGISTER(addr);
@@ -112,12 +84,11 @@ static int32_t mmio_read(const struct call* c, int op) {
  * in the module's transfer area, and the kernel writes where that is. */
 static int32_t mmio_write(const struct call* c, int op) {
     (void)op;
-    struct grant g;
-    grant_of(c->caller, &g);
+    const footer_Grant* g = grant_of(c->caller);
     uint32_t addr = c->args[0], value = c->args[1];
     int mine = area_owner == (long)c->caller;
     hardware_Area a = {mine ? BUS(area) : 0, mine ? area_len : 0};
-    hardware_Wrote w = hardware_write(REF(hardware_Range, g.mmio, g.mmio_n), REF(hardware_Regs, g.regs, g.regs_n), REF(hardware_Pair, pairs, PAIRS),
+    hardware_Wrote w = hardware_write(MMIO(g), REGS(g), REF(hardware_Pair, pairs, PAIRS),
                                       MUT(hardware_Span, spans, PAIRS), a, c->caller, addr, value);
     if (w.tag != 0) {
         refuse(c->caller, w.u.v1.f0.tag == 0 ? "write" : w.u.v1.f0.tag == 1 ? "transfer address, at write" : "transfer outside its area, at write", addr);
@@ -134,10 +105,9 @@ static int32_t mmio_write(const struct call* c, int op) {
  * and gives register & mask. */
 static int32_t mmio_wait(const struct call* c, int op) {
     (void)op;
-    struct grant g;
-    grant_of(c->caller, &g);
+    const footer_Grant* g = grant_of(c->caller);
     uint32_t addr = c->args[0], mask = c->args[1], v;
-    core_option_Option_of_u32 us = hardware_wait(REF(hardware_Range, g.mmio, g.mmio_n), addr, c->args[2]);
+    core_option_Option_of_u32 us = hardware_wait(MMIO(g), addr, c->args[2]);
     if (us.tag != 1) { refuse(c->caller, "wait", addr); return 0; }
     uint64_t start = count_us(), end = start + us.u.v1.f0;
     for (;;) {
@@ -154,18 +124,16 @@ static int32_t mmio_wait(const struct call* c, int op) {
  * byte N of it. This image has one area, so one driver. */
 static int32_t dma_open(const struct call* c, int op) {
     (void)op;
-    struct grant g;
-    grant_of(c->caller, &g);
+    const footer_Grant* g = grant_of(c->caller);
     uint32_t want = c->args[0];
-    core_option_Option_of_u32 most = {g.has_dma ? 1u : 0u, {{g.dma}}};
-    if (want > DMA_MOST || !hardware_area_for(most, want)) { refuse(c->caller, "transfer area of", want); return -2; }
+    if (want > DMA_MOST || !hardware_area_for(DMA(g), want)) { refuse(c->caller, "transfer area of", want); return -2; }
     if (area_owner >= 0 && area_owner != (long)c->caller) return -1;
     if (area_owner == (long)c->caller && area_len >= want) return 0;
     area_owner = (long)c->caller;
     area_len = want;
     /* The module becomes the owner of the pairs of registers that its footer reaches, and each is set to an empty transfer at the
      * start of its area before the module goes on. */
-    if (!hardware_take(REF(hardware_Range, g.mmio, g.mmio_n), REF(hardware_Pair, pairs, PAIRS), MUT(hardware_Span, spans, PAIRS), c->caller)) {
+    if (!hardware_take(MMIO(g), REF(hardware_Pair, pairs, PAIRS), MUT(hardware_Span, spans, PAIRS), c->caller)) {
         say("[hw] the transfer registers are another module's\n");
         area_owner = -1; area_len = 0;
         return -1;
@@ -201,10 +169,9 @@ static int32_t dma_move(const struct call* c, int put) {
  * did not answer, -2 if refused. */
 static int32_t fw_prop(const struct call* c, int op) {
     (void)op;
-    struct grant g;
-    grant_of(c->caller, &g);
+    const footer_Grant* g = grant_of(c->caller);
     uint32_t tag = c->args[0], words = c->args[2];
-    if (!hardware_firmware(REF(u32, g.tags, g.tags_n), tag, words) || words < 1 || words > 32) { refuse(c->caller, "firmware tag", tag); return -2; }
+    if (!hardware_firmware(TAGS(g), tag, words) || words < 1 || words > 32) { refuse(c->caller, "firmware tag", tag); return -2; }
     static volatile uint32_t __attribute__((aligned(16))) m[40];
     uint8_t req[32 * 4];
     if (mem_get(c->caller, c->args[1], req, words * 4) != 0) return -1;
@@ -271,7 +238,6 @@ static usb_wire_kbd g_k;
 static usb_wire_mouse g_m;
 static int g_seq;
 static int g_view_sent;
-int usb_level;                       /* the level a call of the module runs on: one above whoever asks for a key */
 struct usb_times usb_times[4];
 static const char* const kinds[4] = {"usb_kbd_init", "usb_kbd_poll", "usb_mouse_init", "usb_mouse_poll"};
 
@@ -300,15 +266,13 @@ static long module_function(const char* fn, uint32_t params) {
 /* One call that fills a usb_wire_*: 1 and the module's answer, 0 while the module is not there. The room for the answer is in the
  * module's bridge, where NEos's shell puts it. */
 static int ask(int kind, void* w, uint32_t size, int* rc) {
-    extern whole_Bridge bridges[];
     long f = module_function(kinds[kind], 2);
     memset(w, 0, size);
     if (f < 0) return 0;
-    size_t who = functions[f].f0;
-    uint32_t at = (uint32_t)bridges[who].f0, args[2] = {at, size};
-    if (mem_put(who, at, w, size) != 0) return 0;
+    uint32_t args[2] = {0, size};
+    struct give gives[2] = {{w, w, size}, {0}};
     uint64_t steps = steps_taken, start = count_us();
-    struct ran r = run_function(usb_level, who, numbers[f], args, 2, NULL);
+    struct ran r = run_function(AS_KERNEL, f, args, 2, gives);
     uint64_t took = count_us() - start, did = steps_taken - steps;
     struct usb_times* t = &usb_times[kind];
     t->calls++; t->steps += did; t->us += took;
@@ -318,7 +282,6 @@ static int ask(int kind, void* w, uint32_t size, int* rc) {
         if (t->failed++ < 4) { say("[usb] "); say(kinds[kind]); say(" did not finish: "); say(ran_text(&r)); say("\n"); }
         return 0;
     }
-    if (mem_get(who, at, w, size) != 0) return 0;
     *rc = (int32_t)r.value;
     return 1;
 }
@@ -347,7 +310,7 @@ static int pi_kbd_poll(int* code, int* down, int max) {
 static void pi_kbd_set_leds(int leds) {
     long f = module_function("usb_kbd_leds", 1);
     uint32_t args[1] = {(uint32_t)leds};
-    if (f >= 0) run_function(usb_level, functions[f].f0, numbers[f], args, 1, NULL);
+    if (f >= 0) run_function(AS_KERNEL, f, args, 1, NULL);
 }
 
 /* The screen's size reaches the module once it is there. */
@@ -355,7 +318,7 @@ static void view_send(void) {
     if (g_view_sent) return;
     long f = module_function("usb_mouse_view", 2);
     uint32_t args[2] = {(uint32_t)canvas_width(), (uint32_t)canvas_height()};
-    if (f >= 0 && run_function(usb_level, functions[f].f0, numbers[f], args, 2, NULL).how == RAN_DONE) g_view_sent = 1;
+    if (f >= 0 && run_function(AS_KERNEL, f, args, 2, NULL).how == RAN_DONE) g_view_sent = 1;
 }
 
 static int mouse_ask(int kind) {

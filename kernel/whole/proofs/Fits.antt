@@ -7,7 +7,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.machine.specs use AllFit, AllInside, CanAsk, Fits
 from Rattle.machine.types use Func, Host, Running
 from Rattle.whole.crate.proofs.Lists use at_dropped, splice_drop, splice_low
-from Rattle.whole.specs use Fine, Fit, Wait, part
+from Rattle.whole.specs use Asks, Fine, Fit, Wait, part
 from Rattle.whole.types use Act, Program
 
 pub allfit_same : (fs fs' : List Func) (room room' : ℕ) (cs cs' : List Running) (d d' : ℕ) →
@@ -82,25 +82,54 @@ fit_top progs funcs calls calls' ns nl acts n t t' new fit some at_t is long fin
         ]
     )
 
+-- What one that began above `cb` wrote among the open functions leaves the others fine.
+pub fit_keep : (progs : List Program) (funcs : List Func) (calls calls' : List Running) (ns nl : ℕ) (acts : List Act) (n cb : ℕ)
+    (new : List Running) → Fit progs funcs calls ns nl acts n → cb ≤ length calls → calls' ≡ take cb calls ++ new →
+    length calls' ≡ length calls → ((k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → a.cb + a.cd ≤ cb) →
+    Fit progs funcs calls' ns nl acts n
+fit_keep progs funcs calls calls' ns nl acts n cb new fit inside is long under =
+    ( fit.0
+    , λ k a lt at_k. fine_keep progs funcs calls calls' ns nl cb a (fit.1 k a lt at_k) (under k a lt at_k) inside new is long
+    , fit.2 )
+
+-- One that has just been put in its place asks for nothing, if it was put there so.
+pub not_asking : (acts : List Act) (i : ℕ) (t a : Act) → t.is_asking ≡ false → get_elem? (set acts i t) i ≡ Some a → a.is_asking ≡ true → ⊥
+not_asking acts i t a never at_i asks = elim (at_set acts i i t at_i) [
+      inl p ↦ grind only (ap (λ x. x.is_asking) p.1, never, asks)
+    | inr p ↦ p.0 refl
+    ]
+
 -- Those that waited still wait, if they are as they were.
 pub wait_keep : (progs : List Program) (hosts : List Host) (ns : ℕ) (acts acts' : List Act) (n m : ℕ) →
     Wait progs hosts ns acts n → m ≤ n →
-    ((k : ℕ) (a : Act) → k + 1 < m → get_elem? acts' k ≡ Some a → get_elem? acts k ≡ Some a) → Wait progs hosts ns acts' m
-wait_keep progs hosts ns acts acts' n m wait le same k a p lt at_k at_p = wait k a p (omega only (lt, le)) (same k a lt at_k) at_p
+    ((k : ℕ) (a : Act) → k + 1 < m → get_elem? acts' k ≡ Some a → get_elem? acts k ≡ Some a) →
+    ((a : Act) → 0 < m → get_elem? acts' (m - 1) ≡ Some a → a.is_asking ≡ true → Asks progs hosts ns a) → Wait progs hosts ns acts' m
+wait_keep progs hosts ns acts acts' n m wait le same top =
+    (λ k a lt at_k plain. wait.0 k a (omega only (lt, le)) (same k a lt at_k) plain, top)
+
+-- The newest is gone. The one below it, if its own call has yet to go, asks as it did.
+pub wait_less : (progs : List Program) (hosts : List Host) (ns : ℕ) (acts : List Act) (n m : ℕ) →
+    Wait progs hosts ns acts n → m + 1 ≡ n → Wait progs hosts ns acts m
+wait_less progs hosts ns acts n m wait less =
+    wait_keep progs hosts ns acts acts n m wait (omega only (less)) (λ k a lt at_k. at_k)
+      (λ a some at_top asks. wait.0 (m - 1) a (omega only (some, less)) at_top (inr asks))
 
 -- A call went out: the asker waits too now.
 pub wait_push : (progs : List Program) (hosts : List Host) (ns : ℕ) (acts acts2 : List Act) (n : ℕ) (t1 c : Act) →
-    Wait progs hosts ns acts n → 0 < n → n < length acts → acts2 ≡ set (set acts (n - 1) t1) n c →
-    ((q : Program) → get_elem? progs t1.who ≡ Some q → CanAsk (part hosts q.hosts_at q.hosts_len) t1.h t1.sp (ns - t1.sb)) →
+    Wait progs hosts ns acts n → 0 < n → n < length acts → acts2 ≡ set (set acts (n - 1) t1) n c → c.is_asking ≡ false →
+    ((t1.is_service ≡ false) ⊎ (t1.is_asking ≡ true) → Asks progs hosts ns t1) →
     Wait progs hosts ns acts2 (n + 1)
-wait_push progs hosts ns acts acts2 n t1 c wait some room is2 can k a q lt at_k at_q =
+wait_push progs hosts ns acts acts2 n t1 c wait some room is2 quiet can =
     let acts1 = set acts (n - 1) t1 in
-    let a1 : get_elem? acts1 k ≡ Some a = sym (at_set_other acts1 n k c (omega only (lt))) ∙ ap (λ l. get_elem? l k) (sym is2) ∙ at_k in
-    let cases : (k + 1 < n) ⊎ (k ≡ n - 1) = omega only (lt, some) in
-    elim cases [
-        inl low ↦ wait k a q low (sym (at_set_other acts (n - 1) k t1 (omega only (low))) ∙ a1) at_q
-      | inr high ↦
-          let ea : a ≡ t1 = grind only (subst (λ x. get_elem? acts1 x ≡ Some a) high a1, at_set_same acts (n - 1) t1 (omega only (some, room))) in
-          subst (λ x. CanAsk (part hosts q.hosts_at q.hosts_len) x.h x.sp (ns - x.sb)) (sym ea)
-            (can q (subst (λ x. get_elem? progs x.who ≡ Some q) ea at_q))
-      ]
+    ( λ k a lt at_k plain.
+        let a1 : get_elem? acts1 k ≡ Some a = sym (at_set_other acts1 n k c (omega only (lt))) ∙ ap (λ l. get_elem? l k) (sym is2) ∙ at_k in
+        let cases : (k + 1 < n) ⊎ (k ≡ n - 1) = omega only (lt, some) in
+        elim cases [
+            inl low ↦ wait.0 k a low (sym (at_set_other acts (n - 1) k t1 (omega only (low))) ∙ a1) plain
+          | inr high ↦
+              let ea : a ≡ t1 = grind only (subst (λ x. get_elem? acts1 x ≡ Some a) high a1, at_set_same acts (n - 1) t1 (omega only (some, room))) in
+              subst (λ x. Asks progs hosts ns x) (sym ea) (can (subst (λ x. (x.is_service ≡ false) ⊎ (x.is_asking ≡ true)) ea plain))
+          ]
+    , λ a more at_n asks.
+        let same : n + 1 - 1 ≡ n = omega only in
+        absurd (not_asking acts1 n c a quiet (subst (λ x. get_elem? (set acts1 n c) x ≡ Some a) same (ap (λ l. get_elem? l (n + 1 - 1)) (sym is2) ∙ at_n)) asks) )

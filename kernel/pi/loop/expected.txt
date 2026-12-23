@@ -22,4 +22,40 @@ the same, with B's bridge full of the first call's bytes: Done 4294967295, at mo
 B hands A's text on to A: Done 105, at most 3 activations, 0 left and 0 calls open, 5 turns
 A's bridge begins with 105
 A hands B a text again, after all that: Done 177, at most 2 activations, 0 left and 0 calls open, 3 turns
+B, with A's text, asks the native module, which hands B a text: asks native function 14 with 1
+B, with A's text, asks the native module, which hands B a text: the native module gets 201
+B, with A's text, asks the native module, which hands B a text: Done 201072, at most 4 activations, 0 left and 0 calls open, 6 turns
+B's bridge has 72 and 105, and above that 79 and 122
+the native module hands B room to write in: asks native function 14 with 2
+the native module hands B room to write in: the native module gets nothing, with 2 open
+the native module hands B room to write in: the room has 1, 2, 3, 4
+the native module hands B room to write in: Done 9999072, at most 4 activations, 0 left and 0 calls open, 6 turns
+the native module calls in, and that divides by 0: asks native function 14 with 3
+the native module calls in, and that divides by 0: the native module gets Failed ByZero, with 2 open
+the native module calls in, and that divides by 0: Done 9999072, at most 4 activations, 0 left and 0 calls open, 6 turns
+the native module calls A in B's name: asks native function 14 with 4
+the native module calls A in B's name: the native module gets 42
+the native module calls A in B's name: Done 42072, at most 4 activations, 0 left and 0 calls open, 6 turns
+the native module calls in, and that calls without end: asks native function 14 with 6
+the native module calls in, and that calls without end: the native module gets Barred TooDeep, with 2 open
+the native module calls in, and that calls without end: Done 9999072, at most 33 activations, 0 left and 0 calls open, 35 turns
+the native module hands B more than there is room for: asks native function 14 with 7
+the native module hands B more than there is room for: the native module gets Full, with 2 open
+the native module hands B more than there is room for: Done 9999072, at most 3 activations, 0 left and 0 calls open, 5 turns
+the native module calls in the name of a module that isn't native: asks native function 14 with 8
+the native module calls in the name of a module that isn't native: the native module gets Bad, with 2 open
+the native module calls in the name of a module that isn't native: Done 9999072, at most 3 activations, 0 left and 0 calls open, 5 turns
+A calls D twice, which waits, and may make two calls a second: module 4 wakes, with 0 open and 0 counted for A
+A calls D twice, which waits, and may make two calls a second: the native module gets nothing, with 0 open
+A calls D twice, which waits, and may make two calls a second: Done 26, at most 2 activations, 0 left and 0 calls open, 7 turns
+D has 3 at 16
+the native module calls D, which waits again: asks native function 14 with 5
+the native module calls D, which waits again: module 4 wakes, with 2 open and 3 counted for A
+the native module calls D, which waits again: the native module gets nothing, with 2 open
+the native module calls D, which waits again: the native module gets 46
+the native module calls D, which waits again: Done 46072, at most 4 activations, 0 left and 0 calls open, 7 turns
+D has 6 at 16
+after 12 steps: 4 activations, 3 calls open, B's bridge in use up to 16390
+given up: 0 activations, 0 calls open, B's bridge in use up to 16384
+A hands B a text, after that: Done 177, at most 2 activations, 0 left and 0 calls open, 3 turns
 and then nothing runs

@@ -1,0 +1,109 @@
+from RattleGenerated.Prelude use ThisTarget
+mod specs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min, take, true,
+    ℕ, ⊤, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌↔◌
+from native.List use get_elem?, get_or, set
+pub from Rattle.footer.specs use byte, line, line_end, part, trimmed
+from Rattle.blocks.types use Block, Spot, Store
+
+-- A BLOCK IN A MODULE'S TEXT
+--
+--     // data NAME
+--     //| its first line
+--     //| its second line
+
+-- `// data `
+abbrev pub marker : List ℕ
+marker = [ 47, 47, 32, 100, 97, 116, 97, 32 ]
+
+-- The line that begins at `at` is `// data NAME`, with nothing but blanks behind the name, and it isn't the end of the text.
+abbrev pub Marks : List ℕ → ℕ → List ℕ → Type 0
+Marks text at name = (at + 8 + length name < length text) × (at + 8 + length name ≤ line_end text at)
+    × (part text at (at + 8) ≡ marker) × (part text (at + 8) (at + 8 + length name) ≡ name)
+    × (trimmed text (at + 8 + length name) (line_end text at - (at + 8 + length name)) ≡ 0)
+
+-- The block's text begins at `start`: behind the first line of the text that marks it.
+abbrev pub Marked : List ℕ → List ℕ → ℕ → Type 0
+Marked text name start = (n : ℕ) × Marks text (line text 0 n) name × (start ≡ line text 0 (suc n)) × ((m : ℕ) → m < n → ¬ Marks text (line text 0 m) name)
+
+abbrev pub Unmarked : List ℕ → List ℕ → Type 0
+Unmarked text name = (n : ℕ) → ¬ Marks text (line text 0 n) name
+
+-- A line of a block begins with `//|`.
+abbrev pub is_row : List ℕ → ℕ → Bool
+is_row text at = eqb (byte text at) 47 && (eqb (byte text (at + 1)) 47 && eqb (byte text (at + 2)) 124)
+
+-- Its text begins behind that, and behind one blank if there is one.
+abbrev pub row_start : List ℕ → ℕ → ℕ
+row_start text at = cond (eqb (byte text (at + 3)) 32) (at + 4) (at + 3)
+
+-- The next line.
+abbrev pub after : List ℕ → ℕ → ℕ
+after text at = line_end text at + 1
+
+-- It ends with its newline if one more line of the block follows.
+abbrev pub row_end : List ℕ → ℕ → ℕ
+row_end text at = cond (is_row text (after text at)) (after text at) (line_end text at)
+
+-- The text of the block's lines from `at` on, of at most `n` of them.
+abbrev pub rows : List ℕ → ℕ → ℕ → List ℕ
+rows text at zero = []
+rows text at (suc n) = cond (is_row text at) (part text (row_start text at) (row_end text at) ++ rows text (after text at) n) []
+
+-- WHAT THE BLOCK HOLDS THAT BEGINS AT `at`: its lines, with a newline between them.
+abbrev pub body : List ℕ → ℕ → List ℕ
+body text at = rows text at (length text)
+
+-- WHAT WAS WRITTEN WHILE THE KERNEL RUNS
+
+-- The entry is for the block `name` of module `who`.
+abbrev pub Named : Block → ℕ → List ℕ → Type 0
+Named b who name = (b.owner ≡ who) × (take b.name_len b.name ≡ name)
+
+-- Entry `i` of the first `n` is the first one for that block.
+abbrev pub Entered : List Block → ℕ → ℕ → List ℕ → ℕ → Block → Type 0
+Entered blocks n who name i b = (i < n) × (get_elem? blocks i ≡ Some b) × Named b who name
+    × ((j : ℕ) (c : Block) → j < i → get_elem? blocks j ≡ Some c → ¬ Named c who name)
+
+abbrev pub Missing : List Block → ℕ → ℕ → List ℕ → Type 0
+Missing blocks n who name = (j : ℕ) (c : Block) → j < n → get_elem? blocks j ≡ Some c → ¬ Named c who name
+
+-- No two blocks share memory, and all lie in the part that is given out.
+abbrev pub Apart : ℕ → ℕ → Block → Type 0
+Apart at room c = (c.at + c.room ≤ at) ⊎ (at + room ≤ c.at)
+
+abbrev pub Sound : List Block → Store → ℕ → Type 0
+Sound blocks store size = (store.blocks ≤ length blocks) × (store.used ≤ size)
+    × ((i : ℕ) (b : Block) → i < store.blocks → get_elem? blocks i ≡ Some b → (b.len ≤ b.room) × (b.at + b.room ≤ store.used))
+    × ((i j : ℕ) (b c : Block) → i < store.blocks → j < store.blocks → i ≢ j → get_elem? blocks i ≡ Some b → get_elem? blocks j ≡ Some c →
+        Apart b.at b.room c)
+
+-- THE BYTES OF A MODULE'S BLOCK: what was written for this module and this name, or else the block in its own text.
+abbrev pub Holds : List ℕ → List Block → ℕ → List ℕ → ℕ → List ℕ → List ℕ → Type 0
+Holds text blocks n memory who name bytes =
+    ((i : ℕ) × (b : Block) × Entered blocks n who name i b × (bytes ≡ part memory b.at (b.at + b.len)))
+    ⊎ (Missing blocks n who name × ((start : ℕ) × Marked text name start × (bytes ≡ body text start)))
+
+abbrev pub HoldsNone : List ℕ → List Block → ℕ → ℕ → List ℕ → Type 0
+HoldsNone text blocks n who name = Missing blocks n who name × Unmarked text name
+
+-- Every other block stays, of this module and of all others.
+abbrev pub Elsewhere : List Block → ℕ → List ℕ → List Block → ℕ → List ℕ → ℕ → List ℕ → Type 0
+Elsewhere blocks n memory blocks' n' memory' who name = (text : List ℕ) (w : ℕ) (k : List ℕ) → (w ≢ who) ⊎ (k ≢ name) →
+    ((bytes : List ℕ) → Holds text blocks n memory w k bytes ↔ Holds text blocks' n' memory' w k bytes)
+    × (HoldsNone text blocks n w k ↔ HoldsNone text blocks' n' w k)
+
+-- A place for `need` bytes of that block: over its entry or in the next free one, with memory that no other block has.
+abbrev pub Fits : List Block → Store → ℕ → ℕ → List ℕ → ℕ → Spot → Type 0
+Fits blocks store size who name need s = (need ≤ s.room) × (s.at + s.room ≤ s.used) × (store.used ≤ s.used) × (s.used ≤ size) × (s.entry < length blocks)
+    × ((((b : Block) × Entered blocks store.blocks who name s.entry b) × (s.blocks ≡ store.blocks))
+      ⊎ (Missing blocks store.blocks who name × (s.entry ≡ store.blocks) × (s.blocks ≡ store.blocks + 1)))
+    × ((j : ℕ) (c : Block) → j < store.blocks → j ≢ s.entry → get_elem? blocks j ≡ Some c → Apart s.at s.room c)
+
+-- Why there is no place: a new block, and no entry left, or not enough memory that isn't given out. Memory is given out by the kilobyte.
+abbrev pub NoRoom : List Block → Store → ℕ → ℕ → List ℕ → ℕ → Type 0
+NoRoom blocks store size who name need =
+    (Missing blocks store.blocks who name × (length blocks ≤ store.blocks)) ⊎ (size < store.used + need + 1024)

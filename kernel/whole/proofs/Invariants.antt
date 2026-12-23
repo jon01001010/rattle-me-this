@@ -1,15 +1,35 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, Some, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from RattleGenerated.Prelude use List, Some, false, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
 from native.List use get_elem?
-from Rattle.whole.crate.given use drive-given, is_running-given, rest-given, stop-given
+from Rattle.whole.crate.given use drive-given, is_running-given, fall-given, give_up-given, lay-given, rest-given
 from Rattle.whole.specs use AllSound, Carrying, Good, Kinded, Pools, Tables
 
-abbrev pub stop {𝓁} : stop-given {𝓁, _}
-stop = record {
+abbrev pub give_up {𝓁} : give_up-given {𝓁, _}
+give_up = record {
   loop-depth = λ now. (now.n.old ≡ 0) × (now.depth.old ≤ length now.path.now);
   loop-depth-measure = λ now. now.depth;
+}
+
+abbrev pub fall {𝓁} : fall-given {𝓁, _}
+fall = record {
+  down = λ now. (0 < now.n.old) × (now.n.old ≤ length now.acts.now) × (now.depth.old + 1 ≡ now.n.old)
+    × (now.depth.old ≤ length now.path.now) × (now.n.old ≤ now.args.n.old) × (length now.used.old ≡ length now.args.used.old)
+    × ((progs : _) (funcs : _) (hosts : _) (names : _) (places : _) (functions : _) (numbers : _) (calls : _) (ns nl : ℕ) →
+        Good progs funcs hosts names places functions numbers calls ns nl now.acts.now now.args.n.old now.path.now now.args.depth.old →
+        Good progs funcs hosts names places functions numbers calls ns nl now.acts.now now.n.old now.path.now now.depth.old)
+    × ((pieces : _) (jobs : _) → Carrying now.acts.now now.args.n.old pieces jobs now.bridges.now now.args.used.old →
+        Carrying now.acts.now now.n.old pieces jobs now.bridges.now now.used.old);
+  down-measure = λ now. now.n;
+}
+
+abbrev pub lay {𝓁} : lay-given {𝓁, _}
+lay = record {
+  loop-i = λ now. (now.i ≤ length now.args-2.now) × (length now.stack.old ≡ length now.args.stack.old)
+    × ((k v : ℕ) → k < now.i → get_elem? now.args-2.now k ≡ Some v → get_elem? now.is_text.now k ≡ Some false →
+        get_elem? now.stack.old k ≡ Some v);
+  loop-i-measure = λ now. length now.args-2 - now.i;
 }
 
 abbrev pub rest {𝓁} : rest-given {𝓁, _}

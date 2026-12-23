@@ -1,0 +1,100 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, set
+from Rattle.footer.specs use Comment, Says, blanks as blanks_of, groups as groups_of, key_of, line as line_of, ranges as ranges_of, tens, trimmed as trimmed_of, until as until_of, words
+from Rattle.footer.types use Entry
+from Rattle.footer.crate.given use after_blanks-given, copy-given, decimal-given, find-given, groups-given, hex-given, nth-given, mine-given, ranges-given, same-given, trimmed-given, until-given, word-given
+
+abbrev pub until {𝓁} : until-given {𝓁, _}
+until = record {
+  loop-i = λ now. (now.i ≤ length now.text.now)
+      × (now.at + until_of now.c (drop now.at now.text.now) ≡ now.i + until_of now.c (drop now.i now.text.now));
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub after_blanks {𝓁} : after_blanks-given {𝓁, _}
+after_blanks = record {
+  loop-i = λ now. (now.i ≤ length now.text.now) × (now.at + blanks_of (drop now.at now.text.now) ≡ now.i + blanks_of (drop now.i now.text.now));
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub trimmed {𝓁} : trimmed-given {𝓁, _}
+trimmed = record {
+  loop-i = λ now. (now.at ≤ now.i) × (now.i ≤ now.end)
+      × (trimmed_of now.text.now now.at (now.end - now.at) ≡ trimmed_of now.text.now now.at (now.i - now.at));
+  loop-i-measure = λ now. now.i - now.at;
+}
+
+abbrev pub same {𝓁} : same-given {𝓁, _}
+same = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (take now.i now.a.now ≡ take now.i now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub find {𝓁} : find-given {𝓁, _}
+find = record {
+  lines = λ now. (now.at ≤ length now.text.now + 1) × (n : ℕ) × (now.at ≡ line_of now.text.now now.from n)
+      × ((m : ℕ) → m < n → Comment now.text.now (line_of now.text.now now.from m) × (¬ Says now.text.now (line_of now.text.now now.from m) now.key.now));
+  lines-measure = λ now. length now.text + 1 - now.at;
+}
+
+abbrev pub copy {𝓁} : copy-given {𝓁, _}
+copy = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ min (length now.from.now) (length now.args.to.old)) × (length now.to.old ≡ length now.args.to.old)
+      × (take now.i now.to.old ≡ take now.i now.from.now) × (drop now.i now.to.old ≡ drop now.i now.args.to.old);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub mine {𝓁} : mine-given {𝓁, _}
+mine = record {
+  loop-j = λ now. (j : ℕ) (e : Entry) → j < now.j → get_elem? now.sets.now (now.who * 96 + j) ≡ Some e → key_of e ≢ now.key.now;
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub nth {𝓁} : nth-given {𝓁, _}
+nth = record {
+  lines = λ now. (now.at ≤ length now.text.now + 1) × (now.seen ≤ now.index) × (length now.out.old ≡ length now.args.out.old)
+      × (n : ℕ) × (now.at ≡ line_of now.text.now now.first n) × ((m : ℕ) → m < n → Comment now.text.now (line_of now.text.now now.first m));
+  lines-measure = λ now. length now.text + 1 - now.at;
+  own = λ now. (now.seen ≤ now.index) × (length now.out.old ≡ length now.args.out.old);
+  own-measure = λ now. now.n - now.j;
+}
+
+abbrev pub word {𝓁} : word-given {𝓁, _}
+word = record {
+  loop-i = λ now. (now.i ≤ length now.value.now) × (words (Some now.v) (drop now.i now.value.now) ≡ words (Some now.first) (drop now.at now.value.now));
+  loop-i-measure = λ now. length now.value - now.i;
+}
+
+abbrev pub hex {𝓁} : hex-given {𝓁, _}
+hex = record {
+  loop-n = λ now. (now.i ≤ length now.value.now) × (now.n ≤ length now.out.old) × (length now.out.old ≡ length now.args.out.old)
+      × (take now.n now.out.old ++ words None (drop now.i now.value.now) ≡ words None now.value.now);
+  loop-n-measure = λ now. length now.out - now.n;
+}
+
+abbrev pub decimal {𝓁} : decimal-given {𝓁, _}
+decimal = record {
+  loop-i = λ now. tens now.v (drop now.i now.value.now) ≡ tens 0 now.value.now;
+  loop-i-measure = λ now. length now.value - now.i;
+}
+
+abbrev pub ranges {𝓁} : ranges-given {𝓁, _}
+ranges = record {
+  loop-n = λ now. (now.i ≤ length now.numbers.now) × (now.n ≤ length now.out.old) × (length now.out.old ≡ length now.args.out.old)
+      × (take now.n now.out.old ++ ranges_of (drop now.i now.numbers.now) ≡ ranges_of now.numbers.now);
+  loop-n-measure = λ now. length now.out - now.n;
+}
+
+abbrev pub groups {𝓁} : groups-given {𝓁, _}
+groups = record {
+  loop-n = λ now. (now.i ≤ length now.numbers.now) × (now.n ≤ length now.out.old) × (length now.out.old ≡ length now.args.out.old)
+      × (take now.n now.out.old ++ groups_of (drop now.i now.numbers.now) ≡ groups_of now.numbers.now);
+  loop-n-measure = λ now. length now.out - now.n;
+}

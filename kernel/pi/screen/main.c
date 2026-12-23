@@ -12,7 +12,7 @@ static int is_blank(uint8_t c) { return c == ' ' || c == '\t' || c == '\r'; }
 /* Calls the function that has the name, as a line of the script asks: `call NAME [NUMBER | "TEXT" | W | H]...`. */
 static void call_line(const uint8_t* at, const uint8_t* end) {
     static char texts[8][128];
-    const char* text_at[8] = {0};
+    struct give gives[8] = {{0}};
     uint32_t args[8];
     size_t n = 0;
     const uint8_t* name = at;
@@ -27,7 +27,7 @@ static void call_line(const uint8_t* at, const uint8_t* end) {
             while (at < end && *at != '"' && k < 127) texts[n][k++] = (char)*at++;
             texts[n][k] = 0;
             if (at < end) at++;
-            text_at[n] = texts[n];
+            gives[n] = (struct give){texts[n], NULL, k + 1};
             args[n++] = 0;
         } else if (*at == 'W') { args[n++] = (uint32_t)canvas_width(); at++; }
         else if (*at == 'H') { args[n++] = (uint32_t)canvas_height(); at++; }
@@ -45,7 +45,7 @@ static void call_line(const uint8_t* at, const uint8_t* end) {
     if (f < 0 || functions[f].f0 == 0) { say("no carried module has it\n"); return; }
     if (shapes[f].f0 != n) { say("it takes "); say_number(shapes[f].f0); say(" numbers, and the script gives "); say_number(n); say("\n"); return; }
     uint64_t steps = steps_taken, calls = service_calls, start = milliseconds();
-    struct ran ran = run_function(0, functions[f].f0, numbers[f], args, n, text_at);
+    struct ran ran = run_function(AS_KERNEL, f, args, n, gives);
     canvas_show();
     switch (ran.how) {
     case RAN_DONE: say("done"); if (ran.has_value) { say(" "); say_signed((int32_t)ran.value); } break;
@@ -55,10 +55,57 @@ static void call_line(const uint8_t* at, const uint8_t* end) {
     say_number(milliseconds() - start); say(" ms\n");
 }
 
+extern registry_Module modules[];
+
+/* Whether a word is in a list of words with blanks between them. */
+static int has_word(const char* list, const char* word, size_t len) {
+    while (*list) {
+        const char* at = list;
+        while (*list && *list != ' ') list++;
+        if ((size_t)(list - at) == len && memcmp(at, word, len) == 0) return 1;
+        while (*list == ' ') list++;
+    }
+    return 0;
+}
+
+/* Whether NEos would let a module wait for its first call (shell/shell_host.c: app_parkable, app_lazy_at_load, and a module that
+ * exports nothing). It would not if it was among the first that it loads, if it is open, a service, says `unload: no` or no
+ * category, or is one of the system's own parts and has an init. */
+static int may_wait(size_t who, const char* first, const char* loader) {
+    const struct module* m = &mods[who];
+    char v[128], category[24];
+    if ((m->name_len == 7 && memcmp(m->name, "storage", 7) == 0) || has_word(first, m->name, m->name_len) || has_word(loader, m->name, m->name_len))
+        return 0;
+    int exports = 0;
+    extern uint64_t offers_n;
+    for (size_t i = 0; i < offers_n && !exports; i++) exports = functions[i].f0 == who;
+    if (!exports) return 1;
+    if (footer_get(m, "open", v, sizeof v) > 0 && v[0] != '0') return 0;
+    if (header_get(m, "unload", v, sizeof v) >= 2 && v[0] == 'n' && v[1] == 'o') return 0;
+    if (footer_get(m, "park", v, sizeof v) > 0 && v[0] == '1') return 1;
+    if (header_get(m, "category", category, sizeof category) <= 0 || strcmp(category, "service") == 0) return 0;
+    if (init_function(who) >= 0 && (strcmp(category, "system") == 0 || strcmp(category, "device") == 0 || strcmp(category, "input") == 0)) return 0;
+    return 1;
+}
+
+/* With `disk: 1` in ramload's footer, NEos starts few modules, and lets the others wait. */
+static void park_all(void) {
+    char v[8], first[128] = "", loader[128] = "i64 f64 checker";
+    long ram = module_named("ramload", 7);
+    if (ram < 0 || footer_get(&mods[ram], "disk", v, sizeof v) <= 0 || v[0] != '1') return;
+    footer_get(&mods[ram], "first", first, sizeof first);
+    footer_get(&mods[ram], "loader", loader, sizeof loader);
+    size_t waits = 0;
+    for (size_t who = 1; who < mods_n; who++)
+        if (may_wait(who, first, loader)) { modules[who].f1.tag = WAITS; waits++; }
+    say("init: "); say_number(waits); say(" modules wait for their first call, "); say_number(mods_n - 1 - waits); say(" start\n");
+}
+
 /* Starts the modules as NEos's shell_init_modules does, in the order they were loaded: the module that has register_module is told
  * each module's name (it hands out the shared footer defaults), then the module's own init runs: the one its header names
  * (`// init:`, and an empty one means none), else its `init`, else its only function without numbers whose name ends in `_init`. */
 static void init_all(void) {
+    park_all();
     long reg = function_named(name_id((const uint8_t*)"register_module", 15, 0));
     uint64_t start = milliseconds(), steps = steps_taken;
     size_t ran = 0;
@@ -68,21 +115,22 @@ static void init_all(void) {
         size_t len = m->name_len < 63 ? m->name_len : 63;
         memcpy(name, m->name, len); name[len] = 0;
         if (reg >= 0 && functions[reg].f0 != 0) {
-            const char* texts[1] = {name};
+            struct give gives[1] = {{name, NULL, len + 1}};
             uint32_t args[1] = {0};
-            struct ran r = run_function(0, functions[reg].f0, numbers[reg], args, 1, texts);
+            struct ran r = run_function(AS_KERNEL, reg, args, 1, gives);
             if (r.how != RAN_DONE) { say("init: register_module did not finish for "); say(name); say("\n"); }
         }
+        if (modules[who].f1.tag == WAITS) continue;
         long f = init_function(who);
         if (f < 0) continue;
         size_t l;
         const char* n = name_text(functions[f].f1, &l);
-        uint64_t before = milliseconds(), taken = steps_taken;
-        struct ran r = run_function(0, who, numbers[f], NULL, 0, NULL);
+        uint64_t before = milliseconds(), taken = steps_taken, turns = turns_taken;
+        struct ran r = run_function(AS_KERNEL, f, NULL, 0, NULL);
         ran++;
         if (milliseconds() - before >= 500) {
             say("init: "); say_bytes((const uint8_t*)n, l); say(" took "); say_number(milliseconds() - before); say(" ms, ");
-            say_number(steps_taken - taken); say(" steps\n");
+            say_number(steps_taken - taken); say(" steps, "); say_number(turns_taken - turns); say(" turns\n");
         }
         if (r.how != RAN_DONE) {
             say("init: "); say_bytes((const uint8_t*)n, l); say(" did not finish: ");
@@ -90,7 +138,8 @@ static void init_all(void) {
         }
     }
     say("init: "); say_number(ran); say(" modules' inits ran, "); say_number(steps_taken - steps); say(" steps, ");
-    say_number(milliseconds() - start); say(" ms\n");
+    say_number(milliseconds() - start); say(" ms, ");
+    say_number(woken_n); say(" waiting modules woke on the way\n");
 }
 
 static void hex8(uint32_t value) {
@@ -144,6 +193,7 @@ void kernel_main(void) {
         else { say("script: not understood: "); say_bytes(line, len); say("\n"); }
     }
     canvas_show();
+    say("waiting modules that a call woke: "); say_number(woken_n); say("\n");
     services_report();
     usb_report();
     say("in all: "); say_number(steps_taken); say(" steps of modules, "); say_number(turns_taken); say(" turns of the loop, ");

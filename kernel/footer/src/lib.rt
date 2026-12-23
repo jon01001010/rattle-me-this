@@ -1,0 +1,712 @@
+//! What a module's footer says, and which hardware it gives the module.
+//!
+//! A module is a text. At its end stands a footer: lines `// KEY: VALUE` behind a line `// cas10:`. Modules may read and set any key of
+//! any module while the kernel runs, as in NEos. A value that is set is kept in a table here, over what the text says. The texts are
+//! outside data, and the values of `mmio`, `dma_regs`, `fw_tags` and `dma` decide which registers and how much memory a driver module
+//! gets. So the contracts say what a value is:
+//!
+//! - What `current`, `read` and `grants` answer for a module and a key was set for that module and that key, or stands in that module's
+//!   own footer (`Has`), and never comes from another module or another key.
+//! - `change` and `give_default` change the value of that module and that key, and no other (`Elsewhere`).
+//! - A default never replaces a value that the module has, or that a module set (`give_default`, `kept`).
+//! - The ranges of registers that `grants` gives are the ones that the footer writes, each of them and no others (`Granted`).
+//!
+//! The caller's part, which nothing here checks: `text` is the text of module `who`, and `foot` is where its last `// cas10:` line begins.
+//! The table is given back as it was left.
+
+#![targets("x86_64-linux")]
+
+use hardware::{Range, Regs};
+
+ghost { from native.List use get_elem?, set };
+
+/// The most bytes of a key, and one more.
+pub const KEY: usize = 24;
+
+/// The most bytes of a value.
+pub const VALUE: usize = 104;
+/// The most keys that can be set for one module. In NEos a footer has at most 96 keys.
+pub const ROOM: usize = 96;
+
+/// A value that was set while the kernel runs. The table of these has `ROOM` places for each module, one module after the other.
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub key: [u8; 24],
+    pub key_len: usize,
+    pub value: [u8; 104],
+    pub value_len: usize,
+    /// It came as a shared default, and nobody chose it.
+    pub is_default: bool,
+}
+
+/// The place of a text in a longer one: from `start` up to, and not with, `end`.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// What came of setting a value.
+#[derive(Clone, Copy)]
+pub enum Did {
+    /// The footer has the value now.
+    Done,
+    /// It had it before, or a default had to stay away. Nothing changed.
+    Nothing,
+    /// The key or the value is too long. Nothing changed.
+    TooLong,
+    /// The module has as many keys as it can have. Nothing changed.
+    Full,
+}
+
+/// The byte at `i`, or 0 past the end.
+#[total]
+pub fn byte(text: &[u8], i: usize) -> u8
+    ensures { result ≡ specs.byte text.now i }
+{
+    if i < text.len() { text[i] } else { 0 }
+}
+
+/// The first `c` from `at` on, or the end of the line.
+#[total]
+pub fn until(text: &[u8], c: u8, at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ at + specs.until c (drop at text.now) }
+    ensures inside { result ≤ length text.now }
+{
+    let mut i = at;
+    while i < text.len() {
+        if text[i] == c || text[i] == 10 {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// The first byte from `at` on that isn't a blank.
+#[total]
+fn after_blanks(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ at + specs.blanks (drop at text.now) }
+    ensures inside { result ≤ length text.now }
+{
+    let mut i = at;
+    while i < text.len() {
+        if text[i] != 32 {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// The end of the bytes from `at` to `end` without the blanks and carriage returns at their end.
+#[total]
+pub fn trimmed(text: &[u8], at: usize, end: usize) -> usize
+    requires { (at ≤ end) × (end ≤ length text.now) }
+    ensures { result ≡ at + specs.trimmed text.now at (end - at) }
+    ensures inside { result ≤ end }
+{
+    let mut i = end;
+    while i > at {
+        if text[i - 1] != 32 && text[i - 1] != 13 {
+            return i;
+        }
+        i -= 1;
+    }
+    i
+}
+
+/// Whether the two are the same bytes.
+#[total]
+pub fn same(a: &[u8], b: &[u8]) -> bool
+    ensures yes { result ≡ true → a.now ≡ b.now }
+    ensures no { result ≡ false → a.now ≢ b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether the line that begins at `at` begins with `//`.
+#[total]
+fn is_comment(text: &[u8], at: usize) -> bool
+    requires { at ≤ length text.now + 1 }
+    ensures yes { result ≡ true → specs.Comment text.now at × (at + 2 ≤ length text.now) }
+    ensures no { result ≡ false → ¬ specs.Comment text.now at }
+{
+    byte(text, at) == 47 && byte(text, at + 1) == 47
+}
+
+/// The key that the comment line that begins at `at` says, if it is a `// KEY: ..` line. It ends at the colon.
+#[total]
+fn key_in(text: &[u8], at: usize) -> Option<Place>
+    requires { at + 2 ≤ length text.now }
+    ensures yes {
+        (place : types.Place) → result ≡ Some place → specs.Says text.now at (specs.part text.now place.start place.end)
+            × (place.end ≡ specs.colon_at text.now at)
+    }
+    ensures inside { (place : types.Place) → result ≡ Some place → (place.start ≤ place.end) × (place.end < length text.now) }
+    ensures no { result ≡ None → (key : _) → ¬ specs.Says text.now at key }
+{
+    let start = after_blanks(text, at + 2);
+    let colon = until(text, 58, start);
+    if byte(text, colon) != 58 {
+        return None;
+    }
+    if colon <= start {
+        return None;
+    }
+    if colon - start >= KEY {
+        return None;
+    }
+    Some(Place { start, end: colon })
+}
+
+/// Where the comment line that begins at `at` has its colon, if it says `key`.
+#[total]
+fn says(text: &[u8], at: usize, key: &[u8]) -> Option<usize>
+    requires { at + 2 ≤ length text.now }
+    ensures yes { (colon : ℕ) → result ≡ Some colon → specs.Says text.now at key.now × (colon ≡ specs.colon_at text.now at) }
+    ensures inside { (colon : ℕ) → result ≡ Some colon → colon < length text.now }
+    ensures no { result ≡ None → ¬ specs.Says text.now at key.now }
+{
+    match key_in(text, at) {
+        Some(place) => if same(&text[place.start..place.end], key) { Some(place.end) } else { None },
+        None => None,
+    }
+}
+
+/// Where the first comment line from `from` on that says `key` has its colon. The lines end at the first that is no comment.
+#[total]
+pub fn find(text: &[u8], from: usize, key: &[u8]) -> Option<usize>
+    requires { from ≤ length text.now + 1 }
+    ensures found { (colon : ℕ) → result ≡ Some colon → specs.Written text.now from key.now colon × (colon < length text.now) }
+    ensures none { result ≡ None → specs.Unwritten text.now from key.now }
+{
+    let mut at = from;
+    'lines: while is_comment(text, at) {
+        let found = says(text, at, key);
+        if found.is_some() {
+            return found;
+        }
+        at = until(text, 10, at) + 1;
+    }
+    None
+}
+
+/// Where the value is that follows the colon at `colon`: the rest of the line, without the blanks around it.
+#[total]
+pub fn value(text: &[u8], colon: usize) -> Place
+    requires { colon < length text.now }
+    ensures { specs.part text.now result.start result.end ≡ specs.value text.now colon }
+    ensures inside { (result.start ≤ result.end) × (result.end ≤ length text.now) }
+{
+    let start = after_blanks(text, colon + 1);
+    let end = until(text, 10, start);
+    Place { start, end: trimmed(text, start, end) }
+}
+
+/// Copies as many of the bytes as there is room for.
+#[total]
+pub fn copy(from: &[u8], to: &mut [u8]) -> usize
+    ensures { result ≡ min (length from.now) (length to.old) }
+    ensures copied { take result to.new ≡ take result from.now }
+    ensures rest { drop result to.new ≡ drop result to.old }
+    ensures long { length to.new ≡ length to.old }
+{
+    let mut n = from.len();
+    if to.len() < n {
+        n = to.len();
+    }
+    let mut i = 0;
+    while i < n {
+        to[i] = from[i];
+        i += 1;
+    }
+    n
+}
+
+/// The first `n` bytes, or all if there are fewer.
+#[total]
+pub fn front(whole: &[u8], n: usize) -> &[u8]
+    ensures { result.now ≡ take n whole.now }
+{
+    if n < whole.len() { &whole[..n] } else { whole }
+}
+
+/// Whether the entry is for this key.
+#[total]
+fn is_for(e: &Entry, key: &[u8]) -> bool
+    ensures yes { result ≡ true → specs.key_of e.now ≡ key.now }
+    ensures no { result ≡ false → specs.key_of e.now ≢ key.now }
+{
+    same(front(&e.key, e.key_len), key)
+}
+
+/// Where the module's own entry for the key is in the table.
+#[total]
+fn mine(sets: &[Entry], counts: &[usize], who: usize, key: &[u8]) -> Option<usize>
+    requires { specs.Table sets.now counts.now }
+    ensures found { (p : ℕ) → result ≡ Some p → specs.Own sets.now counts.now who key.now p × (p < length sets.now) }
+    ensures none { result ≡ None → specs.Unset sets.now counts.now who key.now }
+{
+    if who >= counts.len() {
+        return None;
+    }
+    let row = who * ROOM;
+    let n = counts[who];
+    let mut j = 0;
+    while j < n {
+        if is_for(&sets[row + j], key) {
+            return Some(row + j);
+        }
+        j += 1;
+    }
+    None
+}
+
+/// The value that the module's footer has for the key: what was set for this module and this key, or else what its own text says.
+///
+/// `text` is the module's own text, and `foot` where its last `// cas10:` line begins, or the text's length if it has none.
+#[total]
+pub fn current<'a>(text: &'a [u8], foot: usize, sets: &'a [Entry], counts: &[usize], who: usize, key: &[u8]) -> Option<&'a [u8]>
+    requires { foot ≤ length text.now }
+    requires table { specs.Table sets.now counts.now }
+    ensures some { (v : _) → result ≡ Some v → specs.Has text.now foot sets.now counts.now who key.now v.now }
+    ensures none { result ≡ None → specs.HasNone text.now foot sets.now counts.now who key.now }
+{
+    if let Some(p) = mine(sets, counts, who, key) {
+        return Some(front(&sets[p].value, sets[p].value_len));
+    }
+    match find(text, until(text, 10, foot) + 1, key) {
+        Some(colon) => {
+            let place = value(text, colon);
+            Some(front(&text[place.start..place.end], VALUE))
+        }
+        None => None,
+    }
+}
+
+/// An entry for this key with this value.
+#[total]
+fn entry(key: &[u8], value: &[u8], is_default: bool) -> Entry
+    requires { (length key.now ≤ 24) × (length value.now ≤ 104) }
+    ensures { (specs.key_of result ≡ key.now) × (specs.value_of result ≡ value.now) × (result.is_default ≡ is_default) }
+{
+    let mut e = Entry { key: [0; 24], key_len: 0, value: [0; 104], value_len: 0, is_default };
+    e.key_len = copy(key, &mut e.key);
+    e.value_len = copy(value, &mut e.value);
+    e
+}
+
+/// Notes a value for this module and this key: over the one that is noted, or in the module's next free place. `false`: there is none
+/// left, and nothing changed.
+#[total]
+fn write(sets: &mut [Entry], counts: &mut [usize], who: usize, key: &[u8], value: &[u8], is_default: bool) -> bool
+    requires table { specs.Table sets.old counts.old }
+    requires short { (length key.now ≤ 24) × (length value.now ≤ 104) }
+    ensures done {
+        result ≡ true → (e : types.Entry) × specs.Put sets.old counts.old sets.new counts.new who key.now e
+            × (specs.value_of e ≡ value.now) × (e.is_default ≡ is_default)
+    }
+    ensures refused { result ≡ false → (sets.new ≡ sets.old) × (counts.new ≡ counts.old) }
+    ensures full { result ≡ false → specs.Unset sets.old counts.old who key.now × specs.NoRoom counts.old who }
+{
+    if who >= counts.len() {
+        return false;
+    }
+    let found = mine(sets, counts, who, key);
+    let e = entry(key, value, is_default);
+    if let Some(p) = found {
+        sets[p] = e;
+        return true;
+    }
+    let n = counts[who];
+    if n >= ROOM {
+        return false;
+    }
+    sets[who * ROOM + n] = e;
+    counts[who] = n + 1;
+    true
+}
+
+/// `write`, with what it means for the footers.
+#[total]
+fn put(sets: &mut [Entry], counts: &mut [usize], who: usize, key: &[u8], value: &[u8], is_default: bool) -> bool
+    requires table { specs.Table sets.old counts.old }
+    requires short { (length key.now ≤ 24) × (length value.now ≤ 104) }
+    ensures done {
+        result ≡ true → (p : ℕ) × (e : types.Entry) × specs.Own sets.new counts.new who key.now p × (get_elem? sets.new p ≡ Some e)
+            × (specs.value_of e ≡ value.now) × (e.is_default ≡ is_default)
+    }
+    ensures refused { result ≡ false → (sets.new ≡ sets.old) × (counts.new ≡ counts.old) }
+    ensures full { result ≡ false → specs.Unset sets.old counts.old who key.now × specs.NoRoom counts.old who }
+    ensures elsewhere { specs.Elsewhere sets.old counts.old sets.new counts.new who key.now }
+    ensures table { specs.Table sets.new counts.new }
+{
+    write(sets, counts, who, key, value, is_default)
+}
+
+/// Sets the value that a module's footer has for a key, for as long as the kernel runs.
+#[total]
+pub fn change(
+    text: &[u8], foot: usize, sets: &mut [Entry], counts: &mut [usize], who: usize, key: &[u8], value: &[u8],
+) -> Did
+    requires { foot ≤ length text.now }
+    requires table { specs.Table sets.old counts.old }
+    ensures done {
+        result ≡ types.Done → specs.Has text.now foot sets.new counts.new who key.now value.now
+            × specs.Chosen text.now foot sets.new counts.new who key.now
+    }
+    ensures had { result ≡ types.Nothing → specs.Has text.now foot sets.old counts.old who key.now value.now }
+    ensures refused { result ≢ types.Done → (sets.new ≡ sets.old) × (counts.new ≡ counts.old) }
+    ensures long { result ≡ types.TooLong → (24 ≤ length key.now) ⊎ (104 < length value.now) }
+    ensures full { result ≡ types.Full → specs.Unset sets.old counts.old who key.now × specs.NoRoom counts.old who }
+    ensures elsewhere { specs.Elsewhere sets.old counts.old sets.new counts.new who key.now }
+    ensures table { specs.Table sets.new counts.new }
+{
+    if key.len() >= KEY || value.len() > VALUE {
+        return Did::TooLong;
+    }
+    if let Some(old) = current(text, foot, sets, counts, who, key) {
+        if same(old, value) {
+            return Did::Nothing;
+        }
+    }
+    if put(sets, counts, who, key, value, false) { Did::Done } else { Did::Full }
+}
+
+/// Gives a module a shared default. It is the footer's value only while the module's own text has no such key and no module has set one.
+#[total]
+pub fn give_default(
+    text: &[u8], foot: usize, sets: &mut [Entry], counts: &mut [usize], who: usize, key: &[u8], value: &[u8],
+) -> Did
+    requires { foot ≤ length text.now }
+    requires table { specs.Table sets.old counts.old }
+    ensures done { result ≡ types.Done → specs.Has text.now foot sets.new counts.new who key.now value.now }
+    ensures marked { result ≡ types.Done → ¬ specs.Chosen text.now foot sets.new counts.new who key.now }
+    ensures nothing {
+        result ≡ types.Nothing → specs.Chosen text.now foot sets.old counts.old who key.now
+            ⊎ specs.Has text.now foot sets.old counts.old who key.now value.now
+    }
+    ensures kept { specs.Chosen text.now foot sets.old counts.old who key.now → (sets.new ≡ sets.old) × (counts.new ≡ counts.old) }
+    ensures refused { result ≢ types.Done → (sets.new ≡ sets.old) × (counts.new ≡ counts.old) }
+    ensures long { result ≡ types.TooLong → (24 ≤ length key.now) ⊎ (104 < length value.now) }
+    ensures full { result ≡ types.Full → specs.Unset sets.old counts.old who key.now × specs.NoRoom counts.old who }
+    ensures elsewhere { specs.Elsewhere sets.old counts.old sets.new counts.new who key.now }
+    ensures table { specs.Table sets.new counts.new }
+{
+    if key.len() >= KEY || value.len() > VALUE {
+        return Did::TooLong;
+    }
+    if let Some(p) = mine(sets, counts, who, key) {
+        if !sets[p].is_default {
+            return Did::Nothing;
+        }
+        if same(front(&sets[p].value, sets[p].value_len), value) {
+            return Did::Nothing;
+        }
+    } else if find(text, until(text, 10, foot) + 1, key).is_some() {
+        return Did::Nothing;
+    }
+    if put(sets, counts, who, key, value, true) { Did::Done } else { Did::Full }
+}
+
+/// The value for the key, copied into `out` as far as there is room, and its length there.
+#[total]
+pub fn read(
+    text: &[u8], foot: usize, sets: &[Entry], counts: &[usize], who: usize, key: &[u8], out: &mut [u8],
+) -> Option<usize>
+    requires { foot ≤ length text.now }
+    requires table { specs.Table sets.now counts.now }
+    ensures some {
+        (n : ℕ) → result ≡ Some n → (bytes : List ℕ) × specs.Has text.now foot sets.now counts.now who key.now bytes
+            × (n ≡ min (length bytes) (length out.new)) × (take n out.new ≡ take n bytes)
+    }
+    ensures none { result ≡ None → specs.HasNone text.now foot sets.now counts.now who key.now }
+{
+    match current(text, foot, sets, counts, who, key) {
+        Some(bytes) => Some(copy(bytes, out)),
+        None => None,
+    }
+}
+
+/// The value of a key in the header, the comment lines that the text begins with, copied into `out` as far as there is room.
+#[total]
+pub fn header(text: &[u8], key: &[u8], out: &mut [u8]) -> Option<usize>
+    ensures some {
+        (n : ℕ) → result ≡ Some n → (colon : ℕ) × specs.Written text.now 0 key.now colon
+            × (n ≡ min (length (specs.value text.now colon)) (length out.new)) × (take n out.new ≡ take n (specs.value text.now colon))
+    }
+    ensures none { result ≡ None → specs.Unwritten text.now 0 key.now }
+{
+    match find(text, 0, key) {
+        Some(colon) => {
+            let place = value(text, colon);
+            Some(copy(&text[place.start..place.end], out))
+        }
+        None => None,
+    }
+}
+
+/// What a footer has at an index.
+#[derive(Clone, Copy)]
+pub enum Item {
+    /// The key there, which was copied, and its length.
+    Key(usize),
+    /// The footer has only so many keys.
+    Past(usize),
+}
+
+/// The footer's key number `index`, copied into `out`: the keys of the text in its order, each line counted, then those that were set
+/// and aren't in the text.
+#[total]
+pub fn nth(
+    text: &[u8], foot: usize, sets: &[Entry], counts: &[usize], who: usize, index: usize, out: &mut [u8],
+) -> Item
+    requires { foot ≤ length text.now }
+    requires table { specs.Table sets.now counts.now }
+    ensures key {
+        (n : ℕ) → result ≡ types.Key n → (key : List ℕ) × specs.Listed text.now foot sets.now counts.now who key
+            × (n ≡ min (length key) (length out.new)) × (take n out.new ≡ take n key)
+    }
+    ensures past { (n : ℕ) → result ≡ types.Past n → n ≤ index }
+{
+    let first = until(text, 10, foot) + 1;
+    let mut seen = 0;
+    let mut at = first;
+    'lines: while is_comment(text, at) {
+        if let Some(place) = key_in(text, at) {
+            if seen == index {
+                return Item::Key(copy(&text[place.start..place.end], out));
+            }
+            seen += 1;
+        }
+        at = until(text, 10, at) + 1;
+    }
+    if who >= counts.len() {
+        return Item::Past(seen);
+    }
+    let n = counts[who];
+    let mut j = 0;
+    'own: while j < n {
+        let e = &sets[who * ROOM + j];
+        let key = front(&e.key, e.key_len);
+        if find(text, first, key).is_none() {
+            if seen == index {
+                return Item::Key(copy(key, out));
+            }
+            seen += 1;
+        }
+        j += 1;
+    }
+    Item::Past(seen)
+}
+
+/// What a hex digit is worth, or 16 if the byte is none.
+#[total]
+fn digit(c: u8) -> u8
+    ensures { result ≡ specs.digit c }
+{
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    if c >= 65 && c <= 70 { c - 55 } else { 16 }
+}
+
+/// The number with one digit more, or the largest if 32 bits can't hold that.
+#[total]
+fn more(base: u8, v: u32, d: u8) -> u32
+    requires { base ≤ 16 }
+    ensures { result ≡ specs.more base v d }
+{
+    let next = v as u64 * base as u64 + d as u64;
+    if next > 4294967295 { 4294967295 } else { next as u32 }
+}
+
+/// A number that was read, and where the text goes on.
+#[derive(Clone, Copy)]
+struct Word {
+    value: u32,
+    end: usize,
+}
+
+/// Reads the rest of a hex number, whose first digit was `first`.
+#[total]
+fn word(value: &[u8], at: usize, first: u8) -> Word
+    requires { at ≤ length value.now }
+    ensures inside { result.end ≤ length value.now }
+    ensures read { specs.words (Some first) (drop at value.now) ≡ result.value ∷ specs.words None (drop result.end value.now) }
+{
+    let mut v = first as u32;
+    let mut i = at;
+    while i < value.len() {
+        let d = digit(value[i]);
+        if d >= 16 {
+            return Word { value: v, end: i };
+        }
+        v = more(16, v, d);
+        i += 1;
+    }
+    Word { value: v, end: i }
+}
+
+/// Reads hex numbers with blanks between them, up to the first byte that is neither, or as many as there is room for. It gives how many.
+#[total]
+fn hex(value: &[u8], out: &mut [u32]) -> usize
+    ensures read { take result out.new ≡ take (length out.old) (specs.hex value.now) }
+    ensures room { (result ≤ length out.new) × (length out.new ≡ length out.old) }
+{
+    let mut n = 0;
+    let mut i = 0;
+    while n < out.len() {
+        let at = after_blanks(value, i);
+        if at >= value.len() {
+            return n;
+        }
+        let d = digit(value[at]);
+        if d >= 16 {
+            return n;
+        }
+        let read = word(value, at + 1, d);
+        out[n] = read.value;
+        n += 1;
+        i = read.end;
+    }
+    n
+}
+
+/// The decimal number that the text begins with, or 0.
+#[total]
+fn decimal(value: &[u8]) -> u32
+    ensures { result ≡ specs.tens 0 value.now }
+{
+    let mut v = 0;
+    let mut i = 0;
+    while i < value.len() {
+        if value[i] < 48 || value[i] > 57 {
+            return v;
+        }
+        v = more(10, v, value[i] - 48);
+        i += 1;
+    }
+    v
+}
+
+/// Makes ranges of registers of the numbers, two for each.
+#[total]
+fn ranges(numbers: &[u32], out: &mut [Range]) -> usize
+    ensures read { take result out.new ≡ take (length out.old) (specs.ranges numbers.now) }
+    ensures room { (result ≤ length out.new) × (length out.new ≡ length out.old) }
+{
+    let mut n = 0;
+    let mut i = 0;
+    while n < out.len() {
+        if numbers.len() - i < 2 {
+            return n;
+        }
+        out[n] = Range { start: numbers[i], end: numbers[i + 1] };
+        n += 1;
+        i += 2;
+    }
+    n
+}
+
+/// Makes groups of registers of the numbers, three for each.
+#[total]
+fn groups(numbers: &[u32], out: &mut [Regs]) -> usize
+    ensures read { take result out.new ≡ take (length out.old) (specs.groups numbers.now) }
+    ensures room { (result ≤ length out.new) × (length out.new ≡ length out.old) }
+{
+    let mut n = 0;
+    let mut i = 0;
+    while n < out.len() {
+        if numbers.len() - i < 3 {
+            return n;
+        }
+        out[n] = Regs { first: numbers[i], step: numbers[i + 1], count: numbers[i + 2] };
+        n += 1;
+        i += 3;
+    }
+    n
+}
+
+/// The hardware that a module may use.
+#[derive(Clone, Copy)]
+pub struct Grant {
+    pub mmio: [Range; 8],
+    pub mmio_n: usize,
+    pub regs: [Regs; 4],
+    pub regs_n: usize,
+    pub tags: [u32; 8],
+    pub tags_n: usize,
+    /// The most bytes that its transfer area may have.
+    pub dma: Option<u32>,
+}
+
+/// The value for the key, or nothing at all.
+#[total]
+fn stands<'a>(text: &'a [u8], foot: usize, sets: &'a [Entry], counts: &[usize], who: usize, key: &[u8]) -> &'a [u8]
+    requires { foot ≤ length text.now }
+    requires table { specs.Table sets.now counts.now }
+    ensures { specs.Stands text.now foot sets.now counts.now who key.now result.now }
+{
+    match current(text, foot, sets, counts, who, key) {
+        Some(bytes) => bytes,
+        None => &[],
+    }
+}
+
+/// The registers of `mmio`.
+#[total]
+fn mmio_of(value: &[u8], out: &mut [Range; 8]) -> usize
+    ensures { take result out.new ≡ take 8 (specs.ranges (take 16 (specs.hex value.now))) }
+    ensures room { result ≤ 8 }
+{
+    let mut numbers = [0; 16];
+    let n = hex(value, &mut numbers);
+    ranges(&numbers[..n], out)
+}
+
+/// The groups of registers of `dma_regs`.
+#[total]
+fn regs_of(value: &[u8], out: &mut [Regs; 4]) -> usize
+    ensures { take result out.new ≡ take 4 (specs.groups (take 12 (specs.hex value.now))) }
+    ensures room { result ≤ 4 }
+{
+    let mut numbers = [0; 12];
+    let n = hex(value, &mut numbers);
+    groups(&numbers[..n], out)
+}
+
+/// The hardware that a module's footer gives it.
+#[total]
+pub fn grants(text: &[u8], foot: usize, sets: &[Entry], counts: &[usize], who: usize) -> Grant
+    requires { foot ≤ length text.now }
+    requires table { specs.Table sets.now counts.now }
+    ensures { specs.Granted text.now foot sets.now counts.now who result }
+    ensures room { (result.mmio_n ≤ 8) × (result.regs_n ≤ 4) × (result.tags_n ≤ 8) }
+{
+    let mut mmio = [Range { start: 0, end: 0 }; 8];
+    let mmio_n = mmio_of(stands(text, foot, sets, counts, who, b"mmio"), &mut mmio);
+    let mut regs = [Regs { first: 0, step: 0, count: 0 }; 4];
+    let regs_n = regs_of(stands(text, foot, sets, counts, who, b"dma_regs"), &mut regs);
+    let mut tags = [0; 8];
+    let tags_n = hex(stands(text, foot, sets, counts, who, b"fw_tags"), &mut tags);
+    let most = stands(text, foot, sets, counts, who, b"dma");
+    let dma = if most.is_empty() { None } else { Some(decimal(most)) };
+    Grant { mmio, mmio_n, regs, regs_n, tags, tags_n, dma }
+}

@@ -1,0 +1,321 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_elem?, set
+from Rattle.bridge.types use Kind
+from Rattle.built.types use Built, Extern, Piece, Site, Text, Function as BuiltFunction
+from Rattle.gate.types use Domain, Function, Place
+from Rattle.load.types use Known, Name, Nobody, Offer, One, Part, Several, Used
+from Rattle.machine.types use Func, Host
+from Rattle.memory.specs use Sound
+from Rattle.memory.types use Frame, Free
+from Rattle.registry.types use Module
+from Rattle.route.types use Shape
+from Rattle.whole.specs use part
+from Rattle.whole.types use Bridge, Program
+
+-- The first `n` entries are as they were.
+abbrev pub Kept : {A : Type 0} → ℕ → List A → List A → Type 0
+Kept n xs xs' = (i : ℕ) → i < n → get_elem? xs' i ≡ get_elem? xs i
+
+-- THE NAMES.
+
+abbrev pub mix : ℕ → List ℕ → ℕ
+mix h [] = h
+mix h (b ∷ rest) = mix ((h * 33 + b) % 4294967291) rest
+
+abbrev pub slot_of : List ℕ → ℕ → ℕ
+slot_of text slots = mix 0 text % slots
+
+-- Number `id` is the number of this text.
+abbrev pub Named : List ℕ → List Name → ℕ → List ℕ → Type 0
+Named texts names id text = (e : Name) × (get_elem? names id ≡ Some e) × (e.len ≡ length text) × (part texts e.at e.len ≡ text)
+
+-- The table of names is as it should be: no two numbers have one text, and each text is found from its slot.
+pub record Names (k : Known) (texts : List ℕ) (names : List Name) (slots : List ℕ) : Type 0 where
+  pub some : 0 < k.names
+  pub room : (k.names ≤ length names) × (k.texts ≤ length texts) × (k.names ≤ 4294967295)
+  pub inside : (id : ℕ) (e : Name) → 0 < id → id < k.names → get_elem? names id ≡ Some e →
+      (e.at + e.len ≤ k.texts) × (e.next < id) × (e.slot ≡ slot_of (part texts e.at e.len) (length slots))
+  pub next : (id : ℕ) (e f : Name) → 0 < id → id < k.names → get_elem? names id ≡ Some e → e.next ≢ 0 → get_elem? names e.next ≡ Some f →
+      f.slot ≡ e.slot
+  -- Between a name and the next of its slot there is none of that slot.
+  pub chain : (id j : ℕ) (e f : Name) → id < k.names → e.next < j → j < id → get_elem? names id ≡ Some e → get_elem? names j ≡ Some f →
+      f.slot ≢ e.slot
+  pub first : (h v : ℕ) → get_elem? slots h ≡ Some v → (v < k.names)
+      × ((f : Name) → v ≢ 0 → get_elem? names v ≡ Some f → f.slot ≡ h)
+      × ((j : ℕ) (f : Name) → v < j → j < k.names → get_elem? names j ≡ Some f → f.slot ≢ h)
+  pub one : (i j : ℕ) (text : List ℕ) → 0 < i → 0 < j → i < k.names → j < k.names → Named texts names i text → Named texts names j text → i ≡ j
+
+-- What was a name still is, with the same number.
+abbrev pub NamesKept : Known → List ℕ → List Name → Known → List ℕ → List Name → Type 0
+NamesKept k texts names k' texts' names' = (k.names ≤ k'.names) × (k.texts ≤ k'.texts) × Kept k.names names names' × Kept k.texts texts texts'
+
+-- The 4 bytes at `at` are this number, lowest byte first.
+abbrev pub Holds : List ℕ → ℕ → ℕ → Type 0
+Holds bytes at v = (get_elem? bytes at ≡ Some (v % 256)) × (get_elem? bytes (at + 1) ≡ Some (v / 256 % 256))
+    × (get_elem? bytes (at + 2) ≡ Some (v / 65536 % 256)) × (get_elem? bytes (at + 3) ≡ Some (v / 16777216))
+
+-- ONE MODULE'S TABLES.
+
+-- Each call site ends before the next one begins.
+abbrev pub InOrder : List Site → ℕ → ℕ → Type 0
+InOrder sites first n = (j k : ℕ) (s t : Site) → j < k → k < n → get_elem? sites (first + j) ≡ Some s → get_elem? sites (first + k) ≡ Some t →
+    s.at + 4 ≤ t.at
+
+-- Each call site and its name are inside the `len` bytes.
+abbrev pub CallsInside : List Site → ℕ → ℕ → ℕ → Type 0
+CallsInside sites first n len = (j : ℕ) (s : Site) → j < n → get_elem? sites (first + j) ≡ Some s →
+    (s.at + 4 ≤ len) × (s.name.at + s.name.len ≤ len)
+
+-- All data is below `top`, and `end` is past it.
+abbrev pub DataBelow : List Piece → ℕ → ℕ → ℕ → Type 0
+DataBelow pieces first n end = (i : ℕ) (d : Piece) → i < n → get_elem? pieces (first + i) ≡ Some d → d.to + d.len ≤ end
+
+-- The bridge is at least 16 KB, and ends where the module's memory does. The module's data is below it, unless they reach into the last 16 KB.
+abbrev pub Placed : ℕ → ℕ → Bridge → Type 0
+Placed pages end b = (b.top ≡ pages * 65536) × (b.base + 16384 ≤ b.top) × (end + 16384 ≤ b.top → end ≤ b.base)
+
+-- What is so of one module's entries in the tables that `built` filled, for bytes `len` long. `f`, `e`, `s` and `d` say where its
+-- functions, extern lines, calls and pieces of data begin, and `fn`, `en`, `sn` and `dn` how many there are.
+pub record Own (len f fn e en s sn d dn : ℕ) (funcs : List Func) (bfuncs : List BuiltFunction) (externs : List Extern)
+    (sites : List Site) (pieces : List Piece) : Type 0 where
+  pub small : (len ≤ 2147483647) × (fn * 32 ≤ len)
+  pub codes : (i : ℕ) (g : Func) → i < fn → get_elem? funcs (f + i) ≡ Some g → g.start + g.len ≤ len
+  pub func_names : (i : ℕ) (g : BuiltFunction) → i < fn → get_elem? bfuncs (f + i) ≡ Some g → g.name.at + g.name.len ≤ len
+  pub extern_names : (i : ℕ) (g : Extern) → i < en → get_elem? externs (e + i) ≡ Some g → g.name.at + g.name.len ≤ len
+  pub calls : CallsInside sites s sn len
+  pub order : InOrder sites s sn
+  pub filled : (i : ℕ) (g : Piece) → i < dn → get_elem? pieces (d + i) ≡ Some g → g.at + g.len ≤ len
+
+abbrev pub OwnOf : Program → Part → List Func → List BuiltFunction → List Extern → List Site → List Piece → Type 0
+OwnOf p q = Own p.code_len p.funcs_at p.funcs_len q.externs_at q.externs_len q.sites_at q.sites_len q.pieces_at q.pieces_len
+
+-- A module's places are inside what is used of each pool.
+pub record Inside (u : Used) (p : Program) (q : Part) : Type 0 where
+  pub code : p.code_at + p.code_len ≤ u.code
+  pub funcs : p.funcs_at + p.funcs_len ≤ u.funcs
+  pub hosts : p.hosts_at + p.hosts_len ≤ u.hosts
+  pub globals : p.globals_at + p.globals_len ≤ u.globals
+  pub map : p.map_at + p.map_len ≤ u.maps
+  pub externs : q.externs_at + q.externs_len ≤ u.externs
+  pub sites : q.sites_at + q.sites_len ≤ u.sites
+  pub pieces : q.pieces_at + q.pieces_len ≤ u.pieces
+
+-- All places of `p` are before those of `q`.
+abbrev pub Before : Program → Program → Type 0
+Before p q = (p.code_at + p.code_len ≤ q.code_at) × (p.funcs_at + p.funcs_len ≤ q.funcs_at) × (p.globals_at + p.globals_len ≤ q.globals_at)
+    × (p.map_at + p.map_len ≤ q.map_at)
+
+-- THE MODULES THAT ARE LOADED: each is inside the pools and right by itself, and each lies behind all before it.
+pub record Loaded (u : Used) (progs : List Program) (parts : List Part) (funcs : List Func) (bfuncs : List BuiltFunction)
+    (externs : List Extern) (sites : List Site) (pieces : List Piece) : Type 0 where
+  pub inside : (m : ℕ) (p : Program) (q : Part) → m < u.mods → get_elem? progs m ≡ Some p → get_elem? parts m ≡ Some q → Inside u p q
+  pub own : (m : ℕ) (p : Program) (q : Part) → m < u.mods → get_elem? progs m ≡ Some p → get_elem? parts m ≡ Some q →
+      OwnOf p q funcs bfuncs externs sites pieces
+  pub apart : (j k : ℕ) (p q : Program) → j < k → k < u.mods → get_elem? progs j ≡ Some p → get_elem? progs k ≡ Some q → Before p q
+  pub behind : (j k : ℕ) (p q : Part) → j < k → k < u.mods → get_elem? parts j ≡ Some p → get_elem? parts k ≡ Some q →
+      p.sites_at + p.sites_len ≤ q.sites_at
+
+-- A module's addresses, `pg` pages of them, fit its map, and its bridge and its data are in them.
+pub record Home (pg : ℕ) (p : Program) (q : Part) (b : Bridge) (pieces : List Piece) : Type 0 where
+  pub size : (0 < pg) × (pg ≤ 1024) × (pg * 16 ≤ p.map_len)
+  pub bridge : (b.base ≤ b.top) × (b.top ≤ pg * 65536)
+  pub filled : DataBelow pieces q.pieces_at q.pieces_len (pg * 65536)
+
+abbrev pub Homes : ℕ → List Program → List Part → List ℕ → List Bridge → List Piece → Type 0
+Homes n progs parts pages bridges pieces = (m : ℕ) (p : Program) (q : Part) (pg : ℕ) (b : Bridge) → m < n → get_elem? progs m ≡ Some p →
+    get_elem? parts m ≡ Some q → get_elem? pages m ≡ Some pg → get_elem? bridges m ≡ Some b → Home pg p q b pieces
+
+-- What is used of each pool is inside it. The numbers are the pools' lengths.
+pub record Room (u : Used) (ncode nends nelses nexterns nbfuncs nsites npieces nfuncs nglobals nmaps : ℕ) : Type 0 where
+  pub code : (u.code ≤ ncode) × (u.code < 4294967295) × (nends ≡ ncode) × (nelses ≡ ncode)
+  pub funcs : (u.funcs ≤ nfuncs) × (nbfuncs ≡ nfuncs)
+  pub entries : (u.externs ≤ nexterns) × (u.sites ≤ nsites) × (u.pieces ≤ npieces)
+  pub values : (u.globals ≤ nglobals) × (u.maps ≤ nmaps)
+
+-- The tables that have one entry for each module.
+abbrev pub Slots : Used → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Slots u nprogs nparts npages nbridges nmodules nplaces ncounts = (0 < u.mods) × (u.mods ≤ nprogs) × (nparts ≡ nprogs) × (npages ≡ nprogs)
+    × (nbridges ≡ nprogs) × (nmodules ≡ nprogs) × (nplaces ≡ nprogs) × (ncounts ≡ nprogs)
+
+-- What a new module gets, and what is used then.
+abbrev pub prog_of : Used → ℕ → Built → ℕ → Program
+prog_of u len b map_len = record {
+    code_at = u.code; code_len = len; funcs_at = u.funcs; funcs_len = b.funcs; hosts_at = 0; hosts_len = 0; globals_at = u.globals;
+    globals_len = b.globals; map_at = u.maps; map_len = map_len; is_native = false }
+
+abbrev pub part_of : Used → Built → Part
+part_of u b = record {
+    externs_at = u.externs; externs_len = b.externs; sites_at = u.sites; sites_len = b.sites; pieces_at = u.pieces; pieces_len = b.pieces }
+
+abbrev pub with_new : Used → ℕ → Built → ℕ → Used
+with_new u len b map_len = record {
+    mods = u.mods + 1; code = u.code + len; funcs = u.funcs + b.funcs; hosts = u.hosts; externs = u.externs + b.externs;
+    sites = u.sites + b.sites; pieces = u.pieces + b.pieces; offers = u.offers; kinds = u.kinds; maps = u.maps + map_len;
+    globals = u.globals + b.globals; natives = u.natives }
+
+-- What `take_in` promises of a module that it read.
+pub record Taken (u : Used) (len : ℕ) (b : Built) (funcs : List Func) (bfuncs : List BuiltFunction) (externs : List Extern)
+    (sites : List Site) (pieces : List Piece) : Type 0 where
+  pub fits : (u.funcs + b.funcs ≤ length funcs) × (u.externs + b.externs ≤ length externs) × (u.sites + b.sites ≤ length sites)
+      × (u.pieces + b.pieces ≤ length pieces)
+  pub own : Own len u.funcs b.funcs u.externs b.externs u.sites b.sites u.pieces b.pieces funcs bfuncs externs sites pieces
+  pub globals : b.globals_at + b.globals * 4 ≤ len
+
+-- What the modules before had in the tables that `built` fills is as it was.
+abbrev pub EntriesKept : Used → List Func → List BuiltFunction → List Extern → List Site → List Piece →
+    List Func → List BuiltFunction → List Extern → List Site → List Piece → Type 0
+EntriesKept u funcs bfuncs externs sites pieces funcs' bfuncs' externs' sites' pieces' =
+    Kept u.funcs funcs funcs' × Kept u.funcs bfuncs bfuncs' × Kept u.externs externs externs' × Kept u.sites sites sites'
+    × Kept u.pieces pieces pieces'
+
+-- WHAT IS OFFERED BY NAME.
+
+-- Entry `i` of the table of functions has this name.
+abbrev pub Offers : List Function → ℕ → ℕ → ℕ → Type 0
+Offers functions n name i = (i < n) × (f : Function) × (get_elem? functions i ≡ Some f) × (f.name ≡ name)
+
+-- WHAT `offered` SAYS OF A NAME: nobody among the first `n` functions has it, or exactly one has it, or two that differ have it. In
+-- the last case the name is of no use: no number of a function is with it.
+abbrev pub Says : List Function → ℕ → ℕ → Offer → Type 0
+Says functions n name Nobody = (i : ℕ) → Offers functions n name i → ⊥
+Says functions n name (One i) = Offers functions n name i × ((j : ℕ) → Offers functions n name j → j ≡ i)
+Says functions n name Several = (i j : ℕ) × (i ≢ j) × Offers functions n name i × Offers functions n name j
+
+-- THE TABLE OF FUNCTIONS THAT CAN BE CALLED BY NAME.
+pub record Table (u : Used) (functions : List Function) (shapes : List Shape) (numbers : List ℕ) (kinds_at : List ℕ) (nkinds : ℕ)
+    (offered : List Offer) : Type 0 where
+  pub room : (u.offers ≤ length functions) × (length shapes ≡ length functions) × (length numbers ≡ length functions)
+      × (length kinds_at ≡ length functions) × (u.kinds ≤ nkinds)
+  -- Each function has its kinds in the pool of kinds, as many as it takes.
+  pub kinded : (i at : ℕ) (s : Shape) → i < u.offers → get_elem? kinds_at i ≡ Some at → get_elem? shapes i ≡ Some s → at + s.params ≤ u.kinds
+  pub says : (name : ℕ) (o : Offer) → get_elem? offered name ≡ Some o → Says functions u.offers name o
+  -- Each belongs to a module that is there.
+  pub owned : (i : ℕ) (f : Function) → i < u.offers → get_elem? functions i ≡ Some f → f.owner < u.mods
+
+-- Only what is used of the offers has changed.
+abbrev pub SameBut : Used → Used → Type 0
+SameBut u u' = u' ≡ record u { offers = u'.offers; kinds = u'.kinds; natives = u'.natives; hosts = u'.hosts }
+
+-- Function `number` of module `owner` is offered under this name.
+abbrev pub IsOffer : List Function → List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+IsOffer functions numbers i owner name number =
+    (get_elem? functions i ≡ Some (record { owner = owner; name = name })) × (get_elem? numbers i ≡ Some number)
+
+-- WHERE A NAME IS IN A LIST. `at` was made for the `n` names from `first` on.
+abbrev pub Marked : List ℕ → ℕ → ℕ → List ℕ → Type 0
+Marked names first n at = (i name : ℕ) → i < n → get_elem? names (first + i) ≡ Some name →
+    (k : ℕ) × (k < n) × (get_elem? at name ≡ Some k) × (get_elem? names (first + k) ≡ Some name)
+
+-- A module's functions are inside the pools, and the name of each is inside the module's bytes.
+abbrev pub OwnFuncs : Used → ℕ → List Program → List BuiltFunction → ℕ → Type 0
+OwnFuncs u who progs bfuncs ncode = who < u.mods → (p : Program) → get_elem? progs who ≡ Some p →
+    (p.code_at + p.code_len ≤ ncode) × (p.funcs_at + p.funcs_len ≤ length bfuncs)
+    × ((i : ℕ) (g : BuiltFunction) → i < p.funcs_len → get_elem? bfuncs (p.funcs_at + i) ≡ Some g → g.name.at + g.name.len ≤ p.code_len)
+
+-- Each of the `n` entries from `first` on has the number of its text, `text_of` it, in `ids`. The texts are in the bytes from `at` on.
+abbrev pub Numbered : {A : Type 0} → (A → Text) → List A → List ℕ → ℕ → ℕ → List ℕ → ℕ → Known → List ℕ → List Name → Type 0
+Numbered text_of entries ids first n code at k texts names = (i id : ℕ) (x : _) → i < n → get_elem? entries (first + i) ≡ Some x →
+    get_elem? ids (first + i) ≡ Some id → (0 < id) × (id < k.names) × Named texts names id (part code (at + (text_of x).at) (text_of x).len)
+
+-- The names of a module's functions, extern lines and calls have their numbers.
+pub record AllNumbered (p : Program) (q : Part) (code : List ℕ) (bfuncs : List BuiltFunction) (externs : List Extern) (sites : List Site)
+    (func_names extern_names site_names : List ℕ) (k : Known) (texts : List ℕ) (names : List Name) : Type 0 where
+  pub funcs : Numbered (λ f. f.name) bfuncs func_names p.funcs_at p.funcs_len code p.code_at k texts names
+  pub lines : Numbered (λ f. f.name) externs extern_names q.externs_at q.externs_len code p.code_at k texts names
+  pub calls : Numbered (λ f. f.name) sites site_names q.sites_at q.sites_len code p.code_at k texts names
+
+-- What the names of a module need: its bytes and its entries are inside the pools, and each name is inside its bytes.
+pub record Texts (p : Program) (q : Part) (ncode : ℕ) (bfuncs : List BuiltFunction) (externs : List Extern) (sites : List Site) : Type 0 where
+  pub code : p.code_at + p.code_len ≤ ncode
+  pub rooms : (p.funcs_at + p.funcs_len ≤ length bfuncs) × (q.externs_at + q.externs_len ≤ length externs) × (q.sites_at + q.sites_len ≤ length sites)
+  pub funcs : (i : ℕ) (g : BuiltFunction) → i < p.funcs_len → get_elem? bfuncs (p.funcs_at + i) ≡ Some g → g.name.at + g.name.len ≤ p.code_len
+  pub lines : (i : ℕ) (g : Extern) → i < q.externs_len → get_elem? externs (q.externs_at + i) ≡ Some g → g.name.at + g.name.len ≤ p.code_len
+  pub calls : CallsInside sites q.sites_at q.sites_len p.code_len
+
+abbrev pub TextsOf : Used → ℕ → List Program → List Part → ℕ → List BuiltFunction → List Extern → List Site → Type 0
+TextsOf u who progs parts ncode bfuncs externs sites = who < u.mods → (p : Program) (q : Part) →
+    get_elem? progs who ≡ Some p → get_elem? parts who ≡ Some q → Texts p q ncode bfuncs externs sites
+
+-- THE MEMORY OF THE MODULES.
+
+-- No granule has a frame yet.
+abbrev pub Blank : List (Option ℕ) → Type 0
+Blank maps = (g : ℕ) (x : Option ℕ) → get_elem? maps g ≡ Some x → x ≡ None
+
+-- What is used when only module 0 is there.
+abbrev pub first_used : Used
+first_used = record {
+    mods = 1; code = 0; funcs = 0; hosts = 0; externs = 0; sites = 0; pieces = 0; offers = 0; kinds = 0; maps = 16; globals = 0;
+    natives = 0 }
+
+-- What placing a module's data needs: its bytes and its pieces are inside the pools, and each piece is inside its bytes.
+abbrev pub Filling : Program → Part → List Piece → ℕ → Type 0
+Filling p q pieces ncode = (p.code_at + p.code_len ≤ ncode) × (q.pieces_at + q.pieces_len ≤ length pieces)
+    × ((i : ℕ) (d : Piece) → i < q.pieces_len → get_elem? pieces (q.pieces_at + i) ≡ Some d → d.at + d.len ≤ p.code_len)
+
+-- THE CALLS.
+
+-- The numbers of the names from `first` on are in the tables that have one entry for each name.
+abbrev pub Below : List ℕ → ℕ → ℕ → ℕ → Type 0
+Below ids first n most = (first + n ≤ length ids) × ((i id : ℕ) → i < n → get_elem? ids (first + i) ≡ Some id → id < most)
+
+-- WHERE A PATCHED CALL GOES. The 4 bytes at `at` say which: a function of the same module that has this name, or, only if the module
+-- has none of that name, an entry of the module's own list of functions to ask for outside, and that entry is for this name.
+abbrev pub Goes : ℕ → ℕ → List ℕ → ℕ → ℕ → List ℕ → List ℕ → ℕ → ℕ → Type 0
+Goes funcs_at funcs_len func_names hosts_at hosts_len host_names code at name =
+    ((i : ℕ) × (i < funcs_len) × (i < 2147483648) × (get_elem? func_names (funcs_at + i) ≡ Some name) × Holds code at i)
+    ⊎ (((i : ℕ) → i < funcs_len → get_elem? func_names (funcs_at + i) ≢ Some name)
+        × ((h : ℕ) × (h < hosts_len) × (h < 2147483648) × (get_elem? host_names (hosts_at + h) ≡ Some name) × Holds code at (2147483648 + h)))
+
+-- The first `n` calls of a module are patched.
+abbrev pub Patched : Program → Part → ℕ → List Site → List ℕ → List ℕ → ℕ → ℕ → List ℕ → List ℕ → Type 0
+Patched p q n sites site_names func_names hosts_at hosts_len host_names code = (j name : ℕ) (s : Site) → j < n →
+    get_elem? sites (q.sites_at + j) ≡ Some s → get_elem? site_names (q.sites_at + j) ≡ Some name →
+    Goes p.funcs_at p.funcs_len func_names hosts_at hosts_len host_names code (p.code_at + s.at) name
+
+-- Only the 4 bytes of the module's first `n` calls have changed.
+abbrev pub OnlyCalls : Program → Part → ℕ → List Site → List ℕ → List ℕ → Type 0
+OnlyCalls p q n sites code code' = (x : ℕ) →
+    ((j : ℕ) (s : Site) → j < n → get_elem? sites (q.sites_at + j) ≡ Some s → (x < p.code_at + s.at) ⊎ (p.code_at + s.at + 4 ≤ x)) →
+    get_elem? code' x ≡ get_elem? code x
+
+-- What linking needs of a module: its bytes, its extern lines and its calls are inside the pools, and its calls are in order.
+pub record Linkable (p : Program) (q : Part) (ncode : ℕ) (externs : List Extern) (sites : List Site) : Type 0 where
+  pub small : (p.code_len ≤ 2147483647) × (p.funcs_len * 32 ≤ p.code_len)
+  pub code : p.code_at + p.code_len ≤ ncode
+  pub rooms : (q.externs_at + q.externs_len ≤ length externs) × (q.sites_at + q.sites_len ≤ length sites)
+  pub calls : CallsInside sites q.sites_at q.sites_len p.code_len
+  pub order : InOrder sites q.sites_at q.sites_len
+
+-- The module with its list of functions to ask for outside.
+abbrev pub with_hosts : Program → ℕ → ℕ → Program
+with_hosts p at n = record p { hosts_at = at; hosts_len = n }
+
+-- Each of the first `n` modules but the native one has its calls patched, with its own list of functions to ask for outside.
+abbrev pub AllPatched : ℕ → List Program → List Part → List Site → List ℕ → List ℕ → List ℕ → List ℕ → Type 0
+AllPatched n progs parts sites site_names func_names host_names code = (m : ℕ) (p : Program) (q : Part) → 0 < m → m < n →
+    get_elem? progs m ≡ Some p → get_elem? parts m ≡ Some q →
+    Patched p q q.sites_len sites site_names func_names p.hosts_at p.hosts_len host_names code
+
+-- The first `n` modules are all on domain 1, so each can call every other.
+abbrev pub AllOpen : ℕ → List Place → Type 0
+AllOpen n places = (m : ℕ) → m < n → get_elem? places m ≡ Some (Domain 1)
+
+-- ALL OF IT, WHILE MODULES ARE LOADED AND LINKED. First what is about the modules.
+pub record Shelf (u : Used) (progs : List Program) (parts : List Part) (pages : List ℕ) (bridges : List Bridge) (places : List Place)
+    (funcs : List Func) (bfuncs : List BuiltFunction) (externs : List Extern) (sites : List Site) (pieces : List Piece)
+    (ncode nends nelses nglobals nmaps nmodules ncounts : ℕ) : Type 0 where
+  pub room : Room u ncode nends nelses (length externs) (length bfuncs) (length sites) (length pieces) (length funcs) nglobals nmaps
+  pub slots : Slots u (length progs) (length parts) (length pages) (length bridges) nmodules (length places) ncounts
+  pub loaded : Loaded u progs parts funcs bfuncs externs sites pieces
+  pub homes : Homes u.mods progs parts pages bridges pieces
+  pub free : AllOpen u.mods places
+
+-- Then what is about names, and about the functions that have them.
+pub record Index (u : Used) (k : Known) (texts : List ℕ) (names : List Name) (slots : List ℕ) (functions : List Function) (shapes : List Shape)
+    (numbers kinds_at : List ℕ) (nkinds : ℕ) (offered : List Offer) (nhosts : ℕ) (host_names : List ℕ) : Type 0 where
+  pub known : Names k texts names slots
+  pub table : Table u functions shapes numbers kinds_at nkinds offered
+  pub long : (length offered ≡ length names) × (u.hosts ≤ nhosts) × (length host_names ≡ nhosts)

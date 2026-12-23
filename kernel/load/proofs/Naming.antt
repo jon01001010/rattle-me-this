@@ -1,0 +1,196 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.load.crate.proofs.Lists use part_same
+from Rattle.built.types use Text
+from Rattle.load.specs use Kept, Named, Names, NamesKept, Numbered, slot_of
+from Rattle.load.types use Known, Name
+from Rattle.whole.specs use part
+
+-- With no names, any table of texts is right.
+pub begun : (slots texts : List ℕ) (names : List Name) → 0 < length names → ((j v : ℕ) → get_elem? slots j ≡ Some v → v ≡ 0) →
+    Names (record { names = 1; texts = 0 }) texts names slots
+begun slots texts names some zeros = record {
+    some = omega only; room = (omega only (some), omega only, omega only);
+    inside = λ id e pos lt _. absurd (omega only (pos, lt));
+    next = λ id e f pos lt _ _ _. absurd (omega only (pos, lt));
+    chain = λ id j e f lt low high _ _. absurd (omega only (lt, low, high));
+    first = λ h v at.
+        ( omega only (zeros h v at)
+        , (λ f other _. absurd (other (zeros h v at)))
+        , (λ j f low high _. absurd (omega only (low, high))) );
+    one = λ i j text pos _ lt _ _ _. absurd (omega only (pos, lt)) }
+
+-- A name keeps its text while the tables grow.
+pub named_kept : (k : Known) (texts : List ℕ) (names : List Name) (slots : List ℕ) (k' : Known) (texts' : List ℕ) (names' : List Name)
+    (id : ℕ) (text : List ℕ) → Names k texts names slots → NamesKept k texts names k' texts' names' → 0 < id → id < k.names →
+    Named texts names id text → Named texts' names' id text
+named_kept k texts names slots k' texts' names' id text good kept pos lt it =
+    let inside = (good.inside id it.0 pos lt it.1).0 in
+    (it.0, kept.2 id lt ∙ it.1, it.2, part_same texts texts' it.0.at it.0.len (λ i _ high. kept.3 i (omega only (high, inside))) ∙ it.3)
+
+-- And it had that text before.
+pub named_before : (k : Known) (texts : List ℕ) (names : List Name) (slots : List ℕ) (k' : Known) (texts' : List ℕ) (names' : List Name)
+    (id : ℕ) (text : List ℕ) → Names k texts names slots → NamesKept k texts names k' texts' names' → 0 < id → id < k.names →
+    Named texts' names' id text → Named texts names id text
+named_before k texts names slots k' texts' names' id text good kept pos lt it =
+    let at : get_elem? names id ≡ Some it.0 = sym (kept.2 id lt) ∙ it.1 in
+    let inside = (good.inside id it.0 pos lt at).0 in
+    (it.0, at, it.2, sym (part_same texts texts' it.0.at it.0.len (λ i _ high. kept.3 i (omega only (high, inside)))) ∙ it.3)
+
+pub names_kept_same : (k : Known) (texts : List ℕ) (names : List Name) → NamesKept k texts names k texts names
+names_kept_same k texts names = (omega only, omega only, λ i _. refl, λ i _. refl)
+
+pub names_kept_step : (k k' k'' : Known) (texts texts' texts'' : List ℕ) (names names' names'' : List Name) →
+    NamesKept k texts names k' texts' names' → NamesKept k' texts' names' k'' texts'' names'' → NamesKept k texts names k'' texts'' names''
+names_kept_step k k' k'' texts texts' texts'' names names' names'' a b =
+    ( omega only (a.0, b.0), omega only (a.1, b.1)
+    , (λ i lt. b.2 i (omega only (lt, a.0)) ∙ a.2 i lt)
+    , λ i lt. b.3 i (omega only (lt, a.1)) ∙ a.3 i lt )
+
+-- A new text gets the next number.
+mod _ (k : Known) (texts texts' : List ℕ) (names : List Name) (slots text : List ℕ) (v : ℕ)
+    (good : Names k texts names slots)
+    (kept : Kept k.texts texts texts')
+    (here : part texts' k.texts (length text) ≡ text)
+    (room : k.texts + length text ≤ length texts')
+    (free : k.names < length names)
+    (few : k.names < 4294967295)
+    (new : (id : ℕ) → 0 < id → id < k.names → Named texts names id text → ⊥)
+    (at_slot : get_elem? slots (slot_of text (length slots)) ≡ Some v) where
+
+  abbrev pub h : ℕ
+  h = slot_of text (length slots)
+
+  abbrev pub entry : Name
+  entry = record { at = k.texts; len = length text; slot = h; next = v }
+
+  abbrev pub names' : List Name
+  names' = set names k.names entry
+
+  abbrev pub k' : Known
+  k' = record { names = k.names + 1; texts = k.texts + length text }
+
+  kept' : NamesKept k texts names k' texts' names'
+  kept' = (omega only, omega only, (λ i lt. at_set_other names k.names i entry (λ e. omega only (e, lt))), kept)
+
+  -- What the table has at a number.
+  look : (id : ℕ) (e : Name) → get_elem? names' id ≡ Some e → ((id ≡ k.names) × (e ≡ entry)) ⊎ ((id ≢ k.names) × (get_elem? names id ≡ Some e))
+  look id e at = at_set names k.names id entry at
+
+  text_stays : (id : ℕ) (e : Name) → 0 < id → id < k.names → get_elem? names id ≡ Some e → part texts' e.at e.len ≡ part texts e.at e.len
+  text_stays id e pos lt at = part_same texts texts' e.at e.len (λ i _ high. kept i (omega only (high, (good.inside id e pos lt at).0)))
+
+  inside' : (id : ℕ) (e : Name) → 0 < id → id < k.names + 1 → get_elem? names' id ≡ Some e →
+      (e.at + e.len ≤ k'.texts) × (e.next < id) × (e.slot ≡ slot_of (part texts' e.at e.len) (length (set slots h k.names)))
+  inside' id e pos lt at = elim (look id e at) [
+      inl is ↦ subst (λ x. (x.at + x.len ≤ k'.texts) × (x.next < id) × (x.slot ≡ slot_of (part texts' x.at x.len) (length (set slots h k.names)))) (sym is.1)
+          ( omega only
+          , omega only ((good.first h v at_slot).0, is.0)
+          , sym (ap (λ t. slot_of t (length (set slots h k.names))) here ∙ ap (λ n. slot_of text n) (same_length slots h k.names)) )
+    | inr other ↦
+        let low : id < k.names = omega only (lt, other.0) in
+        let was = good.inside id e pos low other.1 in
+        ( omega only (was.0)
+        , was.1
+        , was.2 ∙ sym (ap (λ t. slot_of t (length (set slots h k.names))) (text_stays id e pos low other.1) ∙ ap (λ n. slot_of (part texts e.at e.len) n) (same_length slots h k.names)) ) ]
+    where
+      same_length : (xs : List ℕ) (i x : ℕ) → length (set xs i x) ≡ length xs
+      same_length xs i x = grind only (lengths)
+
+  next' : (id : ℕ) (e f : Name) → 0 < id → id < k.names + 1 → get_elem? names' id ≡ Some e → e.next ≢ 0 → get_elem? names' e.next ≡ Some f →
+      f.slot ≡ e.slot
+  next' id e f pos lt at some at_next =
+      let below : e.next < k.names = omega only ((inside' id e pos lt at).1, lt) in
+      let was : get_elem? names e.next ≡ Some f = sym (kept'.2 e.next below) ∙ at_next in
+      elim (look id e at) [
+          inl is ↦
+            let v_is : e.next ≡ v = ap (λ x. x.next) is.1 in
+            (good.first h v at_slot).1 f (λ z. some (v_is ∙ z)) (subst (λ x. get_elem? names x ≡ Some f) v_is was) ∙ sym (ap (λ x. x.slot) is.1)
+        | inr other ↦ good.next id e f pos (omega only (lt, other.0)) other.1 some was ]
+
+  chain' : (id j : ℕ) (e f : Name) → id < k.names + 1 → e.next < j → j < id → get_elem? names' id ≡ Some e → get_elem? names' j ≡ Some f →
+      f.slot ≢ e.slot
+  chain' id j e f lt low high at at_j =
+      let was : get_elem? names j ≡ Some f = sym (kept'.2 j (omega only (lt, high))) ∙ at_j in
+      elim (look id e at) [
+          inl is ↦ λ same. (good.first h v at_slot).2 j f (subst (λ x. x < j) (ap (λ x. x.next) is.1) low) (omega only (lt, high)) was (same ∙ ap (λ x. x.slot) is.1)
+        | inr other ↦ good.chain id j e f (omega only (lt, other.0)) low high other.1 was ]
+
+  first' : (i x : ℕ) → get_elem? (set slots h k.names) i ≡ Some x → (x < k.names + 1)
+      × ((f : Name) → x ≢ 0 → get_elem? names' x ≡ Some f → f.slot ≡ i)
+      × ((j : ℕ) (f : Name) → x < j → j < k.names + 1 → get_elem? names' j ≡ Some f → f.slot ≢ i)
+  first' i x at = elim (at_set slots h i k.names at) [
+      inl is ↦
+        ( omega only (is.1)
+        , (λ f _ at_x. elim (look x f at_x) [ inl me ↦ ap (λ y. y.slot) me.1 ∙ sym is.0 | inr other ↦ absurd (other.0 is.1) ])
+        , λ j f low high _. absurd (omega only (low, high, is.1)) )
+    | inr other ↦
+        let was = good.first i x other.1 in
+        ( omega only (was.0)
+        , (λ f some at_x. was.1 f some (sym (kept'.2 x was.0) ∙ at_x))
+        , λ j f low high at_j. elim (look j f at_j) [
+              inl me ↦ λ same. other.0 (sym same ∙ ap (λ y. y.slot) me.1)
+            | inr old ↦ was.2 j f low (omega only (high, old.0)) old.1 ] ) ]
+
+  is_new : (id : ℕ) (t : List ℕ) → id ≡ k.names → Named texts' names' id t → t ≡ text
+  is_new id t is it = elim (look id it.0 it.1) [
+      inl me ↦ sym it.3 ∙ ap (λ x. part texts' x.at x.len) me.1 ∙ here
+    | inr other ↦ absurd (other.0 is) ]
+
+  one' : (i j : ℕ) (t : List ℕ) → 0 < i → 0 < j → i < k.names + 1 → j < k.names + 1 → Named texts' names' i t → Named texts' names' j t → i ≡ j
+  one' i j t pos_i pos_j lt_i lt_j at_i at_j =
+      let ci : (i < k.names) ⊎ (i ≡ k.names) = omega only (lt_i) in
+      let cj : (j < k.names) ⊎ (j ≡ k.names) = omega only (lt_j) in
+      elim ci [
+          inl li ↦
+            let ni = named_before k texts names slots k' texts' names' i t good kept' pos_i li at_i in
+            elim cj [
+                inl lj ↦ good.one i j t pos_i pos_j li lj ni (named_before k texts names slots k' texts' names' j t good kept' pos_j lj at_j)
+              | inr ej ↦ absurd (new i pos_i li (subst (Named texts names i) (is_new j t ej at_j) ni)) ]
+        | inr ei ↦ elim cj [
+              inl lj2 ↦ absurd (new j pos_j lj2 (subst (Named texts names j) (is_new i t ei at_i)
+                  (named_before k texts names slots k' texts' names' j t good kept' pos_j lj2 at_j)))
+            | inr ej2 ↦ ei ∙ sym ej2 ] ]
+
+  pub grown : Names k' texts' names' (set slots h k.names)
+  grown = record {
+      some = omega only;
+      room = (omega only (free, long), omega only (room), omega only (few));
+      inside = inside'; next = next'; chain = chain'; first = first'; one = one' }
+    where
+      long : length names' ≡ length names
+      long = grind only (lengths)
+
+  pub grown_kept : NamesKept k texts names k' texts' names'
+  grown_kept = kept'
+
+  pub grown_named : Named texts' names' k.names text
+  grown_named = (entry, at_set_same names k.names entry free, refl, here)
+
+-- Entries that have their numbers keep them while the tables of names grow.
+pub numbered_kept : {A : Type 0} (text_of : A → Text) (entries : List A) (ids : List ℕ) (first n : ℕ) (code : List ℕ) (at : ℕ)
+    (k : Known) (texts : List ℕ) (names : List Name) (slots : List ℕ) (k' : Known) (texts' : List ℕ) (names' : List Name) →
+    Names k texts names slots → NamesKept k texts names k' texts' names' →
+    Numbered text_of entries ids first n code at k texts names → Numbered text_of entries ids first n code at k' texts' names'
+numbered_kept text_of entries ids first n code at k texts names slots k' texts' names' good kept each i id x lt at_x at_id =
+    let it = each i id x lt at_x at_id in
+    (it.0, omega only (it.1, kept.0), named_kept k texts names slots k' texts' names' id _ good kept it.0 it.1 it.2)
+
+-- One more entry gets its number.
+pub numbered_next : {A : Type 0} (text_of : A → Text) (entries : List A) (ids : List ℕ) (first n : ℕ) (code : List ℕ) (at : ℕ)
+    (k : Known) (texts : List ℕ) (names : List Name) (new : ℕ) (y : A) →
+    Numbered text_of entries ids first n code at k texts names → get_elem? entries (first + n) ≡ Some y → 0 < new → new < k.names →
+    Named texts names new (part code (at + (text_of y).at) (text_of y).len) →
+    Numbered text_of entries (set ids (first + n) new) first (n + 1) code at k texts names
+numbered_next text_of entries ids first n code at k texts names new y each at_y some low named i id x lt at_x at_id =
+    elim (at_set ids (first + n) (first + i) new at_id) [
+        inl is ↦
+          let same : i ≡ n = omega only (is.0) in
+          let one : y ≡ x = grind only (at_y, at_x, ap (λ j. get_elem? entries (first + j)) same) in
+          subst (λ z. (0 < id) × (id < k.names) × Named texts names id (part code (at + (text_of z).at) (text_of z).len)) one
+            (subst (λ w. (0 < w) × (w < k.names) × Named texts names w (part code (at + (text_of y).at) (text_of y).len)) (sym is.1) (some, low, named))
+      | inr old ↦ each i id x (omega only (lt, old.0)) at_x old.1 ]

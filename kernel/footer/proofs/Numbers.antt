@@ -1,0 +1,86 @@
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next, written_next
+from native.List use
+    drop-drop, drop-set_of_lt, drop_of_length-le, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, length-set, lengths, replicate, set, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use length-drop, length-take
+from Rattle.footer.specs use blanks, digit, groups, ranges, words
+from Rattle.hardware.types use Range, Regs
+
+-- READING NUMBERS INTO ROOM FOR A FEW
+
+pub finish : {A : Type 0} (n most : ℕ) (out rest all : List A) → n ≤ most → take n out ++ rest ≡ all → rest ≡ [] → take n out ≡ take most all
+finish n most out rest all few so_far none =
+    let is : all ≡ take n out = sym so_far ∙ ap (λ l. take n out ++ l) none ∙ append-nil (take n out) in
+    let short : length (take n out) ≤ most = omega only (length-take n out, few) in
+    sym (ap (take most) is ∙ take_of_length-le (take n out) {i = most} short)
+
+pub further : {A : Type 0} (n : ℕ) (out rest rest' all : List A) (x : A) → n < length out → take n out ++ rest ≡ all → rest ≡ x ∷ rest' →
+    take (n + 1) (set out n x) ++ rest' ≡ all
+further n out rest rest' all x room so_far next =
+    ap (λ l. l ++ rest') (written_next out n x room) ∙ append_assoc (take n out) [ x ] rest' ∙ ap (λ l. take n out ++ l) (sym next) ∙ so_far
+
+pub words_blanks : (l : List ℕ) → words None l ≡ words None (drop (blanks l) l)
+words_blanks [] = refl
+words_blanks (c ∷ rest) = let ih = words_blanks rest in grind
+
+pub few_ranges : (l : List ℕ) → length l < 2 → ranges l ≡ []
+few_ranges [] _ = refl
+few_ranges (a ∷ []) _ = refl
+few_ranges (a ∷ b ∷ rest) short = absurd (omega only (short))
+
+pub few_groups : (l : List ℕ) → length l < 3 → groups l ≡ []
+few_groups [] _ = refl
+few_groups (a ∷ []) _ = refl
+few_groups (a ∷ b ∷ []) _ = refl
+few_groups (a ∷ b ∷ c ∷ rest) short = absurd (omega only (short))
+
+-- The numbers from `i` on are those from the next byte on that isn't a blank.
+pub words_at : (value : List ℕ) (i at : ℕ) → at ≡ i + blanks (drop i value) → words None (drop i value) ≡ words None (drop at value)
+words_at value i at is =
+    words_blanks (drop i value) ∙ ap (λ l. words None l) (drop-drop (blanks (drop i value)) i value ∙ ap (λ n. drop n value) (sym is))
+
+pub no_word : (value : List ℕ) (at c : ℕ) → get_elem? value at ≡ Some c → 16 ≤ digit c → c ≢ 32 → words None (drop at value) ≡ []
+no_word value at c found none other =
+    let next = drop_next value at found in
+    let rest = drop (at + 1) value in
+    let here : words None (c ∷ rest) ≡ [] = grind in
+    ap (λ l. words None l) next ∙ here
+
+pub a_word : (value : List ℕ) (at c : ℕ) → get_elem? value at ≡ Some c → digit c < 16 →
+    words None (drop at value) ≡ words (Some (digit c)) (drop (at + 1) value)
+a_word value at c found is =
+    let rest = drop (at + 1) value in
+    let here : words None (c ∷ rest) ≡ words (Some (digit c)) rest = grind in
+    ap (λ l. words None l) (drop_next value at found) ∙ here
+
+-- What is at the first byte that isn't a blank.
+pub blanks_stop : (l : List ℕ) (c : ℕ) (rest : List ℕ) → drop (blanks l) l ≡ c ∷ rest → c ≢ 32
+blanks_stop [] c rest is = grind
+blanks_stop (x ∷ l) c rest is = let ih = blanks_stop l c rest in grind
+
+pub two_ranges : (numbers : List ℕ) (i a b : ℕ) → get_elem? numbers i ≡ Some a → get_elem? numbers (i + 1) ≡ Some b →
+    ranges (drop i numbers) ≡ record { start = a; end = b } ∷ ranges (drop (i + 2) numbers)
+two_ranges numbers i a b at_a at_b =
+    let two : i + 1 + 1 ≡ i + 2 = omega in
+    let second : drop (i + 1) numbers ≡ b ∷ drop (i + 2) numbers = drop_next numbers (i + 1) at_b ∙ ap (λ n. b ∷ drop n numbers) two in
+    ap ranges (drop_next numbers i at_a ∙ ap (λ l. a ∷ l) second)
+
+pub three_groups : (numbers : List ℕ) (i a b c : ℕ) → get_elem? numbers i ≡ Some a → get_elem? numbers (i + 1) ≡ Some b →
+    get_elem? numbers (i + 2) ≡ Some c →
+    groups (drop i numbers) ≡ record { first = a; step = b; count = c } ∷ groups (drop (i + 3) numbers)
+three_groups numbers i a b c at_a at_b at_c =
+    let two : i + 1 + 1 ≡ i + 2 = omega in
+    let three : i + 2 + 1 ≡ i + 3 = omega in
+    let third : drop (i + 2) numbers ≡ c ∷ drop (i + 3) numbers = drop_next numbers (i + 2) at_c ∙ ap (λ n. c ∷ drop n numbers) three in
+    let second : drop (i + 1) numbers ≡ b ∷ c ∷ drop (i + 3) numbers =
+          drop_next numbers (i + 1) at_b ∙ ap (λ n. b ∷ drop n numbers) two ∙ ap (λ l. b ∷ l) third in
+    ap groups (drop_next numbers i at_a ∙ ap (λ l. a ∷ l) second)

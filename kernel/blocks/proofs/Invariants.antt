@@ -1,0 +1,48 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, length, min, take, true, false, ℕ, ⊤, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or, set
+from Rattle.footer.specs use line
+from Rattle.blocks.specs use Marks, Named, body, rows
+from Rattle.blocks.types use Block, Store
+from Rattle.blocks.crate.given use append-given, find-given, mine-given, read_in-given, size_in-given
+
+abbrev pub find {𝓁} : find-given {𝓁, _}
+find = record {
+  lines = λ now. (now.at ≤ length now.text.now + 1) × (n : ℕ) × (now.at ≡ line now.text.now 0 n)
+      × ((m : ℕ) → m < n → ¬ Marks now.text.now (line now.text.now 0 m) now.name.now);
+  lines-measure = λ now. length now.text + 1 - now.at;
+}
+
+abbrev pub append {𝓁} : append-given {𝓁, _}
+append = record {
+  loop-i = λ now. (now.i ≤ length now.from.now) × (now.n + now.i ≤ length now.to.old) × (length now.to.old ≡ length now.args.to.old)
+      × (take (now.n + now.i) now.to.old ≡ take now.n now.args.to.old ++ take now.i now.from.now)
+      × (drop (now.n + now.i) now.to.old ≡ drop (now.n + now.i) now.args.to.old);
+  loop-i-measure = λ now. length now.from - now.i;
+}
+
+-- `left` is how many lines there can be behind `at`.
+abbrev pub size_in {𝓁} : size_in-given {𝓁, _}
+size_in = record {
+  lines = λ now. (now.at ≤ length now.text.now + 1) × (left : ℕ) × (length now.text.now ≤ now.at + left) × (now.n ≤ now.at)
+      × (now.n + length (rows now.text.now now.at left) ≡ length (body now.text.now now.start));
+  lines-measure = λ now. length now.text + 1 - now.at;
+}
+
+abbrev pub read_in {𝓁} : read_in-given {𝓁, _}
+read_in = record {
+  lines = λ now. (now.at ≤ length now.text.now + 1) × (left : ℕ) × (length now.text.now ≤ now.at + left)
+      × (now.done ≤ length now.out.old) × (length now.out.old ≡ length now.args.out.old)
+      × (take now.done now.out.old ++ drop now.skip (rows now.text.now now.at left) ≡ drop now.offset (body now.text.now now.start));
+  lines-measure = λ now. length now.text + 1 - now.at;
+}
+
+abbrev pub mine {𝓁} : mine-given {𝓁, _}
+mine = record {
+  loop-i = λ now. (j : ℕ) (c : Block) → j < now.i → get_elem? now.blocks.now j ≡ Some c → ¬ Named c now.who now.name.now;
+  loop-i-measure = λ now. now.n - now.i;
+}

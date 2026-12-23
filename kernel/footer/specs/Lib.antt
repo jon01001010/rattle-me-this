@@ -1,0 +1,212 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, set
+from Rattle.footer.types use Entry, Grant
+from Rattle.hardware.types use Range, Regs
+
+-- A MODULE'S TEXT, LINE BY LINE
+
+-- The byte at `i`, or 0 past the end.
+abbrev pub byte : List ℕ → ℕ → ℕ
+byte text i = get_or text i 0
+
+-- The bytes from `start` up to, and not with, `end`.
+abbrev pub part : List ℕ → ℕ → ℕ → List ℕ
+part text start end = drop start (take end text)
+
+-- How far it is to the first `c` or the end of the line.
+abbrev pub until : ℕ → List ℕ → ℕ
+until c [] = 0
+until c (x ∷ rest) = cond (eqb x c || eqb x 10) 0 (suc (until c rest))
+
+-- How many blanks come first.
+abbrev pub blanks : List ℕ → ℕ
+blanks [] = 0
+blanks (x ∷ rest) = cond (eqb x 32) (suc (blanks rest)) 0
+
+-- How long the `n` bytes from `at` on are without the blanks and carriage returns at their end.
+abbrev pub trimmed : List ℕ → ℕ → ℕ → ℕ
+trimmed text at zero = 0
+trimmed text at (suc n) = cond (eqb (byte text (at + n)) 32 || eqb (byte text (at + n)) 13) (trimmed text at n) (suc n)
+
+-- Where the line that `at` is in ends: at its newline, or at the end of the text.
+abbrev pub line_end : List ℕ → ℕ → ℕ
+line_end text at = at + until 10 (drop at text)
+
+-- Where line `n` begins, if line 0 begins at `from`.
+abbrev pub line : List ℕ → ℕ → ℕ → ℕ
+line text from zero = from
+line text from (suc n) = line_end text (line text from n) + 1
+
+-- The line that begins at `at` begins with `//`.
+abbrev pub Comment : List ℕ → ℕ → Type 0
+Comment text at = (byte text at ≡ 47) × (byte text (at + 1) ≡ 47)
+
+-- In such a line: where the first byte after `//` and blanks is, and where the first colon after that is, or the line's end.
+abbrev pub key_at : List ℕ → ℕ → ℕ
+key_at text at = at + 2 + blanks (drop (at + 2) text)
+
+abbrev pub colon_at : List ℕ → ℕ → ℕ
+colon_at text at = key_at text at + until 58 (drop (key_at text at) text)
+
+-- The line that begins at `at` is `// KEY: ..`.
+abbrev pub Says : List ℕ → ℕ → List ℕ → Type 0
+Says text at key = (byte text (colon_at text at) ≡ 58) × (key_at text at < colon_at text at)
+    × (colon_at text at < key_at text at + 24) × (part text (key_at text at) (colon_at text at) ≡ key)
+
+-- What stands after the colon at `colon`, to the end of the line, without the blanks around it.
+abbrev pub value_at : List ℕ → ℕ → ℕ
+value_at text colon = colon + 1 + blanks (drop (colon + 1) text)
+
+abbrev pub value_end : List ℕ → ℕ → ℕ
+value_end text colon = value_at text colon + trimmed text (value_at text colon) (line_end text (value_at text colon) - value_at text colon)
+
+abbrev pub value : List ℕ → ℕ → List ℕ
+value text colon = part text (value_at text colon) (value_end text colon)
+
+-- Lines 0 to `n` from `from` on are all comments: a header or a footer ends at the first line that isn't.
+abbrev pub Reaches : List ℕ → ℕ → ℕ → Type 0
+Reaches text from n = (m : ℕ) → m ≤ n → Comment text (line text from m)
+
+-- Among the comment lines from `from` on, the first that says `key` has its colon at `colon`.
+abbrev pub Written : List ℕ → ℕ → List ℕ → ℕ → Type 0
+Written text from key colon = (n : ℕ) × Reaches text from n × Says text (line text from n) key × (colon ≡ colon_at text (line text from n))
+    × ((m : ℕ) → m < n → ¬ Says text (line text from m) key)
+
+-- None of them says it.
+abbrev pub Unwritten : List ℕ → ℕ → List ℕ → Type 0
+Unwritten text from key = (n : ℕ) → Reaches text from n → ¬ Says text (line text from n) key
+
+-- WHAT WAS SET WHILE THE KERNEL RUNS
+--
+-- A table with 96 places for each module, one module after the other, and beside it how many of those each module uses.
+
+abbrev pub key_of : Entry → List ℕ
+key_of e = take e.key_len e.key
+
+abbrev pub value_of : Entry → List ℕ
+value_of e = take e.value_len e.value
+
+abbrev pub Table : List Entry → List ℕ → Type 0
+Table sets counts = (length sets ≡ length counts * 96) × ((w n : ℕ) → get_elem? counts w ≡ Some n → n ≤ 96)
+
+-- Place `p` is the first of module `who`'s own places that has the key.
+abbrev pub Own : List Entry → List ℕ → ℕ → List ℕ → ℕ → Type 0
+Own sets counts who key p = (j : ℕ) × (n : ℕ) × (get_elem? counts who ≡ Some n) × (j < n) × (p ≡ who * 96 + j)
+    × (e : Entry) × (get_elem? sets p ≡ Some e) × (key_of e ≡ key)
+    × ((i : ℕ) (f : Entry) → i < j → get_elem? sets (who * 96 + i) ≡ Some f → key_of f ≢ key)
+
+-- None of the places that the module uses has the key.
+abbrev pub Unset : List Entry → List ℕ → ℕ → List ℕ → Type 0
+Unset sets counts who key = (j n : ℕ) (e : Entry) → get_elem? counts who ≡ Some n → j < n → get_elem? sets (who * 96 + j) ≡ Some e →
+    key_of e ≢ key
+
+-- A module's footer: its text, and where the last `// cas10:` line of that is. The footer's lines begin after that one.
+abbrev pub first_line : List ℕ → ℕ → ℕ
+first_line text foot = line_end text foot + 1
+
+-- THE VALUE THAT A MODULE'S FOOTER HAS FOR A KEY: what was set for this module and this key, or else what its own text says. At most
+-- 104 bytes of a text count.
+abbrev pub Has : List ℕ → ℕ → List Entry → List ℕ → ℕ → List ℕ → List ℕ → Type 0
+Has text foot sets counts who key bytes =
+    ((p : ℕ) × (e : Entry) × Own sets counts who key p × (get_elem? sets p ≡ Some e) × (bytes ≡ value_of e))
+    ⊎ (Unset sets counts who key × ((colon : ℕ) × Written text (first_line text foot) key colon × (bytes ≡ take 104 (value text colon))))
+
+abbrev pub HasNone : List ℕ → ℕ → List Entry → List ℕ → ℕ → List ℕ → Type 0
+HasNone text foot sets counts who key = Unset sets counts who key × Unwritten text (first_line text foot) key
+
+-- One entry of the table was written, for this module and this key: over the one that it had, or in its next free place.
+abbrev pub Put : List Entry → List ℕ → List Entry → List ℕ → ℕ → List ℕ → Entry → Type 0
+Put sets counts sets' counts' who key e = (key_of e ≡ key) × ((p : ℕ) × (sets' ≡ set sets p e)
+    × ((Own sets counts who key p × (counts' ≡ counts))
+      ⊎ (Unset sets counts who key × ((n : ℕ) × (get_elem? counts who ≡ Some n) × (n < 96) × (p ≡ who * 96 + n) × (counts' ≡ set counts who (n + 1))))))
+
+-- Every other footer value stays, of this module and of all others: the same keys have values, and the same ones, whatever the texts.
+abbrev pub Elsewhere : List Entry → List ℕ → List Entry → List ℕ → ℕ → List ℕ → Type 0
+Elsewhere sets counts sets' counts' who key = (text : List ℕ) (foot w : ℕ) (k : List ℕ) → (w ≢ who) ⊎ (k ≢ key) →
+    ((bytes : List ℕ) → Has text foot sets counts w k bytes ↔ Has text foot sets' counts' w k bytes)
+    × (HasNone text foot sets counts w k ↔ HasNone text foot sets' counts' w k)
+
+-- The value is the module's own choice: a module set it, or it stands in the module's text. A shared default is neither.
+abbrev pub Chosen : List ℕ → ℕ → List Entry → List ℕ → ℕ → List ℕ → Type 0
+Chosen text foot sets counts who key =
+    ((p : ℕ) × (e : Entry) × Own sets counts who key p × (get_elem? sets p ≡ Some e) × (e.is_default ≡ false))
+    ⊎ (Unset sets counts who key × ((colon : ℕ) × Written text (first_line text foot) key colon))
+
+-- A key of the module's footer: a line of its text says it, or it was set for this module.
+abbrev pub Listed : List ℕ → ℕ → List Entry → List ℕ → ℕ → List ℕ → Type 0
+Listed text foot sets counts who key =
+    ((n : ℕ) × Reaches text (first_line text foot) n × Says text (line text (first_line text foot) n) key)
+    ⊎ ((j : ℕ) × (n : ℕ) × (e : Entry) × (get_elem? counts who ≡ Some n) × (j < n) × (get_elem? sets (who * 96 + j) ≡ Some e) × (key_of e ≡ key))
+
+-- THE HARDWARE THAT A FOOTER GIVES
+
+-- What a hex digit is worth, or 16 if the byte is none.
+abbrev pub digit : ℕ → ℕ
+digit c = cond (leb 48 c && leb c 57) (c - 48) (cond (leb 97 c && leb c 102) (c - 87) (cond (leb 65 c && leb c 70) (c - 55) 16))
+
+-- A number with one digit more. One that 32 bits can't hold counts as the largest that they can.
+abbrev pub more : ℕ → ℕ → ℕ → ℕ
+more base v d = min (v * base + d) 4294967295
+
+-- The numbers of a text of hex numbers with blanks between them, up to the first byte that is neither. `Some v`: so far, the number that
+-- is being read is `v`. `None`: none is.
+abbrev pub words : Option ℕ → List ℕ → List ℕ
+words None [] = []
+words (Some v) [] = [ v ]
+words None (c ∷ rest) = cond (ltb (digit c) 16) (words (Some (digit c)) rest) (cond (eqb c 32) (words None rest) [])
+words (Some v) (c ∷ rest) = cond (ltb (digit c) 16) (words (Some (more 16 v (digit c))) rest) (v ∷ cond (eqb c 32) (words None rest) [])
+
+abbrev pub hex : List ℕ → List ℕ
+hex value = words None value
+
+-- The decimal number that a text begins with, after `v`.
+abbrev pub tens : ℕ → List ℕ → ℕ
+tens v [] = v
+tens v (c ∷ rest) = cond (leb 48 c && leb c 57) (tens (more 10 v (c - 48)) rest) v
+
+-- Two numbers are a range of registers, and three are a group of them. What is left over is none.
+abbrev pub ranges : List ℕ → List Range
+ranges [] = []
+ranges (start ∷ []) = []
+ranges (start ∷ end ∷ rest) = record { start = start; end = end } ∷ ranges rest
+
+abbrev pub groups : List ℕ → List Regs
+groups [] = []
+groups (first ∷ []) = []
+groups (first ∷ step ∷ []) = []
+groups (first ∷ step ∷ count ∷ rest) = record { first = first; step = step; count = count } ∷ groups rest
+
+-- What the footer has for a key, or nothing at all.
+abbrev pub Stands : List ℕ → ℕ → List Entry → List ℕ → ℕ → List ℕ → List ℕ → Type 0
+Stands text foot sets counts who key bytes = Has text foot sets counts who key bytes ⊎ (HasNone text foot sets counts who key × (bytes ≡ []))
+
+-- The four keys, `mmio`, `dma_regs`, `fw_tags` and `dma`, as bytes.
+abbrev pub mmio_key : List ℕ
+mmio_key = [ 109, 109, 105, 111 ]
+
+abbrev pub regs_key : List ℕ
+regs_key = [ 100, 109, 97, 95, 114, 101, 103, 115 ]
+
+abbrev pub tags_key : List ℕ
+tags_key = [ 102, 119, 95, 116, 97, 103, 115 ]
+
+abbrev pub dma_key : List ℕ
+dma_key = [ 100, 109, 97 ]
+
+-- THE HARDWARE THAT A MODULE HAS IS WHAT ITS OWN FOOTER WRITES, no more and no less: the ranges of registers of the first 16 numbers
+-- of `mmio`, the groups of the first 12 of `dma_regs`, the first 8 of `fw_tags`, and the bytes of `dma`, if that isn't empty.
+abbrev pub Granted : List ℕ → ℕ → List Entry → List ℕ → ℕ → Grant → Type 0
+Granted text foot sets counts who g =
+    ((bytes : List ℕ) × Stands text foot sets counts who mmio_key bytes × (take g.mmio_n g.mmio ≡ take 8 (ranges (take 16 (hex bytes)))))
+    × ((bytes : List ℕ) × Stands text foot sets counts who regs_key bytes × (take g.regs_n g.regs ≡ take 4 (groups (take 12 (hex bytes)))))
+    × ((bytes : List ℕ) × Stands text foot sets counts who tags_key bytes × (take g.tags_n g.tags ≡ take 8 (hex bytes)))
+    × ((bytes : List ℕ) × Stands text foot sets counts who dma_key bytes
+        × (g.dma ≡ elim bytes [ [] ↦ None | c ∷ rest ↦ Some (tens 0 (c ∷ rest)) ]))
+
+-- A module's places are all in use, or it has none at all.
+abbrev pub NoRoom : List ℕ → ℕ → Type 0
+NoRoom counts who = (n : ℕ) → get_elem? counts who ≡ Some n → 96 ≤ n

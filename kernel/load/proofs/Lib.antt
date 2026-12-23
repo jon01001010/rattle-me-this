@@ -1,0 +1,1004 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, at_front, at_take, at_drop, drop_next
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set, drop_of_length-le, length-drop, length-take, length-take_of_le
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.load.crate.needs use
+    name_of-cast-result-goal, name_of-returns-then-old-ne0-clause-named-goal, name_of-at-returns-clause-good, name_of-returns-clause-good-goal,
+    name_of-returns-clause-named-goal, name_of-returns-clause-kept-goal, put-returns-clause-here-goal, put-returns-clause-elsewhere-goal,
+    first_values-loop-i-preserved-goal,
+    take_in-at-returns-in-None-clause-kept, take_in-returns-in-None-clause-kept-goal, take_in-at-lay-is_laid-requires-clause-inside, take_in-lay-is_laid-requires-clause-inside-goal,
+    take_in-at-returns-then-not-is_laid-clause-kept, take_in-returns-then-not-is_laid-clause-kept-goal, take_in-in_order-requires-goal, take_in-returns-then-not-in_order-clause-kept-goal,
+    take_in-returns-clause-kept-goal, take_in-returns-clause-taken-goal,
+    add-returns-clause-loaded-goal, add-returns-clause-homes-goal, add-returns-clause-kept-goal, add-returns-clause-added-goal,
+    offer-returns-clause-table-goal, offer-returns-clause-kept-goal, offer-returns-clause-is-goal, index-loop-i-preserved-goal,
+    name_calls-loop-i-preserved-goal, name_calls-loop-e-preserved-goal, name_calls-loop-s-preserved-goal,
+    begin-returns-clause-memory-goal, begin-returns-clause-offered-goal,
+    place_data-loop-i-preserved-goal, place_data-returns-in_default-clause-sound-goal,
+    ask_for-returns-clause-asked-goal, ask_for-returns-clause-kept-goal, link-cast-h-goal, link-loop-s-preserved-goal, link-overflow_add-h-goal,
+    link-at-cast-h,
+    name_calls-returns-clause-before-goal, name_calls-returns-then-id-eq0-2-clause-before-goal, name_calls-returns-then-id-eq0-3-clause-before-goal,
+    name_calls-returns-then-id-eq0-clause-before-goal, add-returns-clause-free-goal,
+    add_all-offer_all-requires-clause-mine-goal,
+    link_all-link-requires-clause-mine-goal, link_all-loop-who-preserved-goal,
+    place_all-loop-who-init-goal, place_all-place_data-requires-clause-maps-goal, place_all-place_data-requires-clause-mine-goal,
+    run_first-start-requires-clause-laid-goal, run_first-drive-requires-clause-tables-goal, run_first-drive-requires-clause-pools-goal,
+    run_first-drive-requires-clause-sound-goal, run_first-drive-requires-clause-kinded-goal, run_first-drive-requires-clause-carrying-goal,
+    load_all-add_all-requires-clause-shelf-goal,
+    goes_to-returns-clause-several-goal, goes_to-returns-clause-one-goal, goes_to-returns-clause-nobody-goal,
+    begin_names-loop-i-preserved-goal, begin_names-returns-goal, clear-loop-f-preserved-goal, clear-loop-g-preserved-goal,
+    clear-loop-id-preserved-goal, copy-loop-i-preserved-goal, is_text-returns-clause-yes-goal, is_text-returns-then-texts-text-clause-no-goal,
+    rest-loop-m-preserved-goal, slot_of-loop-i-preserved-goal
+from Rattle.load.crate.proofs.Adding use one_home, one_more
+from Rattle.load.crate.proofs.Going use found_nothing, found_one, is_here, offers, reaches
+from Rattle.load.crate.proofs.Holding use below_of, linkable, one_linked, own_funcs, shelf_hosts, shelf_same
+from Rattle.load.crate.proofs.Linking use Asked, only_next, patched_next, same_but_step, spaced
+from Rattle.load.crate.proofs.Lists use kept_less, kept_step, next_one, next_same, part_low, part_new, tail_at, tail_low, part_at, part_is, part_length, part_past, part_same
+from Rattle.load.crate.proofs.Naming use numbered_kept, numbered_next, begun, grown, grown_kept, grown_named, named_kept, names_kept_same, names_kept_step
+from Rattle.load.crate.proofs.Offering use says_first, says_next, says_other
+from Rattle.load.crate.proofs.Ready use filling, funcs_inside, in_take, kinded_first, maps_apart, maps_inside, pools, sound_first, sound_taken, tables
+from Rattle.load.crate.proofs.Sounds use sound_step
+from Rattle.load.specs use OnlyCalls, Patched, Says, Table, DataBelow, Placed, Kept, Holds, Named, Names, NamesKept, Numbered, Taken, mix, prog_of, slot_of, with_new
+from Rattle.gate.specs use Reaches
+from Rattle.gate.types use Domain
+from Rattle.load.types use Known, Name, Nobody, Offer, One, Several
+from Rattle.whole.specs use part
+from Rattle.whole.types use Bridge
+
+pub mod Adding
+pub mod Going
+pub mod Holding
+pub mod Linking
+pub mod Lists
+pub mod Naming
+pub mod Offering
+pub mod Ready
+pub mod Sounds
+
+pub ruleset default_tactic = (auto)
+
+pub slot_of-loop-i-preserved {𝓁} : slot_of-loop-i-preserved-goal {𝓁}
+slot_of-loop-i-preserved known =
+    ( omega only (known.h.is)
+    , ap (λ h. mix h (drop known.i.result known.args.text.now)) known.h.is
+      ∙ ap (λ k. mix ((known.loop-i.h * 33 + known.element-text.value) % 4294967291) (drop k known.args.text.now)) known.i.is
+      ∙ subst (λ l. mix known.loop-i.h l ≡ mix 0 known.args.text.now) (drop_next known.args.text.now known.loop-i.i known.element-text.is) known.loop-i.invariant.1 )
+
+pub is_text-returns-clause-yes {𝓁} : is_text-returns-clause-yes-goal {𝓁}
+is_text-returns-clause-yes known _ = part_is known.args.texts.now known.args.at known.args.text.now
+    (λ i lt. known.loop-i.invariant i (omega only (lt, known.loop-i-test.is, known.len.ensures.value)))
+
+pub is_text-returns-then-texts-text-clause-no {𝓁} : is_text-returns-then-texts-text-clause-no-goal {𝓁}
+is_text-returns-then-texts-text-clause-no known _ same =
+    let lt : known.loop-i.i < length known.args.text.now = at_bound _ _ known.element-text.is in
+    known.if-texts-text.is
+      (grind only (part_at known.args.texts.now known.args.at (length known.args.text.now) known.loop-i.i lt,
+                   ap (λ l. get_elem? l known.loop-i.i) same, known.element-text.is, known.element-texts.is))
+
+pub copy-loop-i-preserved {𝓁} : copy-loop-i-preserved-goal {𝓁}
+copy-loop-i-preserved known =
+    ( grind only (lengths, known.loop-i.invariant.0)
+    , (λ j below.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega only (below, known.i.is) in
+        elim cases [
+            inl lt ↦ at_set_other known.loop-i.to (known.args.at + known.loop-i.i) (known.args.at + j) _ (λ e. omega only (e, lt)) ∙ known.loop-i.invariant.1 j lt
+          | inr is ↦ ap (λ k. get_elem? (set known.loop-i.to (known.args.at + known.loop-i.i) known.element-from.value) (known.args.at + k)) is
+              ∙ at_set_same known.loop-i.to (known.args.at + known.loop-i.i) _
+                  (omega only (known.requires, known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value))
+              ∙ sym (ap (λ k. get_elem? known.args.from.now k) is ∙ known.element-from.is) ])
+    , λ j side. at_set_other known.loop-i.to (known.args.at + known.loop-i.i) j _
+          (λ e. absurd (omega only (e, side, known.loop-i-test.is, known.len.ensures.value)))
+        ∙ known.loop-i.invariant.2 j side )
+
+pub begin_names-loop-i-preserved {𝓁} : begin_names-loop-i-preserved-goal {𝓁}
+begin_names-loop-i-preserved known =
+    ( grind only (lengths, known.loop-i.invariant.0)
+    , λ j v below found. next_one (λ _ x. x ≡ 0) known.loop-i.slots known.loop-i.i 0 known.loop-i.invariant.1 refl j v
+        (omega only (below, known.i.is)) found )
+
+pub begin_names-returns {𝓁} : begin_names-returns-goal {𝓁}
+begin_names-returns known texts names some =
+    begun known.args.slots.new texts names some (λ j v at.
+      let here : get_elem? known.loop-i.slots j ≡ Some v = subst (λ l. get_elem? l j ≡ Some v) known.end-slots at in
+      known.loop-i.invariant.1 j v (omega only (at_bound known.loop-i.slots j here, known.loop-i-test.is, known.len.ensures.value)) here)
+
+pub clear-loop-g-preserved {𝓁} : clear-loop-g-preserved-goal {𝓁}
+clear-loop-g-preserved known =
+    ( grind only (lengths, known.loop-g.invariant.0)
+    , λ j below. next_same known.loop-g.maps known.loop-g.g _ (omega only (known.loop-g-test.is, known.len.ensures.value)) known.loop-g.invariant.1 j
+        (omega only (below, known.g.is)) )
+
+pub clear-loop-f-preserved {𝓁} : clear-loop-f-preserved-goal {𝓁}
+clear-loop-f-preserved known =
+    ( grind only (lengths, known.loop-f.invariant.0)
+    , λ j below. next_same known.loop-f.frames known.loop-f.f _ (omega only (known.loop-f-test.is, known.len-2.ensures.value)) known.loop-f.invariant.1 j
+        (omega only (below, known.f.is)) )
+
+pub clear-loop-id-preserved {𝓁} : clear-loop-id-preserved-goal {𝓁}
+clear-loop-id-preserved known =
+    ( grind only (lengths, known.loop-id.invariant.0)
+    , λ j below. next_same known.loop-id.offered known.loop-id.id _ (omega only (known.loop-id-test.is, known.len-3.ensures.value)) known.loop-id.invariant.1 j
+        (omega only (below, known.id.is)) )
+
+pub rest-loop-m-preserved {𝓁} : rest-loop-m-preserved-goal {𝓁}
+rest-loop-m-preserved known =
+    let inv = known.loop-m.invariant in
+    let m = known.loop-m.m in
+    ( omega only (known.if-m-len.marks-keeps_length, inv.0)
+    , λ k b lt at_b. elim known.if-m-len.branch [
+          inl way ↦
+            let cases : (k < m) ⊎ (k ≡ m) = omega only (lt, known.m.is) in
+            elim cases [
+                inl low ↦ ap (λ l. get_elem? l k) way.marks-is ∙ at_set_other known.loop-m.marks m k way.element-bridges.value.base (λ e. absurd (omega only (e, low)))
+                    ∙ inv.1 k b low at_b
+              | inr same ↦
+                  let at_m : get_elem? known.args.bridges.now m ≡ Some b = subst (λ x. get_elem? known.args.bridges.now x ≡ Some b) same at_b in
+                  let one : b ≡ way.element-bridges.value = grind only (at_m, way.element-bridges.is) in
+                  subst (λ x. get_elem? known.if-m-len.marks x ≡ Some b.base) (sym same)
+                    (ap (λ l. get_elem? l m) way.marks-is ∙ at_set_same known.loop-m.marks m way.element-bridges.value.base (at_bound known.loop-m.marks m way.element-marks.is)
+                      ∙ ap (λ x. Some x.base) (sym one))
+              ]
+        | inr way ↦
+            let low : k < m = omega only (lt, known.m.is, way.if-m-len.is, known.len-2.ensures.value, at_bound known.args.bridges.now k at_b) in
+            ap (λ l. get_elem? l k) way.marks-is ∙ inv.1 k b low at_b
+        ] )
+
+pub name_of-cast-result {𝓁} : name_of-cast-result-goal {𝓁}
+name_of-cast-result known = omega only (known.find-old.ensures.inside known.args.known.old known.requires, known.requires.room.2)
+
+pub name_of-returns-then-old-ne0-clause-named {𝓁} : name_of-returns-then-old-ne0-clause-named-goal {𝓁}
+name_of-returns-then-old-ne0-clause-named known some =
+    rw (known.end-known, known.end-names, known.end-texts)
+      (known.find-old.ensures.inside known.args.known.old known.requires, known.find-old.ensures.some some)
+
+-- A text that had no number got the next one.
+name_new {𝓁} : (known : name_of-at-returns-clause-good {𝓁}) →
+    Names known.args.known.new known.args.texts.new known.args.names.new known.args.slots.new
+    × Named known.args.texts.new known.args.names.new known.args.known.old.names known.args.text.now
+    × NamesKept known.args.known.old known.args.texts.old known.args.names.old known.args.known.new known.args.texts.new known.args.names.new
+name_new known =
+    let k = known.args.known.old in
+    let text = known.args.text.now in
+    let texts' = known.borrow-copy.new in
+    let good : Names k known.args.texts.old known.args.names.old known.args.slots.old = known.requires in
+    let slot : known.slot_of-slot.result ≡ slot_of text (length known.args.slots.old)
+          = known.slot_of-slot.ensures.value.0 ∙ ap (λ n. slot_of text n) known.len-2.ensures.value in
+    let kept : Kept k.texts known.args.texts.old texts' = λ i lt. known.copy.ensures.outside i (inl lt) in
+    let here : part texts' k.texts (length text) ≡ text = part_is texts' k.texts text known.copy.ensures.inside in
+    let fits : length text ≤ length known.args.texts.old - k.texts = omega only
+          (known.if-len-len.is, known.len-else-id-ge4294967295.ensures.value, known.len-else-id-ge4294967295-2.ensures.value) in
+    let room : k.texts + length text ≤ length texts' = omega only (fits, good.room.1, known.borrow-copy.length) in
+    let free : k.names < length known.args.names.old = omega only (known.if-id-len.is, known.len-else-len-eq0.ensures.value) in
+    let slotted : 0 < length known.args.slots.old = omega only (known.if-len-eq0.is, known.len.ensures.value) in
+    let new = known.find-old.ensures.none known.if-old-ne0.is slotted k good in
+    let at_slot : get_elem? known.args.slots.old (slot_of text (length known.args.slots.old)) ≡ Some known.element-slots.value
+          = subst (λ i. get_elem? known.args.slots.old i ≡ Some known.element-slots.value) slot known.element-slots.is in
+    let few = known.if-id-ge4294967295.is in
+    rw (known.end-known, known.end-names, known.end-texts, known.end-slots, known.len-3.ensures.value, known.len-4.ensures.value, slot)
+      ( grown k known.args.texts.old texts' known.args.names.old known.args.slots.old text known.element-slots.value good kept here room free few new at_slot
+      , grown_named k known.args.texts.old texts' known.args.names.old known.args.slots.old text known.element-slots.value good kept here room free few new at_slot
+      , grown_kept k known.args.texts.old texts' known.args.names.old known.args.slots.old text known.element-slots.value good kept here room free few new at_slot )
+
+pub name_of-returns-clause-good {𝓁} : name_of-returns-clause-good-goal {𝓁}
+name_of-returns-clause-good known = (name_new known).0
+
+pub name_of-returns-clause-named {𝓁} : name_of-returns-clause-named-goal {𝓁}
+name_of-returns-clause-named known some = (rw known.end-known omega, (name_new known).1)
+
+pub name_of-returns-clause-kept {𝓁} : name_of-returns-clause-kept-goal {𝓁}
+name_of-returns-clause-kept known = (name_new known).2
+
+put_here : (xs : List ℕ) (at a b c d : ℕ) → at + 4 ≤ length xs →
+    let ys = set (set (set (set xs at a) (at + 1) b) (at + 2) c) (at + 3) d in
+    (get_elem? ys at ≡ Some a) × (get_elem? ys (at + 1) ≡ Some b) × (get_elem? ys (at + 2) ≡ Some c) × (get_elem? ys (at + 3) ≡ Some d)
+put_here xs at a b c d inside =
+    let x1 = set xs at a in
+    let x2 = set x1 (at + 1) b in
+    let x3 = set x2 (at + 2) c in
+    let l1 : length x1 ≡ length xs = grind only (lengths) in
+    let l2 : length x2 ≡ length xs = grind only (lengths) in
+    let l3 : length x3 ≡ length xs = grind only (lengths) in
+    ( at_set_other x3 (at + 3) at d omega ∙ at_set_other x2 (at + 2) at c omega ∙ at_set_other x1 (at + 1) at b omega
+        ∙ at_set_same xs at a (omega only (inside))
+    , at_set_other x3 (at + 3) (at + 1) d omega ∙ at_set_other x2 (at + 2) (at + 1) c omega ∙ at_set_same x1 (at + 1) b (omega only (inside, l1))
+    , at_set_other x3 (at + 3) (at + 2) d omega ∙ at_set_same x2 (at + 2) c (omega only (inside, l2))
+    , at_set_same x3 (at + 3) d (omega only (inside, l3)) )
+
+pub put-returns-clause-here {𝓁} : put-returns-clause-here-goal {𝓁}
+put-returns-clause-here known = rw known.end-bytes (put_here known.args.bytes.old known.args.at _ _ _ _ known.requires)
+
+pub put-returns-clause-elsewhere {𝓁} : put-returns-clause-elsewhere-goal {𝓁}
+put-returns-clause-elsewhere known j side = rw known.end-bytes
+    (at_set_other _ (known.args.at + 3) j _ (λ e. omega only (e, side)) ∙ at_set_other _ (known.args.at + 2) j _ (λ e. omega only (e, side))
+      ∙ at_set_other _ (known.args.at + 1) j _ (λ e. omega only (e, side)) ∙ at_set_other _ known.args.at j _ (λ e. omega only (e, side)))
+
+pub first_values-loop-i-preserved {𝓁} : first_values-loop-i-preserved-goal {𝓁}
+first_values-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let to = known.args.at + known.loop-i.i in
+    ( omega only (known.loop-i-test.is, known.i.is)
+    , grind only (lengths, inv.1)
+    , (λ j v below found. elim (at_set known.loop-i.globals to (known.args.at + j) known.get-globals.result found) [
+          inl is ↦
+            let same : j ≡ known.loop-i.i = omega only (is.0) in
+            subst (λ k. Holds known.args.bytes.now (known.args.from + k * 4) v) (sym same)
+              (subst (Holds known.args.bytes.now (known.args.from + known.loop-i.i * 4)) (sym is.1) known.get-globals.ensures.value)
+        | inr other ↦ inv.2 j v (omega only (below, known.i.is, other.0)) other.1 ])
+    , λ j lt. at_set_other known.loop-i.globals to j known.get-globals.result (λ e. omega only (e, lt)) ∙ inv.3 j lt )
+
+pub take_in-returns-in-None-clause-kept {𝓁} : take_in-returns-in-None-clause-kept-goal {𝓁}
+take_in-returns-in-None-clause-kept known =
+    let u = known.args.used in
+    let room = known.requires.room in
+    let lende = known.index-2.ensures.value in
+    let lendf = known.index-3.ensures.value in
+    let lends = known.index-4.ensures.value in
+    let lendp = known.index-5.ensures.value in
+    ( (λ i _. ap (λ l. get_elem? l i) known.end-funcs)
+    , tail_low _ _ _ _ (omega only (room.3, room.4)) (known.end-bfuncs ∙ lendf.1 ∙ ap (λ l. take u.funcs known.args.bfuncs.old ++ l) known.end-value-3)
+    , tail_low _ _ _ _ room.5 (known.end-externs ∙ lende.1 ∙ ap (λ l. take u.externs known.args.externs.old ++ l) known.end-value-4)
+    , tail_low _ _ _ _ room.6 (known.end-sites ∙ lends.1 ∙ ap (λ l. take u.sites known.args.sites.old ++ l) known.end-value-2)
+    , tail_low _ _ _ _ room.7 (known.end-pieces ∙ lendp.1 ∙ ap (λ l. take u.pieces known.args.pieces.old ++ l) known.end-value) )
+
+no_some : {A : Type 0} {x : A} → None ≡ Some x → ⊥
+no_some is = grind only (is)
+
+pub take_in-lay-is_laid-requires-clause-inside {𝓁} : take_in-lay-is_laid-requires-clause-inside-goal {𝓁}
+take_in-lay-is_laid-requires-clause-inside known =
+    let u = known.args.used in
+    let n = known.in-Some.field-0.funcs in
+    let room = known.requires.room in
+    let lendf = known.index-3.ensures.value in
+    let within = known.read.ensures.within known.in-Some.field-0 known.in-Some.is in
+    let same : known.index-7.result.now ≡ part known.borrow-index-2.new u.funcs n
+          = known.index-7.ensures.value ∙ ap (λ e. drop u.funcs (take e known.borrow-index-2.new)) known.last.is in
+    let bytes : length known.index.result.now ≡ length known.index-6.result.now
+          = ap (λ l. length l) (known.index.ensures.value ∙ sym known.index-6.ensures.value) in
+    λ i f at.
+      let here : get_elem? (part known.borrow-index-2.new u.funcs n) i ≡ Some f = ap (λ l. get_elem? l i) (sym same) ∙ at in
+      let cases : (i < n) ⊎ (n ≤ i) = omega only in
+      elim cases [
+          inl lt ↦
+            let back : get_elem? known.borrow-3.new i ≡ Some f
+                  = sym (tail_at known.args.bfuncs.old known.borrow-3.new known.borrow-index-2.new u.funcs i (omega only (room.3, room.4))
+                      (lendf.1 ∙ ap (λ l. take u.funcs known.args.bfuncs.old ++ l) known.end-value-3))
+                    ∙ sym (part_at known.borrow-index-2.new u.funcs n i lt) ∙ here in
+            omega only ((within.funcs_ok i f lt back).0.3, bytes)
+        | inr ge ↦ absurd (no_some (sym (part_past known.borrow-index-2.new u.funcs n i ge) ∙ here)) ]
+
+pub take_in-returns-then-not-is_laid-clause-kept {𝓁} : take_in-returns-then-not-is_laid-clause-kept-goal {𝓁}
+take_in-returns-then-not-is_laid-clause-kept known =
+    let u = known.args.used in
+    let room = known.requires.room in
+    let lende = known.index-2.ensures.value in
+    let lendf = known.index-3.ensures.value in
+    let lends = known.index-4.ensures.value in
+    let lendp = known.index-5.ensures.value in
+    let in-n = known.in-Some.field-0.funcs in
+    let lendo = known.index-10.ensures.value in
+    let within = known.read.ensures.within known.in-Some.field-0 known.in-Some.is in
+    let fits : u.funcs + in-n ≤ length known.args.funcs.old = omega only
+          (within.counts.1, known.borrow-3.length, ap (λ l. length l) lendf.0, length-drop u.funcs known.args.bfuncs.old, room.3, room.4) in
+    let long : length known.borrow-5.new ≡ in-n = known.borrow-5.length ∙ ap (λ l. length l) (lendo.0 ∙ ap (λ e. drop u.funcs (take e known.args.funcs.old)) known.last.is)
+          ∙ part_length known.args.funcs.old u.funcs in-n fits in
+    ( part_low known.args.funcs.old known.borrow-5.new known.args.funcs.new u.funcs in-n fits long
+        (known.end-funcs ∙ lendo.1 ∙ ap (λ l. (take u.funcs (take known.last.result known.args.funcs.old) ++ l) ++ drop known.last.result known.args.funcs.old) known.end-value-5
+          ∙ ap (λ e. (take u.funcs (take e known.args.funcs.old) ++ known.borrow-5.new) ++ drop e known.args.funcs.old) known.last.is)
+    , tail_low _ _ _ _ (omega only (room.3, room.4)) (known.end-bfuncs ∙ lendf.1 ∙ ap (λ l. take u.funcs known.args.bfuncs.old ++ l) known.end-value-3)
+    , tail_low _ _ _ _ room.5 (known.end-externs ∙ lende.1 ∙ ap (λ l. take u.externs known.args.externs.old ++ l) known.end-value-4)
+    , tail_low _ _ _ _ room.6 (known.end-sites ∙ lends.1 ∙ ap (λ l. take u.sites known.args.sites.old ++ l) known.end-value-2)
+    , tail_low _ _ _ _ room.7 (known.end-pieces ∙ lendp.1 ∙ ap (λ l. take u.pieces known.args.pieces.old ++ l) known.end-value) )
+
+pub take_in-in_order-requires {𝓁} : take_in-in_order-requires-goal {𝓁}
+take_in-in_order-requires known =
+    let u = known.args.used in
+    let within = known.read.ensures.within known.in-Some.field-0 known.in-Some.is in
+    omega only (within.counts.2, known.borrow-4.length, ap (λ l. length l) known.index-4.ensures.value.0, length-drop u.sites known.args.sites.old,
+      known.borrow-index-3.length, known.requires.room.6)
+
+pub take_in-returns-then-not-in_order-clause-kept {𝓁} : take_in-returns-then-not-in_order-clause-kept-goal {𝓁}
+take_in-returns-then-not-in_order-clause-kept known =
+    let u = known.args.used in
+    let room = known.requires.room in
+    let lende = known.index-2.ensures.value in
+    let lendf = known.index-3.ensures.value in
+    let lends = known.index-4.ensures.value in
+    let lendp = known.index-5.ensures.value in
+    let in-n = known.in-Some.field-0.funcs in
+    let lendo = known.index-10.ensures.value in
+    let within = known.read.ensures.within known.in-Some.field-0 known.in-Some.is in
+    let fits : u.funcs + in-n ≤ length known.args.funcs.old = omega only
+          (within.counts.1, known.borrow-3.length, ap (λ l. length l) lendf.0, length-drop u.funcs known.args.bfuncs.old, room.3, room.4) in
+    let long : length known.borrow-5.new ≡ in-n = known.borrow-5.length ∙ ap (λ l. length l) (lendo.0 ∙ ap (λ e. drop u.funcs (take e known.args.funcs.old)) known.last.is)
+          ∙ part_length known.args.funcs.old u.funcs in-n fits in
+    ( part_low known.args.funcs.old known.borrow-5.new known.args.funcs.new u.funcs in-n fits long
+        (known.end-funcs ∙ lendo.1 ∙ ap (λ l. (take u.funcs (take known.last.result known.args.funcs.old) ++ l) ++ drop known.last.result known.args.funcs.old) known.end-value-5
+          ∙ ap (λ e. (take u.funcs (take e known.args.funcs.old) ++ known.borrow-5.new) ++ drop e known.args.funcs.old) known.last.is)
+    , tail_low _ _ _ _ (omega only (room.3, room.4)) (known.end-bfuncs ∙ lendf.1 ∙ ap (λ l. take u.funcs known.args.bfuncs.old ++ l) known.end-value-3)
+    , tail_low _ _ _ _ room.5 (known.end-externs ∙ lende.1 ∙ ap (λ l. take u.externs known.args.externs.old ++ l) known.end-value-4)
+    , tail_low _ _ _ _ room.6 (known.end-sites ∙ lends.1 ∙ ap (λ l. take u.sites known.args.sites.old ++ l) known.end-value-2)
+    , tail_low _ _ _ _ room.7 (known.end-pieces ∙ lendp.1 ∙ ap (λ l. take u.pieces known.args.pieces.old ++ l) known.end-value) )
+
+pub take_in-returns-clause-kept {𝓁} : take_in-returns-clause-kept-goal {𝓁}
+take_in-returns-clause-kept known =
+    let u = known.args.used in
+    let room = known.requires.room in
+    let lende = known.index-2.ensures.value in
+    let lendf = known.index-3.ensures.value in
+    let lends = known.index-4.ensures.value in
+    let lendp = known.index-5.ensures.value in
+    let in-n = known.in-Some.field-0.funcs in
+    let lendo = known.index-10.ensures.value in
+    let within = known.read.ensures.within known.in-Some.field-0 known.in-Some.is in
+    let fits : u.funcs + in-n ≤ length known.args.funcs.old = omega only
+          (within.counts.1, known.borrow-3.length, ap (λ l. length l) lendf.0, length-drop u.funcs known.args.bfuncs.old, room.3, room.4) in
+    let long : length known.borrow-5.new ≡ in-n = known.borrow-5.length ∙ ap (λ l. length l) (lendo.0 ∙ ap (λ e. drop u.funcs (take e known.args.funcs.old)) known.last.is)
+          ∙ part_length known.args.funcs.old u.funcs in-n fits in
+    ( part_low known.args.funcs.old known.borrow-5.new known.args.funcs.new u.funcs in-n fits long
+        (known.end-funcs ∙ lendo.1 ∙ ap (λ l. (take u.funcs (take known.last.result known.args.funcs.old) ++ l) ++ drop known.last.result known.args.funcs.old) known.end-value-5
+          ∙ ap (λ e. (take u.funcs (take e known.args.funcs.old) ++ known.borrow-5.new) ++ drop e known.args.funcs.old) known.last.is)
+    , tail_low _ _ _ _ (omega only (room.3, room.4)) (known.end-bfuncs ∙ lendf.1 ∙ ap (λ l. take u.funcs known.args.bfuncs.old ++ l) known.end-value-3)
+    , tail_low _ _ _ _ room.5 (known.end-externs ∙ lende.1 ∙ ap (λ l. take u.externs known.args.externs.old ++ l) known.end-value-4)
+    , tail_low _ _ _ _ room.6 (known.end-sites ∙ lends.1 ∙ ap (λ l. take u.sites known.args.sites.old ++ l) known.end-value-2)
+    , tail_low _ _ _ _ room.7 (known.end-pieces ∙ lendp.1 ∙ ap (λ l. take u.pieces known.args.pieces.old ++ l) known.end-value) )
+
+pub take_in-returns-clause-taken {𝓁} : take_in-returns-clause-taken-goal {𝓁}
+take_in-returns-clause-taken known b is =
+    let u = known.args.used in
+    let room = known.requires.room in
+    let lende = known.index-2.ensures.value in
+    let lendf = known.index-3.ensures.value in
+    let lends = known.index-4.ensures.value in
+    let lendp = known.index-5.ensures.value in
+    let c = known.in-Some.field-0 in
+    let lendo = known.index-10.ensures.value in
+    let within = known.read.ensures.within c known.in-Some.is in
+    let fits : u.funcs + c.funcs ≤ length known.args.funcs.old = omega only
+          (within.counts.1, known.borrow-3.length, ap (λ l. length l) lendf.0, length-drop u.funcs known.args.bfuncs.old, room.3, room.4) in
+    let long : length known.borrow-5.new ≡ c.funcs = known.borrow-5.length ∙ ap (λ l. length l) (lendo.0 ∙ ap (λ e. drop u.funcs (take e known.args.funcs.old)) known.last.is)
+          ∙ part_length known.args.funcs.old u.funcs c.funcs fits in
+    let machine = known.lay-is_laid.ensures.machine known.if-not-is_laid.is in
+    let ordered = known.in_order.ensures in
+    let ends : known.end.result ≡ u.code + length known.args.file.now = known.end.is ∙ ap (λ k. u.code + k) known.len.ensures.value in
+    let size : length known.index.result.now ≡ length known.args.file.now
+          = ap (λ l. length l) (known.index.ensures.value ∙ ap (λ e. drop u.code (take e known.borrow-copy.new)) ends)
+            ∙ part_length known.borrow-copy.new u.code (length known.args.file.now) (omega only (room.0, known.borrow-copy.length)) in
+    let size6 : length known.index-6.result.now ≡ length known.args.file.now
+          = ap (λ l. length l) (known.index-6.ensures.value ∙ sym known.index.ensures.value) ∙ size in
+    let same : c ≡ b = grind only (is) in
+    subst (λ d. Taken u (length known.args.file.now) d known.args.funcs.new known.args.bfuncs.new known.args.externs.new known.args.sites.new known.args.pieces.new) same
+      (record {
+        fits =
+          ( omega only (fits, known.end-funcs, ap (λ l. length l) known.end-funcs, known.borrow-index-7.length)
+          , omega only (within.counts.0, known.borrow-2.length, ap (λ l. length l) lende.0, length-drop u.externs known.args.externs.old,
+              ap (λ l. length l) known.end-externs, known.borrow-index.length, room.5)
+          , omega only (within.counts.2, known.borrow-4.length, ap (λ l. length l) lends.0, length-drop u.sites known.args.sites.old,
+              ap (λ l. length l) known.end-sites, known.borrow-index-3.length, room.6)
+          , omega only (within.counts.3, known.borrow.length, ap (λ l. length l) lendp.0, length-drop u.pieces known.args.pieces.old,
+              ap (λ l. length l) known.end-pieces, known.borrow-index-4.length, room.7) );
+        own = record {
+          small = (omega only (within.size.1, size), omega only (within.fit.1, size));
+          codes = λ i g lt at.
+            let back : get_elem? known.borrow-5.new i ≡ Some g = sym (part_new known.args.funcs.old known.borrow-5.new known.args.funcs.new u.funcs c.funcs i fits long lt
+                  (known.end-funcs ∙ lendo.1 ∙ ap (λ l. (take u.funcs (take known.last.result known.args.funcs.old) ++ l) ++ drop known.last.result known.args.funcs.old) known.end-value-5
+                    ∙ ap (λ e. (take u.funcs (take e known.args.funcs.old) ++ known.borrow-5.new) ++ drop e known.args.funcs.old) known.last.is)) ∙ at in
+            omega only (machine.2 i g back, size6);
+          func_names = λ i g lt at.
+            omega only ((within.funcs_ok i g lt (sym (tail_at known.args.bfuncs.old known.borrow-3.new known.args.bfuncs.new u.funcs i (omega only (room.3, room.4))
+              (known.end-bfuncs ∙ lendf.1 ∙ ap (λ l. take u.funcs known.args.bfuncs.old ++ l) known.end-value-3)) ∙ at)).0.0.1, size);
+          extern_names = λ i g lt at.
+            omega only ((within.externs_ok i g lt (sym (tail_at known.args.externs.old known.borrow-2.new known.args.externs.new u.externs i room.5
+              (known.end-externs ∙ lende.1 ∙ ap (λ l. take u.externs known.args.externs.old ++ l) known.end-value-4)) ∙ at)).0.1, size);
+          calls = λ j g lt at.
+            let r = ordered.inside known.if-not-in_order.is j g lt (sym (ap (λ l. get_elem? l (u.sites + j)) known.end-sites) ∙ at) in
+            (omega only (r.0, known.len-2.ensures.value), omega only (r.1, known.len-2.ensures.value));
+          order = rw known.end-sites (ordered.order known.if-not-in_order.is);
+          filled = λ i g lt at.
+            omega only (within.pieces_ok i g lt (sym (tail_at known.args.pieces.old known.borrow.new known.args.pieces.new u.pieces i room.7
+              (known.end-pieces ∙ lendp.1 ∙ ap (λ l. take u.pieces known.args.pieces.old ++ l) known.end-value)) ∙ at), size) };
+        globals = omega only (within.globals_ok, size) })
+
+pub add-returns-clause-loaded {𝓁} : add-returns-clause-loaded-goal {𝓁}
+add-returns-clause-loaded known =
+    let u = known.args.used.old in
+    let b = known.in-At.field-0 in
+    let taken : Taken u (length known.args.file.now) b _ _ _ _ _ = known.take_in.ensures.taken b known.in-At.is in
+    rw (known.end-used, known.end-progs, known.end-parts, known.end-funcs, known.end-bfuncs, known.end-externs, known.end-sites, known.end-pieces, known.len-len.ensures.value)
+      (one_more u known.args.progs.old known.args.parts.old known.args.pages.old known.args.bridges.old known.args.funcs.old known.borrow-take_in.new known.args.bfuncs.old known.borrow-take_in-6.new
+        known.args.externs.old known.borrow-take_in-5.new known.args.sites.old known.borrow-take_in-7.new known.args.pieces.old known.borrow-take_in-8.new
+        (length known.args.file.now) b known.map_len.result known.requires.loaded known.take_in.ensures.kept taken known.requires.slots.2)
+
+pub add-returns-clause-homes {𝓁} : add-returns-clause-homes-goal {𝓁}
+add-returns-clause-homes known =
+    let u = known.args.used.old in
+    let b = known.in-At.field-0 in
+    let pg = known.if-wanted-gt0.pg in
+    let taken : Taken u (length known.args.file.now) b _ _ _ _ _ = known.take_in.ensures.taken b known.in-At.is in
+    let ended = known.data_end.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let some : 0 < pg = elim known.if-wanted-gt0.branch [
+        inl way ↦ omega only (way.if-wanted-gt0.is, way.pg-is) | inr way ↦ omega only (way.pg-is) ] in
+    rw (known.end-used, known.end-progs, known.end-parts, known.end-pages, known.end-bridges, known.end-pieces, known.len-len.ensures.value)
+      (one_home u known.args.progs.old known.args.parts.old known.args.pages.old known.args.bridges.old known.args.funcs.old known.borrow-take_in.new
+        known.args.bfuncs.old known.borrow-take_in-6.new known.args.externs.old known.borrow-take_in-5.new known.args.sites.old known.borrow-take_in-7.new
+        known.args.pieces.old known.borrow-take_in-8.new (length known.args.file.now) b known.map_len.result known.requires.loaded
+        known.take_in.ensures.kept taken known.requires.homes pg known.in-Some.field-0 known.bridge_for-bridges.result
+        (some, omega only (known.if-pg.is), omega only (known.map_len.is)) ended.0 ended.1 known.bridge_for-bridges.ensures.value)
+
+pub add-returns-clause-kept {𝓁} : add-returns-clause-kept-goal {𝓁}
+add-returns-clause-kept known =
+    ( (λ i lt. ap (λ l. get_elem? l i) known.end-progs ∙ at_set_other known.args.progs.old known.args.used.old.mods i _ (λ e. omega only (e, lt)))
+    , rw known.end-code known.take_in.ensures.code )
+
+pub add-returns-clause-added {𝓁} : add-returns-clause-added-goal {𝓁}
+add-returns-clause-added known b is =
+    let u = known.args.used.old in
+    let c = known.in-At.field-0 in
+    let slots = known.requires.slots in
+    let who : u.mods < length known.args.progs.old = omega only (known.if-who-len.is, known.len.ensures.value) in
+    let same : c ≡ b = grind only (is) in
+    let ended = known.data_end.ensures.value known.in-Some.field-0 known.in-Some.is in
+    subst (λ d. (pg end map_len : ℕ) × (bridge : Bridge)
+            × (known.args.used.new ≡ with_new u (length known.args.file.now) d map_len)
+            × (get_elem? known.args.progs.new u.mods ≡ Some (prog_of u (length known.args.file.now) d map_len))
+            × (get_elem? known.args.pages.new u.mods ≡ Some pg) × (get_elem? known.args.bridges.new u.mods ≡ Some bridge)
+            × DataBelow known.args.pieces.new u.pieces d.pieces end × Placed pg end bridge) same
+      ( known.if-wanted-gt0.pg, known.in-Some.field-0, known.map_len.result, known.bridge_for-bridges.result
+      , rw (known.end-used, known.len-len.ensures.value) refl
+      , rw (known.end-progs, known.len-len.ensures.value) (at_set_same known.args.progs.old u.mods _ who)
+      , rw known.end-pages (at_set_same known.args.pages.old u.mods _ (omega only (who, slots.3)))
+      , rw known.end-bridges (at_set_same known.args.bridges.old u.mods _ (omega only (who, slots.4)))
+      , rw known.end-pieces ended.1
+      , known.bridge_for-bridges.ensures.value )
+
+pub offer-returns-clause-table {𝓁} : offer-returns-clause-table-goal {𝓁}
+offer-returns-clause-table known =
+    let table = known.requires.table in
+    let u = known.args.used.old in
+    let fs = known.args.functions.old in
+    let n = u.offers in
+    let inside : n < length fs = omega only (known.if-i-len.is, known.len.ensures.value) in
+    rw (known.end-used, known.end-functions, known.end-shapes, known.end-numbers, known.end-kinds_at, known.end-offered) (record {
+      room =
+        ( grind only (lengths, inside), grind only (lengths, table.room.1), grind only (lengths, table.room.2), grind only (lengths, table.room.3)
+        , omega only (known.given.is, known.if-given-len.is, known.len-else-i-len.ensures.value, table.room.4, ap (λ l. length l) known.end-kinds, known.loop-k.kinds-keeps_length) );
+      kinded = λ i at s lt at_i s_i. elim (at_set known.args.kinds_at.old n i u.kinds at_i) [
+          inl is ↦ elim (at_set known.args.shapes.old n i _ s_i) [
+              inl shape ↦ omega only (is.1, ap (λ x. x.params) shape.1, known.given.is)
+            | inr other ↦ absurd (other.0 is.0) ]
+        | inr old ↦ elim (at_set known.args.shapes.old n i _ s_i) [
+              inl shape ↦ absurd (old.0 shape.0)
+            | inr other ↦ omega only (table.kinded i at s (omega only (lt, old.0)) old.1 other.1) ] ];
+      says = λ m o at_m. elim (at_set known.args.offered.old known.args.name m known.match-offered.value at_m) [
+          inl is ↦
+            let was = table.says known.args.name known.element-offered.value known.element-offered.is in
+            subst (λ x. Says _ (n + 1) x o) (sym is.0) (subst (Says _ (n + 1) known.args.name) (sym is.1)
+              (elim known.match-offered.branch [
+                  inl way ↦ subst (Says _ (n + 1) known.args.name) (sym way.value-is)
+                    (says_first fs n known.args.owner known.args.name inside (subst (Says fs n known.args.name) way.in-Nobody.is was))
+                | inr way ↦ subst (Says _ (n + 1) known.args.name) (sym way.value-is)
+                    (says_next fs n known.args.owner known.args.name inside known.element-offered.value
+                      (λ e. elim way.in_default.is [ inl one ↦ grind only (e, one.is) | inr several ↦ grind only (e, several.is) ]) was) ]))
+        | inr old ↦ says_other fs n known.args.owner known.args.name inside m o old.0 (table.says m o old.1) ];
+      owned = λ i f lt at. elim (at_set fs n i _ at) [
+          inl is ↦ subst (λ x. x.owner < u.mods) (sym is.1) known.requires.name.1
+        | inr other ↦ table.owned i f (omega only (lt, other.0)) other.1 ] })
+
+pub offer-returns-clause-kept {𝓁} : offer-returns-clause-kept-goal {𝓁}
+offer-returns-clause-kept known =
+    let n = known.args.used.old.offers in
+    ( (λ i lt. ap (λ l. get_elem? l i) known.end-functions ∙ at_set_other _ n i _ (λ e. omega only (e, lt)))
+    , (λ i lt. ap (λ l. get_elem? l i) known.end-numbers ∙ at_set_other _ n i _ (λ e. omega only (e, lt)))
+    , (λ i lt. ap (λ l. get_elem? l i) known.end-shapes ∙ at_set_other _ n i _ (λ e. omega only (e, lt)))
+    , λ i lt. ap (λ l. get_elem? l i) known.end-kinds_at ∙ at_set_other _ n i _ (λ e. omega only (e, lt)) )
+
+pub offer-returns-clause-is {𝓁} : offer-returns-clause-is-goal {𝓁}
+offer-returns-clause-is known i is =
+    let n = known.args.used.old.offers in
+    let same : i ≡ n = grind only (is) in
+    let table = known.requires.table in
+    let inside : n < length known.args.functions.old = omega only (known.if-i-len.is, known.len.ensures.value) in
+    ( same, rw known.end-used (omega only (same))
+    , ( subst (λ k. get_elem? known.args.functions.new k ≡ Some (record { owner = known.args.owner; name = known.args.name })) (sym same)
+        (rw known.end-functions (at_set_same known.args.functions.old n _ inside))
+      , subst (λ k. get_elem? known.args.numbers.new k ≡ Some known.args.number) (sym same)
+        (rw known.end-numbers (at_set_same known.args.numbers.old n _ (omega only (inside, table.room.2)))) ) )
+
+pub index-loop-i-preserved {𝓁} : index-loop-i-preserved-goal {𝓁}
+index-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = known.loop-i.at in
+    let i = known.i.result in
+    let new = known.element-names.value in
+    let there : new < length at = at_bound at new known.element-at.is in
+    ( omega only (inv.0, known.i.is)
+    , grind only (lengths, inv.1)
+    , λ j name low lt at_j.
+        let cases : (name ≡ new) ⊎ (name ≢ new) = omega only in
+        elim cases [
+            inl same ↦ ( i, omega only (inv.0, known.i.is, known.loop-i-test.is)
+              , subst (λ x. get_elem? (set at new i) x ≡ Some i) (sym same) (at_set_same at new i there)
+              , known.element-names.is ∙ ap (λ x. Some x) (sym same) )
+          | inr differ ↦
+              let apart : j ≢ i = λ e. differ (grind only (at_j, known.element-names.is, ap (λ k. get_elem? known.args.names.now (known.args.first + k)) e)) in
+              let later : known.loop-i.i ≤ j = omega only (low, known.i.is, known.loop-i-test.is, apart) in
+              let old = inv.2 j name later lt at_j in
+              (old.0, old.1, at_set_other at new name i differ ∙ old.2, old.3) ] )
+
+pub name_calls-loop-i-preserved {𝓁} : name_calls-loop-i-preserved-goal {𝓁}
+name_calls-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let p = known.element-progs.value in
+    let f = known.element-bfuncs.value in
+    let it = known.name_of-id.ensures in
+    let some = known.if-id-eq0.is in
+    let text : known.index.result.now ≡ part known.args.code.now (p.code_at + f.name.at) f.name.len
+          = known.index.ensures.value ∙ ap (λ a. part known.args.code.now a f.name.len) known.at.is in
+    let named = it.named some in
+    ( omega only (inv.0, known.i.is, known.loop-i-test.is)
+    , it.good
+    , names_kept_step known.args.known.old known.loop-i.known known.borrow-name_of.new known.args.texts.old known.loop-i.texts known.borrow-name_of-2.new
+        known.args.names.old known.loop-i.names known.borrow-name_of-3.new inv.2 it.kept
+    , subst (λ m. Numbered (λ f. f.name) known.args.bfuncs.now (set known.loop-i.func_names (p.funcs_at + known.loop-i.i) known.name_of-id.result) p.funcs_at m
+          known.args.code.now p.code_at known.borrow-name_of.new known.borrow-name_of-2.new known.borrow-name_of-3.new) (sym known.i.is)
+        (numbered_next (λ f. f.name) known.args.bfuncs.now known.loop-i.func_names p.funcs_at known.loop-i.i known.args.code.now p.code_at known.borrow-name_of.new known.borrow-name_of-2.new known.borrow-name_of-3.new
+          known.name_of-id.result f
+          (numbered_kept (λ f. f.name) known.args.bfuncs.now known.loop-i.func_names p.funcs_at known.loop-i.i known.args.code.now p.code_at known.loop-i.known known.loop-i.texts known.loop-i.names known.loop-i.slots known.borrow-name_of.new known.borrow-name_of-2.new known.borrow-name_of-3.new inv.1 it.kept inv.3)
+          known.element-bfuncs.is (omega only (some)) named.0 (subst (Named known.borrow-name_of-2.new known.borrow-name_of-3.new known.name_of-id.result) text named.1))
+    , λ j low. at_set_other known.loop-i.func_names (p.funcs_at + known.loop-i.i) j known.name_of-id.result (λ e. omega only (e, low)) ∙ inv.4 j low )
+
+pub name_calls-loop-e-preserved {𝓁} : name_calls-loop-e-preserved-goal {𝓁}
+name_calls-loop-e-preserved known =
+    let inv = known.loop-e.invariant in
+    let p = known.element-progs.value in
+    let q = known.element-parts.value in
+    let f = known.element-externs.value in
+    let it = known.name_of-id-2.ensures in
+    let some = known.if-id-eq0-2.is in
+    let text : known.index-2.result.now ≡ part known.args.code.now (p.code_at + f.name.at) f.name.len
+          = known.index-2.ensures.value ∙ ap (λ a. part known.args.code.now a f.name.len) known.at.is in
+    let named = it.named some in
+    ( omega only (inv.0, known.e.is, known.loop-e-test.is)
+    , it.good
+    , names_kept_step known.args.known.old known.loop-e.known known.borrow-name_of-5.new known.args.texts.old known.loop-e.texts known.borrow-name_of-6.new
+        known.args.names.old known.loop-e.names known.borrow-name_of-7.new inv.2 it.kept
+    , numbered_kept (λ f. f.name) known.args.bfuncs.now known.loop-i.func_names p.funcs_at p.funcs_len known.args.code.now p.code_at known.loop-e.known known.loop-e.texts known.loop-e.names known.loop-e.slots known.borrow-name_of-5.new known.borrow-name_of-6.new known.borrow-name_of-7.new inv.1 it.kept inv.3
+    , subst (λ m. Numbered (λ f. f.name) known.args.externs.now (set known.loop-e.extern_names (q.externs_at + known.loop-e.e) known.name_of-id-2.result) q.externs_at m
+          known.args.code.now p.code_at known.borrow-name_of-5.new known.borrow-name_of-6.new known.borrow-name_of-7.new) (sym known.e.is)
+        (numbered_next (λ f. f.name) known.args.externs.now known.loop-e.extern_names q.externs_at known.loop-e.e known.args.code.now p.code_at known.borrow-name_of-5.new known.borrow-name_of-6.new known.borrow-name_of-7.new
+          known.name_of-id-2.result f
+          (numbered_kept (λ f. f.name) known.args.externs.now known.loop-e.extern_names q.externs_at known.loop-e.e known.args.code.now p.code_at known.loop-e.known known.loop-e.texts known.loop-e.names known.loop-e.slots known.borrow-name_of-5.new known.borrow-name_of-6.new known.borrow-name_of-7.new inv.1 it.kept inv.4)
+          known.element-externs.is (omega only (some)) named.0 (subst (Named known.borrow-name_of-6.new known.borrow-name_of-7.new known.name_of-id-2.result) text named.1)) )
+
+pub name_calls-loop-s-preserved {𝓁} : name_calls-loop-s-preserved-goal {𝓁}
+name_calls-loop-s-preserved known =
+    let inv = known.loop-s.invariant in
+    let p = known.element-progs.value in
+    let q = known.element-parts.value in
+    let f = known.element-sites.value in
+    let it = known.name_of-id-3.ensures in
+    let some = known.if-id-eq0-3.is in
+    let text : known.index-3.result.now ≡ part known.args.code.now (p.code_at + f.name.at) f.name.len
+          = known.index-3.ensures.value ∙ ap (λ a. part known.args.code.now a f.name.len) known.at.is in
+    let named = it.named some in
+    ( omega only (inv.0, known.s.is, known.loop-s-test.is)
+    , it.good
+    , names_kept_step known.args.known.old known.loop-s.known known.borrow-name_of-9.new known.args.texts.old known.loop-s.texts known.borrow-name_of-10.new
+        known.args.names.old known.loop-s.names known.borrow-name_of-11.new inv.2 it.kept
+    , numbered_kept (λ f. f.name) known.args.bfuncs.now known.loop-i.func_names p.funcs_at p.funcs_len known.args.code.now p.code_at known.loop-s.known known.loop-s.texts known.loop-s.names known.loop-s.slots known.borrow-name_of-9.new known.borrow-name_of-10.new known.borrow-name_of-11.new inv.1 it.kept inv.3
+    , numbered_kept (λ f. f.name) known.args.externs.now known.loop-e.extern_names q.externs_at q.externs_len known.args.code.now p.code_at known.loop-s.known known.loop-s.texts known.loop-s.names known.loop-s.slots known.borrow-name_of-9.new known.borrow-name_of-10.new known.borrow-name_of-11.new inv.1 it.kept inv.4
+    , subst (λ m. Numbered (λ f. f.name) known.args.sites.now (set known.loop-s.site_names (q.sites_at + known.loop-s.s) known.name_of-id-3.result) q.sites_at m
+          known.args.code.now p.code_at known.borrow-name_of-9.new known.borrow-name_of-10.new known.borrow-name_of-11.new) (sym known.s.is)
+        (numbered_next (λ f. f.name) known.args.sites.now known.loop-s.site_names q.sites_at known.loop-s.s known.args.code.now p.code_at known.borrow-name_of-9.new known.borrow-name_of-10.new known.borrow-name_of-11.new
+          known.name_of-id-3.result f
+          (numbered_kept (λ f. f.name) known.args.sites.now known.loop-s.site_names q.sites_at known.loop-s.s known.args.code.now p.code_at known.loop-s.known known.loop-s.texts known.loop-s.names known.loop-s.slots known.borrow-name_of-9.new known.borrow-name_of-10.new known.borrow-name_of-11.new inv.1 it.kept inv.5)
+          known.element-sites.is (omega only (some)) named.0 (subst (Named known.borrow-name_of-10.new known.borrow-name_of-11.new known.name_of-id-3.result) text named.1))
+    , λ j low. at_set_other known.loop-s.site_names (q.sites_at + known.loop-s.s) j known.name_of-id-3.result (λ e. omega only (e, low)) ∙ inv.6 j low )
+
+pub begin-returns-clause-memory {𝓁} : begin-returns-clause-memory-goal {𝓁}
+begin-returns-clause-memory known _ =
+    let cleared = known.clear.ensures in
+    ( rw known.end-maps (λ g x at. grind only (at, cleared.maps.1 g (omega only (at_bound known.borrow-clear-2.new g at, cleared.maps.0))))
+    , rw known.end-maps (omega only (known.if-len-lt16.is, known.len-2.ensures.value, cleared.maps.0))
+    , rw known.end-frames (omega only (known.if-len-len.is, known.if-len-ne0.is, known.len-else-len-len.ensures.value, known.len-else-len-lt16.ensures.value,
+        known.len-else-len-lt16-2.ensures.value, cleared.frames.0))
+    , rw known.end-frames (λ f lt. cleared.frames.1 f (omega only (lt, cleared.frames.0))) )
+
+pub begin-returns-clause-offered {𝓁} : begin-returns-clause-offered-goal {𝓁}
+begin-returns-clause-offered known _ = rw known.end-offered
+    (λ name o at. grind only (at, known.clear.ensures.offered.1 name (omega only (at_bound known.borrow-clear.new name at, known.clear.ensures.offered.0))))
+
+pub place_data-loop-i-preserved {𝓁} : place_data-loop-i-preserved-goal {𝓁}
+place_data-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let p = known.element-progs.value in
+    let lend = known.index.ensures.value in
+    let inside : p.map_at + p.map_len ≤ length known.loop-i.maps = omega only (known.requires.maps.0 known.args.who p known.element-progs.is, inv.2) in
+    ( omega only (known.i.is, known.loop-i-test.is)
+    , sound_step known.args.progs.now known.args.pages.now known.loop-i.maps known.borrow-index.new known.loop-i.frames known.borrow-write.new
+      known.loop-i.bytes known.borrow-write-2.new known.args.who known.element-pages.value p known.borrow.new inv.1 known.requires.maps.1
+      known.element-progs.is known.element-pages.is inside
+      (known.borrow.length ∙ ap (λ l. length l) (lend.0 ∙ ap (λ e. drop p.map_at (take e known.loop-i.maps)) known.end.is)
+        ∙ part_length known.loop-i.maps p.map_at p.map_len inside)
+      (lend.1 ∙ ap (λ l. (take p.map_at (take known.end.result known.loop-i.maps) ++ l) ++ drop known.end.result known.loop-i.maps) known.end-value
+        ∙ ap (λ e. (take p.map_at (take e known.loop-i.maps) ++ known.borrow.new) ++ drop e known.loop-i.maps) known.end.is)
+      known.write.ensures.step.sound known.write.ensures.step.apart
+    , omega only (known.borrow-index.length, inv.2), omega only (known.borrow-write.length, inv.3) )
+
+pub place_data-returns-in_default-clause-sound {𝓁} : place_data-returns-in_default-clause-sound-goal {𝓁}
+place_data-returns-in_default-clause-sound known =
+    let inv = known.loop-i.invariant in
+    let p = known.element-progs.value in
+    let lend = known.index.ensures.value in
+    let inside : p.map_at + p.map_len ≤ length known.loop-i.maps = omega only (known.requires.maps.0 known.args.who p known.element-progs.is, inv.2) in
+    rw (known.end-maps, known.end-frames, known.end-bytes) (sound_step known.args.progs.now known.args.pages.now known.loop-i.maps known.borrow-index.new known.loop-i.frames known.borrow-write.new
+      known.loop-i.bytes known.borrow-write-2.new known.args.who known.element-pages.value p known.borrow.new inv.1 known.requires.maps.1
+      known.element-progs.is known.element-pages.is inside
+      (known.borrow.length ∙ ap (λ l. length l) (lend.0 ∙ ap (λ e. drop p.map_at (take e known.loop-i.maps)) known.end.is)
+        ∙ part_length known.loop-i.maps p.map_at p.map_len inside)
+      (lend.1 ∙ ap (λ l. (take p.map_at (take known.end.result known.loop-i.maps) ++ l) ++ drop known.end.result known.loop-i.maps) known.end-value
+        ∙ ap (λ e. (take p.map_at (take e known.loop-i.maps) ++ known.borrow.new) ++ drop e known.loop-i.maps) known.end.is)
+      known.write.ensures.step.sound known.write.ensures.step.apart)
+
+
+pub ask_for-returns-clause-asked {𝓁} : ask_for-returns-clause-asked-goal {𝓁}
+ask_for-returns-clause-asked known _ =
+    let inside : known.args.used.old.hosts < length known.args.hosts.old = at_bound _ _ known.element-hosts.is in
+    ( inside, ap (λ u. u.hosts) known.end-used
+    , rw known.end-host_names (at_set_same known.args.host_names.old _ _ (at_bound _ _ known.element-host_names.is)) )
+
+pub ask_for-returns-clause-kept {𝓁} : ask_for-returns-clause-kept-goal {𝓁}
+ask_for-returns-clause-kept known =
+    let u = known.args.used.old in
+    let tables : Kept u.offers known.args.functions.old known.match-found-2.functions × Kept u.offers known.args.numbers.old known.match-found-2.numbers
+          = elim known.match-found-2.branch [
+              inl way ↦ rw (way.functions-is, way.numbers-is) ((λ _ _. refl), (λ _ _. refl))
+            | inr rest ↦ elim rest [
+                  inl way ↦ rw (way.functions-is, way.numbers-is) (way.offer.ensures.kept.0, way.offer.ensures.kept.1)
+                | inr way ↦ rw (way.functions-is, way.numbers-is) ((λ _ _. refl), (λ _ _. refl)) ] ] in
+    ( (λ i lt. ap (λ l. get_elem? l i) known.end-hosts ∙ at_set_other known.args.hosts.old u.hosts i _ (λ e. omega only (e, lt)))
+    , (λ i lt. ap (λ l. get_elem? l i) known.end-host_names ∙ at_set_other known.args.host_names.old u.hosts i _ (λ e. omega only (e, lt)))
+    , rw known.end-functions tables.0
+    , rw known.end-numbers tables.1 )
+
+-- The list has no more entries than calls that were patched, and each call has 4 bytes of its own.
+few {𝓁} : (known : link-at-cast-h {𝓁}) → known.match-at_of-in-None.h < 2147483648
+few known =
+    let inv = known.loop-s.invariant in
+    let p = known.element-progs.value in
+    let q = known.element-parts.value in
+    let first = known.args.used.old.hosts in
+    let s = known.loop-s.s in
+    let site = known.element-sites.value in
+    let name = known.element-site_names.value in
+    let mine = known.requires.mine p q known.element-progs.is known.element-parts.is in
+    let lt : s < q.sites_len = known.loop-s-test.is in
+    let asked : Asked first name known.match-at_of-in-None.h known.loop-s.used known.match-at_of-in-None.used known.loop-s.hosts known.match-at_of-in-None.hosts known.loop-s.host_names known.match-at_of-in-None.host_names known.loop-s.functions known.match-at_of-in-None.functions known.match-at_of-in-None.shapes known.loop-s.numbers known.match-at_of-in-None.numbers known.match-at_of-in-None.kinds_at (length known.loop-s.kinds) (length known.match-at_of-in-None.kinds) known.loop-s.offered known.match-at_of-in-None.offered =
+        elim known.match-at_of-in-None.branch [
+          inl it ↦
+            let its = known.at_of-in-None.ensures.some it.in-Some-at_of.field-0 it.in-Some-at_of.is in
+            rw (it.hosts-is, it.host_names-is, it.functions-is, it.shapes-is, it.numbers-is, it.kinds_at-is, it.kinds-is, it.offered-is, it.used-is, it.h-is) (record {
+              table = inv.4;
+              same = (refl, omega only, omega only, omega only, omega only (inv.3, inv.8));
+              long = (refl, refl, refl, refl, refl);
+              kept = ((λ _ _. refl), (λ _ _. refl), (λ _ _. refl), (λ _ _. refl));
+              here = (omega only (its.0, known.h.is), its.1) })
+        | inr it ↦
+            let asked = it.ask_for.ensures.asked it.in-Yes.is in
+            let to = it.ask_for.ensures in
+            rw (it.hosts-is, it.host_names-is, it.functions-is, it.shapes-is, it.numbers-is, it.kinds_at-is, it.kinds-is, it.offered-is, it.used-is, it.h-is) (record {
+              table = to.table;
+              same = (to.same.0, to.same.1, omega only (asked.1), omega only (asked.1), omega only (asked.0, asked.1));
+              long = (to.long.0, to.long.1, to.long.2, to.long.3, to.long.4);
+              kept = to.kept;
+              here = (omega only (asked.1, known.h.is, inv.1), subst (λ k. get_elem? it.borrow-ask_for-in-None-2.new k ≡ Some name) (omega only (known.h.is, inv.1)) asked.2) }) ] in
+    omega only (asked.here.0, asked.same.3, inv.2, mine.0.small.0, (mine.0.calls s site lt known.element-sites.is).0,
+      spaced known.args.sites.now q.sites_at q.sites_len s site mine.0.order mine.0.rooms.1 lt known.element-sites.is)
+
+pub link-cast-h {𝓁} : link-cast-h-goal {𝓁}
+link-cast-h known = omega only (few known)
+
+pub link-overflow_add-h {𝓁} : link-overflow_add-h-goal {𝓁}
+link-overflow_add-h known = omega only (few known)
+
+pub link-loop-s-preserved {𝓁} : link-loop-s-preserved-goal {𝓁}
+link-loop-s-preserved known =
+    let inv = known.loop-s.invariant in
+    let p = known.element-progs.value in
+    let q = known.element-parts.value in
+    let first = known.args.used.old.hosts in
+    let s = known.loop-s.s in
+    let site = known.element-sites.value in
+    let name = known.element-site_names.value in
+    let mine = known.requires.mine p q known.element-progs.is known.element-parts.is in
+    let lt : s < q.sites_len = known.loop-s-test.is in
+    let step : known.s.result ≡ s + 1 = known.s.is in
+    let near = spaced known.args.sites.now q.sites_at q.sites_len s site mine.0.order mine.0.rooms.1 lt known.element-sites.is in
+    let calls = (mine.0.calls s site lt known.element-sites.is).0 in
+    elim known.match-at_of.branch [
+        inl way ↦
+          let found = known.at_of.ensures.some way.in-Some.field-0 way.in-Some.is in
+          let away : (j : ℕ) → (j < p.code_at + site.at) ⊎ (p.code_at + site.at + 4 ≤ j) → get_elem? way.borrow-put.new j ≡ get_elem? known.loop-s.code j
+                = subst (λ a. (j : ℕ) → (j < a) ⊎ (a + 4 ≤ j) → get_elem? way.borrow-put.new j ≡ get_elem? known.loop-s.code j) known.at.is way.put.ensures.elsewhere in
+          let holds : Holds way.borrow-put.new (p.code_at + site.at) way.in-Some.field-0
+                = subst (λ a. Holds way.borrow-put.new a way.in-Some.field-0) known.at.is way.put.ensures.here in
+          rw (way.code-is, way.host_at-is, way.hosts-is, way.host_names-is, way.functions-is, way.shapes-is, way.numbers-is, way.kinds_at-is, way.kinds-is, way.offered-is, way.used-is)
+            ( omega only (step, lt), inv.1, omega only (inv.2, step), inv.3, inv.4, inv.5, inv.6, way.put.ensures.long ∙ inv.7
+            , inv.8, inv.9, inv.10, inv.11, inv.12, inv.13, inv.14, inv.15, inv.16, inv.17
+            , subst (λ m. Patched p q m known.args.sites.now known.args.site_names.now known.args.func_names.now first (known.loop-s.used.hosts - first) known.loop-s.host_names way.borrow-put.new) (sym step)
+                (patched_next p q known.args.sites.now s site known.loop-s.code way.borrow-put.new mine.0.order lt known.element-sites.is away
+                  known.args.site_names.now known.args.func_names.now first (known.loop-s.used.hosts - first) (known.loop-s.used.hosts - first) known.loop-s.host_names known.loop-s.host_names name
+                  known.element-site_names.is (omega only) (λ _ _. refl)
+                  (inl (way.in-Some.field-0, found.0, omega only (found.0, mine.0.small), found.1, holds)) inv.18)
+            , subst (λ m. OnlyCalls p q m known.args.sites.now known.args.code.old way.borrow-put.new) (sym step)
+                (only_next p q known.args.sites.now s site known.loop-s.code way.borrow-put.new mine.0.order lt known.element-sites.is away known.args.code.old inv.19) )
+      | inr way ↦
+          let N = way.match-at_of-in-None in
+          let asked : Asked first name way.match-at_of-in-None.h known.loop-s.used way.match-at_of-in-None.used known.loop-s.hosts way.match-at_of-in-None.hosts known.loop-s.host_names way.match-at_of-in-None.host_names known.loop-s.functions way.match-at_of-in-None.functions way.match-at_of-in-None.shapes known.loop-s.numbers way.match-at_of-in-None.numbers way.match-at_of-in-None.kinds_at (length known.loop-s.kinds) (length way.match-at_of-in-None.kinds) known.loop-s.offered way.match-at_of-in-None.offered =
+        elim way.match-at_of-in-None.branch [
+          inl it ↦
+            let its = way.at_of-in-None.ensures.some it.in-Some-at_of.field-0 it.in-Some-at_of.is in
+            rw (it.hosts-is, it.host_names-is, it.functions-is, it.shapes-is, it.numbers-is, it.kinds_at-is, it.kinds-is, it.offered-is, it.used-is, it.h-is) (record {
+              table = inv.4;
+              same = (refl, omega only, omega only, omega only, omega only (inv.3, inv.8));
+              long = (refl, refl, refl, refl, refl);
+              kept = ((λ _ _. refl), (λ _ _. refl), (λ _ _. refl), (λ _ _. refl));
+              here = (omega only (its.0, way.h.is), its.1) })
+        | inr it ↦
+            let asked = it.ask_for.ensures.asked it.in-Yes.is in
+            let to = it.ask_for.ensures in
+            rw (it.hosts-is, it.host_names-is, it.functions-is, it.shapes-is, it.numbers-is, it.kinds_at-is, it.kinds-is, it.offered-is, it.used-is, it.h-is) (record {
+              table = to.table;
+              same = (to.same.0, to.same.1, omega only (asked.1), omega only (asked.1), omega only (asked.0, asked.1));
+              long = (to.long.0, to.long.1, to.long.2, to.long.3, to.long.4);
+              kept = to.kept;
+              here = (omega only (asked.1, way.h.is, inv.1), subst (λ k. get_elem? it.borrow-ask_for-in-None-2.new k ≡ Some name) (omega only (way.h.is, inv.1)) asked.2) }) ] in
+          let none = known.at_of.ensures.none way.in-None.is known.index.ensures.marked in
+          let away : (j : ℕ) → (j < p.code_at + site.at) ⊎ (p.code_at + site.at + 4 ≤ j) → get_elem? way.borrow-put-in-None.new j ≡ get_elem? known.loop-s.code j
+                = subst (λ a. (j : ℕ) → (j < a) ⊎ (a + 4 ≤ j) → get_elem? way.borrow-put-in-None.new j ≡ get_elem? known.loop-s.code j) known.at.is way.put-in-None.ensures.elsewhere in
+          let holds : Holds way.borrow-put-in-None.new (p.code_at + site.at) (2147483648 + N.h)
+                = subst (λ a. Holds way.borrow-put-in-None.new a (2147483648 + N.h)) known.at.is way.put-in-None.ensures.here in
+          rw (way.code-is, way.host_at-is, way.hosts-is, way.host_names-is, way.functions-is, way.shapes-is, way.numbers-is, way.kinds_at-is, way.kinds-is, way.offered-is, way.used-is)
+            ( omega only (step, lt), omega only (inv.1, asked.same.2), omega only (inv.2, asked.same.3, step), omega only (asked.same.4, inv.8), asked.table
+            , same_but_step known.args.used.old known.loop-s.used N.used inv.5 asked.same.0, omega only (inv.6, asked.same.1), way.put-in-None.ensures.long ∙ inv.7
+            , asked.long.0 ∙ inv.8, asked.long.1 ∙ inv.9, asked.long.2 ∙ inv.10, asked.long.3 ∙ inv.11, asked.long.4 ∙ inv.12
+            , N.host_at-keeps_length ∙ inv.13
+            , (λ i low. asked.kept.0 i (omega only (low, inv.1)) ∙ inv.14 i low), (λ i low. asked.kept.1 i (omega only (low, inv.1)) ∙ inv.15 i low)
+            , (λ i low. asked.kept.2 i (omega only (low, inv.6)) ∙ inv.16 i low), (λ i low. asked.kept.3 i (omega only (low, inv.6)) ∙ inv.17 i low)
+            , subst (λ m. Patched p q m known.args.sites.now known.args.site_names.now known.args.func_names.now first (N.used.hosts - first) N.host_names way.borrow-put-in-None.new) (sym step)
+                (patched_next p q known.args.sites.now s site known.loop-s.code way.borrow-put-in-None.new mine.0.order lt known.element-sites.is away
+                  known.args.site_names.now known.args.func_names.now first (known.loop-s.used.hosts - first) (N.used.hosts - first) known.loop-s.host_names N.host_names name
+                  known.element-site_names.is (omega only (asked.same.2)) (λ i low. asked.kept.1 i (omega only (low, inv.1)))
+                  (inr (none, (N.h, omega only (asked.here.0, inv.1), omega only (asked.here.0, asked.same.3, inv.2, near, calls, mine.0.small.0), asked.here.1, holds))) inv.18)
+            , subst (λ m. OnlyCalls p q m known.args.sites.now known.args.code.old way.borrow-put-in-None.new) (sym step)
+                (only_next p q known.args.sites.now s site known.loop-s.code way.borrow-put-in-None.new mine.0.order lt known.element-sites.is away known.args.code.old inv.19) ) ]
+
+pub name_calls-returns-clause-before {𝓁} : name_calls-returns-clause-before-goal {𝓁}
+name_calls-returns-clause-before known p q at_p at_q =
+    let one : known.element-progs.value ≡ p = grind only (at_p, known.element-progs.is) in
+    let two : known.element-parts.value ≡ q = grind only (at_q, known.element-parts.is) in
+    ( rw known.end-func_names (subst (λ x. Kept x.funcs_at known.args.func_names.old known.loop-i.func_names) one known.loop-i.invariant.4)
+    , rw known.end-site_names (subst (λ x. Kept x.sites_at known.args.site_names.old known.loop-s.site_names) two known.loop-s.invariant.6) )
+
+pub name_calls-returns-then-id-eq0-3-clause-before {𝓁} : name_calls-returns-then-id-eq0-3-clause-before-goal {𝓁}
+name_calls-returns-then-id-eq0-3-clause-before known p q at_p at_q =
+    let one : known.element-progs.value ≡ p = grind only (at_p, known.element-progs.is) in
+    let two : known.element-parts.value ≡ q = grind only (at_q, known.element-parts.is) in
+    ( rw known.end-func_names (subst (λ x. Kept x.funcs_at known.args.func_names.old known.loop-i.func_names) one known.loop-i.invariant.4)
+    , rw known.end-site_names (subst (λ x. Kept x.sites_at known.args.site_names.old known.loop-s.site_names) two known.loop-s.invariant.6) )
+
+pub name_calls-returns-then-id-eq0-2-clause-before {𝓁} : name_calls-returns-then-id-eq0-2-clause-before-goal {𝓁}
+name_calls-returns-then-id-eq0-2-clause-before known p q at_p at_q =
+    let one : known.element-progs.value ≡ p = grind only (at_p, known.element-progs.is) in
+    let two : known.element-parts.value ≡ q = grind only (at_q, known.element-parts.is) in
+    ( rw known.end-func_names (subst (λ x. Kept x.funcs_at known.args.func_names.old known.loop-i.func_names) one known.loop-i.invariant.4)
+    , rw known.end-site_names (subst (λ x. Kept x.sites_at known.args.site_names.old known.args.site_names.old) two (λ _ _. refl)) )
+
+pub name_calls-returns-then-id-eq0-clause-before {𝓁} : name_calls-returns-then-id-eq0-clause-before-goal {𝓁}
+name_calls-returns-then-id-eq0-clause-before known p q at_p at_q =
+    let one : known.element-progs.value ≡ p = grind only (at_p, known.element-progs.is) in
+    let two : known.element-parts.value ≡ q = grind only (at_q, known.element-parts.is) in
+    ( rw known.end-func_names (subst (λ x. Kept x.funcs_at known.args.func_names.old known.loop-i.func_names) one known.loop-i.invariant.4)
+    , rw known.end-site_names (subst (λ x. Kept x.sites_at known.args.site_names.old known.args.site_names.old) two (λ _ _. refl)) )
+
+pub add-returns-clause-free {𝓁} : add-returns-clause-free-goal {𝓁}
+add-returns-clause-free known = rw (known.end-used, known.end-places) (λ m lt.
+    let who = known.args.used.old.mods in
+    let slots = known.requires.slots in
+    let cases : (m < who) ⊎ (m ≡ who) = omega only (lt) in
+    ap (λ l. get_elem? l m) known.settle.ensures.open ∙ (elim cases [
+        inl low ↦ at_set_other known.args.places.old who m _ (λ e. omega only (e, low)) ∙ known.requires.free m low
+      | inr same ↦ subst (λ k. get_elem? (set known.args.places.old who (Domain 1)) k ≡ Some (Domain 1)) (sym same)
+          (at_set_same known.args.places.old who _ (omega only (known.if-who-len.is, known.len.ensures.value, slots.6))) ]))
+
+pub add_all-offer_all-requires-clause-mine {𝓁} : add_all-offer_all-requires-clause-mine-goal {𝓁}
+add_all-offer_all-requires-clause-mine known =
+    let done = known.add.ensures in
+    ( own_funcs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        (record { room = done.room; slots = done.slots; loaded = done.loaded; homes = done.homes; free = done.free })
+    , done.slots.1 )
+
+pub link_all-link-requires-clause-mine {𝓁} : link_all-link-requires-clause-mine-goal {𝓁}
+link_all-link-requires-clause-mine known p q at_p at_q =
+    let inv = known.loop-who.invariant in
+    let shelf = inv.2 in
+    let index = inv.3 in
+    let who = known.loop-who.who in
+    let lt : who < known.loop-who.used.mods = known.loop-who-test.is in
+    let can = linkable _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ shelf who p q lt at_p at_q in
+    let within = shelf.loaded.inside who p q lt at_p at_q in
+    let done = known.name_calls.ensures in
+    let each = done.numbered known.if-not-name_calls.is p q at_p at_q in
+    let few : known.borrow-name_calls-7.new.names ≤ length known.loop-who.offered
+          = omega only (done.names.room.0, known.borrow-name_calls-5.length, index.long.0) in
+    let room = known.requires.room in
+    ( can
+    , below_of (λ f. f.name) known.args.bfuncs.now known.borrow-name_calls.new p.funcs_at p.funcs_len known.loop-who.code p.code_at known.borrow-name_calls-7.new known.borrow-name_calls-4.new known.borrow-name_calls-5.new
+        (length known.loop-who.offered) each.funcs
+        (omega only (within.funcs, shelf.room.funcs)) (omega only (known.borrow-name_calls.length, known.loop-who.func_names-keeps_length, room.0)) few
+    , below_of (λ f. f.name) known.args.externs.now known.borrow-name_calls-2.new q.externs_at q.externs_len known.loop-who.code p.code_at known.borrow-name_calls-7.new known.borrow-name_calls-4.new known.borrow-name_calls-5.new
+        (length known.loop-who.offered) each.lines
+        (omega only (within.externs, shelf.room.entries.0)) (omega only (known.borrow-name_calls-2.length, known.loop-who.extern_names-keeps_length, room.1)) few
+    , below_of (λ f. f.name) known.args.sites.now known.borrow-name_calls-3.new q.sites_at q.sites_len known.loop-who.code p.code_at known.borrow-name_calls-7.new known.borrow-name_calls-4.new known.borrow-name_calls-5.new
+        (length known.loop-who.offered) each.calls
+        (omega only (within.sites, shelf.room.entries.1)) (omega only (known.borrow-name_calls-3.length, known.loop-who.site_names-keeps_length, room.2)) few )
+
+pub link_all-loop-who-preserved {𝓁} : link_all-loop-who-preserved-goal {𝓁}
+link_all-loop-who-preserved known =
+    let inv = known.loop-who.invariant in
+    let shelf = inv.2 in
+    let index = inv.3 in
+    let who = known.loop-who.who in
+    let u = known.loop-who.used in
+    let u' = known.borrow-link.new in
+    let progs = known.loop-who.progs in
+    let parts = known.args.parts.now in
+    let lt : who < u.mods = known.loop-who-test.is in
+    let P = has_some progs who (omega only (lt, shelf.slots.1)) in
+    let Q = has_some parts who (omega only (lt, shelf.slots.1, shelf.slots.2)) in
+    let named = known.name_calls.ensures in
+    let before = named.before P.0 Q.0 P.1 Q.1 in
+    let done = known.link.ensures in
+    let mods : u'.mods ≡ u.mods = ap (λ x. x.mods) done.same.0 in
+    let list : u.hosts + (u'.hosts - u.hosts) ≡ u'.hosts = omega only (done.same.2) in
+    let step : known.who.result ≡ who + 1 = known.who.is in
+    let progs_are = done.listed known.in-Yes.is P.0 P.1 in
+    let wide = shelf_same u u' progs parts known.args.pages.now known.args.bridges.now known.args.places.now known.args.funcs.now
+          known.args.bfuncs.now known.args.externs.now known.args.sites.now known.args.pieces.now _ _ _ _ _ _ _ done.same.0 done.same.2 shelf in
+    let new = shelf_hosts u' progs parts known.args.pages.now known.args.bridges.now known.args.places.now known.args.funcs.now
+          known.args.bfuncs.now known.args.externs.now known.args.sites.now known.args.pieces.now _ _ _ _ _ _ _ wide who P.0 u.hosts (u'.hosts - u.hosts)
+          (omega only (lt, mods)) P.1 (omega only (list)) in
+    ( omega only (step), omega only (step, lt, mods)
+    , rw (progs_are, done.long.0) new
+    , record {
+        known = named.names; table = done.table;
+        long = (omega only (done.long.6, index.long.0, known.borrow-name_calls-5.length), done.same.3, omega only (done.long.2, done.long.3, index.long.2)) }
+    , rw (step, progs_are) (one_linked u progs parts known.args.pages.now known.args.bridges.now known.args.places.now known.args.funcs.now
+        known.args.bfuncs.now known.args.externs.now known.args.sites.now known.args.pieces.now _ _ _ _ _ _ _ shelf who P.0 Q.0 (u'.hosts - u.hosts)
+        known.loop-who.site_names known.borrow-name_calls-3.new known.loop-who.func_names known.borrow-name_calls.new known.loop-who.host_names
+        known.borrow-link-8.new known.loop-who.code known.borrow-link-2.new lt P.1 Q.1 before.1 before.0 done.kept.1 (done.only P.0 Q.0 P.1 Q.1)
+        (done.patched known.in-Yes.is P.0 Q.0 P.1 Q.1) inv.4)
+    , done.long.0 ∙ inv.5 )
+
+pub place_all-loop-who-init {𝓁} : place_all-loop-who-init-goal {𝓁}
+place_all-loop-who-init known =
+    (sound_first _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.requires.shelf known.args.maps.old known.args.frames.old known.args.bytes.old refl known.requires.blank.0 known.requires.blank.1, refl)
+
+pub place_all-place_data-requires-clause-maps {𝓁} : place_all-place_data-requires-clause-maps-goal {𝓁}
+place_all-place_data-requires-clause-maps known = rw known.index-shown.ensures.value
+    ( (λ m p at. omega only (maps_inside _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.requires.shelf m p at, known.requires.shelf.room.values.1, known.loop-who.invariant.1))
+    , maps_apart _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.requires.shelf )
+
+pub place_all-place_data-requires-clause-mine {𝓁} : place_all-place_data-requires-clause-mine-goal {𝓁}
+place_all-place_data-requires-clause-mine known = rw known.index-shown.ensures.value (filling _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.requires.shelf known.loop-who.who)
+
+not_both : true ≡ false → ⊥
+not_both is = grind only (is)
+
+pub run_first-start-requires-clause-laid {𝓁} : run_first-start-requires-clause-laid-goal {𝓁}
+run_first-start-requires-clause-laid known = rw (known.index-3.ensures.value, known.index-4.ensures.value) (funcs_inside _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.requires.shelf)
+
+pub run_first-drive-requires-clause-tables {𝓁} : run_first-drive-requires-clause-tables-goal {𝓁}
+run_first-drive-requires-clause-tables known =
+    rw (known.index-8.ensures.value, known.index-9.ensures.value, known.index-10.ensures.value, known.index-11.ensures.value, known.index-12.ensures.value,
+        known.index-13.ensures.value, known.index-14.ensures.value, known.index-15.ensures.value, known.index-16.ensures.value, known.index-17.ensures.value.0)
+      (tables _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.requires.shelf known.args.known known.args.texts.now known.args.names.now known.args.slots.now known.args.functions.now
+        known.args.shapes.now known.args.numbers.now known.args.kinds_at.now (length known.args.kinds.now) known.args.offered.now known.args.hosts.now
+        known.args.host_names.now known.args.modules.now known.args.counts.old known.requires.index refl refl)
+
+pub run_first-drive-requires-clause-pools {𝓁} : run_first-drive-requires-clause-pools-goal {𝓁}
+run_first-drive-requires-clause-pools known =
+    rw (known.index-5.ensures.value, known.index-6.ensures.value, known.index-7.ensures.value, known.index-11.ensures.value, known.index-21.ensures.value.0,
+        known.index-22.ensures.value.0, known.index-24.ensures.value.0)
+      (pools _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.requires.shelf known.args.code.now known.args.ends.now known.args.elses.now known.args.globals.old known.args.maps.old _ _
+        refl refl refl refl refl
+        (omega only (known.if-len-len-else-len-lt16384.is, known.len-else-len-lt16384.ensures.value, known.len-else-len-lt16384-2.ensures.value, known.borrow-start-3.length)))
+
+pub run_first-drive-requires-clause-sound {𝓁} : run_first-drive-requires-clause-sound-goal {𝓁}
+run_first-drive-requires-clause-sound known =
+    rw (known.index-11.ensures.value, known.index-21.ensures.value.0, known.index-22.ensures.value.0)
+      (sound_taken _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.requires.shelf known.args.maps.old known.args.frames.old known.args.bytes.old known.requires.sound)
+
+pub run_first-drive-requires-clause-kinded {𝓁} : run_first-drive-requires-clause-kinded-goal {𝓁}
+run_first-drive-requires-clause-kinded known =
+    rw (known.index-14.ensures.value, known.index-15.ensures.value, known.index-19.ensures.value, known.index-20.ensures.value)
+      (kinded_first known.args.used known.args.functions.now known.args.shapes.now known.args.numbers.now known.args.kinds_at.now known.args.kinds.now
+        known.args.offered.now known.requires.index.table)
+
+pub run_first-drive-requires-clause-carrying {𝓁} : run_first-drive-requires-clause-carrying-goal {𝓁}
+run_first-drive-requires-clause-carrying known =
+    let mods = known.args.used.mods in
+    let begun = known.start.ensures.yes known.in-Yes.is in
+    let fresh = known.start.ensures.fresh known.in-Yes.is in
+    let one : known.borrow-start.new ≡ 1 = begun.1 in
+    let slots = known.requires.shelf.slots in
+    let lend = known.index-2.ensures.value in
+    let short : mods ≤ length known.args.marks.old = omega only (known.if-len-mods.is, known.len.ensures.value) in
+    let long : length known.borrow.new ≡ mods = known.borrow.length ∙ ap (λ l. length l) lend.0 ∙ length-take_of_le mods known.args.marks.old short in
+    ( record {
+        carried = λ k j lt at_j placed. absurd (not_both (sym placed ∙ fresh j (subst (λ x. get_elem? known.borrow-start-2.new x ≡ Some j) (omega only (lt, one)) at_j)));
+        above = λ k a j b x lt _ at_j placed _ _. absurd (not_both (sym placed ∙ fresh j (subst (λ x. get_elem? known.borrow-start-2.new x ≡ Some j) (omega only (lt, one)) at_j)));
+        rested = λ m b at_b _.
+          let low : m < mods = (in_take mods known.args.bridges.now m b (ap (λ l. get_elem? l m) (sym known.index-18.ensures.value) ∙ at_b)).0 in
+          ap (λ l. get_elem? l m) known.index-23.ensures.value.0 ∙ at_take known.borrow-index.new mods m low ∙ ap (λ l. get_elem? l m) lend.1
+            ∙ at_front known.index-2.result.new _ m (omega only (low, long, ap (λ l. length l) known.end-value))
+            ∙ ap (λ l. get_elem? l m) known.end-value
+            ∙ known.rest.ensures.all m b (omega only (low, long, known.borrow.length)) (ap (λ l. get_elem? l m) (known.index.ensures.value ∙ sym known.index-18.ensures.value) ∙ at_b);
+        long =
+          ( omega only (known.borrow-start-2.length, known.borrow-start-5.length, known.if-len-len.is, known.len-else-len-mods.ensures.value, known.len-else-len-mods-2.ensures.value)
+          , omega only (known.borrow-start-5.length, known.if-len-len-else-len-len.is, known.if-len-ne0.is, known.len-else-len-len.ensures.value,
+              known.len-else-len-len-2.ensures.value, known.len-else-len-len-3.ensures.value)
+          , omega only (ap (λ l. length l) known.index-23.ensures.value.0, length-take_of_le mods known.borrow-index.new, known.borrow-index.length, short,
+              ap (λ l. length l) known.index-18.ensures.value, length-take mods known.args.bridges.now, slots) ) }
+    , omega only (known.if-len-lt16384.is, known.len-2.ensures.value) )
+
+pub load_all-add_all-requires-clause-shelf {𝓁} : load_all-add_all-requires-clause-shelf-goal {𝓁}
+load_all-add_all-requires-clause-shelf known =
+    let done = known.begin.ensures in
+    let some : known.begin.result ≢ None = λ e. grind only (e, known.in-Some.is) in
+    let blank = done.memory some in
+    rw (done.used known.in-Some.field-0 known.in-Some.is) (record {
+      room = record {
+        code = (omega only, omega only
+          , omega only (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)
+          , omega only (known.if-len-len-else-len-len.is, known.len-else-len-len.ensures.value, known.len-else-len-len-2.ensures.value));
+        funcs = (omega only, omega only (known.if-len-len-else-len-len-2.is, known.len-else-len-len-3.ensures.value, known.len-else-len-len-4.ensures.value));
+        entries = (omega only, omega only, omega only);
+        values = (omega only, omega only (blank.1)) };
+      slots = done.slots some; loaded = done.loaded some _ _ _ _ _; homes = done.homes some _; free = done.free some })
+
+-- What the gate is given are the first entries of the tables.
+pub goes_to-returns-clause-several {𝓁} : goes_to-returns-clause-several-goal {𝓁}
+goes_to-returns-clause-several known two i is =
+    let same : (j : ℕ) → Reaches known.index.result.now known.index-2.result.now known.args.caller known.args.name j → Reaches (take known.args.used.mods known.args.places.now) (take known.args.used.offers known.args.functions.now) known.args.caller known.args.name j
+          = rw (known.index.ensures.value, known.index-2.ensures.value) (λ j r. r) in
+    let says = known.requires.says known.args.name Several two in
+    let found = known.find.ensures.one i is in
+    let here = is_here known.args.places.now known.args.functions.now known.args.used.offers known.args.used.mods known.args.caller known.args.name known.requires.room.2 known.requires.owned i (same i found.0) in
+    let back : (j : ℕ) → Reaches (take known.args.used.mods known.args.places.now) (take known.args.used.offers known.args.functions.now) known.args.caller known.args.name j → Reaches known.index.result.now known.index-2.result.now known.args.caller known.args.name j
+          = rw (known.index.ensures.value, known.index-2.ensures.value) (λ j r. r) in
+    says.2 (found.1 says.0 (back says.0 (reaches known.args.places.now known.args.functions.now known.args.used.offers known.args.used.mods known.args.caller known.args.name known.requires.room.2 known.requires.owned says.0 here says.3))
+      ∙ sym (found.1 says.1 (back says.1 (reaches known.args.places.now known.args.functions.now known.args.used.offers known.args.used.mods known.args.caller known.args.name known.requires.room.2 known.requires.owned says.1 here says.4))))
+
+pub goes_to-returns-clause-one {𝓁} : goes_to-returns-clause-one-goal {𝓁}
+goes_to-returns-clause-one known here i is =
+    let same : (j : ℕ) → Reaches known.index.result.now known.index-2.result.now known.args.caller known.args.name j → Reaches (take known.args.used.mods known.args.places.now) (take known.args.used.offers known.args.functions.now) known.args.caller known.args.name j
+          = rw (known.index.ensures.value, known.index-2.ensures.value) (λ j r. r) in
+    let says = known.requires.says known.args.name (One i) is in
+    found_one known.args.places.now known.args.functions.now known.args.used.offers known.args.used.mods known.args.caller known.args.name known.requires.room.2 known.requires.owned known.find.result i here says.0 says.1
+      (λ j e. same j (known.find.ensures.one j e).0)
+      (λ e. subst (λ x. (j : ℕ) → ¬ Reaches x (take known.args.used.offers known.args.functions.now) known.args.caller known.args.name j) known.index.ensures.value
+        (subst (λ x. (j : ℕ) → ¬ Reaches known.index.result.now x known.args.caller known.args.name j) known.index-2.ensures.value (known.find.ensures.nothing e)))
+      (λ e. let two = known.find.ensures.several e in (two.0, two.1, two.2, same two.0 two.3, same two.1 two.4))
+
+pub goes_to-returns-clause-nobody {𝓁} : goes_to-returns-clause-nobody-goal {𝓁}
+goes_to-returns-clause-nobody known none =
+    let same : (j : ℕ) → Reaches known.index.result.now known.index-2.result.now known.args.caller known.args.name j → Reaches (take known.args.used.mods known.args.places.now) (take known.args.used.offers known.args.functions.now) known.args.caller known.args.name j
+          = rw (known.index.ensures.value, known.index-2.ensures.value) (λ j r. r) in
+    found_nothing known.args.places.now known.args.functions.now known.args.used.offers known.args.used.mods known.args.caller known.args.name known.requires.room.2 known.requires.owned known.find.result (known.requires.says known.args.name Nobody none)
+      (λ j e. same j (known.find.ensures.one j e).0)
+      (λ e. let two = known.find.ensures.several e in (two.0, two.1, two.2, same two.0 two.3, same two.1 two.4))

@@ -1,0 +1,198 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Written ⦃this_target : ThisTarget⦄ where
+
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next, written_next
+from native.List use
+    drop-drop, drop-set_of_lt, drop_of_length-le, length-drop, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, length-set, lengths, replicate, set, drop-take, take-take, length-append, length-drop, length-take, length-take_of_le, take-append, take-append_of_le, drop-append, drop-append_of_le, take-length, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.footer.specs use part
+from Rattle.blocks.specs use Apart, Elsewhere, Entered, Fits, Holds, HoldsNone, Marked, Missing, Named, Sound, Unmarked, body
+from Rattle.blocks.types use Block, Spot, Store
+
+-- WHAT WRITING ONE BLOCK CHANGES
+
+-- `b` is written to entry `s.entry`, and `from` to its memory.
+abbrev pub Wrote : List Block → List ℕ → List Block → Store → List ℕ → ℕ → List ℕ → List ℕ → Spot → Block → Type 0
+Wrote blocks memory blocks' store' memory' who name from s b =
+    Named b who name × (b.at ≡ s.at) × (b.len ≡ length from) × (b.room ≡ s.room) × (blocks' ≡ set blocks s.entry b)
+    × (store'.blocks ≡ s.blocks) × (store'.used ≡ s.used)
+    × (take (s.at + length from) memory' ≡ take s.at memory ++ from) × (drop (s.at + length from) memory' ≡ drop (s.at + length from) memory)
+
+part_front : (m m' : List ℕ) (at s e : ℕ) → take at m' ≡ take at m → e ≤ at → part m' s e ≡ part m s e
+part_front m m' at s e same inside =
+    let is : min e at ≡ e = omega in
+    let one : (l : List ℕ) → take e l ≡ take e (take at l) = λ l. sym (take-take e at l ∙ ap (λ k. take k l) is) in
+    ap (drop s) (one m' ∙ ap (take e) same ∙ sym (one m))
+
+part_back : (m m' : List ℕ) (at s e : ℕ) → drop at m' ≡ drop at m → at ≤ s → part m' s e ≡ part m s e
+part_back m m' at s e same behind =
+    let is : at + (s - at) ≡ s = omega in
+    let one : (l : List ℕ) → drop s l ≡ drop (s - at) (drop at l) = λ l. sym (drop-drop (s - at) at l ∙ ap (λ k. drop k l) is) in
+    drop-take s e m' ∙ ap (take (e - s)) (one m' ∙ ap (drop (s - at)) same ∙ sym (one m)) ∙ sym (drop-take s e m)
+
+pub own_bytes : (m m' from : List ℕ) (at : ℕ) → at + length from ≤ length m → take (at + length from) m' ≡ take at m ++ from →
+    part m' at (at + length from) ≡ from
+own_bytes m m' from at room is =
+    let long : length (take at m) ≡ at = length-take_of_le at m (omega only (room)) in
+    let none : drop at (take at m) ≡ [] = drop_of_length-le (take at m) {i = at} (omega only (long)) in
+    ap (drop at) is ∙ drop-append_of_le at (take at m) from (omega only (long)) ∙ ap (λ l. l ++ from) none
+
+front_same : (m m' from : List ℕ) (at : ℕ) → at + length from ≤ length m → take (at + length from) m' ≡ take at m ++ from → take at m' ≡ take at m
+front_same m m' from at room is =
+    let long : length (take at m) ≡ at = length-take_of_le at m (omega only (room)) in
+    let less : min at (at + length from) ≡ at = omega in
+    sym (take-take at (at + length from) m' ∙ ap (λ k. take k m') less) ∙ ap (take at) is
+      ∙ take-append_of_le at (take at m) from (omega only (long)) ∙ take_of_length-le (take at m) {i = at} (omega only (long))
+
+-- The bytes of a block that shares no memory with the new one stay.
+pub other_bytes : (m m' from : List ℕ) (at room : ℕ) (c : Block) → at + room ≤ length m → length from ≤ room → c.len ≤ c.room →
+    take (at + length from) m' ≡ take at m ++ from → drop (at + length from) m' ≡ drop (at + length from) m → Apart at room c →
+    part m' c.at (c.at + c.len) ≡ part m c.at (c.at + c.len)
+other_bytes m m' from at room c fits few own front back (inl before) =
+    part_front m m' at c.at (c.at + c.len) (front_same m m' from at (omega only (fits, few)) front) (omega only (before, own))
+other_bytes m m' from at room c fits few own front back (inr behind) =
+    part_back m m' (at + length from) c.at (c.at + c.len) back (omega only (behind, few))
+
+-- Entry `j` is in use, for that block.
+abbrev pub Seen : List Block → ℕ → ℕ → List ℕ → ℕ → Block → Type 0
+Seen blocks n w k j c = (j < n) × (get_elem? blocks j ≡ Some c) × Named c w k
+
+entered : (blocks : List Block) (n w : ℕ) (k : List ℕ) (blocks' : List Block) (n' : ℕ) →
+    ((j : ℕ) (c : Block) → Seen blocks n w k j c → Seen blocks' n' w k j c) → ((j : ℕ) (c : Block) → Seen blocks' n' w k j c → Seen blocks n w k j c) →
+    (i : ℕ) (b : Block) → Entered blocks n w k i b → Entered blocks' n' w k i b
+entered blocks n w k blocks' n' to from i b is =
+    let there = to i b (is.0, is.1, is.2) in
+    (there.0, there.1, there.2,
+     λ j c below at_j named.
+        let back = from j c (omega only (below, there.0), at_j, named) in
+        is.3 j c below back.1 back.2)
+
+missing : (blocks : List Block) (n w : ℕ) (k : List ℕ) (blocks' : List Block) (n' : ℕ) →
+    ((j : ℕ) (c : Block) → Seen blocks' n' w k j c → Seen blocks n w k j c) → Missing blocks n w k → Missing blocks' n' w k
+missing blocks n w k blocks' n' from none j c below at_j named =
+    let back = from j c (below, at_j, named) in
+    none j c back.0 back.1 back.2
+
+-- Entry `j` is not the one that is written, if it is for another block.
+other_entry : (blocks : List Block) (store : Store) (size who : ℕ) (name from : List ℕ) (s : Spot) → Fits blocks store size who name (length from) s →
+    (w : ℕ) (k : List ℕ) → (w ≢ who) ⊎ (k ≢ name) → (j : ℕ) (c : Block) → Seen blocks store.blocks w k j c → j ≢ s.entry
+other_entry blocks store size who name from s fits w k apart j c seen same =
+    elim fits.5
+      [ inl over ↦
+          let was = over.0.1 in
+          let eq : c ≡ over.0.0 = grind only (seen.1, was.1, same) in
+          elim apart
+            [ inl other ↦ other (sym seen.2.0 ∙ ap (λ b. b.owner) eq ∙ was.2.0)
+            | inr other ↦ other (sym seen.2.1 ∙ ap (λ b. take b.name_len b.name) eq ∙ was.2.1) ]
+      | inr new ↦ omega only (seen.0, same, new.1) ]
+
+seen_to : (blocks : List Block) (store : Store) (memory : List ℕ) (blocks' : List Block) (store' : Store) (memory' : List ℕ) (who : ℕ)
+    (name from : List ℕ) (s : Spot) (b : Block) → Fits blocks store (length memory) who name (length from) s →
+    Wrote blocks memory blocks' store' memory' who name from s b → (w : ℕ) (k : List ℕ) → (w ≢ who) ⊎ (k ≢ name) →
+    (j : ℕ) (c : Block) → Seen blocks store.blocks w k j c → Seen blocks' store'.blocks w k j c
+seen_to blocks store memory blocks' store' memory' who name from s b fits did w k apart j c seen =
+    let far = other_entry blocks store (length memory) who name from s fits w k apart j c seen in
+    let more : store.blocks ≤ s.blocks = elim fits.5 [ inl over ↦ omega only (over.1) | inr new ↦ omega only (new.2) ] in
+    (omega only (seen.0, more, did.5), ap (λ l. get_elem? l j) did.4 ∙ at_set_other blocks s.entry j b far ∙ seen.1, seen.2)
+
+seen_from : (blocks : List Block) (store : Store) (memory : List ℕ) (blocks' : List Block) (store' : Store) (memory' : List ℕ) (who : ℕ)
+    (name from : List ℕ) (s : Spot) (b : Block) → Fits blocks store (length memory) who name (length from) s →
+    Wrote blocks memory blocks' store' memory' who name from s b → (w : ℕ) (k : List ℕ) → (w ≢ who) ⊎ (k ≢ name) →
+    (j : ℕ) (c : Block) → Seen blocks' store'.blocks w k j c → Seen blocks store.blocks w k j c
+seen_from blocks store memory blocks' store' memory' who name from s b fits did w k apart j c seen =
+    let at_j : get_elem? (set blocks s.entry b) j ≡ Some c = sym (ap (λ l. get_elem? l j) did.4) ∙ seen.1 in
+    elim (at_set blocks s.entry j b at_j)
+      [ inl here ↦ absurd (elim apart
+          [ inl other ↦ other (sym seen.2.0 ∙ ap (λ b. b.owner) here.1 ∙ did.0.0)
+          | inr other ↦ other (sym seen.2.1 ∙ ap (λ b. take b.name_len b.name) here.1 ∙ did.0.1) ])
+      | inr old ↦
+          let few : j < store.blocks = elim fits.5
+                [ inl over ↦ omega only (over.1, seen.0, did.5) | inr new ↦ omega only (new.1, new.2, seen.0, did.5, old.0) ] in
+          (few, old.1, seen.2) ]
+
+holds : (text : List ℕ) (blocks : List Block) (n : ℕ) (memory : List ℕ) (w : ℕ) (k : List ℕ) (blocks' : List Block) (n' : ℕ) (memory' : List ℕ) →
+    ((j : ℕ) (c : Block) → Seen blocks n w k j c → Seen blocks' n' w k j c) → ((j : ℕ) (c : Block) → Seen blocks' n' w k j c → Seen blocks n w k j c) →
+    ((j : ℕ) (c : Block) → Seen blocks n w k j c → part memory' c.at (c.at + c.len) ≡ part memory c.at (c.at + c.len)) →
+    (bytes : List ℕ) → Holds text blocks n memory w k bytes → Holds text blocks' n' memory' w k bytes
+holds text blocks n memory w k blocks' n' memory' to from same bytes (inl own) =
+    let is = own.2 in
+    inl (own.0, own.1, entered blocks n w k blocks' n' to from own.0 own.1 is, own.3 ∙ sym (same own.0 own.1 (is.0, is.1, is.2)))
+holds text blocks n memory w k blocks' n' memory' to from same bytes (inr said) = inr (missing blocks n w k blocks' n' from said.0, said.1)
+
+pub elsewhere : (blocks : List Block) (store : Store) (memory : List ℕ) (blocks' : List Block) (store' : Store) (memory' : List ℕ) (who : ℕ)
+    (name from : List ℕ) (s : Spot) (b : Block) → Sound blocks store (length memory) → Fits blocks store (length memory) who name (length from) s →
+    Wrote blocks memory blocks' store' memory' who name from s b →
+    Elsewhere blocks store.blocks memory blocks' store'.blocks memory' who name
+elsewhere blocks store memory blocks' store' memory' who name from s b sound fits did text w k apart =
+    let to = seen_to blocks store memory blocks' store' memory' who name from s b fits did w k apart in
+    let back = seen_from blocks store memory blocks' store' memory' who name from s b fits did w k apart in
+    let same : (j : ℕ) (c : Block) → Seen blocks store.blocks w k j c → part memory' c.at (c.at + c.len) ≡ part memory c.at (c.at + c.len) =
+          λ j c seen.
+            other_bytes memory memory' from s.at s.room c (omega only (fits.1, fits.3)) fits.0 (sound.2 j c seen.0 seen.1).0 did.7 did.8
+              (fits.6 j c seen.0 (other_entry blocks store (length memory) who name from s fits w k apart j c seen) seen.1) in
+    let n = store.blocks in
+    let n' = store'.blocks in
+    (λ bytes. (holds text blocks n memory w k blocks' n' memory' to back same bytes,
+               holds text blocks' n' memory' w k blocks n memory back to (λ j c seen. sym (same j c (back j c seen))) bytes),
+     (λ none. (missing blocks n w k blocks' n' back none.0, none.1),
+      λ none. (missing blocks' n' w k blocks n to none.0, none.1)))
+
+pub elsewhere_same : (blocks : List Block) (n : ℕ) (memory : List ℕ) (blocks' : List Block) (n' : ℕ) (memory' : List ℕ) (who : ℕ) (name : List ℕ) →
+    blocks' ≡ blocks → n' ≡ n → memory' ≡ memory → Elsewhere blocks n memory blocks' n' memory' who name
+elsewhere_same blocks n memory blocks' n' memory' who name same_blocks same_n same_memory text w k apart =
+    rw (same_blocks, same_n, same_memory) (λ bytes. (λ h. h, λ h. h), (λ h. h, λ h. h))
+
+pub written : (blocks : List Block) (store : Store) (memory : List ℕ) (blocks' : List Block) (store' : Store) (memory' : List ℕ) (who : ℕ)
+    (name from : List ℕ) (s : Spot) (b : Block) → Fits blocks store (length memory) who name (length from) s →
+    Wrote blocks memory blocks' store' memory' who name from s b → (text : List ℕ) → Holds text blocks' store'.blocks memory' who name from
+written blocks store memory blocks' store' memory' who name from s b fits did text =
+    let here : get_elem? blocks' s.entry ≡ Some b = ap (λ l. get_elem? l s.entry) did.4 ∙ at_set_same blocks s.entry b fits.4 in
+    let used : s.entry < store'.blocks = elim fits.5
+          [ inl over ↦ omega only (over.0.1.0, over.1, did.5) | inr new ↦ omega only (new.1, new.2, did.5) ] in
+    let first : (j : ℕ) (c : Block) → j < s.entry → get_elem? blocks' j ≡ Some c → ¬ Named c who name =
+          λ j c below at_j named.
+            let was : get_elem? blocks j ≡ Some c =
+                  sym (at_set_other blocks s.entry j b (omega only (below))) ∙ sym (ap (λ l. get_elem? l j) did.4) ∙ at_j in
+            elim fits.5 [ inl over ↦ over.0.1.3 j c below was named | inr new ↦ new.0 j c (omega only (below, new.1)) was named ] in
+    let bytes : part memory' b.at (b.at + b.len) ≡ from =
+          ap (λ a. part memory' a (a + b.len)) did.1 ∙ ap (λ n. part memory' s.at (s.at + n)) did.2
+            ∙ own_bytes memory memory' from s.at (omega only (fits.0, fits.1, fits.3)) did.7 in
+    inl (s.entry, b, (used, here, did.0, first), sym bytes)
+
+pub sound_after : (blocks : List Block) (store : Store) (memory : List ℕ) (blocks' : List Block) (store' : Store) (memory' : List ℕ) (who : ℕ)
+    (name from : List ℕ) (s : Spot) (b : Block) → Sound blocks store (length memory) → Fits blocks store (length memory) who name (length from) s →
+    Wrote blocks memory blocks' store' memory' who name from s b → length memory' ≡ length memory → Sound blocks' store' (length memory')
+sound_after blocks store memory blocks' store' memory' who name from s b sound fits did same_size =
+    let long : length blocks' ≡ length blocks = ap length did.4 ∙ length-set blocks s.entry b in
+    -- An entry that is in use is the new one, or an old one that was in use before.
+    let which : (j : ℕ) (c : Block) → j < store'.blocks → get_elem? blocks' j ≡ Some c →
+            ((j ≡ s.entry) × (c ≡ b)) ⊎ ((j ≢ s.entry) × (j < store.blocks) × (get_elem? blocks j ≡ Some c)) =
+          λ j c below at_j.
+            elim (at_set blocks s.entry j b (sym (ap (λ l. get_elem? l j) did.4) ∙ at_j))
+              [ inl here ↦ inl here
+              | inr old ↦ inr (old.0, elim fits.5
+                  [ inl over ↦ omega only (over.1, below, did.5) | inr new ↦ omega only (new.1, new.2, below, did.5, old.0) ], old.1) ] in
+    (elim fits.5 [ inl over ↦ omega only (over.1, did.5, long, sound.0) | inr new ↦ omega only (new.1, new.2, did.5, long, fits.4) ],
+     omega only (did.6, fits.3, same_size),
+     λ i c below at_i.
+        elim (which i c below at_i)
+          [ inl here ↦ rw here.1 (omega only (did.2, did.3, fits.0), omega only (did.1, did.3, fits.1, did.6))
+          | inr old ↦ let was = sound.2 i c old.1 old.2 in (was.0, omega only (was.1, fits.2, did.6)) ],
+     λ i j c d below_i below_j differ at_i at_j.
+        elim (which i c below_i at_i)
+          [ inl here ↦ elim (which j d below_j at_j)
+              [ inl there ↦ absurd (differ (here.0 ∙ sym there.0))
+              | inr old ↦ rw here.1 (rw (did.1, did.3) (fits.6 j d old.1 old.0 old.2)) ]
+          | inr old ↦ elim (which j d below_j at_j)
+              [ inl there ↦ rw there.1 (rw (did.1, did.3) (elim (fits.6 i c old.1 old.0 old.2) [ inl a ↦ inr a | inr a ↦ inl a ]))
+              | inr also ↦ sound.3 i j c d old.1 also.1 differ old.2 also.2 ] ])

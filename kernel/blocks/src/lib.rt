@@ -1,0 +1,383 @@
+//! The data blocks of modules.
+//!
+//! A module's text can hold blocks of data: a line `// data NAME`, and under it lines that begin with `//|`. Modules read them by name,
+//! and write them while the kernel runs. What was written is kept in memory, over what the text says. The contracts say:
+//!
+//! - What `read` and `size` give are the bytes of that block of that module, and of nothing else (`Holds`).
+//! - `write` makes the block hold exactly the bytes that were given. Every other block, of this module or another, holds what it held
+//!   (`Elsewhere`). If there is no room, nothing changes.
+//! - No two written blocks share memory (`Sound`).
+//!
+//! The caller's part, which nothing here checks: `text` is the text of module `who`, `place` is what `find` gave for that text and that
+//! name (it stays right for as long as the text is the same, whatever is written), and the table, the memory and the `Store` are given
+//! back as they were left. At the start the `Store` is zero.
+
+#![targets("x86_64-linux")]
+
+use footer::{byte, copy, front, same, trimmed, until};
+
+ghost { from native.List use get_elem?, set };
+
+/// The most bytes of a block's name.
+pub const NAME: usize = 24;
+
+/// A block that a module wrote while the kernel runs. It stands in for the one in the module's text.
+#[derive(Clone, Copy)]
+pub struct Block {
+    pub owner: usize,
+    pub name: [u8; 24],
+    pub name_len: usize,
+    /// Where its bytes are in the memory for blocks, how many they are, and how many there may be.
+    pub at: usize,
+    pub len: usize,
+    pub room: usize,
+}
+
+/// How many blocks there are, and how much of the memory for blocks is given out.
+#[derive(Clone, Copy)]
+pub struct Store {
+    pub blocks: usize,
+    pub used: usize,
+}
+
+/// Whether the line that begins at `at` marks the block `name`.
+#[total]
+fn marks(text: &[u8], at: usize, name: &[u8]) -> bool
+    requires { at + 8 + length name.now < length text.now }
+    ensures yes { result ≡ true → specs.Marks text.now at name.now }
+    ensures no { result ≡ false → ¬ specs.Marks text.now at name.now }
+{
+    // First, because nearly every line of a text ends here.
+    if !same(&text[at..at + 8], b"// data ") {
+        return false;
+    }
+    let end = until(text, 10, at);
+    let behind = at + 8 + name.len();
+    if end < behind {
+        return false;
+    }
+    if !same(&text[at + 8..behind], name) {
+        return false;
+    }
+    trimmed(text, behind, end) == behind
+}
+
+/// Where the text of the block `name` begins. This walks the whole text, so a caller that asks again keeps the answer.
+#[total]
+pub fn find(text: &[u8], name: &[u8]) -> Option<usize>
+    ensures found { (start : ℕ) → result ≡ Some start → specs.Marked text.now name.now start × (start ≤ length text.now + 1) }
+    ensures none { result ≡ None → specs.Unmarked text.now name.now }
+{
+    if text.len() < 8 + name.len() {
+        return None;
+    }
+    let last = text.len() - 8 - name.len();
+    let mut at = 0;
+    'lines: while at < last {
+        if marks(text, at, name) {
+            return Some(until(text, 10, at) + 1);
+        }
+        at = until(text, 10, at) + 1;
+    }
+    None
+}
+
+/// Whether a line of a block begins at `at`.
+#[total]
+fn is_row(text: &[u8], at: usize) -> bool
+    requires { at ≤ length text.now + 1 }
+    ensures { result ≡ specs.is_row text.now at }
+    ensures inside { result ≡ true → at + 3 ≤ length text.now }
+{
+    if byte(text, at) != 47 {
+        return false;
+    }
+    if byte(text, at + 1) != 47 {
+        return false;
+    }
+    byte(text, at + 2) == 124
+}
+
+/// The text of the line of a block that begins at `at`.
+#[total]
+fn row(text: &[u8], at: usize) -> &[u8]
+    requires { specs.is_row text.now at ≡ true }
+    requires inside { at + 3 ≤ length text.now }
+    ensures { result.now ≡ specs.part text.now (specs.row_start text.now at) (specs.row_end text.now at) }
+{
+    let start = if byte(text, at + 3) == 32 { at + 4 } else { at + 3 };
+    let end = until(text, 10, at);
+    if is_row(text, end + 1) { &text[start..end + 1] } else { &text[start..end] }
+}
+
+/// Copies as many of the bytes as there is room for behind the first `n`, and gives how many there are then.
+#[total]
+fn append(from: &[u8], to: &mut [u8], n: usize) -> usize
+    requires { n ≤ length to.old }
+    ensures bytes { take result to.new ≡ take (length to.old) (take n to.old ++ from.now) }
+    ensures long { (n ≤ result) × (result ≤ length to.new) × (length to.new ≡ length to.old) }
+    ensures all { result < length to.old → take result to.new ≡ take n to.old ++ from.now }
+    ensures fits { n + length from.now ≤ length to.old → (result ≡ n + length from.now) × (take result to.new ≡ take n to.old ++ from.now) }
+    ensures rest { drop result to.new ≡ drop result to.old }
+{
+    let mut i = 0;
+    while i < from.len() {
+        if n + i >= to.len() {
+            return n + i;
+        }
+        to[n + i] = from[i];
+        i += 1;
+    }
+    n + i
+}
+
+/// How many bytes the block has whose text begins at `start`.
+#[total]
+fn size_in(text: &[u8], start: usize) -> usize
+    requires { start ≤ length text.now + 1 }
+    ensures { result ≡ length (specs.body text.now start) }
+{
+    let mut n = 0;
+    let mut at = start;
+    'lines: while is_row(text, at) {
+        n += row(text, at).len();
+        at = until(text, 10, at) + 1;
+    }
+    n
+}
+
+/// Copies the bytes of that block from `offset` on into `out`, as many as there is room for.
+#[total]
+fn read_in(text: &[u8], start: usize, offset: usize, out: &mut [u8]) -> usize
+    requires { start ≤ length text.now + 1 }
+    ensures bytes { take result out.new ≡ take (length out.old) (drop offset (specs.body text.now start)) }
+    ensures long { (result ≤ length out.new) × (length out.new ≡ length out.old) }
+{
+    let mut done = 0;
+    let mut skip = offset;
+    let mut at = start;
+    'lines: while is_row(text, at) {
+        let piece = row(text, at);
+        if skip >= piece.len() {
+            skip -= piece.len();
+        } else {
+            done = append(&piece[skip..], out, done);
+            skip = 0;
+            if done >= out.len() {
+                return done;
+            }
+        }
+        at = until(text, 10, at) + 1;
+    }
+    done
+}
+
+/// Whether the entry is for this block.
+#[total]
+fn is_for(b: &Block, who: usize, name: &[u8]) -> bool
+    ensures yes { result ≡ true → specs.Named b.now who name.now }
+    ensures no { result ≡ false → ¬ specs.Named b.now who name.now }
+{
+    if b.owner != who {
+        return false;
+    }
+    same(front(&b.name, b.name_len), name)
+}
+
+/// The first entry for the block among the first `n`.
+#[total]
+fn mine(blocks: &[Block], n: usize, who: usize, name: &[u8]) -> Option<usize>
+    requires { n ≤ length blocks.now }
+    ensures found { (i : ℕ) → result ≡ Some i → (b : types.Block) × specs.Entered blocks.now n who name.now i b }
+    ensures none { result ≡ None → specs.Missing blocks.now n who name.now }
+{
+    let mut i = 0;
+    while i < n {
+        if is_for(&blocks[i], who, name) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The bytes of a written block, whose entry is `i`.
+#[total]
+fn held<'a>(blocks: &[Block], store: &Store, memory: &'a [u8], who: usize, name: &[u8], i: usize) -> &'a [u8]
+    requires { specs.Sound blocks.now store.now (length memory.now) }
+    requires entry { (b : types.Block) × specs.Entered blocks.now store.now.blocks who name.now i b }
+    ensures {
+        (text : List ℕ) → specs.Holds text blocks.now store.now.blocks memory.now who name.now result.now
+    }
+{
+    let at = blocks[i].at;
+    &memory[at..at + blocks[i].len]
+}
+
+/// The bytes from `offset` on, or none.
+#[total]
+fn behind(bytes: &[u8], offset: usize) -> &[u8]
+    ensures { result.now ≡ drop offset bytes.now }
+{
+    if offset >= bytes.len() { &[] } else { &bytes[offset..] }
+}
+
+/// How many bytes a module's block has. `place` is what `find` gives for this text and this name.
+#[total]
+pub fn size(text: &[u8], place: Option<usize>, blocks: &[Block], store: &Store, memory: &[u8], who: usize, name: &[u8]) -> Option<usize>
+    requires { specs.Sound blocks.now store.now (length memory.now) }
+    requires found { (start : ℕ) → place ≡ Some start → specs.Marked text.now name.now start × (start ≤ length text.now + 1) }
+    requires none { place ≡ None → specs.Unmarked text.now name.now }
+    ensures some {
+        (n : ℕ) → result ≡ Some n → (bytes : List ℕ) × specs.Holds text.now blocks.now store.now.blocks memory.now who name.now bytes
+            × (n ≡ length bytes)
+    }
+    ensures none { result ≡ None → specs.HoldsNone text.now blocks.now store.now.blocks who name.now }
+{
+    if let Some(i) = mine(blocks, store.blocks, who, name) {
+        return Some(held(blocks, store, memory, who, name, i).len());
+    }
+    match place {
+        Some(start) => Some(size_in(text, start)),
+        None => None,
+    }
+}
+
+/// Copies the bytes of a module's block from `offset` on into `out`, as many as there is room for, and gives how many.
+/// `place` is what `find` gives for this text and this name.
+#[total]
+pub fn read(
+    text: &[u8], place: Option<usize>, blocks: &[Block], store: &Store, memory: &[u8], who: usize, name: &[u8], offset: usize,
+    out: &mut [u8],
+) -> Option<usize>
+    requires { specs.Sound blocks.now store.now (length memory.now) }
+    requires found { (start : ℕ) → place ≡ Some start → specs.Marked text.now name.now start × (start ≤ length text.now + 1) }
+    requires none { place ≡ None → specs.Unmarked text.now name.now }
+    ensures some {
+        (n : ℕ) → result ≡ Some n → (bytes : List ℕ) × specs.Holds text.now blocks.now store.now.blocks memory.now who name.now bytes
+            × (take n out.new ≡ take (length out.old) (drop offset bytes)) × (n ≤ length out.new)
+    }
+    ensures none { result ≡ None → specs.HoldsNone text.now blocks.now store.now.blocks who name.now }
+{
+    if let Some(i) = mine(blocks, store.blocks, who, name) {
+        return Some(copy(behind(held(blocks, store, memory, who, name, i), offset), out));
+    }
+    match place {
+        Some(start) => Some(read_in(text, start, offset, out)),
+        None => None,
+    }
+}
+
+/// Where a block's bytes can go.
+#[derive(Clone, Copy)]
+struct Spot {
+    /// Its entry, and how many there are with it.
+    entry: usize,
+    blocks: usize,
+    /// Its memory, and how much is given out with it.
+    at: usize,
+    room: usize,
+    used: usize,
+}
+
+/// Finds a place for `need` bytes of the block: the memory that it has, or new memory if it has too little.
+#[total]
+fn spot(blocks: &[Block], store: &Store, size: usize, who: usize, name: &[u8], need: usize) -> Option<Spot>
+    requires { specs.Sound blocks.now store.now size }
+    ensures some { (s : types.Spot) → result ≡ Some s → specs.Fits blocks.now store.now size who name.now need s }
+    ensures none { result ≡ None → specs.NoRoom blocks.now store.now size who name.now need }
+{
+    let left = size - store.used;
+    let new = need <= left && left - need >= (1024 - need % 1024) % 1024;
+    let room = if new { need + (1024 - need % 1024) % 1024 } else { 0 };
+    if let Some(i) = mine(blocks, store.blocks, who, name) {
+        if need <= blocks[i].room {
+            return Some(Spot { entry: i, blocks: store.blocks, at: blocks[i].at, room: blocks[i].room, used: store.used });
+        }
+        if !new {
+            return None;
+        }
+        return Some(Spot { entry: i, blocks: store.blocks, at: store.used, room, used: store.used + room });
+    }
+    if store.blocks >= blocks.len() {
+        return None;
+    }
+    if !new {
+        return None;
+    }
+    Some(Spot { entry: store.blocks, blocks: store.blocks + 1, at: store.used, room, used: store.used + room })
+}
+
+/// Writes a module's block. From then on this is the block, and not what the module's text says. `false`: there is no room for it, or
+/// its name is empty or too long. Then nothing changed.
+#[total]
+pub fn write(blocks: &mut [Block], store: &mut Store, memory: &mut [u8], who: usize, name: &[u8], from: &[u8]) -> bool
+    requires { specs.Sound blocks.old store.old (length memory.old) }
+    ensures done { result ≡ true → (text : List ℕ) → specs.Holds text blocks.new store.new.blocks memory.new who name.now from.now }
+    ensures refused { result ≡ false → (blocks.new ≡ blocks.old) × (store.new ≡ store.old) × (memory.new ≡ memory.old) }
+    ensures full {
+        result ≡ false → (length name.now ≡ 0) ⊎ ((24 ≤ length name.now)
+            ⊎ specs.NoRoom blocks.old store.old (length memory.old) who name.now (length from.now))
+    }
+    ensures elsewhere {
+        specs.Elsewhere blocks.old store.old.blocks memory.old blocks.new store.new.blocks memory.new who name.now
+    }
+    ensures sound { specs.Sound blocks.new store.new (length memory.new) }
+{
+    if name.is_empty() || name.len() >= NAME {
+        return false;
+    }
+    match spot(blocks, store, memory.len(), who, name, from.len()) {
+        Some(s) => {
+            place(blocks, store, memory, who, name, from, s);
+            true
+        }
+        None => false,
+    }
+}
+
+/// An entry for the block.
+#[total]
+fn entry(who: usize, name: &[u8], at: usize, len: usize, room: usize) -> Block
+    requires { length name.now ≤ 24 }
+    ensures { specs.Named result who name.now × (result.at ≡ at) × (result.len ≡ len) × (result.room ≡ room) }
+{
+    let mut b = Block { owner: who, name: [0; 24], name_len: 0, at, len, room };
+    b.name_len = copy(name, &mut b.name);
+    b
+}
+
+/// Writes the block's bytes to its place, and its entry.
+#[total]
+fn put(blocks: &mut [Block], store: &mut Store, memory: &mut [u8], who: usize, name: &[u8], from: &[u8], s: Spot)
+    requires { specs.Sound blocks.old store.old (length memory.old) }
+    requires fits { specs.Fits blocks.old store.old (length memory.old) who name.now (length from.now) s }
+    requires short { length name.now ≤ 24 }
+    ensures entry {
+        (b : types.Block) × specs.Named b who name.now × (b.at ≡ s.at) × (b.len ≡ length from.now) × (b.room ≡ s.room)
+            × (blocks.new ≡ set blocks.old s.entry b)
+    }
+    ensures store { (store.new.blocks ≡ s.blocks) × (store.new.used ≡ s.used) }
+    ensures bytes { take (s.at + length from.now) memory.new ≡ take s.at memory.old ++ from.now }
+    ensures rest { drop (s.at + length from.now) memory.new ≡ drop (s.at + length from.now) memory.old }
+{
+    append(from, memory, s.at);
+    blocks[s.entry] = entry(who, name, s.at, from.len(), s.room);
+    store.blocks = s.blocks;
+    store.used = s.used;
+}
+
+/// `put`, with what it means for the blocks.
+#[total]
+fn place(blocks: &mut [Block], store: &mut Store, memory: &mut [u8], who: usize, name: &[u8], from: &[u8], s: Spot)
+    requires sound { specs.Sound blocks.old store.old (length memory.old) }
+    requires fits { specs.Fits blocks.old store.old (length memory.old) who name.now (length from.now) s }
+    requires short { length name.now ≤ 24 }
+    ensures done { (text : List ℕ) → specs.Holds text blocks.new store.new.blocks memory.new who name.now from.now }
+    ensures elsewhere {
+        specs.Elsewhere blocks.old store.old.blocks memory.old blocks.new store.new.blocks memory.new who name.now
+    }
+    ensures sound { specs.Sound blocks.new store.new (length memory.new) }
+{
+    put(blocks, store, memory, who, name, from, s);
+}

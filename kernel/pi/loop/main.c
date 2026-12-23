@@ -104,27 +104,27 @@ void* memset(void* to, int byte, size_t size) {
 /* The memory for the kernel's tables and pools. It starts as zeros, and tied.rt fills each entry before the loop reads it. */
 #define MUT(T, array) ((core_slice_MutSlice_of_##T){(uint8_t*)(array), sizeof(array) / sizeof((array)[0])})
 
-static uint8_t out[4096];
-static uint8_t code[1024];
-static uint32_t ends[1024], elses[1024], names[16], globals[1], stack[1024], locals[4096];
+static uint8_t out[16384];
+static uint8_t code[2048];
+static uint32_t ends[2048], elses[2048], names[32], globals[1], stack[1024], locals[4096];
 static machine_Func funcs[32];
-static machine_Host hosts[16];
-static whole_Program progs[4];
-static registry_Module modules[4];
-static gate_Place places[4];
-static gate_Function functions[16];
-static route_Shape shapes[16];
+static machine_Host hosts[32];
+static whole_Program progs[8];
+static registry_Module modules[8];
+static gate_Place places[8];
+static gate_Function functions[32];
+static route_Shape shapes[32];
 static route_Allow allowed[1];
-static uint64_t numbers[16], pages[4], kinds_at[16], used[4];
-static clamp_Count counts[4];
-static core_option_Option_of_usize maps[64];
+static uint64_t numbers[32], pages[8], kinds_at[32], used[8];
+static clamp_Count counts[8];
+static core_option_Option_of_usize maps[128];
 static memory_Frame frames[16];
 static uint8_t bytes[16 * 4096];
 static machine_Running calls[256];
 static steps_Area areas[256 * 32];
 static whole_Act acts[40];
 static route_Open path[32];
-static whole_Bridge bridges[4];
+static whole_Bridge bridges[8];
 static bridge_Kind kinds[64];
 static bridge_Piece pieces[40 * 4];
 static whole_Carried jobs[40];

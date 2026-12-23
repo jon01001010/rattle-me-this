@@ -1,0 +1,43 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], inl, inr, length, not, refl, take, true, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate.specs use Reaches
+from Rattle.gate.types use Domain, Found, Function, Nothing, One, Place, Several
+from Rattle.load.crate.proofs.Ready use in_take
+from Rattle.load.specs use AllOpen, Offers
+
+mod _ (places : List Place) (functions : List Function) (n mods caller name : ℕ) (open_all : AllOpen mods places)
+    (owned : (i : ℕ) (f : Function) → i < n → get_elem? functions i ≡ Some f → f.owner < mods) where
+
+  pub reaches : (i : ℕ) → caller < mods → Offers functions n name i → Reaches (take mods places) (take n functions) caller name i
+  reaches i here o = (o.1, at_take functions n i o.0 ∙ o.2, o.3
+    , (1, at_take places mods caller here ∙ open_all caller here
+      , at_take places mods o.1.owner (owned i o.1 o.0 o.2) ∙ open_all o.1.owner (owned i o.1 o.0 o.2)))
+
+  pub offers : (i : ℕ) → Reaches (take mods places) (take n functions) caller name i → Offers functions n name i
+  offers i r = let it = in_take n functions i r.0 r.1 in (it.0, r.0, it.1, r.2)
+
+  pub is_here : (i : ℕ) → Reaches (take mods places) (take n functions) caller name i → caller < mods
+  is_here i r = (in_take mods places caller _ r.3.1).0
+
+  -- What the gate finds, if exactly one function has the name.
+  pub found_one : (r : Found) (i : ℕ) → caller < mods → Offers functions n name i → ((j : ℕ) → Offers functions n name j → j ≡ i) →
+      ((j : ℕ) → r ≡ One j → Reaches (take mods places) (take n functions) caller name j) →
+      (r ≡ Nothing → (j : ℕ) → ¬ Reaches (take mods places) (take n functions) caller name j) →
+      (r ≡ Several → (j k : ℕ) × (j ≢ k) × Reaches (take mods places) (take n functions) caller name j × Reaches (take mods places) (take n functions) caller name k) →
+      r ≡ One i
+  found_one Nothing i here o only one nothing several = absurd (nothing refl i (reaches i here o))
+  found_one (One j) i here o only one nothing several = ap (λ k. One k) (only j (offers j (one j refl)))
+  found_one Several i here o only one nothing several =
+      let two = several refl in
+      absurd (two.2 (only two.0 (offers two.0 two.3) ∙ sym (only two.1 (offers two.1 two.4))))
+
+  pub found_nothing : (r : Found) → ((j : ℕ) → Offers functions n name j → ⊥) →
+      ((j : ℕ) → r ≡ One j → Reaches (take mods places) (take n functions) caller name j) →
+      (r ≡ Several → (j k : ℕ) × (j ≢ k) × Reaches (take mods places) (take n functions) caller name j × Reaches (take mods places) (take n functions) caller name k) →
+      r ≡ Nothing
+  found_nothing Nothing none one several = refl
+  found_nothing (One j) none one several = absurd (none j (offers j (one j refl)))
+  found_nothing Several none one several = let two = several refl in absurd (none two.0 (offers two.0 two.3))

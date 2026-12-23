@@ -243,16 +243,15 @@ pixel on the screen is one that a module's call drew.
 ## How this differs from NEos
 
 - The NB text is parsed and made into bytecode when the image is built, not on the device. NEos's checker (`nb_validate`) does
-  not run. No module is parked, loaded lazily, or made into machine code: everything is interpreted.
-- `built` leaves "which function does this call mean" to its user. `load.c` does it as NEos's `nb_program_link` does.
+  not run. Nothing is made into machine code: everything is interpreted. Modules wait for their first call as in NEos, but one
+  that was woken is never put to rest again (NEos: `awake: 8`), and every module's data is placed at the start.
+- `built` leaves "which function does this call mean" to its user. The proven crate `load` does it as NEos's `nb_program_link` does.
 - Which numbers of a call are texts is on the caller's `extern` line in NEos. `whole` keeps it for each function. `load.c` takes
   the first caller's line.
-- NEos's `host_call` lets a native function call a module's function. `whole` has no such thing: a native function can only
-  answer. `run.c` runs the called function on a second set of stacks ("levels", up to 6) while the first waits. The USB module's
-  polls run the same way when the desktop asks for a key in the middle of its pump.
-- When NEos's kernel itself calls a module with room for an answer (`pointer_shape`, `usb_kbd_poll`), its shell puts the room into
-  the module's bridge. `whole` carries texts between modules, and has nothing for a call that starts in the kernel: `loop.c` and
-  `usb.c` write into the bridge with `memory::write` and read the module's memory back themselves.
+- NEos's `host_call` lets a native function call a module's function. So does `whole::call_in`, and `run.c` uses it, with texts and
+  buffers. It takes at most 32 numbers and 16,384 bytes. A full bridge refuses the call; NEos wraps around. When the steps run
+  out, the whole outer call is given up; NEos ends only the inner one.
+- If the first call to a waiting module is its own init, the init runs twice.
 - A name that no module has is a counted stub here. In NEos the call fails.
 - Modules load in the script's order. All are on one domain, and no clamp is on. "The person acting" is kept as NEos keeps it,
   and nothing asks for it: `host_mod_trust` is not there.

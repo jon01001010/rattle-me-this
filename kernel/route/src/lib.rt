@@ -96,6 +96,7 @@ pub fn route(
             counts.new ≡ set counts.old caller (specs.one_more n second)
     }
     ensures others { (j : ℕ) → j ≢ caller → get_elem? counts.new j ≡ get_elem? counts.old j }
+    ensures unready { result ≡ types.No types.NotReady → counts.new ≡ counts.old }
     ensures long { length counts.new ≡ length counts.old }
 {
     if caller >= modules.len() {
@@ -154,6 +155,7 @@ pub fn send(
     }
     ensures no { (r : types.Refusal) → result ≡ types.No r → (path.new ≡ path.old) × (depth.new ≡ depth.old) }
     ensures others { (j : ℕ) → j ≢ caller → get_elem? counts.new j ≡ get_elem? counts.old j }
+    ensures unready { result ≡ types.No types.NotReady → counts.new ≡ counts.old }
     ensures long { (length counts.new ≡ length counts.old) × (length path.new ≡ length path.old) }
 {
     let routed = route(modules, places, functions, shapes, allowed, counts, second, caller, name, given);

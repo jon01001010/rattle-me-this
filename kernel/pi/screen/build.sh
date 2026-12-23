@@ -51,11 +51,17 @@ mkdir -p "$out/built"
 
 "$arm/mir.sh" "$out/mir" call="$k/call/src/lib.rt,clamp,gate,machine,registry,route" \
     whole="$k/whole/src/lib.rt,bridge,call,clamp,gate,machine,memory,registry,route,steps" built="$k/built/src/lib.rt,machine" \
-    hardware="$k/hardware/src/lib.rt" > /dev/null
+    load="$k/load/src/lib.rt,bridge,built,clamp,gate,machine,memory,registry,route,steps,whole" \
+    hardware="$k/hardware/src/lib.rt" footer="$k/footer/src/lib.rt,hardware" blocks="$k/blocks/src/lib.rt,footer,hardware" input="$k/input/src/lib.rt" > /dev/null
 python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" --root whole::start --root whole::turn --root whole::resume \
-    --root built::read --root built::lay --root memory::write \
+    --root whole::call_in --root whole::give_up \
+    --root memory::write --root load::find --root load::name_of --root load::begin_names --root load::begin --root load::add \
+    --root load::offer_all --root load::name_calls --root load::link --root load::place_data \
     --root hardware::is_given --root hardware::write --root hardware::wait --root hardware::firmware --root hardware::area_for \
-    --root hardware::may_move --root hardware::take --root hardware::first "$out"/mir/*.mir
+    --root hardware::may_move --root hardware::take --root hardware::first \
+    --root footer::read --root footer::header --root footer::change --root footer::give_default --root footer::nth --root footer::grants \
+    --root blocks::find --root blocks::size --root blocks::read --root blocks::write \
+    --root input::is_full --root input::put --root input::take --root input::step --root input::follow --root input::report "$out"/mir/*.mir
 
 # The translated crates are compiled with the flags of ../loop/build.sh. The glue and NEos's drawing code are plain C.
 common=(-std=gnu11 -O2 -mcpu=cortex-a53 -mstrict-align -mno-outline-atomics -mfix-cortex-a53-835769 -mfix-cortex-a53-843419

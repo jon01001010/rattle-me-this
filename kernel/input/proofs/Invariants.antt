@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, length, ℕ, ⊤, ◌-◌, ◌<◌, ◌≤◌
+from native.List use replicate
+from Rattle.input.specs use Adds
+from Rattle.input.crate.given use add_times-given
+
+abbrev pub add_times {𝓁} : add_times-given {𝓁, _}
+add_times = record {
+  loop-i = λ now. (now.i ≤ now.times) × Adds now.args.items.old now.args.ring.old now.items.old now.ring.old (replicate now.i now.value);
+  loop-i-measure = λ now. now.times - now.i;
+}

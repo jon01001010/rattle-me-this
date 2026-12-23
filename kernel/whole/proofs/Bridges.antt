@@ -229,3 +229,26 @@ carrying_push acts n pieces jobs bridges used used' c j to old room who laid pla
         others m other ∙ old.rested m b at_b (λ k a lt at_a. none k a (omega only (lt)) (at_set_other acts n k c (λ e. absurd (omega only (e, lt))) ∙ at_a));
     long = (omega only (old.long.0, length-set acts n c, length-set jobs n j), omega only (old.long.1, length-set acts n c),
             omega only (old.long.2, long')) }
+
+pub set_back : {A : Type 0} (xs : List A) (i : ℕ) (v w : A) → get_elem? xs i ≡ Some v → set (set xs i w) i v ≡ xs
+set_back xs i v w at_i = same_elements (set (set xs i w) i v) xs (λ k. elim (same_or_not k i) [
+    inl same ↦ subst (λ x. get_elem? (set (set xs i w) i v) x ≡ get_elem? xs x) (sym same)
+        (at_set_same (set xs i w) i v (omega only (at_bound xs i at_i, length-set xs i w)) ∙ sym at_i)
+  | inr other ↦ at_set_other (set xs i w) i k v other ∙ at_set_other xs i k w other
+  ])
+
+-- What is noted for the place above the activations is nobody's yet.
+pub carrying_job : (acts : List Act) (n : ℕ) (pieces : List Piece) (jobs : List Carried) (bridges : List Bridge) (used : List ℕ)
+    (j : Carried) → Carrying acts n pieces jobs bridges used → Carrying acts n pieces (set jobs n j) bridges used
+carrying_job acts n pieces jobs bridges used j old = record {
+    carried = λ k i lt at_i placed. old.carried k i lt (sym (at_set_other jobs n k j (λ e. absurd (omega only (e, lt)))) ∙ at_i) placed;
+    above = λ k a i b u lt at_a at_i. old.above k a i b u lt at_a (sym (at_set_other jobs n k j (λ e. absurd (omega only (e, lt)))) ∙ at_i);
+    rested = old.rested;
+    long = (omega only (old.long.0, length-set jobs n j), old.long.1, old.long.2) }
+
+-- No pieces lie in any number of bytes.
+pub nothing_laid : (pieces : List Piece) (total : ℕ) → Laid pieces 0 total
+nothing_laid pieces total = record {
+    there = omega only;
+    within = λ k p lt at_k. absurd (omega only (lt));
+    apart = λ k l p q lt below at_k at_l. absurd (omega only (below)) }

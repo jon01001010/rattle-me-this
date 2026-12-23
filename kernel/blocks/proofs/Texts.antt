@@ -1,0 +1,98 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Texts ⦃this_target : ThisTarget⦄ where
+
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next, written_next
+from native.List use
+    drop-drop, drop-set_of_lt, drop_of_length-le, length-drop, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, length-set, lengths, replicate, set, length-append, length-drop, length-take, length-take_of_le, take-append, take-append_of_le, drop-append, drop-append_of_le, take-length, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.footer.specs use line_end, part
+from Rattle.blocks.specs use after, body, is_row, row_end, row_start, rows
+
+-- `from` is being written behind the first `n`.
+pub one_more : (old from to : List ℕ) (n i x : ℕ) → n + i < length to → get_elem? from i ≡ Some x →
+    take (n + i) to ≡ take n old ++ take i from → take (n + (i + 1)) (set to (n + i) x) ≡ take n old ++ take (i + 1) from
+one_more old from to n i x room found so_far =
+    let sum : n + (i + 1) ≡ n + i + 1 = omega in
+    ap (λ k. take k (set to (n + i) x)) sum ∙ written_next to (n + i) x room ∙ ap (λ l. l ++ [ x ]) so_far
+      ∙ append_assoc (take n old) (take i from) [ x ] ∙ ap (λ l. take n old ++ l) (sym (take_next from i found))
+
+pub cut : (old from to : List ℕ) (n i : ℕ) → n + i ≡ length old → take (n + i) to ≡ take n old ++ take i from →
+    take (n + i) to ≡ take (length old) (take n old ++ from)
+cut old from to n i full so_far =
+    let short : n ≤ length old = omega only (full) in
+    let long : length (take n old) ≡ n = length-take_of_le n old short in
+    let left : length old - length (take n old) ≡ i = omega only (full, long) in
+    let front : take (length old) (take n old) ≡ take n old = take_of_length-le (take n old) {i = length old} (omega only (long, short)) in
+    so_far ∙ sym (take-append (length old) (take n old) from ∙ ap (λ l. l ++ take (length old - length (take n old)) from) front
+      ∙ ap (λ k. take n old ++ take k from) left)
+
+pub uncut : (old from to : List ℕ) (n i : ℕ) → n + i ≤ length old → length from ≤ i → i ≤ length from → take (n + i) to ≡ take n old ++ take i from →
+    (take (n + i) to ≡ take n old ++ from) × (take (n + i) to ≡ take (length old) (take n old ++ from))
+uncut old from to n i room all most so_far =
+    let whole : take (n + i) to ≡ take n old ++ from = so_far ∙ ap (λ l. take n old ++ l) (take_of_length-le from {i = i} all) in
+    let short : length (take n old ++ from) ≤ length old = omega only (length-append (take n old) from, length-take n old, room, all) in
+    (whole, whole ∙ sym (take_of_length-le (take n old ++ from) {i = length old} short))
+
+-- One line of a block, and the lines behind it.
+pub one_row : (text : List ℕ) (at left : ℕ) → is_row text at ≡ true → at + 3 ≤ length text → length text ≤ at + left →
+    (less : ℕ) × (length text ≤ after text at + less) × (after text at + length text ≤ at + 1 + line_end text at + length text)
+      × (rows text at left ≡ part text (row_start text at) (row_end text at) ++ rows text (after text at) less)
+one_row text at zero is inside room = absurd (omega only (inside, room))
+one_row text at (suc less) is inside room =
+    (less, omega, omega,
+     ap (λ b. cond b (part text (row_start text at) (row_end text at) ++ rows text (after text at) less) []) is)
+
+pub no_row : (text : List ℕ) (at left : ℕ) → is_row text at ≡ false → rows text at left ≡ []
+no_row text at zero not = refl
+no_row text at (suc less) not = ap (λ b. cond b (part text (row_start text at) (row_end text at) ++ rows text (after text at) less) []) not
+
+pub row_length : (text : List ℕ) (at : ℕ) → length (part text (row_start text at) (row_end text at)) + at ≤ after text at
+row_length text at =
+    let s = row_start text at in
+    let e = row_end text at in
+    let long = length-drop s (take e text) in
+    let less = length-take e text in
+    let from : at ≤ s = grind in
+    let to : e ≤ after text at = grind in
+    let far : at ≤ after text at = omega in
+    omega only (long, less, from, to, far)
+
+-- Reading: `skip` bytes are still to be left out.
+pub skipped : (piece rest out all : List ℕ) (done skip : ℕ) → length piece ≤ skip →
+    take done out ++ drop skip (piece ++ rest) ≡ all → take done out ++ drop (skip - length piece) rest ≡ all
+skipped piece rest out all done skip far so_far =
+    let none : drop skip piece ≡ [] = drop_of_length-le piece {i = skip} far in
+    ap (λ l. take done out ++ l) (sym (drop-append skip piece rest ∙ ap (λ l. l ++ drop (skip - length piece) rest) none)) ∙ so_far
+
+pub copied : (piece rest out new all : List ℕ) (done skip done' : ℕ) → skip < length piece →
+    take done out ++ drop skip (piece ++ rest) ≡ all → take done' new ≡ take done out ++ drop skip piece → take done' new ++ rest ≡ all
+copied piece rest out new all done skip done' near so_far wrote =
+    ap (λ l. l ++ rest) wrote ∙ append_assoc (take done out) (drop skip piece) rest
+      ∙ ap (λ l. take done out ++ l) (sym (drop-append_of_le skip piece rest (omega only (near)))) ∙ so_far
+
+pub filled : (piece rest out new all : List ℕ) (done skip done' : ℕ) → skip < length piece →
+    take done out ++ drop skip (piece ++ rest) ≡ all → take done' new ≡ take (length out) (take done out ++ drop skip piece) →
+    length (take done' new) ≡ length out → take done' new ≡ take (length out) all
+filled piece rest out new all done skip done' near so_far wrote full =
+    let l = take done out ++ drop skip piece in
+    let enough : length out ≤ length l = omega only (length-take (length out) l, ap length wrote, full) in
+    let whole : l ++ rest ≡ all = append_assoc (take done out) (drop skip piece) rest
+          ∙ ap (λ l. take done out ++ l) (sym (drop-append_of_le skip piece rest (omega only (near)))) ∙ so_far in
+    wrote ∙ sym (ap (take (length out)) (sym whole) ∙ take-append_of_le (length out) l rest enough)
+
+pub ended : (rest out all : List ℕ) (done skip : ℕ) → done ≤ length out → rest ≡ [] → take done out ++ drop skip rest ≡ all →
+    take done out ≡ take (length out) all
+ended rest out all done skip room none so_far =
+    let nothing : drop skip rest ≡ [] = ap (drop skip) none ∙ drop_of_length-le [] {i = skip} omega in
+    let is : all ≡ take done out = sym so_far ∙ ap (λ l. take done out ++ l) nothing ∙ append-nil (take done out) in
+    sym (ap (take (length out)) is ∙ take_of_length-le (take done out) {i = length out} (omega only (length-take done out, room)))

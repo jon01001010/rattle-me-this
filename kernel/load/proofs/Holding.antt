@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.built.types use Extern, Piece, Site, Text, Function as BuiltFunction
+from Rattle.gate.types use Place
+from Rattle.load.crate.proofs.Linking use holds_same
+from Rattle.load.specs use AllOpen, AllPatched, Below, Goes, Holds, Home, Kept, Linkable, Named, Numbered, OnlyCalls, Patched, Texts, TextsOf, Before, Homes, Inside, Loaded, OwnFuncs, OwnOf, Room, SameBut, Shelf, Slots, with_hosts
+from Rattle.load.types use Known, Name, Part, Used
+from Rattle.machine.types use Func
+from Rattle.whole.types use Bridge, Program
+
+-- A module's place stays inside the pools when more is asked for or offered.
+inside_same : (u u' : Used) (p : Program) (q : Part) → SameBut u u' → u.hosts ≤ u'.hosts → Inside u p q → Inside u' p q
+inside_same u u' p q same more it = rw same (record {
+    code = it.code; funcs = it.funcs; hosts = omega only (it.hosts, more); globals = it.globals; map = it.map; externs = it.externs;
+    sites = it.sites; pieces = it.pieces })
+
+pub shelf_same : (u u' : Used) (progs : List Program) (parts : List Part) (pages : List ℕ) (bridges : List Bridge) (places : List Place)
+    (fs : List Func) (bs : List BuiltFunction) (es : List Extern) (ss : List Site) (ds : List Piece) (a b c d e f g : ℕ) →
+    SameBut u u' → u.hosts ≤ u'.hosts → Shelf u progs parts pages bridges places fs bs es ss ds a b c d e f g →
+    Shelf u' progs parts pages bridges places fs bs es ss ds a b c d e f g
+shelf_same u u' progs parts pages bridges places fs bs es ss ds a b c d e f g same more it =
+    let mods : u'.mods ≡ u.mods = ap (λ x. x.mods) same in
+    record {
+      room = rw same (record { code = it.room.code; funcs = it.room.funcs; entries = it.room.entries; values = it.room.values });
+      slots = rw same it.slots;
+      loaded = record {
+        inside = λ m p q lt at_p at_q. inside_same u u' p q same more (it.loaded.inside m p q (omega only (lt, mods)) at_p at_q);
+        own = λ m p q lt at_p at_q. it.loaded.own m p q (omega only (lt, mods)) at_p at_q;
+        apart = λ j k p q before lt at_p at_q. it.loaded.apart j k p q before (omega only (lt, mods)) at_p at_q;
+        behind = λ j k p q before lt at_p at_q. it.loaded.behind j k p q before (omega only (lt, mods)) at_p at_q };
+      homes = rw mods it.homes;
+      free = rw mods it.free }
+
+-- What `offer_all` asks for.
+pub own_funcs : (u : Used) (who : ℕ) (progs : List Program) (parts : List Part) (pages : List ℕ) (bridges : List Bridge) (places : List Place)
+    (fs : List Func) (bs : List BuiltFunction) (es : List Extern) (ss : List Site) (ds : List Piece) (a b c d e f g : ℕ) →
+    Shelf u progs parts pages bridges places fs bs es ss ds a b c d e f g → OwnFuncs u who progs bs a
+own_funcs u who progs parts pages bridges places fs bs es ss ds a b c d e f g it lt p at_p =
+    let q = has_some parts who (omega only (lt, it.slots.1, it.slots.2)) in
+    let within = it.loaded.inside who p q.0 lt at_p q.1 in
+    let own = it.loaded.own who p q.0 lt at_p q.1 in
+    (omega only (within.code, it.room.code.0), omega only (within.funcs, it.room.funcs), own.func_names)
+
+mod _ (u : Used) (progs : List Program) (parts : List Part) (pages : List ℕ) (bridges : List Bridge) (places : List Place)
+    (fs : List Func) (bs : List BuiltFunction) (es : List Extern) (ss : List Site) (ds : List Piece) (a b c d e f g : ℕ)
+    (it : Shelf u progs parts pages bridges places fs bs es ss ds a b c d e f g) where
+
+  -- What `name_calls` asks for.
+  pub texts_of : (who : ℕ) → TextsOf u who progs parts a bs es ss
+  texts_of who lt p q at_p at_q =
+      let within = it.loaded.inside who p q lt at_p at_q in
+      let own = it.loaded.own who p q lt at_p at_q in
+      record {
+        code = omega only (within.code, it.room.code.0);
+        rooms = (omega only (within.funcs, it.room.funcs), omega only (within.externs, it.room.entries.0), omega only (within.sites, it.room.entries.1));
+        funcs = own.func_names; lines = own.extern_names; calls = own.calls }
+
+  -- What `link` asks for.
+  pub linkable : (who : ℕ) (p : Program) (q : Part) → who < u.mods → get_elem? progs who ≡ Some p → get_elem? parts who ≡ Some q → Linkable p q a es ss
+  linkable who p q lt at_p at_q =
+      let texts = texts_of who lt p q at_p at_q in
+      let own = it.loaded.own who p q lt at_p at_q in
+      record { small = own.small; code = texts.code; rooms = (texts.rooms.1, texts.rooms.2); calls = own.calls; order = own.order }
+
+  -- A module got its list of functions to ask for outside.
+  pub shelf_hosts : (who : ℕ) (p : Program) (at n : ℕ) → who < u.mods → get_elem? progs who ≡ Some p → at + n ≤ u.hosts →
+      Shelf u (set progs who (with_hosts p at n)) parts pages bridges places fs bs es ss ds a b c d e f g
+  shelf_hosts who p at n here at_p room = record {
+        room = it.room;
+        slots = subst (λ k. Slots u k (length parts) (length pages) (length bridges) f (length places) g) (sym same_length) it.slots;
+        loaded = record {
+          inside = λ m x q lt at_x at_q.
+              let old = was m x at_x in
+              let within = it.loaded.inside m old.0 q lt old.1 at_q in
+              subst (λ y. Inside u y q) (sym old.2.0) (record { code = within.code; funcs = within.funcs; hosts = old.2.1 within.hosts;
+                globals = within.globals; map = within.map; externs = within.externs; sites = within.sites; pieces = within.pieces });
+          own = λ m x q lt at_x at_q.
+              let old = was m x at_x in
+              subst (λ y. OwnOf y q fs bs es ss ds) (sym old.2.0) (it.loaded.own m old.0 q lt old.1 at_q);
+          apart = λ j k x y before lt at_x at_y.
+              let old_x = was j x at_x in
+              let old_y = was k y at_y in
+              subst (λ z. Before z y) (sym old_x.2.0) (subst (λ z. Before (with_hosts old_x.0 x.hosts_at x.hosts_len) z) (sym old_y.2.0)
+                (it.loaded.apart j k old_x.0 old_y.0 before lt old_x.1 old_y.1));
+          behind = it.loaded.behind };
+        homes = λ m x q pg br lt at_x at_q at_pg at_b.
+            let old = was m x at_x in
+            let home = it.homes m old.0 q pg br lt old.1 at_q at_pg at_b in
+            subst (λ y. Home pg y q br ds) (sym old.2.0) (record { size = home.size; bridge = home.bridge; filled = home.filled });
+        free = it.free }
+    where
+      same_length : length (set progs who (with_hosts p at n)) ≡ length progs
+      same_length = grind only (lengths)
+      -- What a module was before: it differs in no more than that list.
+      was : (m : ℕ) (x : Program) → get_elem? (set progs who (with_hosts p at n)) m ≡ Some x →
+          (y : Program) × (get_elem? progs m ≡ Some y) × ((x ≡ with_hosts y x.hosts_at x.hosts_len)
+            × (y.hosts_at + y.hosts_len ≤ u.hosts → x.hosts_at + x.hosts_len ≤ u.hosts))
+      was m x at_x = elim (at_set progs who m (with_hosts p at n) at_x) [
+          inl is ↦ (p, ap (λ k. get_elem? progs k) is.0 ∙ at_p
+            , (subst (λ z. z ≡ with_hosts p z.hosts_at z.hosts_len) (sym is.1) refl
+              , λ _. subst (λ z. z.hosts_at + z.hosts_len ≤ u.hosts) (sym is.1) room))
+        | inr other ↦ (x, other.1, (refl, λ old. old)) ]
+
+  -- One more module is linked. Those before it stay as they are: the new one's calls are behind their bytes, its list is behind theirs.
+  pub one_linked : (who : ℕ) (p : Program) (q : Part) (n : ℕ) (site_names site_names' func_names func_names' host_names host_names' code code' : List ℕ) →
+      who < u.mods → get_elem? progs who ≡ Some p → get_elem? parts who ≡ Some q →
+      Kept q.sites_at site_names site_names' → Kept p.funcs_at func_names func_names' → Kept u.hosts host_names host_names' →
+      OnlyCalls p q q.sites_len ss code code' →
+      Patched p q q.sites_len ss site_names' func_names' u.hosts n host_names' code' →
+      AllPatched who progs parts ss site_names func_names host_names code →
+      AllPatched (who + 1) (set progs who (with_hosts p u.hosts n)) parts ss site_names' func_names' host_names' code'
+  one_linked who p q n site_names site_names' func_names func_names' host_names host_names' code code' here at_p at_q sites_kept funcs_kept
+      hosts_kept only new old m x y some lt at_x at_y =
+      elim (at_set progs who m (with_hosts p u.hosts n) at_x) [
+          inl is ↦
+            let two : q ≡ y = grind only (at_q, at_y, ap (λ k. get_elem? parts k) is.0) in
+            subst (λ z. Patched z y y.sites_len ss site_names' func_names' z.hosts_at z.hosts_len host_names' code') (sym is.1)
+              (subst (λ z. Patched p z z.sites_len ss site_names' func_names' u.hosts n host_names' code') two new)
+        | inr other ↦
+            let low : m < who = omega only (lt, other.0) in
+            let below : m < u.mods = omega only (low, here) in
+            let before = it.loaded.apart m who x p low here other.1 at_p in
+            let sites_before = it.loaded.behind m who y q low here at_y at_q in
+            let within = it.loaded.inside m x y below other.1 at_y in
+            let own = it.loaded.own m x y below other.1 at_y in
+            λ j name s lt_j at_s at_n.
+              let named : get_elem? site_names (y.sites_at + j) ≡ Some name
+                    = sym (sites_kept (y.sites_at + j) (omega only (lt_j, sites_before))) ∙ at_n in
+              let there : (i : ℕ) → x.code_at + s.at ≤ i → i < x.code_at + s.at + 4 → get_elem? code' i ≡ get_elem? code i
+                    = λ i _ high. only i (λ _ t _ _. inl (omega only (high, (own.calls j s lt_j at_s).0, before.0))) in
+              elim (old m x y some low other.1 at_y j name s lt_j at_s named) [
+                  inl mine ↦ inl (mine.0, mine.1, mine.2, funcs_kept (x.funcs_at + mine.0) (omega only (mine.1, before.1)) ∙ mine.3
+                    , holds_same code code' _ _ there mine.4)
+                | inr out ↦ inr
+                    ( (λ i lt_i at_i. out.0 i lt_i (sym (funcs_kept (x.funcs_at + i) (omega only (lt_i, before.1))) ∙ at_i))
+                    , (out.1.0, out.1.1, out.1.2, hosts_kept (x.hosts_at + out.1.0) (omega only (out.1.1, within.hosts)) ∙ out.1.3
+                      , holds_same code code' _ _ there out.1.4) ) ] ]
+
+-- Numbers of names are places in the tables that have one entry for each name.
+pub below_of : {A : Type 0} (text_of : A → Text) (entries : List A) (ids : List ℕ) (first n : ℕ) (code : List ℕ) (at : ℕ) (k : Known)
+    (texts : List ℕ) (names : List Name) (most : ℕ) → Numbered text_of entries ids first n code at k texts names →
+    first + n ≤ length entries → length ids ≡ length entries → k.names ≤ most → Below ids first n most
+below_of text_of entries ids first n code at k texts names most each room same few =
+    ( omega only (room, same)
+    , λ i id lt at_id.
+        let x = has_some entries (first + i) (omega only (lt, room)) in
+        omega only ((each i id x.0 lt x.1 at_id).1, few) )
