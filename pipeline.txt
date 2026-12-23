@@ -36,7 +36,7 @@ LOG
     interpreter). Take machine from the newest commit, not 6b9d17b: two of its checks were put right today. words needs nothing, steps needs memory and words, machine needs memory and steps.
   - Compared with NEos's nb_interp.c on the 319 modules of NEos 9a831bbd: 15,807 runs, no differences. The
     largest modules were sampled.
-  - Next here: tying the parts together, so that two modules call each other through the gate.
+  - Next here: tying the parts together: a module calls a function by name, and the kernel routes it.
   - Nothing is open between us.
 
 2026-12-22 KERNEL

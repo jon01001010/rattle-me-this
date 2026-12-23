@@ -198,7 +198,7 @@ Do these in order, each with NEos's own rules from [the architecture](ARCHITECTU
 | 2 | ✅ The bridge, which copies arguments and results | W, L, Z, O, B, F |
 | 3 | ✅ A module's memory | M1 to M5, and that no module can change another's |
 | 4 | ✅ NB's interpreter (`words/`, `steps/`, `machine/`) | **Any bytecode at all,** also broken or hostile, touches only its module's memory, and leaves it only through the gate |
-| 5 | The parts tied together: two modules call each other through the gate | Every call out of a module goes through `find` and `admit`, and `accept` only happens for the person |
+| 5 | The parts tied together: a module calls a function by name, and the kernel routes it to whoever provides it | The module never names or learns the provider. Every call out goes through `find` and `admit`, and `accept` only happens for the person |
 | 6 | The reader of built modules (`NBW1`) | Any bytes at all give a module within its limits, or nothing |
 | 7 | The hardware check | A module reaches only the registers that it was given, and a controller only that module's transfer area |
 | 8 | The parser and bytecode maker | Any text at all gives a module or an error. What they make needs no trust, since part 4 takes any bytecode. |
@@ -215,7 +215,7 @@ other way around it, which is a module that writes where it shouldn't.
 
 64-bit whole numbers and doubles are the work of modules (`i64.nb`, `f64.nb`), so the interpreter needs only NB's own words. Part 4 is the largest. NEos's parser, bytecode maker and interpreter are about 126 KB of C source. They stay in the kernel, as decided there on 2026-12-16 ("What the kernel needs to boot should stay in"), and have to be written in Rattle. The checker is the module `checker.nb` and stays one, so the proof can't rely on it. The native compiler stays out.
 
-**Done when** a small `.nb` module, checked and interpreted by Rattle code, calls another through the gate, and the isolation claim is
+**Done when** a small `.nb` module, checked and interpreted by Rattle code, calls a function that the kernel routes to another module, and the isolation claim is
 proved for every module.
 
 ## Step 8. Boot on the Pi 3B+
