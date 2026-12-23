@@ -1,0 +1,82 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_elem?, set
+from Rattle.hardware.types use Area, Order, Pair, Range, Regs, Reset, Span
+
+-- A whole, aligned register of the peripherals. They go from 3F000000 up to 40100000.
+abbrev pub Register : ℕ → Type 0
+Register reg = (reg % 4 ≡ 0) × (1056964608 ≤ reg) × (reg < 1074790400)
+
+-- One of the footer's ranges has all four bytes of the register.
+abbrev pub Given : List Range → ℕ → Type 0
+Given mmio reg = (i : ℕ) × (r : Range) × (get_elem? mmio i ≡ Some r) × (r.start ≤ reg) × (reg + 4 ≤ r.end)
+
+-- The module may read and write the register.
+abbrev pub Allowed : List Range → ℕ → Type 0
+Allowed mmio reg = Register reg × Given mmio reg
+
+-- The footer's dma_regs names the register.
+abbrev pub Named : List Regs → ℕ → Type 0
+Named regs reg = (i : ℕ) × (g : Regs) × (get_elem? regs i ≡ Some g) × (0 < g.step) × (g.first ≤ reg)
+    × ((reg - g.first) % g.step ≡ 0) × ((reg - g.first) / g.step < g.count)
+
+-- The kernel's own list says that the register holds the start of a transfer.
+abbrev pub Holds : List Pair → ℕ → Type 0
+Holds pairs reg = (i : ℕ) × (p : Pair) × (get_elem? pairs i ≡ Some p) × (p.addr ≡ reg)
+
+-- The footer's fw_tags has the tag.
+abbrev pub Listed : List ℕ → ℕ → Type 0
+Listed tags tag = (i : ℕ) × (get_elem? tags i ≡ Some tag)
+
+-- The register is one of the pair's two.
+abbrev pub Touches : Pair → ℕ → Type 0
+Touches p reg = (p.addr ≡ reg) ⊎ (p.len ≡ reg)
+
+-- What a pair holds after a write to the register: the place if it is the pair's address register, and the length that the value has
+-- if it is the pair's length register.
+abbrev pub after : Pair → Span → ℕ → ℕ → ℕ → Span
+after p s reg place value =
+    record { owner = s.owner; place = cond (eqb p.addr reg) place s.place; len = cond (eqb p.len reg) (bit_and value p.mask) s.len }
+
+-- The whole transfer is inside an area of that many bytes.
+abbrev pub Inside : Span → ℕ → Type 0
+Inside s room = s.place + s.len ≤ room
+
+-- Every transfer of the module's is whole inside its area.
+abbrev pub Whole : List Span → ℕ → ℕ → Type 0
+Whole spans me room = (i : ℕ) (s : Span) → get_elem? spans i ≡ Some s → s.owner ≡ me → Inside s room
+
+-- The first `i` pairs have the write noted, and the rest is as it was.
+abbrev pub Noted : List Pair → List Span → List Span → ℕ → ℕ → ℕ → ℕ → Type 0
+Noted pairs old cur reg place value i =
+    ((j : ℕ) (p : Pair) (s : Span) → j < i → get_elem? pairs j ≡ Some p → get_elem? old j ≡ Some s → Touches p reg →
+        get_elem? cur j ≡ Some (after p s reg place value))
+    × ((j : ℕ) (p : Pair) → j < i → get_elem? pairs j ≡ Some p → ¬ Touches p reg → get_elem? cur j ≡ get_elem? old j)
+    × ((j : ℕ) → i ≤ j → get_elem? cur j ≡ get_elem? old j)
+
+-- No register stands twice in the kernel's list.
+abbrev pub Plain : List Pair → Type 0
+Plain pairs = (i j : ℕ) (p q : Pair) → get_elem? pairs i ≡ Some p → get_elem? pairs j ≡ Some q →
+    (p.addr ≢ q.len) × (i ≢ j → (p.addr ≢ q.addr) × (p.len ≢ q.len))
+
+-- The footer gives the module one of the pair's two registers.
+abbrev pub Reached : List Range → Pair → Type 0
+Reached mmio p = Allowed mmio p.addr ⊎ Allowed mmio p.len
+
+-- A pair that a module has just taken: no bytes, at the start of its area.
+abbrev pub fresh : ℕ → Span
+fresh me = record { owner = me; place = 0; len = 0 }
+
+-- The writes that make a pair hold that.
+abbrev pub reset : Pair → Area → Reset
+reset p area = record { length = record { addr = p.len; value = 0 }; address = record { addr = p.addr; value = area.base } }
+
+-- The first `k` pairs are taken, and the rest is as it was.
+abbrev pub Taken : List Range → List Pair → List Span → List Span → ℕ → ℕ → Type 0
+Taken mmio pairs old cur me k =
+    ((j : ℕ) (p : Pair) → j < k → get_elem? pairs j ≡ Some p → Reached mmio p → get_elem? cur j ≡ Some (fresh me))
+    × ((j : ℕ) (p : Pair) → j < k → get_elem? pairs j ≡ Some p → ¬ Reached mmio p → get_elem? cur j ≡ get_elem? old j)
+    × ((j : ℕ) → k ≤ j → get_elem? cur j ≡ get_elem? old j)
+    × ((j : ℕ) (s : Span) → get_elem? old j ≡ Some s → s.owner ≢ me → s.owner ≢ 18446744073709551615 → get_elem? cur j ≡ Some s)
+    × ((j : ℕ) (s : Span) → get_elem? cur j ≡ Some s → s.owner ≡ me → (s ≡ fresh me) ⊎ (get_elem? old j ≡ Some s))

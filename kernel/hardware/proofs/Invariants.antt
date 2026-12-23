@@ -1,0 +1,86 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_elem?, set
+from Rattle.hardware.crate.given use firmware-given, fits-given, is_given-given, is_held-given, is_named-given, is_plain-given, note-given, release-given,
+    take-given
+from Rattle.hardware.specs use Inside, Named, Noted, Reached, Taken, Touches, after
+from Rattle.hardware.types use Pair, Range, Regs, Span
+
+abbrev pub is_given {𝓁} : is_given-given {𝓁, _}
+is_given = record {
+  loop-i = λ now. (j : ℕ) (r : Range) → j < now.i → get_elem? now.mmio.now j ≡ Some r → r.start ≤ now.reg → now.reg + 4 ≤ r.end → ⊥;
+  loop-i-measure = λ now. length now.mmio - now.i;
+}
+
+abbrev pub is_named {𝓁} : is_named-given {𝓁, _}
+is_named = record {
+  loop-i = λ now. (j : ℕ) (g : Regs) → j < now.i → get_elem? now.regs.now j ≡ Some g → 0 < g.step → g.first ≤ now.reg →
+      (now.reg - g.first) % g.step ≡ 0 → (now.reg - g.first) / g.step < g.count → ⊥;
+  loop-i-measure = λ now. length now.regs - now.i;
+}
+
+abbrev pub is_held {𝓁} : is_held-given {𝓁, _}
+is_held = record {
+  loop-i = λ now. (j : ℕ) (p : Pair) → j < now.i → get_elem? now.pairs.now j ≡ Some p → p.addr ≢ now.reg;
+  loop-i-measure = λ now. length now.pairs - now.i;
+}
+
+abbrev pub firmware {𝓁} : firmware-given {𝓁, _}
+firmware = record {
+  loop-i = λ now. (j : ℕ) → j < now.i → get_elem? now.tags.now j ≢ Some now.tag;
+  loop-i-measure = λ now. length now.tags - now.i;
+}
+
+abbrev pub fits {𝓁} : fits-given {𝓁, _}
+fits = record {
+  loop-i = λ now. (j : ℕ) (p : Pair) → j < now.i → get_elem? now.pairs.now j ≡ Some p → Touches p now.reg →
+      (s : Span) × (get_elem? now.spans.now j ≡ Some s) × (s.owner ≡ now.me) × Inside (after p s now.reg now.place now.value) now.room;
+  loop-i-measure = λ now. length now.pairs - now.i;
+}
+
+abbrev pub note {𝓁} : note-given {𝓁, _}
+note = record {
+  loop-i = λ now. (now.n ≤ length now.pairs.now) × (now.n ≤ length now.args.spans.old)
+      × (length now.spans.old ≡ length now.args.spans.old)
+      × Noted now.pairs.now now.args.spans.old now.spans.old now.reg now.place now.value now.i
+      × (now.i ≤ now.n) × ((now.n ≡ length now.pairs.now) ⊎ (now.n ≡ length now.args.spans.old));
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub is_plain {𝓁} : is_plain-given {𝓁, _}
+is_plain = record {
+  loop-i = λ now. (a b : ℕ) (p q : Pair) → a < now.i → get_elem? now.pairs.now a ≡ Some p → get_elem? now.pairs.now b ≡ Some q →
+      (p.addr ≢ q.len) × (a ≢ b → (p.addr ≢ q.addr) × (p.len ≢ q.len));
+  loop-i-measure = λ now. length now.pairs - now.i;
+  loop-j = λ now. ((a b : ℕ) (p q : Pair) → a < now.i → get_elem? now.pairs.now a ≡ Some p → get_elem? now.pairs.now b ≡ Some q →
+          (p.addr ≢ q.len) × (a ≢ b → (p.addr ≢ q.addr) × (p.len ≢ q.len)))
+      × ((b : ℕ) (q : Pair) → b < now.j → get_elem? now.pairs.now b ≡ Some q →
+          (now.one.addr ≢ q.len) × (now.i ≢ b → (now.one.addr ≢ q.addr) × (now.one.len ≢ q.len)));
+  loop-j-measure = λ now. length now.pairs - now.j;
+}
+
+abbrev pub take {𝓁} : take-given {𝓁, _}
+take = record {
+  loop-i = λ now. (j : ℕ) (p : Pair) → j < now.i → get_elem? now.pairs.now j ≡ Some p → Reached now.mmio.now p →
+      (s : Span) × (get_elem? now.spans.old j ≡ Some s) × ((s.owner ≡ now.me) ⊎ (s.owner ≡ 18446744073709551615));
+  loop-i-measure = λ now. length now.pairs - now.i;
+  loop-k = λ now. ((j : ℕ) (p : Pair) → get_elem? now.pairs.now j ≡ Some p → Reached now.mmio.now p →
+          (s : Span) × (get_elem? now.args.spans.old j ≡ Some s) × ((s.owner ≡ now.me) ⊎ (s.owner ≡ 18446744073709551615)))
+      × (length now.spans.old ≡ length now.args.spans.old)
+      × Taken now.mmio.now now.pairs.now now.args.spans.old now.spans.old now.me now.k
+      × (now.k ≤ length now.pairs.now);
+  loop-k-measure = λ now. length now.pairs - now.k;
+}
+
+abbrev pub release {𝓁} : release-given {𝓁, _}
+release = record {
+  loop-i = λ now. (length now.spans.old ≡ length now.args.spans.old)
+      × ((j : ℕ) (s : Span) → j < now.i → now.me ≢ 18446744073709551615 → get_elem? now.spans.old j ≡ Some s → s.owner ≢ now.me)
+      × ((j : ℕ) (s : Span) → get_elem? now.args.spans.old j ≡ Some s → s.owner ≢ now.me → get_elem? now.spans.old j ≡ Some s)
+      × ((j : ℕ) → now.i ≤ j → get_elem? now.spans.old j ≡ get_elem? now.args.spans.old j);
+  loop-i-measure = λ now. length now.spans - now.i;
+}

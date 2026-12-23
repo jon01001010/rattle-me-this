@@ -3,7 +3,7 @@
 The goal is a small kernel for the Raspberry Pi 3B+ whose decisions are written in Rattle and proven. It follows the design of
 NEos, whose kernel is a trampoline: everything else is a module, and the kernel decides who may call what.
 
-**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) NB's interpreter (`words/`, `steps/`, `machine/`) the routing of a call (`route/`) one call from request to answer (`call/`) and the reader of built modules (`built/`) are proven (2026-12-23, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
+**Status: the call gate (`gate/`), the clamps (`clamp/`), registration (`registry/`), the bridge (`bridge/`), a module's memory (`memory/`) NB's interpreter (`words/`, `steps/`, `machine/`) the routing of a call (`route/`) one call from request to answer (`call/`) the reader of built modules (`built/`) and the hardware check (`hardware/`) are proven (2026-12-23, with no axioms of our own).** Everything else is still to do. `reference/` holds answers from NEos's C.
 
 ## What a proof would and would not cover
 
@@ -216,6 +216,35 @@ all, `built/` and NEos's `nb_bytecode_read` say the same, down to the contents (
 site's name into a number isn't written.
 
 **Unlike NEos:** no copies, so the input has to stay; the caller gives the tables; a file over 2 GB is refused.
+
+## The hardware check
+
+`hardware/` decides what a driver module may do to the machine. It only decides: Rattle can't touch a register, so a small assembly
+function will do the write that `write` orders.
+
+| In words | Where it is proven |
+|---|---|
+| A module reads and writes only whole registers inside the ranges of its footer's `mmio` | `is_given`, and `write`: `given` |
+| It asks the firmware only for the tags of its `fw_tags` | `firmware` |
+| A register that holds a transfer's address gets the area's base plus a place inside the area. The module never gives an address | `write`: `pointed` |
+| The whole transfer stays inside the module's own area, start and length, whichever of the two registers is written last | `write`: `whole`, `kept`, and `the_transfer_is_in_the_area` |
+| Which registers hold addresses is the kernel's list, whatever the driver's footer says | `write`, `is_held` |
+| A pair of registers has one owner, and is set to an empty transfer before its owner runs | `take`, `first`, `release` |
+| A refusal changes nothing, and happens only for its reason | `write`: `refused`, `not_given`, `no_place`, `no_transfer` |
+
+`python3 hardware/faults.py` plants 45 faults, and each is refused. For 7 of them the refusal is only that the proof no longer fits
+the code, which is weaker.
+
+**Compared with NEos** (`reference/hardwares.*`, its functions copied unchanged): 150,600 calls for 600 made-up drivers. 138,571 the
+same, also in the value written. 8,032 differ because the kernel's list has a register that the footer leaves out, and 3,997 because
+the transfer would leave the area. None differ for another reason.
+
+**Unlike NEos,** which lets the footer's `dma_regs` alone say where addresses go, checks only a transfer's start, and never resets a
+controller's address registers: the three rows above that say otherwise.
+
+**Not proven:** that the kernel's list is complete and its masks are right (the list itself isn't written: it has to come from the
+controllers' data sheets), that the caller does exactly the writes ordered, and that a controller moves no more bytes than its length
+register says. A controller that takes addresses from blocks in memory can't be covered this way, and mustn't be given to a module.
 
 ## Routing a call
 

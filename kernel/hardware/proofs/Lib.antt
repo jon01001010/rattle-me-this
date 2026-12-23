@@ -1,0 +1,374 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, eqb, false, inl, inr, length, ltb, min, not, refl, true, ℕ,
+    ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_elem?, set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?-eq-none, lengths
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.hardware.specs use Allowed, Given, Holds, Inside, Listed, Named, Noted, Plain, Reached, Register, Taken, Touches, Whole, after, fresh, reset
+from Rattle.hardware.types use Area, Order, Pair, Range, Regs, Span
+
+from Rattle.hardware.crate.needs use
+    firmware-returns-clause-no-goal, fits-returns-clause-yes-goal, fits-returns-then-i-len-clause-no-goal,
+    is_given-returns-clause-no-goal, is_held-returns-clause-no-goal, is_named-returns-clause-no-goal,
+    note-loop-i-preserved-goal, note-returns-clause-beyond-goal, note-returns-clause-touched-goal,
+    first-returns-then-i-len-clause-none-goal, is_plain-loop-i-preserved-goal, is_plain-returns-clause-yes-goal,
+    release-loop-i-preserved-goal, release-returns-clause-gone-goal, take-in_bounds-spans-2-goal, take-loop-k-init-goal,
+    take-loop-k-preserved-goal, take-returns-clause-beyond-goal, take-returns-clause-taken-goal,
+    write-returns-clause-apart-goal, write-returns-clause-kept-goal, take-returns-clause-mine-goal
+
+pub ruleset default_tactic = (auto)
+
+-- WHAT THE HARDWARE CHECK GUARANTEES, beside the contracts in `src/lib.rt`
+
+-- The address that the kernel writes into a controller's register, and all the bytes of the transfer after it, are in the module's
+-- own area: from `base`, and before `base + len`.
+pub the_transfer_is_in_the_area : (area : Area) (p : Pair) (s : Span) (reg place value : ℕ) →
+    p.addr ≡ reg → value ≡ area.base + place → Inside (after p s reg place value) area.len →
+    (area.base ≤ value) × (value + (after p s reg place value).len ≤ area.base + area.len)
+the_transfer_is_in_the_area area p s reg place value is sent inside = grind
+
+-- A longer length for a transfer that is under way is held to the same area: the place stays what was last written.
+pub a_new_length_keeps_the_place : (p : Pair) (s : Span) (reg place value : ℕ) →
+    p.addr ≢ reg → (after p s reg place value).place ≡ s.place
+a_new_length_keeps_the_place p s reg place value other = grind
+
+-- In a plain list, the writes that reset one pair touch no register of another pair.
+pub a_reset_touches_no_other : (pairs : List Pair) → Plain pairs → (i j : ℕ) (p q : Pair) →
+    get_elem? pairs i ≡ Some p → get_elem? pairs j ≡ Some q → i ≢ j → (¬ Touches q p.addr) × (¬ Touches q p.len)
+a_reset_touches_no_other pairs plain i j p q at_p at_q differs =
+    let one = plain i j p q at_p at_q in
+    let other = plain j i q p at_q at_p in
+    (λ t. elim t [ inl a ↦ (one.1 differs).0 (sym a) | inr b ↦ one.0 (sym b) ],
+     λ t. elim t [ inl a ↦ other.0 a | inr b ↦ (one.1 differs).1 (sym b) ])
+
+pub is_given-returns-clause-no {𝓁} : is_given-returns-clause-no-goal {𝓁}
+is_given-returns-clause-no known _ allowed =
+    let given = allowed.1 in
+    let below : given.0 < known.loop-i.i =
+          omega only (at_bound known.args.mmio.now given.0 given.2, known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant given.0 given.1 below given.2 given.3 given.4
+
+pub is_named-returns-clause-no {𝓁} : is_named-returns-clause-no-goal {𝓁}
+is_named-returns-clause-no known _ named =
+    let below : named.0 < known.loop-i.i =
+          omega only (at_bound known.args.regs.now named.0 named.2, known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant named.0 named.1 below named.2 named.3 named.4 named.5 named.6
+
+pub is_held-returns-clause-no {𝓁} : is_held-returns-clause-no-goal {𝓁}
+is_held-returns-clause-no known _ holds =
+    let below : holds.0 < known.loop-i.i =
+          omega only (at_bound known.args.pairs.now holds.0 holds.2, known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant holds.0 holds.1 below holds.2 holds.3
+
+pub firmware-returns-clause-no {𝓁} : firmware-returns-clause-no-goal {𝓁}
+firmware-returns-clause-no known _ may =
+    let listed = may.2 in
+    let below : listed.0 < known.loop-i.i =
+          omega only (at_bound known.args.tags.now listed.0 listed.1, known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant listed.0 below listed.1
+
+pub fits-returns-clause-yes {𝓁} : fits-returns-clause-yes-goal {𝓁}
+fits-returns-clause-yes known _ i p at touches =
+    let below : i < known.loop-i.i =
+          omega only (at_bound known.args.pairs.now i at, known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant i p below at touches
+
+pub fits-returns-then-i-len-clause-no {𝓁} : fits-returns-then-i-len-clause-no-goal {𝓁}
+fits-returns-then-i-len-clause-no known _ =
+    (known.loop-i.i, known.element-pairs.value, known.element-pairs.is,
+     elim known.after-if-addr-reg-2.branch [ inl way ↦ inl way.if-addr-reg.is | inr way ↦ inr way.if-len-reg.is ],
+     λ s at _ _. absurd (omega only (at_bound known.args.spans.now known.loop-i.i at, known.if-i-len.is, known.len-then-len-reg.ensures.value)))
+
+-- One more pair, which the write touches.
+noted_set : (pairs : List Pair) (old cur : List Span) (reg place value i next : ℕ) (p : Pair) (s : Span) →
+    next ≡ i + 1 → get_elem? pairs i ≡ Some p → get_elem? cur i ≡ Some s → Touches p reg →
+    Noted pairs old cur reg place value i → Noted pairs old (set cur i (after p s reg place value)) reg place value next
+noted_set pairs old cur reg place value i next p s is at_p at_s touches noted =
+    (λ j q t below at_q at_t touches_q.
+        let cases : (j < i) ⊎ (j ≡ i) = omega in
+        elim cases
+          [ inl lt ↦ at_set_other cur i j (after p s reg place value) (λ e. omega only (e, lt)) ∙ noted.0 j q t lt at_q at_t touches_q
+          | inr same ↦ grind only (same, at_q, at_t, at_p, at_s, noted.2 i omega, at_set_same cur i (after p s reg place value) (at_bound cur i at_s)) ],
+     λ j q below at_q not_q.
+        let cases : (j < i) ⊎ (j ≡ i) = omega in
+        elim cases
+          [ inl lt ↦ at_set_other cur i j (after p s reg place value) (λ e. omega only (e, lt)) ∙ noted.1 j q lt at_q not_q
+          | inr same ↦ absurd (not_q (grind only (same, at_q, at_p, touches))) ],
+     λ j above. at_set_other cur i j (after p s reg place value) (λ e. omega only (e, above, is)) ∙ noted.2 j omega)
+
+-- One more pair, which the write doesn't touch.
+noted_skip : (pairs : List Pair) (old cur : List Span) (reg place value i next : ℕ) (p : Pair) →
+    next ≡ i + 1 → get_elem? pairs i ≡ Some p → ¬ Touches p reg →
+    Noted pairs old cur reg place value i → Noted pairs old cur reg place value next
+noted_skip pairs old cur reg place value i next p is at_p not_p noted =
+    (λ j q t below at_q at_t touches_q.
+        let cases : (j < i) ⊎ (j ≡ i) = omega in
+        elim cases
+          [ inl lt ↦ noted.0 j q t lt at_q at_t touches_q
+          | inr same ↦ absurd (not_p (grind only (same, at_q, at_p, touches_q))) ],
+     λ j q below at_q not_q.
+        let cases : (j < i) ⊎ (j ≡ i) = omega in
+        elim cases
+          [ inl lt ↦ noted.1 j q lt at_q not_q
+          | inr same ↦ ap (λ k. get_elem? cur k) same ∙ noted.2 i omega ∙ ap (λ k. get_elem? old k) (sym same) ],
+     λ j above. noted.2 j omega)
+
+pub note-loop-i-preserved {𝓁} : note-loop-i-preserved-goal {𝓁}
+note-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    elim known.after-if-addr-reg.branch
+      [ inl way ↦
+          let touches : Touches known.element-pairs.value known.args.reg =
+                elim way.after-if-addr-reg-2.branch [ inl w ↦ inl w.if-addr-reg.is | inr w ↦ inr w.if-len-reg.is ] in
+          let noted = noted_set known.args.pairs.now known.args.spans.old known.loop-i.spans known.args.reg known.args.place
+                known.args.value known.loop-i.i known.i.result known.element-pairs.value way.element-spans.value known.i.is
+                known.element-pairs.is way.element-spans.is touches inv.3 in
+          let is : known.after-if-addr-reg.spans ≡ set known.loop-i.spans known.loop-i.i (after known.element-pairs.value
+                way.element-spans.value known.args.reg known.args.place known.args.value) =
+                way.spans-is ∙ ap (λ x. set known.loop-i.spans known.loop-i.i x) way.next-spans.ensures.value in
+          (inv.0, inv.1, omega only (known.after-if-addr-reg.spans-keeps_length, inv.2),
+           subst (λ l. Noted known.args.pairs.now known.args.spans.old l known.args.reg known.args.place known.args.value
+                    known.i.result) (sym is) noted,
+           omega only (known.i.is, known.loop-i-test.is), inv.5)
+      | inr way ↦
+          let noted = noted_skip known.args.pairs.now known.args.spans.old known.loop-i.spans known.args.reg known.args.place
+                known.args.value known.loop-i.i known.i.result known.element-pairs.value known.i.is known.element-pairs.is
+                (λ touches. elim touches [ inl a ↦ way.if-addr-reg.is a | inr b ↦ way.if-len-reg.is b ]) inv.3 in
+          (inv.0, inv.1, omega only (known.after-if-addr-reg.spans-keeps_length, inv.2),
+           subst (λ l. Noted known.args.pairs.now known.args.spans.old l known.args.reg known.args.place known.args.value
+                    known.i.result) (sym way.spans-is) noted,
+           omega only (known.i.is, known.loop-i-test.is), inv.5) ]
+
+pub note-returns-clause-touched {𝓁} : note-returns-clause-touched-goal {𝓁}
+note-returns-clause-touched known i p s at_p at_s touches =
+    let inv = known.loop-i.invariant in
+    let below : i < known.loop-i.i =
+          omega only (at_bound known.args.pairs.now i at_p, at_bound known.args.spans.old i at_s, known.loop-i-test.is, inv.5) in
+    ap (λ l. get_elem? l i) known.end-spans ∙ inv.3.0 i p s below at_p at_s touches
+
+pub note-returns-clause-beyond {𝓁} : note-returns-clause-beyond-goal {𝓁}
+note-returns-clause-beyond known i past =
+    let inv = known.loop-i.invariant in
+    ap (λ l. get_elem? l i) known.end-spans ∙ inv.3.2 i (omega only (past, inv.0, inv.4))
+
+-- A slot is a pair's that the write touches, a pair's that it doesn't, or past the pairs.
+which : (pairs : List Pair) (reg i : ℕ) →
+    ((p : Pair) × (get_elem? pairs i ≡ Some p) × Touches p reg) ⊎ ((p : Pair) × (get_elem? pairs i ≡ Some p) × (¬ Touches p reg))
+        ⊎ (length pairs ≤ i)
+which pairs reg i =
+    let cases : (i < length pairs) ⊎ (length pairs ≤ i) = omega in
+    elim cases [ inl lt ↦ let h = has_some pairs i lt in touch h.0 h.1 | inr past ↦ inr (inr past) ]
+  where
+    touch : (p : Pair) → get_elem? pairs i ≡ Some p →
+        ((q : Pair) × (get_elem? pairs i ≡ Some q) × Touches q reg) ⊎ ((q : Pair) × (get_elem? pairs i ≡ Some q) × (¬ Touches q reg))
+            ⊎ (length pairs ≤ i)
+    touch p at =
+        let a : (p.addr ≡ reg) ⊎ (p.addr < reg) ⊎ (reg < p.addr) = omega in
+        let b : (p.len ≡ reg) ⊎ (p.len < reg) ⊎ (reg < p.len) = omega in
+        elim a
+          [ inl y ↦ inl (p, at, inl y)
+          | inr n ↦ elim b
+              [ inl y ↦ inl (p, at, inr y)
+              | inr m ↦ inr (inl (p, at, λ t. elim t [ inl x ↦ absurd (omega only (x, n)) | inr x ↦ absurd (omega only (x, m)) ])) ] ]
+
+pub write-returns-clause-kept {𝓁} : write-returns-clause-kept-goal {𝓁}
+write-returns-clause-kept known was i s at own =
+    let now : get_elem? known.borrow-note.new i ≡ Some s = sym (ap (λ l. get_elem? l i) known.end-spans) ∙ at in
+    elim (which known.args.pairs.now known.args.reg i)
+      [ inl t ↦
+          let f = known.fits.ensures.yes known.if-not-fits.is i t.0 t.1 t.2 in
+          let noted = known.note.ensures.touched i t.0 f.0 t.1 f.1 t.2 in
+          grind only (f.3, noted, now)
+      | inr (inl t) ↦ was i s (sym (known.note.ensures.rest i t.0 t.1 t.2) ∙ now) own
+      | inr (inr past) ↦ was i s (sym (known.note.ensures.beyond i past) ∙ now) own ]
+
+pub write-returns-clause-apart {𝓁} : write-returns-clause-apart-goal {𝓁}
+write-returns-clause-apart known i s at other =
+    ap (λ l. get_elem? l i) known.end-spans ∙
+    elim (which known.args.pairs.now known.args.reg i)
+      [ inl t ↦
+          let f = known.fits.ensures.yes known.if-not-fits.is i t.0 t.1 t.2 in
+          absurd (other (grind only (f.1, f.2, at)))
+      | inr (inl t) ↦ known.note.ensures.rest i t.0 t.1 t.2 ∙ at
+      | inr (inr past) ↦ known.note.ensures.beyond i past ∙ at ]
+
+pub is_plain-loop-i-preserved {𝓁} : is_plain-loop-i-preserved-goal {𝓁}
+is_plain-loop-i-preserved known a b p q below at_p at_q =
+    let cases : (a < known.loop-i.i) ⊎ (a ≡ known.loop-i.i) = omega only (below, known.i.is) in
+    elim cases
+      [ inl lt ↦ known.loop-i.invariant a b p q lt at_p at_q
+      | inr same ↦
+          let inner = known.loop-j.invariant.1 b q
+                (omega only (at_bound known.args.pairs.now b at_q, known.loop-j-test.is, known.len-2.ensures.value)) at_q in
+          grind only (same, at_p, known.element-pairs.is, inner) ]
+
+pub is_plain-returns-clause-yes {𝓁} : is_plain-returns-clause-yes-goal {𝓁}
+is_plain-returns-clause-yes known _ i j p q at_p at_q =
+    known.loop-i.invariant i j p q (omega only (at_bound known.args.pairs.now i at_p, known.loop-i-test.is, known.len.ensures.value))
+      at_p at_q
+
+pub first-returns-then-i-len-clause-none {𝓁} : first-returns-then-i-len-clause-none-goal {𝓁}
+first-returns-then-i-len-clause-none known _ p s at_p at_s =
+    elim known.after-if-i-len-2.branch
+      [ inl way ↦ absurd (omega only (at_bound known.args.pairs.now known.args.i at_p, way.if-i-len.is, known.len.ensures.value))
+      | inr way ↦ absurd (omega only (at_bound known.args.spans.now known.args.i at_s, way.if-i-len-else-i-len.is,
+                                      way.len-else-i-len.ensures.value)) ]
+
+-- One more pair, which the module reaches.
+taken_set : (mmio : List Range) (pairs : List Pair) (old cur : List Span) (me k next : ℕ) (p : Pair) (s : Span) →
+    next ≡ k + 1 → get_elem? pairs k ≡ Some p → Reached mmio p → get_elem? old k ≡ Some s →
+    (s.owner ≡ me) ⊎ (s.owner ≡ 18446744073709551615) →
+    length cur ≡ length old → Taken mmio pairs old cur me k → Taken mmio pairs old (set cur k (fresh me)) me next
+taken_set mmio pairs old cur me k next p s is at_p reached_p at_s free long taken =
+    (λ j q below at_q reached.
+        let cases : (j < k) ⊎ (j ≡ k) = omega in
+        elim cases
+          [ inl lt ↦ at_set_other cur k j (fresh me) (λ e. omega only (e, lt)) ∙ taken.0 j q lt at_q reached
+          | inr same ↦ ap (λ n. get_elem? (set cur k (fresh me)) n) same
+                ∙ at_set_same cur k (fresh me) (omega only (at_bound old k at_s, long)) ],
+     λ j q below at_q not_q.
+        let cases : (j < k) ⊎ (j ≡ k) ⊎ (k < j) = omega in
+        elim cases
+          [ inl lt ↦ at_set_other cur k j (fresh me) (λ e. omega only (e, lt)) ∙ taken.1 j q lt at_q not_q
+          | inr (inl same) ↦
+              let eq : p ≡ q = grind only (same, at_p, at_q) in
+              absurd (not_q (subst (λ x. Reached mmio x) eq reached_p))
+          | inr (inr gt) ↦ absurd (omega only (gt, below, is)) ],
+     λ j above. at_set_other cur k j (fresh me) (λ e. omega only (e, above, is)) ∙ taken.2 j omega,
+     λ j t at_t other nobody.
+        let cases : (j ≡ k) ⊎ (j < k) ⊎ (k < j) = omega in
+        elim cases
+          [ inl same ↦ absurd (elim free [ inl mine ↦ other (grind only (same, at_t, at_s, mine))
+                                         | inr none ↦ nobody (grind only (same, at_t, at_s, none)) ])
+          | inr (inl lt) ↦ at_set_other cur k j (fresh me) (λ e. omega only (e, lt)) ∙ taken.3 j t at_t other nobody
+          | inr (inr gt) ↦ at_set_other cur k j (fresh me) (λ e. omega only (e, gt)) ∙ taken.3 j t at_t other nobody ],
+     λ j t at_t mine.
+        elim (at_set cur k j (fresh me) at_t) [ inl here ↦ inl here.1 | inr there ↦ taken.4 j t there.1 mine ])
+
+-- One more pair, which the module doesn't reach.
+taken_skip : (mmio : List Range) (pairs : List Pair) (old cur : List Span) (me k next : ℕ) (p : Pair) →
+    next ≡ k + 1 → get_elem? pairs k ≡ Some p → ¬ Reached mmio p →
+    Taken mmio pairs old cur me k → Taken mmio pairs old cur me next
+taken_skip mmio pairs old cur me k next p is at_p not_p taken =
+    (λ j q below at_q reached.
+        let cases : (j < k) ⊎ (j ≡ k) = omega in
+        elim cases
+          [ inl lt ↦ taken.0 j q lt at_q reached
+          | inr same ↦
+              let eq : q ≡ p = grind only (same, at_p, at_q) in
+              absurd (not_p (subst (λ x. Reached mmio x) eq reached)) ],
+     λ j q below at_q not_q.
+        let cases : (j < k) ⊎ (j ≡ k) = omega in
+        elim cases
+          [ inl lt ↦ taken.1 j q lt at_q not_q
+          | inr same ↦ taken.2 j (omega only same) ],
+     λ j above. taken.2 j omega,
+     taken.3, taken.4)
+
+pub take-loop-k-init {𝓁} : take-loop-k-init-goal {𝓁}
+take-loop-k-init known =
+    (λ j p at reached. known.loop-i.invariant j p
+        (omega only (at_bound known.args.pairs.now j at, known.loop-i-test.is, known.len.ensures.value)) at reached,
+     refl,
+     (λ j p below at reached. absurd (omega only below), λ j p below at not. absurd (omega only below), λ j above. refl,
+      λ j s at other nobody. at, λ j s at mine. inr at),
+     omega)
+
+pub take-in_bounds-spans-2 {𝓁} : take-in_bounds-spans-2-goal {𝓁}
+take-in_bounds-spans-2 known =
+    let reached : Reached known.args.mmio.now known.element-pairs.value =
+          elim known.after-if-is_given-4.branch
+            [ inl way ↦ inl (known.is_given-2.ensures.yes way.if-is_given-2.is)
+            | inr way ↦ inr (way.is_given-else-is_given-2.ensures.yes way.if-is_given-else-is_given-2.is) ] in
+    let held = known.loop-k.invariant.0 known.loop-k.k known.element-pairs.value known.element-pairs.is reached in
+    omega only (at_bound known.args.spans.old known.loop-k.k held.1, known.loop-k.invariant.1)
+
+pub take-loop-k-preserved {𝓁} : take-loop-k-preserved-goal {𝓁}
+take-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    elim known.after-if-is_given-3.branch
+      [ inl way ↦
+          let reached : Reached known.args.mmio.now known.element-pairs.value =
+                elim way.after-if-is_given-4.branch
+                  [ inl w ↦ inl (known.is_given-2.ensures.yes w.if-is_given-2.is)
+                  | inr w ↦ inr (w.is_given-else-is_given-2.ensures.yes w.if-is_given-else-is_given-2.is) ] in
+          let held = inv.0 known.loop-k.k known.element-pairs.value known.element-pairs.is reached in
+          let taken = taken_set known.args.mmio.now known.args.pairs.now known.args.spans.old known.loop-k.spans known.args.me
+                known.loop-k.k known.k.result known.element-pairs.value held.0 known.k.is known.element-pairs.is reached held.1 held.2
+                inv.1 inv.2 in
+          (inv.0, omega only (known.after-if-is_given-3.spans-keeps_length, inv.1),
+           subst (λ l. Taken known.args.mmio.now known.args.pairs.now known.args.spans.old l known.args.me known.k.result)
+             (sym way.spans-is) taken,
+           omega only (known.k.is, known.loop-k-test.is, known.len-2.ensures.value))
+      | inr way ↦
+          let taken = taken_skip known.args.mmio.now known.args.pairs.now known.args.spans.old known.loop-k.spans known.args.me
+                known.loop-k.k known.k.result known.element-pairs.value known.k.is known.element-pairs.is
+                (λ r. elim r [ inl a ↦ absurd (known.is_given-2.ensures.no way.if-is_given-2.is a)
+                             | inr b ↦ absurd (way.is_given-else-is_given-2.ensures.no way.if-is_given-else-is_given-2.is b) ])
+                inv.2 in
+          (inv.0, omega only (known.after-if-is_given-3.spans-keeps_length, inv.1),
+           subst (λ l. Taken known.args.mmio.now known.args.pairs.now known.args.spans.old l known.args.me known.k.result)
+             (sym way.spans-is) taken,
+           omega only (known.k.is, known.loop-k-test.is, known.len-2.ensures.value)) ]
+
+pub take-returns-clause-taken {𝓁} : take-returns-clause-taken-goal {𝓁}
+take-returns-clause-taken known _ i p at reached =
+    ap (λ l. get_elem? l i) known.end-spans ∙ known.loop-k.invariant.2.0 i p
+      (omega only (at_bound known.args.pairs.now i at, known.loop-k-test.is, known.len-2.ensures.value)) at reached
+
+pub take-returns-clause-beyond {𝓁} : take-returns-clause-beyond-goal {𝓁}
+take-returns-clause-beyond known i past =
+    ap (λ l. get_elem? l i) known.end-spans ∙ known.loop-k.invariant.2.2 i
+      (omega only (past, known.loop-k.invariant.3))
+
+pub release-loop-i-preserved {𝓁} : release-loop-i-preserved-goal {𝓁}
+release-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let cur = known.loop-i.spans in
+    let was : get_elem? known.args.spans.old i ≡ Some known.element-spans.value = sym (inv.3 i omega) ∙ known.element-spans.is in
+    elim known.if-owner-me.branch
+      [ inl way ↦
+          let none : Span = record { owner = 18446744073709551615; place = 0; len = 0 } in
+          let is : known.if-owner-me.spans ≡ set cur i none = way.spans-is in
+          (omega only (known.if-owner-me.spans-keeps_length, inv.0),
+           λ j s below ne at.
+              let here : get_elem? (set cur i none) j ≡ Some s = sym (ap (λ l. get_elem? l j) is) ∙ at in
+              let cases : (j < i) ⊎ (j ≡ i) = omega only (below, known.i.is) in
+              elim cases
+                [ inl lt ↦ inv.1 j s lt ne (sym (at_set_other cur i j none (λ e. omega only (e, lt))) ∙ here)
+                | inr same ↦ λ mine. ne (grind only (same, here, mine, at_set_same cur i none (at_bound cur i known.element-spans.is))) ],
+           λ j s at other.
+              let cases : (j ≡ i) ⊎ (j < i) ⊎ (i < j) = omega in
+              ap (λ l. get_elem? l j) is ∙ elim cases
+                [ inl same ↦ absurd (other (grind only (same, at, was, way.if-owner-me.is)))
+                | inr (inl lt) ↦ at_set_other cur i j none (λ e. omega only (e, lt)) ∙ inv.2 j s at other
+                | inr (inr gt) ↦ at_set_other cur i j none (λ e. omega only (e, gt)) ∙ inv.2 j s at other ],
+           λ j above. ap (λ l. get_elem? l j) is ∙ at_set_other cur i j none (λ e. omega only (e, above, known.i.is))
+              ∙ inv.3 j (omega only (above, known.i.is)))
+      | inr way ↦
+          let is : known.if-owner-me.spans ≡ cur = way.spans-is in
+          (omega only (known.if-owner-me.spans-keeps_length, inv.0),
+           λ j s below ne at.
+              let here : get_elem? cur j ≡ Some s = sym (ap (λ l. get_elem? l j) is) ∙ at in
+              let cases : (j < i) ⊎ (j ≡ i) = omega only (below, known.i.is) in
+              elim cases
+                [ inl lt ↦ inv.1 j s lt ne here
+                | inr same ↦ λ mine. way.if-owner-me.is (grind only (same, here, mine, known.element-spans.is)) ],
+           λ j s at other. ap (λ l. get_elem? l j) is ∙ inv.2 j s at other,
+           λ j above. ap (λ l. get_elem? l j) is ∙ inv.3 j (omega only (above, known.i.is))) ]
+
+pub release-returns-clause-gone {𝓁} : release-returns-clause-gone-goal {𝓁}
+release-returns-clause-gone known ne i s at =
+    let inv = known.loop-i.invariant in
+    let here : get_elem? known.loop-i.spans i ≡ Some s = sym (ap (λ l. get_elem? l i) known.end-spans) ∙ at in
+    inv.1 i s (omega only (at_bound known.loop-i.spans i here, known.loop-i-test.is, known.len.ensures.value, inv.0)) ne here
+
+pub take-returns-clause-mine {𝓁} : take-returns-clause-mine-goal {𝓁}
+take-returns-clause-mine known i s at mine =
+    known.loop-k.invariant.2.4 i s (sym (ap (λ l. get_elem? l i) known.end-spans) ∙ at) mine

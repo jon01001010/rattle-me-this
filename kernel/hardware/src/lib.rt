@@ -1,0 +1,461 @@
+//! What a driver module may do to the hardware.
+//!
+//! A driver is a module. It reaches a register, the firmware or its transfer area only through calls that are checked here against what
+//! its footer gives it: `mmio`, `fw_tags`, `dma` and `dma_regs`. This crate only decides. It says yes or no, and which value goes to
+//! which register. A few lines of assembly then do exactly that.
+//!
+//! A controller that moves data by itself can write anywhere in memory, and the Pi 3 has nothing in hardware to stop it. NEos's check
+//! leaves two things to the driver, and this one doesn't:
+//!
+//! - **Which registers hold addresses.** The kernel has its own list (`Pair`). A write to a register on it always takes a place in
+//!   the module's area, whatever the footer says. The footer's `dma_regs` can only name more.
+//! - **How long a transfer is.** Each line of that list also has the register that holds the length. The kernel keeps what was last
+//!   written to both (`Span`), and lets a write to either go only if the whole transfer stays inside the module's own area.
+//!
+//! The caller's part, which nothing here checks: the list has every register that makes a controller move data, with the right bits
+//! for the length. `area` is the module's own. `take` runs, and the writes that `first` gives are made, before a module that was given
+//! registers runs, and again if it gets another area. And a module's controllers are stopped before `release`.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? };
+
+/// The peripherals begin here. Below it is memory, which no footer can give.
+pub const FIRST: u32 = 1056964608;
+/// And they end before this.
+pub const END: u32 = 1074790400;
+/// The largest transfer area, in bytes.
+pub const MOST: u32 = 1048576;
+/// The most numbers in one request to the firmware.
+pub const WORDS: u32 = 32;
+/// The longest wait for a register, in microseconds.
+pub const WAIT: u32 = 10000;
+/// The owner of a pair of registers that no module has taken.
+pub const NOBODY: usize = 18446744073709551615;
+
+/// Two numbers of the footer's `mmio`: the registers from `start` up to, and not with, `end`.
+#[derive(Clone, Copy)]
+pub struct Range {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// Three numbers of the footer's `dma_regs`: `count` registers, `step` bytes apart, that the driver wants to take a place in its area.
+#[derive(Clone, Copy)]
+pub struct Regs {
+    pub first: u32,
+    pub step: u32,
+    pub count: u32,
+}
+
+/// One line of the kernel's own list: a register that holds the start of a transfer, the register that holds its length, and the bits
+/// of that one which are the length in bytes.
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub addr: u32,
+    pub len: u32,
+    pub mask: u32,
+}
+
+/// What a pair of registers holds now: whose it is, the place in that module's area where the transfer starts, and its length. The
+/// table of these goes beside the kernel's list, slot for slot.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub owner: usize,
+    pub place: u32,
+    pub len: u32,
+}
+
+/// A module's transfer area: its address as the controller sees it, and its length in bytes. A length of 0 is no area.
+#[derive(Clone, Copy)]
+pub struct Area {
+    pub base: u32,
+    pub len: u32,
+}
+
+/// What the assembly has to do: write `value` to the register at `addr`.
+#[derive(Clone, Copy)]
+pub struct Order {
+    pub addr: u32,
+    pub value: u32,
+}
+
+/// The two writes that make a pair of registers safe before its module runs.
+#[derive(Clone, Copy)]
+pub struct Reset {
+    pub length: Order,
+    pub address: Order,
+}
+
+#[derive(Clone, Copy)]
+pub enum Refusal {
+    /// The register isn't in the module's `mmio`, or isn't a whole register of the peripherals.
+    NotGiven,
+    /// The value isn't a place in the module's area.
+    Place,
+    /// The transfer would not be whole inside the module's area, or the registers are another module's.
+    Transfer,
+}
+
+#[derive(Clone, Copy)]
+pub enum Wrote {
+    Go(Order),
+    No(Refusal),
+}
+
+/// Whether the module may read and write this register: it is a whole, aligned register of the peripherals, in one of its ranges.
+/// This is all that a read needs.
+#[total]
+pub fn is_given(mmio: &[Range], reg: u32) -> bool
+    ensures yes { result ≡ true → specs.Allowed mmio.now reg }
+    ensures no { result ≡ false → ¬ specs.Allowed mmio.now reg }
+{
+    if reg % 4 != 0 || reg < FIRST || reg >= END {
+        return false;
+    }
+    let mut i = 0;
+    while i < mmio.len() {
+        let range = mmio[i];
+        if reg >= range.start && range.end >= 4 && reg <= range.end - 4 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether the footer's `dma_regs` names this register.
+#[total]
+pub fn is_named(regs: &[Regs], reg: u32) -> bool
+    ensures yes { result ≡ true → specs.Named regs.now reg }
+    ensures no { result ≡ false → ¬ specs.Named regs.now reg }
+{
+    let mut i = 0;
+    while i < regs.len() {
+        let group = regs[i];
+        if group.step != 0 && reg >= group.first {
+            let off = reg - group.first;
+            if off % group.step == 0 && off / group.step < group.count {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether the kernel's own list says that this register holds the start of a transfer.
+#[total]
+pub fn is_held(pairs: &[Pair], reg: u32) -> bool
+    ensures yes { result ≡ true → specs.Holds pairs.now reg }
+    ensures no { result ≡ false → ¬ specs.Holds pairs.now reg }
+{
+    let mut i = 0;
+    while i < pairs.len() {
+        if pairs[i].addr == reg {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// How long the module may wait for this register, in microseconds, or `None` if it may not read it.
+#[total]
+pub fn wait(mmio: &[Range], reg: u32, us: u32) -> Option<u32>
+    ensures some { (t : ℕ) → result ≡ Some t → specs.Allowed mmio.now reg × (t ≡ min us 10000) }
+    ensures none { result ≡ None → ¬ specs.Allowed mmio.now reg }
+{
+    if !is_given(mmio, reg) {
+        return None;
+    }
+    if us > WAIT {
+        Some(WAIT)
+    } else {
+        Some(us)
+    }
+}
+
+/// Whether the module may send this request to the firmware, with this many numbers.
+#[total]
+pub fn firmware(tags: &[u32], tag: u32, words: u32) -> bool
+    ensures yes { result ≡ true → (1 ≤ words) × (words ≤ 32) × specs.Listed tags.now tag }
+    ensures no { result ≡ false → ¬ ((1 ≤ words) × (words ≤ 32) × specs.Listed tags.now tag) }
+{
+    if words < 1 || words > WORDS {
+        return false;
+    }
+    let mut i = 0;
+    while i < tags.len() {
+        if tags[i] == tag {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether the module may have a transfer area of `want` bytes. `most` is the footer's `dma`, if it has one.
+#[total]
+pub fn area_for(most: Option<u32>, want: u32) -> bool
+    ensures yes { result ≡ true → (0 < want) × (want ≤ 1048576) × ((m : ℕ) × (most ≡ Some m) × (want ≤ m)) }
+    ensures no { result ≡ false → ¬ ((0 < want) × (want ≤ 1048576) × ((m : ℕ) × (most ≡ Some m) × (want ≤ m))) }
+{
+    match most {
+        Some(m) => want != 0 && want <= MOST && want <= m,
+        None => false,
+    }
+}
+
+/// Whether `n` bytes from `at` are all inside an area of `room` bytes, for a copy into it or out of it.
+#[total]
+pub fn may_move(room: u32, at: u32, n: u32) -> bool
+    ensures yes { result ≡ true → (0 < n) × (at + n ≤ room) }
+    ensures no { result ≡ false → ¬ ((0 < n) × (at + n ≤ room)) }
+{
+    n != 0 && at < room && n <= room - at
+}
+
+/// What a pair holds after `value` is written to the register `reg`, when `place` is the place in the area that the module gave.
+#[total]
+pub fn next(pair: Pair, span: Span, reg: u32, place: u32, value: u32) -> Span
+    ensures { result ≡ specs.after pair span reg place value }
+{
+    let mut after = span;
+    if pair.addr == reg {
+        after.place = place;
+    }
+    if pair.len == reg {
+        after.len = value & pair.mask;
+    }
+    after
+}
+
+/// Whether every pair that the write touches is the module's, and holds a transfer that is whole inside its area afterwards.
+#[total]
+pub fn fits(pairs: &[Pair], spans: &[Span], me: usize, room: u32, reg: u32, place: u32, value: u32) -> bool
+    ensures yes {
+        result ≡ true → (i : ℕ) (p : types.Pair) → get_elem? pairs.now i ≡ Some p → specs.Touches p reg →
+            (s : types.Span) × (get_elem? spans.now i ≡ Some s) × (s.owner ≡ me) × specs.Inside (specs.after p s reg place value) room
+    }
+    ensures no {
+        result ≡ false → (i : ℕ) × (p : types.Pair) × (get_elem? pairs.now i ≡ Some p) × specs.Touches p reg
+            × ((s : types.Span) → get_elem? spans.now i ≡ Some s → s.owner ≡ me → ¬ specs.Inside (specs.after p s reg place value) room)
+    }
+{
+    let mut i = 0;
+    while i < pairs.len() {
+        let pair = pairs[i];
+        if pair.addr == reg || pair.len == reg {
+            if i >= spans.len() {
+                return false;
+            }
+            let after = next(pair, spans[i], reg, place, value);
+            if after.owner != me || after.place > room || after.len > room - after.place {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Notes the write in every pair that it touches.
+#[total]
+pub fn note(pairs: &[Pair], spans: &mut [Span], reg: u32, place: u32, value: u32)
+    ensures touched {
+        (i : ℕ) (p : types.Pair) (s : types.Span) → get_elem? pairs.now i ≡ Some p → get_elem? spans.old i ≡ Some s →
+            specs.Touches p reg → get_elem? spans.new i ≡ Some (specs.after p s reg place value)
+    }
+    ensures rest { (i : ℕ) (p : types.Pair) → get_elem? pairs.now i ≡ Some p → ¬ specs.Touches p reg → get_elem? spans.new i ≡ get_elem? spans.old i }
+    ensures beyond { (i : ℕ) → length pairs.now ≤ i → get_elem? spans.new i ≡ get_elem? spans.old i }
+    ensures long { length spans.new ≡ length spans.old }
+{
+    let mut n = pairs.len();
+    if spans.len() < n {
+        n = spans.len();
+    }
+    let mut i = 0;
+    while i < n {
+        let pair = pairs[i];
+        if pair.addr == reg || pair.len == reg {
+            spans[i] = next(pair, spans[i], reg, place, value);
+        }
+        i += 1;
+    }
+}
+
+/// Decides a module's write of `value` to the register `reg`.
+///
+/// If the kernel's list or the footer says that the register holds the start of a transfer, `value` is a place in the module's area,
+/// and the kernel writes the real address. If the register is one of a pair on the kernel's list, the pair has to be the module's
+/// (`take`), and the transfer that the pair then holds has to be whole inside the area. What is refused changes nothing.
+#[total]
+pub fn write(
+    mmio: &[Range], regs: &[Regs], pairs: &[Pair], spans: &mut [Span], area: Area, me: usize, reg: u32, value: u32,
+) -> Wrote
+    ensures given { (o : types.Order) → result ≡ types.Go o → specs.Allowed mmio.now reg × (o.addr ≡ reg) }
+    ensures pointed {
+        (o : types.Order) → result ≡ types.Go o → specs.Holds pairs.now reg ⊎ specs.Named regs.now reg →
+            (value < area.len) × (o.value ≡ area.base + value)
+    }
+    ensures plain {
+        (o : types.Order) → result ≡ types.Go o → ¬ specs.Holds pairs.now reg → ¬ specs.Named regs.now reg → o.value ≡ value
+    }
+    ensures whole {
+        (o : types.Order) → result ≡ types.Go o → (i : ℕ) (p : types.Pair) → get_elem? pairs.now i ≡ Some p → specs.Touches p reg →
+            (s : types.Span) × (get_elem? spans.old i ≡ Some s) × (s.owner ≡ me)
+                × specs.Inside (specs.after p s reg value o.value) area.len
+                × (get_elem? spans.new i ≡ Some (specs.after p s reg value o.value))
+    }
+    ensures rest { (i : ℕ) (p : types.Pair) → get_elem? pairs.now i ≡ Some p → ¬ specs.Touches p reg → get_elem? spans.new i ≡ get_elem? spans.old i }
+    ensures beyond { (i : ℕ) → length pairs.now ≤ i → get_elem? spans.new i ≡ get_elem? spans.old i }
+    ensures refused { (r : types.Refusal) → result ≡ types.No r → spans.new ≡ spans.old }
+    ensures long { length spans.new ≡ length spans.old }
+    ensures kept { specs.Whole spans.old me area.len → specs.Whole spans.new me area.len }
+    ensures apart { (i : ℕ) (s : types.Span) → get_elem? spans.old i ≡ Some s → s.owner ≢ me → get_elem? spans.new i ≡ Some s }
+    ensures not_given { result ≡ types.No types.NotGiven → ¬ specs.Allowed mmio.now reg }
+    ensures no_place {
+        result ≡ types.No types.Place → specs.Allowed mmio.now reg × (specs.Holds pairs.now reg ⊎ specs.Named regs.now reg)
+            × ((area.len ≤ value) ⊎ (4294967296 ≤ area.base + value))
+    }
+    ensures no_transfer {
+        result ≡ types.No types.Transfer → specs.Allowed mmio.now reg × ((out : ℕ) × ((out ≡ value) ⊎ (out ≡ area.base + value))
+            × (i : ℕ) × (p : types.Pair) × (get_elem? pairs.now i ≡ Some p) × specs.Touches p reg
+            × ((s : types.Span) → get_elem? spans.old i ≡ Some s → s.owner ≡ me → ¬ specs.Inside (specs.after p s reg value out) area.len))
+    }
+{
+    if !is_given(mmio, reg) {
+        return Wrote::No(Refusal::NotGiven);
+    }
+    let mut out = value;
+    if is_held(pairs, reg) || is_named(regs, reg) {
+        if value >= area.len || value > 4294967295 - area.base {
+            return Wrote::No(Refusal::Place);
+        }
+        out = area.base + value;
+    }
+    if !fits(pairs, spans, me, area.len, reg, value, out) {
+        return Wrote::No(Refusal::Transfer);
+    }
+    note(pairs, spans, reg, value, out);
+    Wrote::Go(Order { addr: reg, value: out })
+}
+
+/// Whether no register stands twice in the kernel's list. Then a write to one pair's register changes nothing for another pair.
+#[total]
+pub fn is_plain(pairs: &[Pair]) -> bool
+    ensures yes { result ≡ true → specs.Plain pairs.now }
+    ensures no { result ≡ false → ¬ specs.Plain pairs.now }
+{
+    let mut i = 0;
+    while i < pairs.len() {
+        let one = pairs[i];
+        let mut j = 0;
+        while j < pairs.len() {
+            let other = pairs[j];
+            if one.addr == other.len {
+                return false;
+            }
+            if i != j {
+                if one.addr == other.addr || one.len == other.len {
+                    return false;
+                }
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Makes the module the owner of every pair with a register that its footer gives it, and notes each as an empty transfer at the
+/// start of its area. It does so when the module gets its registers, and again when it gets another area. If one of the pairs is
+/// another module's, or the list isn't plain, nothing changes.
+///
+/// For each pair that is the module's, the caller then does what `first` says, before the module runs.
+#[total]
+pub fn take(mmio: &[Range], pairs: &[Pair], spans: &mut [Span], me: usize) -> bool
+    ensures taken {
+        result ≡ true → (i : ℕ) (p : types.Pair) → get_elem? pairs.now i ≡ Some p → specs.Reached mmio.now p →
+            get_elem? spans.new i ≡ Some (specs.fresh me)
+    }
+    ensures rest {
+        (i : ℕ) (p : types.Pair) → get_elem? pairs.now i ≡ Some p → ¬ specs.Reached mmio.now p → get_elem? spans.new i ≡ get_elem? spans.old i
+    }
+    ensures beyond { (i : ℕ) → length pairs.now ≤ i → get_elem? spans.new i ≡ get_elem? spans.old i }
+    ensures apart {
+        (i : ℕ) (s : types.Span) → get_elem? spans.old i ≡ Some s → s.owner ≢ me → s.owner ≢ 18446744073709551615 →
+            get_elem? spans.new i ≡ Some s
+    }
+    ensures mine {
+        (i : ℕ) (s : types.Span) → get_elem? spans.new i ≡ Some s → s.owner ≡ me → (s ≡ specs.fresh me) ⊎ (get_elem? spans.old i ≡ Some s)
+    }
+    ensures plain { result ≡ true → specs.Plain pairs.now }
+    ensures refused { result ≡ false → spans.new ≡ spans.old }
+    ensures long { length spans.new ≡ length spans.old }
+{
+    if me == NOBODY || !is_plain(pairs) {
+        return false;
+    }
+    let mut i = 0;
+    while i < pairs.len() {
+        let pair = pairs[i];
+        if is_given(mmio, pair.addr) || is_given(mmio, pair.len) {
+            if i >= spans.len() {
+                return false;
+            }
+            let owner = spans[i].owner;
+            if owner != me && owner != NOBODY {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    let mut k = 0;
+    while k < pairs.len() {
+        let pair = pairs[k];
+        if is_given(mmio, pair.addr) || is_given(mmio, pair.len) {
+            spans[k] = Span { owner: me, place: 0, len: 0 };
+        }
+        k += 1;
+    }
+    true
+}
+
+/// The two writes that make pair `i` hold what `take` noted for it: no bytes, at the start of the module's area.
+#[total]
+pub fn first(pairs: &[Pair], spans: &[Span], area: Area, me: usize, i: usize) -> Option<Reset>
+    ensures some {
+        (r : types.Reset) → result ≡ Some r → (p : types.Pair) × (s : types.Span) × (get_elem? pairs.now i ≡ Some p)
+            × (get_elem? spans.now i ≡ Some s) × (s.owner ≡ me) × (r ≡ specs.reset p area)
+    }
+    ensures none {
+        result ≡ None → (p : types.Pair) (s : types.Span) → get_elem? pairs.now i ≡ Some p → get_elem? spans.now i ≡ Some s → s.owner ≢ me
+    }
+{
+    if i >= pairs.len() || i >= spans.len() {
+        return None;
+    }
+    if spans[i].owner != me {
+        return None;
+    }
+    let pair = pairs[i];
+    Some(Reset { length: Order { addr: pair.len, value: 0 }, address: Order { addr: pair.addr, value: area.base } })
+}
+
+/// Gives back every pair that the module owns. The caller has to stop its controllers first.
+#[total]
+pub fn release(spans: &mut [Span], me: usize)
+    ensures gone { me ≢ 18446744073709551615 → (i : ℕ) (s : types.Span) → get_elem? spans.new i ≡ Some s → s.owner ≢ me }
+    ensures others { (i : ℕ) (s : types.Span) → get_elem? spans.old i ≡ Some s → s.owner ≢ me → get_elem? spans.new i ≡ Some s }
+    ensures long { length spans.new ≡ length spans.old }
+{
+    let mut i = 0;
+    while i < spans.len() {
+        if spans[i].owner == me {
+            spans[i] = Span { owner: NOBODY, place: 0, len: 0 };
+        }
+        i += 1;
+    }
+}
