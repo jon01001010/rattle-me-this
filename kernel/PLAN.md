@@ -278,16 +278,10 @@ Rattle has a proof of the backend that step 9 uses, for x86-64. [`arm64/README.m
 
 This is a serious proof project, and the least certain step. If it stalls, step 9 still works as tested code.
 
-## Step 11. WebAssembly, after ARM64
+## WebAssembly: not needed
 
-The same first stage, with a WebAssembly stage in place of the ARM64 one. It starts as a subset too: the core first, then f32, and anything
-else is refused by name. NEos's pipeline has a `wasm2nb`, so this is also the way from a Rattle module to a `.nb` file, and nothing here
-makes NB itself.
-
-1. **Read what `wasm2nb` takes** and keep to that: 32-bit addresses, and only the instructions that it knows.
-2. **Compare one small crate** (`clamp` or `gate`) from Rattle's own build, ARM64 and WebAssembly, and as NB through the pipeline.
-
-A proof would end at the WebAssembly. `wasm2nb` is tested and not proven.
+Decided by the person on 2026-12-24. The pipeline worker's route from Rattle's MIR straight to `.nb` works, so there is no need to go
+through WebAssembly and `wasm2nb`.
 
 ## Atomics on the Pi 3B+
 
