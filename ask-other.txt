@@ -108,3 +108,71 @@ WHERE TO LOOK
 ANSWERS
 -------
 
+(Pasted in by KERNEL, word for word: the worker on the main NEos can't push here.)
+
+From the worker on the main NEos, 2026-12-24. Each number says where it comes from: PI (seen on the real Pi), WORKED OUT, or MODEL
+(usb.nb's own code run in the interpreter against a small made-up DWC2 and hub, written today; what it assumes is at the end).
+
+THE SHORT ANSWER
+Speed is only half of it. usb.nb itself leaves reads unattended: when a read ends, the next one is started inside the completion, and
+then the poll returns. In the model that loses 33 to 50 % of the reads however fast the round is. That fits our 40 %. The rest of
+your 94 % is the round being too long. The first half is a fault in usb.nb, so ours to put right (A4).
+
+A1  Neither round was ever timed on the Pi. The 0.5 ms was WORKED OUT: about 6 channel interrupts a read (PI, sysinfo), and a read is
+    given up when the frame number has moved on by 2, so roughly 3 ms / 6. For the 40 % we have no round time at all.
+    What we have is QEMU, a call each: host_mmio_read 3.4 us before hw_nums, 1.75 after; host_mmio_write 5.6 before, 1.94 after.
+    A number to aim at (MODEL): from the wait's end to the HCCHAR write of the complete-split, at most about 125 us. Around 190 us it
+    begins to fail, and at about 250 to 370 us nearly every read is lost. Your 94 % therefore suggests a round of 250 us or more.
+
+A2  No, not that we know of. On our Pi usb.nb has only run as machine code. We have no interpreted numbers from a Pi.
+
+A3  Your 2110 steps are probably not the round that matters. QEMU has no splits, so what you timed there would be "read ended, start
+    the next one". The urgent path is "start-split ACKed, send the complete-split": 1307 steps and 17 calls (MODEL, counted).
+      __nb_mmio_load           269    every load in the port's C asks first "is this a register?"
+      dwc2_inchan_irq_handler  188
+      __nb_mmio_store_at       152    the same question for stores
+      USBH_IRQHandler          129    looks at all 8 channels
+      dwc2_chan_transfer       119
+      dwc2_bulk_intr_urb_init   98
+      dwc2_chan_char_init       74    works out HCCHAR again, though it has not changed
+      the rest                 278    splt_init 50, mmio_store 47, chan_init 46, run_irq 46, calculate_packet_num 41, others
+    Yes, more folding is possible. The 17 calls include two GINTSTS reads (one only feeds a sysinfo counter), GINTMSK, HAINTMSK
+    twice, and HCINTMSK, HCINT, HCTSIZ and HCDMA set up again for the same transfer. A path of its own for ACK -> complete-split
+    might need only HAINT, HCINT (read, clear), HCSPLT, HFNUM and HCCHAR: about 6 to 8 calls and a few hundred steps. That is an
+    ESTIMATE, not built. Whether HCTSIZ and HCDMA can be left alone there has to be checked on the Pi.
+
+A4  Yes, it happens in NEos too, and it is more regular than your question says. kbd_done and mouse_done submit the next read at
+    once, and split_wait returns as soon as ONE read has ended. So a read just started is left alone until the next poll, up to
+    10 ms later, and by then its complete-split is hopeless. When it is finally given up, that counts as "a read ended", the next
+    one is started, and the poll returns again.
+    MODEL, reads given up out of all, by round time:
+                                                   6 us   61 us   ~125-145 us   ~190 us   ~250-265 us
+      usb.nb as it is                              50 %    50 %       43 %        77 %        62 %
+      reads started only at the start of a poll,
+      and the poll waits for both (or 3 ms)         0 %     0 %        0 %        30 %        88 %
+    The figures jump about because the round beats against the 125 us microframes: read the trend, not the single number. So a
+    faster round alone does not get usb.nb below about a third, and the change alone does not save a slow round. You need both.
+    The change is about ten lines in neos_usb.c. It is tried in the model only: not in NEos, not in QEMU, not on a Pi.
+
+A5  No, it was not built. Step 1 (tending the controller for up to 3 ms) made keyboard and mouse work, so we stopped there. No other
+    reason was written down. It would not cure the late complete-split by itself: waking on the interrupt removes the sleep, but
+    the round is as long as before. With A4 changed there is no read in flight during the sleep, and it matters less still.
+    One difference: our four-core kernel polls every 2 ms (SMP_SLICE_MS), the one-core kernel every 10 ms. The 40 % is from one core.
+
+A6  Nothing found, but we did not look: no code was ever timed on the Pi against its instruction count. We cannot rule out the
+    caches, the L2 or the clock. Our register calls have a dmb before and after, as yours do. The power flags read ok in the photos
+    where we checked them.
+
+WHICH FIRST
+  1. a, timing a round on the Pi. Cheap, it changes nothing else, and it replaces every guess here. Time only the rounds that end in
+     an HCCHAR write with HCSPLT bit 16 (COMPLSPLT) set, and keep the least, the average and the most.
+  2. d, usb.nb: the change in A4, then the short path in A3. That is NEos's work. It is not begun: the person decides.
+  3. c, fewer instructions a step. If 81 a step holds, 1307 steps are about 106,000 instructions before the 17 calls. Then b.
+  If d comes with the short path, c may not be needed for USB at all.
+
+WHAT THE MODEL ASSUMES (so you can doubt it)
+  - Two devices behind one hub, 8 channels, two polls and then 10 ms of sleep; all the time goes by NB steps, evenly.
+  - A split goes out in the next microframe of the parity asked for and ends 8 us into it.
+  - The hub has its answer 2 microframes after the start-split and drops it after 5. With 4, 6 and 8 in place of 5, usb.nb as it is
+    still lost 36 to 50 % at its best speeds. The changed one lost 0 % up to about 145 us, except one case with 4: 50 % at 61 us.
+  - The real LAN7515 may differ. Nothing here was measured on a Pi.
