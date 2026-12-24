@@ -2,13 +2,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], drop, length, take, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], drop, length, take, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, true
 from native.List use get_elem?, set
 from Rattle.load.crate.given use
     add_all-given, place_all-given, link_all-given, link-given, place_data-given, offer_all-given, name_calls-given, begin_names-given, index-given, offer-given, set_kinds-given, clear-given, copy-given, data_end-given, find-given, first_values-given, in_order-given, is_text-given,
-    rest-given, slot_of-given
+    rest-given, slot_of-given,
+    is_called-given, is_caller-given, has_any-given, is_asked-given, offer_again-given, withdraw-given, reach-given, reach_kinds-given,
+    reach_natives-given, blank-given, take_over-given, read_lines-given, take_out-given, offer_new-given
 from Rattle.bridge.types use Kind, Plain
-from Rattle.load.specs use AllFilled, DataIn, Exports, AllPatched, Index, Shelf, OnlyCalls, Patched, CallsInside, NamesKept, Numbered, SameBut, Table, DataBelow, Holds, InOrder, Kept, Names, mix, slot_of as slot_of_text
+from Rattle.load.specs use AllFilled, AllWithin, CalledKept, Fewer, IsGone, Says, Withdrawn, DataIn, Exports, AllPatched, Index, Shelf, OnlyCalls, Patched, CallsInside, NamesKept, Numbered, SameBut, Table, DataBelow, Holds, InOrder, Kept, Names, mix, slot_of as slot_of_text
 from Rattle.built.types use Extern, Site, Function as BuiltFunction
 from Rattle.load.types use Known, Name, Nobody
 from Rattle.memory.types use Free
@@ -207,4 +209,126 @@ place_all = record {
     × (length now.maps.old ≡ length now.args.maps.old)
     × AllFilled now.who now.progs.now now.parts.now now.pieces.now now.code.now now.maps.old now.bytes.old;
   loop-who-measure = λ now. now.used.mods - now.who;
+}
+
+-- WHILE THE SYSTEM RUNS.
+
+abbrev pub is_called {𝓁} : is_called-given {𝓁, _}
+is_called = record {
+  loop-k = λ now. (now.k ≤ now.n) × ((k : ℕ) (a : _) → k < now.k → get_elem? now.acts.now k ≡ Some a → a.to ≢ now.i);
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub is_caller {𝓁} : is_caller-given {𝓁, _}
+is_caller = record {
+  loop-j = λ now. (now.j ≤ now.depth) × ((j : ℕ) (o : _) → j < now.j → get_elem? now.path.now j ≡ Some o → o.caller ≢ now.who);
+  loop-j-measure = λ now. now.depth - now.j;
+}
+
+abbrev pub has_any {𝓁} : has_any-given {𝓁, _}
+has_any = record {
+  loop-i = λ now. (now.i ≤ now.n) × ((i : ℕ) (f : _) → i < now.i → get_elem? now.functions.now i ≡ Some f → f.owner ≢ now.who);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub is_asked {𝓁} : is_asked-given {𝓁, _}
+is_asked = record {
+  loop-h = λ now. (now.h ≤ now.n) × ((h x : ℕ) → h < now.h → get_elem? now.host_names.now h ≡ Some x → x ≢ now.name);
+  loop-h-measure = λ now. now.n - now.h;
+}
+
+abbrev pub offer_again {𝓁} : offer_again-given {𝓁, _}
+offer_again = record {
+  loop-id = λ now. (length now.offered.old ≡ length now.args.offered.old)
+    × ((j : ℕ) → j < now.id → get_elem? now.offered.old j ≡ Some Nobody);
+  loop-id-measure = λ now. length now.offered - now.id;
+  loop-i = λ now. (now.i ≤ now.n) × (length now.offered.old ≡ length now.args.offered.old)
+    × ((name : ℕ) (o : _) → get_elem? now.offered.old name ≡ Some o → Says now.functions.now now.i name o);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub withdraw {𝓁} : withdraw-given {𝓁, _}
+withdraw = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.functions.old ≡ length now.args.functions.old)
+    × (length now.numbers.old ≡ length now.args.numbers.old)
+    × ((i : ℕ) (f : _) → i < now.i → get_elem? now.functions.old i ≡ Some f → f.owner ≢ now.who)
+    × ((i : ℕ) (f : _) → get_elem? now.args.functions.old i ≡ Some f → f.owner ≢ now.who →
+        (get_elem? now.functions.old i ≡ Some f) × (get_elem? now.numbers.old i ≡ get_elem? now.args.numbers.old i))
+    × ((i : ℕ) (f : _) → get_elem? now.functions.old i ≡ Some f → Withdrawn now.args.functions.old i f);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub reach {𝓁} : reach-given {𝓁, _}
+reach = record {
+  loop-m = λ now. (now.m ≤ now.n) × AllWithin now.m now.to now.progs.now now.parts.now × Fewer now.to now.used
+    × (now.to.mods ≡ now.n) × (now.to.offers ≡ now.used.offers) × (now.to.kinds ≡ now.used.kinds) × (now.to.natives ≡ now.used.natives);
+  loop-m-measure = λ now. now.n - now.m;
+}
+
+abbrev pub reach_kinds {𝓁} : reach_kinds-given {𝓁, _}
+reach_kinds = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.to ≤ now.most)
+    × ((i at : ℕ) (s : _) → i < now.i → get_elem? now.kinds_at.now i ≡ Some at → get_elem? now.shapes.now i ≡ Some s → at + s.params ≤ now.to);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub reach_natives {𝓁} : reach_natives-given {𝓁, _}
+reach_natives = record {
+  loop-i = λ now. now.i ≤ now.n;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub blank {𝓁} : blank-given {𝓁, _}
+blank = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.maps.old ≡ length now.args.maps.old)
+    × ((g : ℕ) → now.at ≤ g → g < now.at + now.i → get_elem? now.maps.old g ≡ Some None)
+    × ((g : ℕ) → (g < now.at) ⊎ (now.at + now.i ≤ g) → get_elem? now.maps.old g ≡ get_elem? now.args.maps.old g);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub take_over {𝓁} : take_over-given {𝓁, _}
+take_over = record {
+  loop-k = λ now. length now.kinds.old ≡ length now.args.kinds.old;
+  loop-k-measure = λ now. now.given - now.k;
+}
+
+abbrev pub read_lines {𝓁} : read_lines-given {𝓁, _}
+read_lines = record {
+  loop-m = λ now. length now.kinds.old ≡ length now.args.kinds.old;
+  loop-m-measure = λ now. length now.parts - now.m;
+  loop-e = λ now. length now.kinds.old ≡ length now.args.kinds.old;
+  loop-e-measure = λ now. now.q.externs_len - now.e;
+}
+
+-- What is above `mods` is gone: no open call, no function and no native module is there.
+abbrev pub take_out {𝓁} : take_out-given {𝓁, _}
+take_out = record {
+  loop-mods = λ now. (0 < now.mods) × (now.mods ≤ now.old.mods)
+    × ((k : ℕ) (a : _) → k < now.n → get_elem? now.acts.now k ≡ Some a → a.who < now.mods)
+    × ((j : ℕ) (o : _) → j + 1 < now.n → get_elem? now.path.now j ≡ Some o → o.caller < now.mods)
+    × ((i : ℕ) (f : _) → i < now.old.offers → get_elem? now.functions.old i ≡ Some f → f.owner < now.mods)
+    × ((m : ℕ) (p : _) → m < now.old.mods → get_elem? now.progs.now m ≡ Some p → p.is_native ≡ true → m < now.mods)
+    × ((m : ℕ) (x : _) → m < now.old.mods → get_elem? now.modules.old m ≡ Some x → ¬ IsGone x.state → m < now.mods);
+  loop-mods-measure = λ now. now.mods;
+  loop-offers = λ now. (now.offers ≤ now.old.offers)
+    × ((k : ℕ) (a : _) → 0 < k → k < now.n → get_elem? now.acts.now k ≡ Some a → a.to < now.offers)
+    × ((i : ℕ) (f : _) → i < now.old.offers → get_elem? now.functions.old i ≡ Some f → f.owner ≢ 0 → i < now.offers)
+    × ((i h : ℕ) (f : _) → i < now.old.offers → get_elem? now.functions.old i ≡ Some f → h < now.to.hosts →
+        get_elem? now.host_names.now h ≡ Some f.name → i < now.offers);
+  loop-offers-measure = λ now. now.offers;
+}
+
+abbrev pub offer_new {𝓁} : offer_new-given {𝓁, _}
+offer_new = record {
+  loop-i = λ now. (now.i ≤ now.p.funcs_len) × Names now.known.old now.texts.old now.names.old now.slots.old
+    × (length now.offered.old ≡ length now.names.old)
+    × Table now.used.old now.functions.old now.shapes.old now.numbers.old now.kinds_at.old (length now.kinds.old) now.offered.old
+    × SameBut now.args.used.old now.used.old × (now.used.old.hosts ≡ now.args.used.old.hosts) × (now.args.used.old.offers ≤ now.used.old.offers)
+    × CalledKept now.acts.now now.n now.args.used.old.offers now.args.functions.old now.args.numbers.old now.functions.old now.numbers.old
+    × ((i : ℕ) (f : _) → i < now.args.used.old.offers → get_elem? now.args.functions.old i ≡ Some f → f.owner ≢ 0 →
+        (get_elem? now.functions.old i ≡ Some f) × (get_elem? now.numbers.old i ≡ get_elem? now.args.numbers.old i))
+    × (length now.texts.old ≡ length now.args.texts.old) × (length now.names.old ≡ length now.args.names.old)
+    × (length now.slots.old ≡ length now.args.slots.old) × (length now.functions.old ≡ length now.args.functions.old)
+    × (length now.kinds.old ≡ length now.args.kinds.old) × (length now.offered.old ≡ length now.args.offered.old);
+  loop-i-measure = λ now. now.p.funcs_len - now.i;
 }

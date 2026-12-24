@@ -7,8 +7,11 @@
 //!    its own list of functions to ask for outside. A name that no module offers becomes a function of module 0.
 //! 4. `place_data` puts its pieces of data into its memory, and `rest` puts every bridge's mark at its base.
 //!
-//! All tables are the caller's, and nothing is ever taken back: what is used of each pool only grows. Texts aren't written anywhere
-//! here. What the person should know about a link goes into a list of notes.
+//! While the system runs, `load_new` does all of that for one more module, and `take_out` takes a module out, both under the calls that
+//! are open. What a module had is free again once no module that came after it is left, so a program that is run, stopped and run again
+//! takes no more room each time. Names are never forgotten.
+//!
+//! All tables are the caller's. Texts aren't written anywhere here. What the person should know about a link goes into a list of notes.
 
 #![targets("x86_64-linux")]
 
@@ -16,7 +19,7 @@ ghost { from native.List use get_elem?, set };
 ghost { from Rattle.bridge.types use Plain };
 ghost { from Rattle.gate.specs use Chained };
 ghost { from Rattle.gate.types use Domain, Nothing, One };
-ghost { from Rattle.memory.types use Free };
+ghost { from Rattle.memory.types use Free, Held };
 ghost { from Rattle.whole.specs use AllSound, MapsApart, Untouched, part };
 
 use bridge::{Kind, Piece as BridgePiece};
@@ -24,11 +27,11 @@ use built::{lay, read, Built, Extern, Function as BuiltFunction, Piece, Piece as
 use clamp::{Clamp, Count, Level};
 use gate::{index as chain, lookup, Found, Function, Place};
 use machine::{Func, Host, Running};
-use memory::{write, Frame, Wrote};
+use memory::{release, write, Frame, Wrote};
 use registry::{Module, State};
 use route::{Allow, Open, Shape};
 use steps::Area;
-use whole::{drive, start, Act, Began, Bridge, Carried, Program, Turn};
+use whole::{drive, is_running, start, Act, Began, Bridge, Carried, Program, Turn};
 
 /// In a call's 4 bytes: the function is outside. The rest is its place in the module's list.
 pub const OUT: u32 = 2147483648;
@@ -514,6 +517,10 @@ pub fn add(
             × (length pieces.new ≡ length pieces.old) × (length globals.new ≡ length globals.old)
     }
     ensures kept { specs.Kept used.old.mods progs.old progs.new × specs.Kept used.old.code code.old code.new }
+    ensures alongside {
+        specs.Kept used.old.funcs funcs.old funcs.new × specs.Kept used.old.mods pages.old pages.new
+            × specs.Kept used.old.mods bridges.old bridges.new
+    }
     ensures added {
         (b : _) → result ≡ types.At b → (pg end map_len : ℕ) × (bridge : _)
             × (used.new ≡ specs.with_new used.old (length file.now) b map_len)
@@ -1369,4 +1376,681 @@ pub fn goes_to(
     ensures nobody { get_elem? offered.now name ≡ Some types.Nobody → result ≡ Nothing }
 {
     lookup(&places[..used.mods], &functions[..used.offers], firsts, &nexts[..used.offers], caller, name)
+}
+
+// WHILE THE SYSTEM RUNS. Calls may be open here: a module is loaded or taken out by a native function that another module called.
+// `specs.Held` is what the loop keeps of those calls, and it holds before and after.
+
+/// Whether one of the first `n` activations was begun for function `i`.
+#[total]
+fn is_called(acts: &[Act], n: usize, i: usize) -> bool
+    requires { n ≤ length acts.now }
+    ensures no { result ≡ false → (k : ℕ) (a : _) → k < n → get_elem? acts.now k ≡ Some a → a.to ≢ i }
+{
+    let mut k = 0usize;
+    while k < n {
+        if acts[k].to == i {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Whether one of the open calls was made in the name of module `who`.
+#[total]
+fn is_caller(path: &[Open], depth: u32, who: usize) -> bool
+    requires { depth ≤ length path.now }
+    ensures no { result ≡ false → (j : ℕ) (o : _) → j < depth → get_elem? path.now j ≡ Some o → o.caller ≢ who }
+{
+    let mut j = 0usize;
+    while j < depth as usize {
+        if path[j].caller == who {
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
+/// Whether module `who` has one of the first `n` functions.
+#[total]
+fn has_any(functions: &[Function], n: usize, who: usize) -> bool
+    requires { n ≤ length functions.now }
+    ensures no { result ≡ false → (i : ℕ) (f : _) → i < n → get_elem? functions.now i ≡ Some f → f.owner ≢ who }
+{
+    let mut i = 0usize;
+    while i < n {
+        if functions[i].owner == who {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a module asks for the name.
+#[total]
+fn is_asked(host_names: &[u32], n: usize, name: u32) -> bool
+    requires { n ≤ length host_names.now }
+    ensures no { result ≡ false → (h : ℕ) → h < n → get_elem? host_names.now h ≢ Some name }
+{
+    let mut h = 0usize;
+    while h < n {
+        if host_names[h] == name {
+            return true;
+        }
+        h += 1;
+    }
+    false
+}
+
+#[total]
+fn is_free(state: State) -> bool
+    ensures { result ≡ true → specs.IsGone state }
+{
+    match state {
+        State::Free => true,
+        _ => false,
+    }
+}
+
+/// Counts anew who offers each name, among the first `n` functions.
+#[total]
+fn offer_again(functions: &[Function], n: usize, offered: &mut [Offer])
+    requires { n ≤ length functions.now }
+    ensures says { (name : ℕ) (o : _) → get_elem? offered.new name ≡ Some o → specs.Says functions.now n name o }
+    ensures long { length offered.new ≡ length offered.old }
+{
+    let mut id = 0usize;
+    while id < offered.len() {
+        offered[id] = Offer::Nobody;
+        id += 1;
+    }
+    let mut i = 0usize;
+    while i < n {
+        let name = functions[i].name as usize;
+        if name < offered.len() {
+            offered[name] = match offered[name] {
+                Offer::Nobody => Offer::One(i),
+                _ => Offer::Several,
+            };
+        }
+        i += 1;
+    }
+}
+
+/// Module `who` offers nothing any more: its entries have no name. A call of a name that it alone offered is then refused, as in NEos,
+/// until a module offers the name again.
+#[total]
+fn withdraw(who: usize, n: usize, functions: &mut [Function], numbers: &mut [usize])
+    requires { (n ≤ length functions.old) × (length numbers.old ≡ length functions.old) × (0 < who) }
+    ensures long { (length functions.new ≡ length functions.old) × (length numbers.new ≡ length numbers.old) }
+    ensures nothing { (i : ℕ) (f : _) → i < n → get_elem? functions.new i ≡ Some f → f.owner ≢ who }
+    ensures others {
+        (i : ℕ) (f : _) → get_elem? functions.old i ≡ Some f → f.owner ≢ who →
+            (get_elem? functions.new i ≡ Some f) × (get_elem? numbers.new i ≡ get_elem? numbers.old i)
+    }
+    ensures left { (i : ℕ) (f : _) → get_elem? functions.new i ≡ Some f → specs.Withdrawn functions.old i f }
+{
+    let mut i = 0usize;
+    while i < n {
+        if functions[i].owner == who {
+            functions[i] = Function { owner: 0, name: 0 };
+            numbers[i] = 0;
+        }
+        i += 1;
+    }
+}
+
+#[total]
+fn more(a: usize, b: usize) -> usize
+    ensures { (a ≤ result) × (b ≤ result) × ((c : ℕ) → a ≤ c → b ≤ c → result ≤ c) }
+{
+    if a < b { b } else { a }
+}
+
+/// How much of each pool the first `n` modules reach up to.
+#[total]
+fn reach(progs: &[Program], parts: &[Part], n: usize, used: Used) -> Used
+    requires { (n ≤ length progs.now) × (n ≤ length parts.now) × specs.AllWithin n used progs.now parts.now }
+    ensures within { specs.AllWithin n result progs.now parts.now }
+    ensures fewer { specs.Fewer result used }
+    ensures same { (result.mods ≡ n) × (result.offers ≡ used.offers) × (result.kinds ≡ used.kinds) × (result.natives ≡ used.natives) }
+{
+    let mut to = Used {
+        mods: n, code: 0, funcs: 0, hosts: 0, externs: 0, sites: 0, pieces: 0, offers: used.offers, kinds: used.kinds, maps: 0, globals: 0,
+        natives: used.natives,
+    };
+    let mut m = 0usize;
+    while m < n {
+        let p = progs[m];
+        let q = parts[m];
+        to = Used {
+            mods: n, code: more(to.code, p.code_at + p.code_len), funcs: more(to.funcs, p.funcs_at + p.funcs_len),
+            hosts: more(to.hosts, p.hosts_at + p.hosts_len), externs: more(to.externs, q.externs_at + q.externs_len),
+            sites: more(to.sites, q.sites_at + q.sites_len), pieces: more(to.pieces, q.pieces_at + q.pieces_len), offers: used.offers,
+            kinds: used.kinds, maps: more(to.maps, p.map_at + p.map_len), globals: more(to.globals, p.globals_at + p.globals_len),
+            natives: used.natives,
+        };
+        m += 1;
+    }
+    to
+}
+
+/// How much of the pool of kinds the first `n` functions reach up to.
+#[total]
+fn reach_kinds(shapes: &[Shape], kinds_at: &[usize], n: usize, most: usize) -> usize
+    requires { (n ≤ length shapes.now) × (n ≤ length kinds_at.now) }
+    requires below {
+        (i at : ℕ) (s : _) → i < n → get_elem? kinds_at.now i ≡ Some at → get_elem? shapes.now i ≡ Some s → at + s.params ≤ most
+    }
+    ensures kinded {
+        (i at : ℕ) (s : _) → i < n → get_elem? kinds_at.now i ≡ Some at → get_elem? shapes.now i ≡ Some s → at + s.params ≤ result
+    }
+    ensures fewer { result ≤ most }
+{
+    let mut to = 0usize;
+    let mut i = 0usize;
+    while i < n {
+        to = more(to, kinds_at[i] + shapes[i].params as usize);
+        i += 1;
+    }
+    to
+}
+
+/// How many native functions are in use: past the highest number that one has.
+#[total]
+fn reach_natives(functions: &[Function], numbers: &[usize], n: usize) -> usize
+    requires { (n ≤ length functions.now) × (n ≤ length numbers.now) }
+{
+    let mut to = 0usize;
+    let mut i = 0usize;
+    while i < n {
+        if functions[i].owner == 0 && functions[i].name != 0 && numbers[i] < 4294967295 {
+            to = more(to, numbers[i] + 1);
+        }
+        i += 1;
+    }
+    to
+}
+
+/// Takes a module out. Its functions are offered no more, its memory is given back, and its slot is free. `false`, and nothing has
+/// changed: it isn't there, it is native, or a call into it or from it is open.
+///
+/// The pools end where the last module that is left ends. What a removed module had between others stays unused until those after it are
+/// gone too: nothing that is in use moves, since open calls point into it.
+#[total]
+pub fn take_out(
+    who: usize, code: &[u8], ends: &[u32], elses: &[u32], externs: &[Extern], bfuncs: &[BuiltFunction], sites: &[Site],
+    pieces: &[Piece], funcs: &[Func], globals: &[u32], progs: &[Program], parts: &[Part], pages: &[usize], bridges: &[Bridge],
+    modules: &mut [Module], places: &[Place], counts: &[Count], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &[u8], texts: &[u8],
+    names: &[Name], slots: &[usize], known: Known, hosts: &[Host], host_names: &[u32], functions: &mut [Function], firsts: &mut [usize],
+    nexts: &mut [usize], shapes: &[Shape], numbers: &mut [usize], kinds_at: &[usize], kinds: &[Kind], offered: &mut [Offer],
+    used: &mut Used, marks: &[usize], stack: &[u32], calls: &[Running], locals: &[u32], acts: &[Act], n: usize, path: &[Open], depth: u32,
+    carried: &[BridgePiece], jobs: &[Carried],
+) -> bool
+    requires shelf {
+        specs.Shelf used.old progs.now parts.now pages.now bridges.now places.now funcs.now bfuncs.now externs.now sites.now pieces.now
+            (length code.now) (length ends.now) (length elses.now) (length globals.now) (length maps.old) (length modules.old)
+            (length counts.now)
+    }
+    requires index {
+        specs.Index used.old known texts.now names.now slots.now functions.old shapes.now numbers.old kinds_at.now (length kinds.now)
+            offered.old (length hosts.now) host_names.now
+    }
+    requires sound { AllSound (take used.old.mods progs.now) (take used.old.mods pages.now) maps.old frames.old bytes.now }
+    requires held {
+        specs.Held used.old progs.now funcs.now hosts.now host_names.now places.now functions.old numbers.old bridges.now marks.now
+            calls.now (length stack.now) (length locals.now) acts.now n path.now depth carried.now jobs.now
+    }
+    requires room { (length offered.old ≤ length firsts.old) × (length functions.old ≤ length nexts.old) }
+    ensures shelf {
+        specs.Shelf used.new progs.now parts.now pages.now bridges.now places.now funcs.now bfuncs.now externs.now sites.now pieces.now
+            (length code.now) (length ends.now) (length elses.now) (length globals.now) (length maps.new) (length modules.new)
+            (length counts.now)
+    }
+    ensures index {
+        specs.Index used.new known texts.now names.now slots.now functions.new shapes.now numbers.new kinds_at.now (length kinds.now)
+            offered.new (length hosts.now) host_names.now
+    }
+    ensures sound { AllSound (take used.new.mods progs.now) (take used.new.mods pages.now) maps.new frames.new bytes.now }
+    ensures held {
+        specs.Held used.new progs.now funcs.now hosts.now host_names.now places.now functions.new numbers.new bridges.now marks.now
+            calls.now (length stack.now) (length locals.now) acts.now n path.now depth carried.now jobs.now
+    }
+    ensures chained { result ≡ true → Chained used.new.offers functions.new firsts.new nexts.new }
+    ensures idle { result ≡ true → specs.Idle acts.now n who }
+    ensures nothing { result ≡ true → (i : ℕ) (f : _) → i < used.new.offers → get_elem? functions.new i ≡ Some f → f.owner ≢ who }
+    ensures others { specs.OthersKept who used.old.offers functions.old numbers.old used.new.offers functions.new numbers.new }
+    ensures wanted {
+        (i h : ℕ) (f : _) → i < used.old.offers → get_elem? functions.old i ≡ Some f → f.owner ≢ who → h < used.new.hosts →
+            get_elem? host_names.now h ≡ Some f.name → i < used.new.offers
+    }
+    ensures freed { result ≡ true → (f g : ℕ) → get_elem? frames.new f ≢ Some (Held who g) }
+    ensures theirs {
+        (f owner g : ℕ) → owner ≢ who → get_elem? frames.old f ≡ Some (Held owner g) →
+            get_elem? frames.new f ≡ Some (Held owner g)
+    }
+    ensures there {
+        (m : ℕ) (x : _) → m < used.old.mods → m ≢ who → get_elem? modules.old m ≡ Some x → ¬ specs.IsGone x.state →
+            (m < used.new.mods) × (get_elem? modules.new m ≡ Some x)
+    }
+    ensures refused {
+        result ≡ false → (used.new ≡ used.old) × (functions.new ≡ functions.old) × (numbers.new ≡ numbers.old) × (offered.new ≡ offered.old)
+            × (maps.new ≡ maps.old) × (frames.new ≡ frames.old) × (modules.new ≡ modules.old) × (firsts.new ≡ firsts.old)
+            × (nexts.new ≡ nexts.old)
+    }
+    ensures fewer { used.new.mods ≤ used.old.mods }
+    ensures long {
+        (length maps.new ≡ length maps.old) × (length functions.new ≡ length functions.old) × (length offered.new ≡ length offered.old)
+            × (length firsts.new ≡ length firsts.old) × (length nexts.new ≡ length nexts.old)
+    }
+{
+    if who == 0 || who >= used.mods {
+        return false;
+    }
+    let p = progs[who];
+    if p.is_native || is_running(acts, n, who) {
+        return false;
+    }
+    let old = *used;
+    withdraw(who, old.offers, functions, numbers);
+    let end = p.map_at + p.map_len;
+    release(who, &mut maps[p.map_at..end], frames);
+    modules[who] = Module { name: 0, state: State::Free, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 };
+    // The modules at the end that are gone.
+    let mut mods = old.mods;
+    while mods > 1 {
+        let last = mods - 1;
+        if !is_free(modules[last].state) || progs[last].is_native || is_running(acts, n, last) || is_caller(path, depth, last)
+            || has_any(functions, old.offers, last)
+        {
+            break;
+        }
+        mods = last;
+    }
+    let to = reach(progs, parts, mods, old);
+    // The native functions at the end that nobody asks for any more.
+    let mut offers = old.offers;
+    while offers > 0 {
+        let last = functions[offers - 1];
+        if last.owner != 0 || is_asked(host_names, to.hosts, last.name) || is_called(acts, n, offers - 1) {
+            break;
+        }
+        offers -= 1;
+    }
+    let to_kinds = reach_kinds(shapes, kinds_at, offers, old.kinds);
+    let natives = reach_natives(functions, numbers, offers);
+    *used = Used {
+        mods, code: to.code, funcs: to.funcs, hosts: to.hosts, externs: to.externs, sites: to.sites, pieces: to.pieces, offers,
+        kinds: to_kinds, maps: to.maps, globals: to.globals, natives,
+    };
+    offer_again(functions, offers, offered);
+    chain(&functions[..offers], firsts, nexts);
+    true
+}
+
+/// Clears a new module's part of the map: what a module that is gone had there doesn't count.
+#[total]
+fn blank(maps: &mut [Option<usize>], at: usize, n: usize)
+    requires { at + n ≤ length maps.old }
+    ensures long { length maps.new ≡ length maps.old }
+    ensures none { (g : ℕ) → at ≤ g → g < at + n → get_elem? maps.new g ≡ Some None }
+    ensures others { (g : ℕ) → (g < at) ⊎ (at + n ≤ g) → get_elem? maps.new g ≡ get_elem? maps.old g }
+{
+    let mut i = 0usize;
+    while i < n {
+        maps[at + i] = None;
+        i += 1;
+    }
+}
+
+/// Whether the kernel's own code really has native function `number`. If not, only a stand-in answers.
+#[total]
+fn is_own(is_real: &[bool], number: usize) -> bool {
+    if number < is_real.len() {
+        is_real[number]
+    } else {
+        false
+    }
+}
+
+/// A name that nobody but a stand-in of module 0 answered is now function `number` of module `owner`. The entry stays where it is. `false`:
+/// there is no room for its kinds.
+#[total]
+fn take_over(
+    i: usize, owner: usize, number: usize, params: u32, returns: bool, functions: &mut [Function], shapes: &mut [Shape],
+    numbers: &mut [usize], kinds_at: &mut [usize], kinds: &mut [Kind], offered: &[Offer], used: &mut Used,
+) -> bool
+    requires table { specs.Table used.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old) offered.now }
+    requires here { (i < used.old.offers) × (owner < used.old.mods) }
+    ensures table { specs.Table used.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new) offered.now }
+    ensures long { (length functions.new ≡ length functions.old) × (length kinds.new ≡ length kinds.old) }
+    ensures same { used.new ≡ record used.old { kinds = used.new.kinds } }
+    ensures elsewhere {
+        (j : ℕ) → j ≢ i → (get_elem? functions.new j ≡ get_elem? functions.old j) × (get_elem? numbers.new j ≡ get_elem? numbers.old j)
+    }
+    ensures is {
+        result ≡ true → (f : _) → get_elem? functions.old i ≡ Some f → specs.IsOffer functions.new numbers.new i owner f.name number
+            × (get_elem? shapes.new i ≡ Some (specs.shape params returns))
+    }
+    ensures no { result ≡ false → (functions.new ≡ functions.old) × (numbers.new ≡ numbers.old) }
+{
+    let first = used.kinds;
+    let given = params as usize;
+    if given > kinds.len() - first {
+        return false;
+    }
+    let name = functions[i].name;
+    functions[i] = Function { owner, name };
+    shapes[i] = Shape { params, returns, writes: false };
+    numbers[i] = number;
+    kinds_at[i] = first;
+    let mut k = 0usize;
+    while k < given {
+        kinds[first + k] = Kind::Plain;
+        k += 1;
+    }
+    used.kinds = first + given;
+    true
+}
+
+/// Offers what module `who` exports, while the system runs. As in NEos, a name that the kernel's own code answers stays the kernel's.
+/// Where only a stand-in answered, the module takes over. A name that another module offers is then offered twice, and goes nowhere.
+/// `false`: there is no room.
+#[total]
+fn offer_new(
+    who: usize, is_real: &[bool], code: &[u8], bfuncs: &[BuiltFunction], progs: &[Program], texts: &mut [u8], names: &mut [Name],
+    slots: &mut [usize], known: &mut Known, functions: &mut [Function], shapes: &mut [Shape], numbers: &mut [usize],
+    kinds_at: &mut [usize], kinds: &mut [Kind], offered: &mut [Offer], notes: &mut [Note], notes_n: &mut usize, used: &mut Used,
+    acts: &[Act], n: usize,
+) -> bool
+    requires mine { specs.OwnFuncs used.old who progs.now bfuncs.now (length code.now) × (used.old.mods ≤ length progs.now) }
+    requires names { specs.Names known.old texts.old names.old slots.old × (length offered.old ≡ length names.old) }
+    requires table { specs.Table used.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old) offered.old }
+    requires acts { n ≤ length acts.now }
+    ensures names { specs.Names known.new texts.new names.new slots.new }
+    ensures table { specs.Table used.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new) offered.new }
+    ensures same { specs.SameBut used.old used.new × (used.new.hosts ≡ used.old.hosts) × (used.old.offers ≤ used.new.offers) }
+    ensures called { specs.CalledKept acts.now n used.old.offers functions.old numbers.old functions.new numbers.new }
+    ensures others {
+        (i : ℕ) (f : _) → i < used.old.offers → get_elem? functions.old i ≡ Some f → f.owner ≢ 0 →
+            (get_elem? functions.new i ≡ Some f) × (get_elem? numbers.new i ≡ get_elem? numbers.old i)
+    }
+    ensures long {
+        (length texts.new ≡ length texts.old) × (length names.new ≡ length names.old) × (length slots.new ≡ length slots.old)
+            × (length functions.new ≡ length functions.old) × (length kinds.new ≡ length kinds.old) × (length offered.new ≡ length offered.old)
+    }
+{
+    if who >= used.mods {
+        return false;
+    }
+    let p = progs[who];
+    let mut i = 0usize;
+    while i < p.funcs_len {
+        let f = bfuncs[p.funcs_at + i];
+        i += 1;
+        if !f.is_exported {
+            continue;
+        }
+        let at = p.code_at + f.name.at;
+        let id = name_of(&code[at..at + f.name.len], texts, names, slots, known);
+        if id == 0 || f.params > 4294967295 {
+            return false;
+        }
+        if let Offer::One(there) = offered[id as usize] {
+            if functions[there].owner == 0 {
+                if is_own(is_real, numbers[there]) {
+                    continue;
+                }
+                if is_called(acts, n, there) {
+                    return false;
+                }
+                if !take_over(there, who, i - 1, f.params as u32, f.returns, functions, shapes, numbers, kinds_at, kinds, offered, used) {
+                    return false;
+                }
+                continue;
+            }
+        }
+        if is_offered(offered[id as usize]) {
+            note(notes, notes_n, Note { what: What::Twice, who, name: id, gives: 0, takes: 0 });
+        }
+        match offer(who, id, i - 1, f.params as u32, f.returns, functions, shapes, numbers, kinds_at, kinds, offered, used) {
+            Some(_) => {}
+            None => return false,
+        }
+    }
+    true
+}
+
+/// The modules that were there before `who` have lines for functions that it offers now. Which numbers of those are texts and buffers is
+/// on the lines, so they are read again: `link` did it for the functions that were there.
+#[total]
+fn read_lines(
+    who: usize, externs: &[Extern], extern_names: &[u32], parts: &[Part], modules: &[Module], functions: &[Function], shapes: &[Shape],
+    kinds_at: &[usize], kinds: &mut [Kind], offered: &[Offer], numbers: &[usize], used: Used,
+)
+    requires table { specs.Table used functions.now shapes.now numbers.now kinds_at.now (length kinds.old) offered.now }
+    ensures long { length kinds.new ≡ length kinds.old }
+{
+    let mut m = 1usize;
+    while m < used.mods && m < parts.len() && m < modules.len() {
+        let q = parts[m];
+        if !is_free(modules[m].state) && q.externs_len <= externs.len() && q.externs_at <= externs.len() - q.externs_len {
+            let mut e = 0usize;
+            while e < q.externs_len && q.externs_at + e < extern_names.len() {
+                let line = externs[q.externs_at + e];
+                let name = extern_names[q.externs_at + e] as usize;
+                if name < offered.len() && (line.strs != 0 || line.bufs != 0 || line.outs != 0) {
+                    if let Offer::One(i) = offered[name] {
+                        if functions[i].owner == who && shapes[i].params == line.params {
+                            set_kinds(line, kinds, kinds_at[i], shapes[i].params as usize);
+                        }
+                    }
+                }
+                e += 1;
+            }
+        }
+        m += 1;
+    }
+}
+
+/// How the loading of one more module ended.
+#[derive(Clone, Copy)]
+pub enum Joined {
+    /// It is loaded, and has slot `used.mods` of before.
+    In,
+    /// `add` left it out.
+    Left(Added),
+    /// There is no room for its functions, or for their names.
+    NoNames,
+    /// A call can't be linked.
+    NotLinked(Linked),
+    /// No frame is free for its data.
+    NoFrames,
+}
+
+/// Offers, links and fills the module that `add` just put into the last slot.
+#[total]
+fn join(
+    who: usize, is_real: &[bool], most_natives: usize, code: &mut [u8], ends: &[u32], elses: &[u32], externs: &[Extern],
+    bfuncs: &[BuiltFunction], sites: &[Site], pieces: &[Piece], funcs: &[Func], globals: &[u32], maps: &mut [Option<usize>],
+    frames: &mut [Frame], bytes: &mut [u8], progs: &mut [Program], parts: &[Part], pages: &[usize], bridges: &[Bridge], modules: &[Module],
+    places: &[Place], counts: &[Count], func_names: &mut [u32], extern_names: &mut [u32], site_names: &mut [u32], texts: &mut [u8],
+    names: &mut [Name], slots: &mut [usize], known: &mut Known, func_at: &mut [usize], extern_at: &mut [usize], host_at: &mut [usize],
+    hosts: &mut [Host], host_names: &mut [u32], functions: &mut [Function], shapes: &mut [Shape], numbers: &mut [usize],
+    kinds_at: &mut [usize], kinds: &mut [Kind], offered: &mut [Offer], notes: &mut [Note], notes_n: &mut usize, used: &mut Used,
+    marks: &[usize], stack: &[u32], calls: &[Running], locals: &[u32], acts: &[Act], n: usize, path: &[Open], depth: u32,
+    carried: &[BridgePiece], jobs: &[Carried],
+) -> Joined
+    requires here { (0 < who) × (who < used.old.mods) × specs.Idle acts.now n who }
+    requires shelf {
+        specs.Shelf used.old progs.old parts.now pages.now bridges.now places.now funcs.now bfuncs.now externs.now sites.now pieces.now
+            (length code.old) (length ends.now) (length elses.now) (length globals.now) (length maps.old) (length modules.now)
+            (length counts.now)
+    }
+    requires index {
+        specs.Index used.old known.old texts.old names.old slots.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old)
+            offered.old (length hosts.old) host_names.old
+    }
+    requires sound { AllSound (take used.old.mods progs.old) (take used.old.mods pages.now) maps.old frames.old bytes.old }
+    requires held {
+        specs.Held used.old progs.old funcs.now hosts.old host_names.old places.now functions.old numbers.old bridges.now marks.now
+            calls.now (length stack.now) (length locals.now) acts.now n path.now depth carried.now jobs.now
+    }
+    requires room {
+        (length func_names.old ≡ length bfuncs.now) × (length extern_names.old ≡ length externs.now)
+            × (length site_names.old ≡ length sites.now) × (length func_at.old ≡ length offered.old)
+            × (length extern_at.old ≡ length offered.old) × (length host_at.old ≡ length offered.old)
+    }
+    ensures shelf {
+        specs.Shelf used.new progs.new parts.now pages.now bridges.now places.now funcs.now bfuncs.now externs.now sites.now pieces.now
+            (length code.new) (length ends.now) (length elses.now) (length globals.now) (length maps.new) (length modules.now)
+            (length counts.now)
+    }
+    ensures index {
+        specs.Index used.new known.new texts.new names.new slots.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new)
+            offered.new (length hosts.new) host_names.new
+    }
+    ensures sound { AllSound (take used.new.mods progs.new) (take used.new.mods pages.now) maps.new frames.new bytes.new }
+    ensures held {
+        specs.Held used.new progs.new funcs.now hosts.new host_names.new places.now functions.new numbers.new bridges.now marks.now
+            calls.now (length stack.now) (length locals.now) acts.now n path.now depth carried.now jobs.now
+    }
+    ensures mods { used.new.mods ≡ used.old.mods }
+    ensures others {
+        (i : ℕ) (f : _) → i < used.old.offers → get_elem? functions.old i ≡ Some f → f.owner ≢ 0 →
+            (i < used.new.offers) × (get_elem? functions.new i ≡ Some f) × (get_elem? numbers.new i ≡ get_elem? numbers.old i)
+    }
+    ensures patched {
+        result ≡ types.In → (p : _) (q : _) → get_elem? progs.new who ≡ Some p → get_elem? parts.now who ≡ Some q →
+            specs.Patched p q q.sites_len sites.now site_names.new func_names.new p.hosts_at p.hosts_len host_names.new code.new
+    }
+    ensures filled {
+        result ≡ types.In → (p : _) (q : _) → get_elem? progs.new who ≡ Some p → get_elem? parts.now who ≡ Some q →
+            specs.Filled p q q.pieces_len pieces.now code.new (part maps.new p.map_at p.map_len) bytes.new
+    }
+    ensures long {
+        (length maps.new ≡ length maps.old) × (length functions.new ≡ length functions.old) × (length offered.new ≡ length offered.old)
+    }
+{
+    if !offer_new(
+        who, is_real, code, bfuncs, progs, texts, names, slots, known, functions, shapes, numbers, kinds_at, kinds, offered, notes, notes_n,
+        used, acts, n,
+    ) {
+        return Joined::NoNames;
+    }
+    if !name_calls(
+        who, code, bfuncs, externs, sites, progs, parts, func_names, extern_names, site_names, texts, names, slots, known, *used,
+    ) {
+        return Joined::NoNames;
+    }
+    match link(
+        who, most_natives, code, externs, sites, progs, parts, func_names, extern_names, site_names, func_at, extern_at, host_at, hosts,
+        host_names, functions, shapes, numbers, kinds_at, kinds, offered, notes, notes_n, used,
+    ) {
+        Linked::Yes => {}
+        why => return Joined::NotLinked(why),
+    }
+    read_lines(who, externs, extern_names, parts, modules, functions, shapes, kinds_at, kinds, offered, numbers, *used);
+    let mods = used.mods;
+    if !place_data(who, code, pieces, &progs[..mods], parts, &pages[..mods], maps, frames, bytes) {
+        return Joined::NoFrames;
+    }
+    Joined::In
+}
+
+/// Loads one more module while the system runs: it is added behind all others, offered, linked and filled. If any of that fails, it is
+/// taken out again, and the answer says why. The caller has made sure that no module of that name is there.
+#[total]
+pub fn load_new(
+    file: &[u8], id: u32, is_real: &[bool], most_natives: usize, code: &mut [u8], ends: &mut [u32], elses: &mut [u32],
+    externs: &mut [Extern], bfuncs: &mut [BuiltFunction], sites: &mut [Site], pieces: &mut [Piece], funcs: &mut [Func],
+    globals: &mut [u32], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], progs: &mut [Program], parts: &mut [Part],
+    pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module], places: &mut [Place], counts: &mut [Count],
+    func_names: &mut [u32], extern_names: &mut [u32], site_names: &mut [u32], texts: &mut [u8], names: &mut [Name], slots: &mut [usize],
+    known: &mut Known, func_at: &mut [usize], extern_at: &mut [usize], host_at: &mut [usize], hosts: &mut [Host], host_names: &mut [u32],
+    functions: &mut [Function], firsts: &mut [usize], nexts: &mut [usize], shapes: &mut [Shape], numbers: &mut [usize],
+    kinds_at: &mut [usize], kinds: &mut [Kind], offered: &mut [Offer], notes: &mut [Note], notes_n: &mut usize, used: &mut Used,
+    marks: &mut [usize], stack: &[u32], calls: &[Running], locals: &[u32], acts: &[Act], n: usize, path: &[Open], depth: u32,
+    carried: &[BridgePiece], jobs: &[Carried],
+) -> Joined
+    requires shelf {
+        specs.Shelf used.old progs.old parts.old pages.old bridges.old places.old funcs.old bfuncs.old externs.old sites.old pieces.old
+            (length code.old) (length ends.old) (length elses.old) (length globals.old) (length maps.old) (length modules.old)
+            (length counts.old)
+    }
+    requires index {
+        specs.Index used.old known.old texts.old names.old slots.old functions.old shapes.old numbers.old kinds_at.old (length kinds.old)
+            offered.old (length hosts.old) host_names.old
+    }
+    requires chained { Chained used.old.offers functions.old firsts.old nexts.old }
+    requires sound { AllSound (take used.old.mods progs.old) (take used.old.mods pages.old) maps.old frames.old bytes.old }
+    requires held {
+        specs.Held used.old progs.old funcs.old hosts.old host_names.old places.old functions.old numbers.old bridges.old marks.old
+            calls.now (length stack.now) (length locals.now) acts.now n path.now depth carried.now jobs.now
+    }
+    requires room {
+        (length func_names.old ≡ length bfuncs.old) × (length extern_names.old ≡ length externs.old)
+            × (length site_names.old ≡ length sites.old) × (length func_at.old ≡ length offered.old)
+            × (length extern_at.old ≡ length offered.old) × (length host_at.old ≡ length offered.old)
+            × (length offered.old ≤ length firsts.old) × (length functions.old ≤ length nexts.old) × (length progs.old ≤ length marks.old)
+    }
+    ensures shelf {
+        specs.Shelf used.new progs.new parts.new pages.new bridges.new places.new funcs.new bfuncs.new externs.new sites.new pieces.new
+            (length code.new) (length ends.new) (length elses.new) (length globals.new) (length maps.new) (length modules.new)
+            (length counts.new)
+    }
+    ensures index {
+        specs.Index used.new known.new texts.new names.new slots.new functions.new shapes.new numbers.new kinds_at.new (length kinds.new)
+            offered.new (length hosts.new) host_names.new
+    }
+    ensures chained { Chained used.new.offers functions.new firsts.new nexts.new }
+    ensures sound { AllSound (take used.new.mods progs.new) (take used.new.mods pages.new) maps.new frames.new bytes.new }
+    ensures held {
+        specs.Held used.new progs.new funcs.new hosts.new host_names.new places.new functions.new numbers.new bridges.new marks.new
+            calls.now (length stack.now) (length locals.now) acts.now n path.now depth carried.now jobs.now
+    }
+    ensures yes { result ≡ types.In → used.new.mods ≡ used.old.mods + 1 }
+    ensures others {
+        (i : ℕ) (f : _) → i < used.old.offers → get_elem? functions.old i ≡ Some f → f.owner ≢ 0 →
+            (i < used.new.offers) × (get_elem? functions.new i ≡ Some f) × (get_elem? numbers.new i ≡ get_elem? numbers.old i)
+    }
+    ensures patched {
+        result ≡ types.In → (p : _) (q : _) → get_elem? progs.new used.old.mods ≡ Some p → get_elem? parts.new used.old.mods ≡ Some q →
+            specs.Patched p q q.sites_len sites.new site_names.new func_names.new p.hosts_at p.hosts_len host_names.new code.new
+    }
+    ensures filled {
+        result ≡ types.In → (p : _) (q : _) → get_elem? progs.new used.old.mods ≡ Some p → get_elem? parts.new used.old.mods ≡ Some q →
+            specs.Filled p q q.pieces_len pieces.new code.new (part maps.new p.map_at p.map_len) bytes.new
+    }
+{
+    let who = used.mods;
+    match add(
+        file, id, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges, modules, places,
+        counts, used,
+    ) {
+        Added::At(_) => {}
+        why => return Joined::Left(why),
+    }
+    let p = progs[who];
+    blank(maps, p.map_at, p.map_len);
+    marks[who] = bridges[who].base;
+    let joined = join(
+        who, is_real, most_natives, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, frames, bytes, progs, parts,
+        pages, bridges, modules, places, counts, func_names, extern_names, site_names, texts, names, slots, known, func_at, extern_at,
+        host_at, hosts, host_names, functions, shapes, numbers, kinds_at, kinds, offered, notes, notes_n, used, marks, stack, calls, locals,
+        acts, n, path, depth, carried, jobs,
+    );
+    chain(&functions[..used.offers], firsts, nexts);
+    if let Joined::In = joined {
+        return joined;
+    }
+    take_out(
+        who, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, progs, parts, pages, bridges, modules, places, counts,
+        maps, frames, bytes, texts, names, slots, *known, hosts, host_names, functions, firsts, nexts, shapes, numbers, kinds_at, kinds,
+        offered, used, marks, stack, calls, locals, acts, n, path, depth, carried, jobs,
+    );
+    joined
 }

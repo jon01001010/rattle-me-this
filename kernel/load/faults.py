@@ -6,7 +6,7 @@
 It uses the quick check (`load.dev`). Prove the crate itself first, by `bazel build //load`. The faults in `UNSEEN` are those which no
 contract speaks of: they pass, and only the comparison of the filled tables finds them. Each is tried all the same, so that the list
 stays true. A refusal says that the proof as it is written no longer goes through. For most faults the contract is then false, for some
-the proof only names a fact that the broken code doesn't have.
+the proof only names a fact that the broken code doesn't have. A few texts are there more than once: the first is the one that is broken.
 """
 import pathlib, shutil, subprocess, sys
 
@@ -143,6 +143,43 @@ FAULTS = [
     ("a function is offered with the number of the first", "match offer(who, id, i,", "match offer(who, id, 0,"),
     ("a function without a result is offered as one with it", "f.params as u32, f.returns, functions", "f.params as u32, true, functions"),
     ("a module that can't offer all goes on without the rest", "                None => return false,\n            }\n        }\n        i += 1;", "                None => return true,\n            }\n        }\n        i += 1;"),
+    # Taking a module out while calls are open.
+    ("a module that is running is taken out", "    if p.is_native || is_running(acts, n, who) {\n", "    if p.is_native {\n"),
+    ("the native module is taken out", "    if who == 0 || who >= used.mods {\n        return false;\n    }\n    let p = progs[who];", "    if who >= used.mods {\n        return false;\n    }\n    let p = progs[who];"),
+    ("a module that is gone still offers its functions", "            functions[i] = Function { owner: 0, name: 0 };\n", ""),
+    ("every module's functions are withdrawn", "        if functions[i].owner == who {\n            functions[i] =", "        if functions[i].owner != 0 {\n            functions[i] ="),
+    ("the last function isn't looked at", "    while i < n {\n        if functions[i].owner == who {\n            functions[i] =", "    while i + 1 < n {\n        if functions[i].owner == who {\n            functions[i] ="),
+    ("the memory of a module that is gone stays its own", "    release(who, &mut maps[p.map_at..end], frames);\n", ""),
+    ("the memory of another module is given back", "    release(who, &mut maps[p.map_at..end], frames);", "    release(who - 1, &mut maps[p.map_at..end], frames);"),
+    ("the slot of a module that is gone isn't free", "    modules[who] = Module { name: 0, state: State::Free, clamp: Clamp { level: Level::Open, budget: 0 }, pending: 0 };\n    // The", "    // The"),
+    ("a module that is there is dropped from the end", "        if !is_free(modules[last].state) || progs[last]", "        if progs[last]"),
+    ("a native module at the end is dropped", " || progs[last].is_native || is_running(acts, n, last)", " || is_running(acts, n, last)"),
+    ("a module that is running is dropped from the end", " || progs[last].is_native || is_running(acts, n, last)", " || progs[last].is_native"),
+    ("a module in whose name a call is open is dropped from the end", " || is_caller(path, depth, last)\n", "\n"),
+    ("a module that has functions is dropped from the end", "            || has_any(functions, old.offers, last)\n", ""),
+    ("module 0 is dropped from the end", "    while mods > 1 {", "    while mods > 0 {"),
+    ("the end of the pools is that of the last module but one", "    let to = reach(progs, parts, mods, old);", "    let to = reach(progs, parts, mods - 1, old);"),
+    ("the end of the pools is that of the last module looked at", "code: more(to.code, p.code_at + p.code_len),", "code: p.code_at + p.code_len,"),
+    ("the lists of host functions aren't counted", "            hosts: more(to.hosts, p.hosts_at + p.hosts_len),", "            hosts: to.hosts,"),
+    ("a function of a module is dropped from the end", "        if last.owner != 0 || is_asked(", "        if is_asked("),
+    ("a native function that a module asks for is dropped", " || is_asked(host_names, to.hosts, last.name) ||", " ||"),
+    ("a native function that is running is dropped", " || is_called(acts, n, offers - 1) {", " {"),
+    ("the kinds of the last function are given out again", "    let to_kinds = reach_kinds(shapes, kinds_at, offers, old.kinds);", "    let to_kinds = reach_kinds(shapes, kinds_at, if offers > 0 { offers - 1 } else { 0 }, old.kinds);"),
+    ("who offers a name isn't counted again", "    offer_again(functions, offers, offered);\n", ""),
+    ("a name that two offer is offered by one", "                Offer::Nobody => Offer::One(i),\n                _ => Offer::Several,\n            };\n        }\n        i += 1;\n    }\n}\n\n/// Module `who` offers nothing", "                _ => Offer::One(i),\n            };\n        }\n        i += 1;\n    }\n}\n\n/// Module `who` offers nothing"),
+    ("the chains of the names stay as they were", "    chain(&functions[..offers], firsts, nexts);\n", ""),
+    ("not all calls are looked at", "        if acts[k].to == i {\n            return true;\n        }\n        k += 1;", "        if acts[k].to == i {\n            return k > 0;\n        }\n        k += 1;"),
+    # One more module while calls are open.
+    ("a new module's map keeps what it had", "        maps[at + i] = None;\n", ""),
+    ("the bridge of a new module isn't free", "    marks[who] = bridges[who].base;\n", ""),
+    ("a function that is running changes hands", "                if is_called(acts, n, there) {\n                    return false;\n                }\n", ""),
+    ("a function of another module changes hands", "            if functions[there].owner == 0 {\n                if is_own", "            {\n                if is_own"),
+    ("a function that changes hands loses its name", "    functions[i] = Function { owner, name };\n    shapes[i] = Shape { params, returns, writes: false };\n    numbers[i] = number;\n    kinds_at[i] = first;\n    let mut k = 0usize;\n    while k < given {\n        kinds[first + k] = Kind::Plain;\n        k += 1;\n    }\n    used.kinds = first + given;\n    true", "    functions[i] = Function { owner, name: 0 };\n    shapes[i] = Shape { params, returns, writes: false };\n    numbers[i] = number;\n    kinds_at[i] = first;\n    let mut k = 0usize;\n    while k < given {\n        kinds[first + k] = Kind::Plain;\n        k += 1;\n    }\n    used.kinds = first + given;\n    true"),
+    ("two functions share their kinds", "    used.kinds = first + given;\n    true", "    true"),
+    ("a module whose data has no room is there", "        return Joined::NoFrames;", "        return Joined::In;"),
+    ("a module whose calls can't be linked is there", "        why => return Joined::NotLinked(why),", "        _ => return Joined::In,"),
+    ("the names go into the chains before the module is there", "    chain(&functions[..used.offers], firsts, nexts);\n    if let Joined::In", "    if let Joined::In"),
+    ("a module that can't join stays", "    if let Joined::In = joined {\n        return joined;\n    }\n", "    if who < usize::MAX {\n        return joined;\n    }\n"),
 ]
 
 UNSEEN = [
@@ -151,6 +188,9 @@ UNSEEN = [
     ("the bridge is never larger than 16 KB", "    if end > top - 24576 && end <= base {", "    if end > top - 8192 && end <= base {"),
     ("a refused module's numbers aren't said", "            _ => return Linked::Unknown(name),", "            _ => return Linked::Unknown(0),"),
     ("a buffer is said to be a text", "        Kind::Bytes\n    } else if", "        Kind::Text\n    } else if"),
+    ("a native function's kind of answer is lost when names are read again", "                            set_kinds(line, kinds, kinds_at[i], shapes[i].params as usize);\n                        }\n                    }\n                }\n                e += 1;", "                        }\n                    }\n                }\n                e += 1;"),
+    ("a new module's function takes the place of the kernel's own", "                if is_own(is_real, numbers[there]) {\n                    continue;\n                }\n", ""),
+    ("the numbers of native functions are counted one short", "            to = more(to, numbers[i] + 1);", "            to = more(to, numbers[i]);"),
 ]
 
 
@@ -165,13 +205,13 @@ def main():
     faults = [(*fault, fault[1] is None) for fault in FAULTS] + [(*fault, True) for fault in UNSEEN]
     original = (kernel / "load/src/lib.rt").read_text()
     for name, old, _, _ in faults:
-        assert old is None or original.count(old) == 1, (name, original.count(old))
+        assert old is None or original.count(old) in (1, 2, 3), (name, original.count(old))
     try:
         for number, (name, old, new, passes) in enumerate(faults[start:], start):
             shutil.rmtree(copy, ignore_errors=True)
             shutil.copytree(kernel / "load", copy)
             if old is not None:
-                (copy / "src/lib.rt").write_text(original.replace(old, new))
+                (copy / "src/lib.rt").write_text(original.replace(old, new, 1))
             run = subprocess.run(["bazel", *options, "run", "--jobs=1", "//load_broken:load.dev"], cwd=kernel, capture_output=True, text=True)
             output = run.stdout + run.stderr
             passed, refused = "load passes its trial" in output, "found " in output and " error" in output

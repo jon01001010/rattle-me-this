@@ -2,18 +2,19 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
     ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
 from native.List use get_elem?, set
-from Rattle.bridge.types use Bytes, Kind, Plain, Room as Writable, Text as Words
+from Rattle.bridge.types use Bytes, Kind, Piece as BridgePiece, Plain, Room as Writable, Text as Words
 from Rattle.clamp.types use Open
 from Rattle.built.types use Built, Extern, Piece, Site, Text, Function as BuiltFunction
 from Rattle.gate.types use Domain, Function, Place
 from Rattle.load.types use Known, Name, Nobody, Offer, One, Part, Several, Used
-from Rattle.machine.types use Func, Host
+from Rattle.machine.types use Func, Host, Running
 from Rattle.memory.specs use Sound, byte
 from Rattle.memory.types use Frame, Free
-from Rattle.registry.types use Module, Ready
-from Rattle.route.types use Shape
-from Rattle.whole.specs use part
-from Rattle.whole.types use Bridge, Program
+from Rattle.registry.types use Module, Ready, State
+use Rattle.registry.types as registry_types
+from Rattle.route.types use Open as Called, Shape
+from Rattle.whole.specs use Carrying, Good, part
+from Rattle.whole.types use Act, Bridge, Carried, Program
 
 -- The first `n` entries are as they were.
 abbrev pub Kept : {A : Type 0} → ℕ → List A → List A → Type 0
@@ -205,6 +206,8 @@ pub record Table (u : Used) (functions : List Function) (shapes : List Shape) (n
   pub says : (name : ℕ) (o : Offer) → get_elem? offered name ≡ Some o → Says functions u.offers name o
   -- Each belongs to a module that is there.
   pub owned : (i : ℕ) (f : Function) → i < u.offers → get_elem? functions i ≡ Some f → f.owner < u.mods
+  -- Each has a name that `offered` has an entry for.
+  pub named : (i : ℕ) (f : Function) → i < u.offers → get_elem? functions i ≡ Some f → f.name < length offered
 
 -- Only what is used of the offers has changed.
 abbrev pub SameBut : Used → Used → Type 0
@@ -365,3 +368,44 @@ pub record Index (u : Used) (k : Known) (texts : List ℕ) (names : List Name) (
   pub known : Names k texts names slots
   pub table : Table u functions shapes numbers kinds_at nkinds offered
   pub long : (length offered ≡ length names) × (u.hosts ≤ nhosts) × (length host_names ≡ nhosts)
+
+-- WHILE THE SYSTEM RUNS.
+
+-- What the loop keeps of the calls that are open, on tables of which only the first `u` entries count.
+pub record Held (u : Used) (progs : List Program) (funcs : List Func) (hosts : List Host) (host_names : List ℕ) (places : List Place)
+    (functions : List Function) (numbers : List ℕ) (bridges : List Bridge) (marks : List ℕ) (calls : List Running) (ns nl : ℕ)
+    (acts : List Act) (n : ℕ) (path : List Called) (depth : ℕ) (carried : List BridgePiece) (jobs : List Carried) : Type 0 where
+  pub good : Good (take u.mods progs) (take u.funcs funcs) (take u.hosts hosts) (take u.hosts host_names) (take u.mods places)
+      (take u.offers functions) (take u.offers numbers) calls ns nl acts n path depth
+  pub carrying : Carrying acts n carried jobs (take u.mods bridges) (take u.mods marks)
+
+-- No activation is of module `who`.
+abbrev pub Idle : List Act → ℕ → ℕ → Type 0
+Idle acts n who = (k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → a.who ≢ who
+
+-- What an activation was begun for is the same function, with the same number.
+abbrev pub CalledKept : List Act → ℕ → ℕ → List Function → List ℕ → List Function → List ℕ → Type 0
+CalledKept acts n offers functions numbers functions' numbers' = (k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → a.to < offers →
+    (get_elem? functions' a.to ≡ get_elem? functions a.to) × (get_elem? numbers' a.to ≡ get_elem? numbers a.to)
+
+-- What the other modules offer is still there, at the same place and with the same number.
+abbrev pub OthersKept : ℕ → ℕ → List Function → List ℕ → ℕ → List Function → List ℕ → Type 0
+OthersKept who offers functions numbers offers' functions' numbers' = (i : ℕ) (f : Function) → i < offers → get_elem? functions i ≡ Some f →
+    f.owner ≢ who → f.owner ≢ 0 → (i < offers') × (get_elem? functions' i ≡ Some f) × (get_elem? numbers' i ≡ get_elem? numbers i)
+
+-- What is left of an entry that belonged to a module which was taken out: one of the native module, without a name.
+abbrev pub Withdrawn : List Function → ℕ → Function → Type 0
+Withdrawn functions i f = (get_elem? functions i ≡ Some f) ⊎ ((f.owner ≡ 0) × (f.name ≡ 0) × (i < length functions))
+
+-- Every one of the first `n` modules is inside the pools.
+abbrev pub AllWithin : ℕ → Used → List Program → List Part → Type 0
+AllWithin n u progs parts = (m : ℕ) (p : Program) (q : Part) → m < n → get_elem? progs m ≡ Some p → get_elem? parts m ≡ Some q → Inside u p q
+
+-- No more is used than before.
+abbrev pub Fewer : Used → Used → Type 0
+Fewer u' u = (u'.code ≤ u.code) × (u'.funcs ≤ u.funcs) × (u'.hosts ≤ u.hosts) × (u'.externs ≤ u.externs) × (u'.sites ≤ u.sites)
+    × (u'.pieces ≤ u.pieces) × (u'.maps ≤ u.maps) × (u'.globals ≤ u.globals)
+
+-- The slot of a module that was taken out.
+abbrev pub IsGone : State → Type 0
+IsGone state = state ≡ registry_types.Free

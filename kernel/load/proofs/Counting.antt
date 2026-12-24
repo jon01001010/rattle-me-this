@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from native.List use elements, get_elem?, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate.types use Function
+from Rattle.load.specs use Kept, Offers, Says, Table
+from Rattle.load.types use Nobody, Offer, One, Several, Used
+from Rattle.route.types use Shape
+
+
+-- Function `n` is counted too. It was there already, behind the `n` that were counted.
+mod _ (functions : List Function) (n : ℕ) (f : Function) (at_n : get_elem? functions n ≡ Some f) where
+
+  here : Offers functions (n + 1) f.name n
+  here = (omega only, f, at_n, refl)
+
+  up : (m i : ℕ) → Offers functions n m i → Offers functions (n + 1) m i
+  up m i o = (omega only (o.0), o.1, o.2, o.3)
+
+  down : (m i : ℕ) → Offers functions (n + 1) m i → ((i ≡ n) × (m ≡ f.name)) ⊎ Offers functions n m i
+  down m i o =
+      let cases : (i ≡ n) ⊎ (i < n) = omega only (o.0) in
+      elim cases [
+          inl is ↦
+            let there : get_elem? functions n ≡ Some o.1 = subst (λ k. get_elem? functions k ≡ Some o.1) is o.2 in
+            let one : f ≡ o.1 = grind only (there, at_n) in
+            inl (is, sym o.3 ∙ sym (ap (λ x. x.name) one))
+        | inr low ↦ inr (low, o.1, o.2, o.3) ]
+
+  pub counted_other : (m : ℕ) (o : Offer) → m ≢ f.name → Says functions n m o → Says functions (n + 1) m o
+  counted_other m Nobody differ none = λ i there. elim (down m i there) [ inl new ↦ differ new.1 | inr old ↦ none i old ]
+  counted_other m (One i) differ one =
+      (up m i one.0, λ j there. elim (down m j there) [ inl new ↦ absurd (differ new.1) | inr old ↦ one.1 j old ])
+  counted_other m Several differ two = (two.0, two.1, two.2, up m two.0 two.3, up m two.1 two.4)
+
+  pub counted_first : Says functions n f.name Nobody → Says functions (n + 1) f.name (One n)
+  counted_first none = (here, λ j there. elim (down f.name j there) [ inl new ↦ new.0 | inr old ↦ absurd (none j old) ])
+
+  pub counted_next : (o : Offer) → o ≢ Nobody → Says functions n f.name o → Says functions (n + 1) f.name Several
+  counted_next Nobody some _ = absurd (some refl)
+  counted_next (One i) _ one = (i, n, (λ e. omega only (e, one.0.0)), up f.name i one.0, here)
+  counted_next Several _ two = (two.0, two.1, two.2, up f.name two.0 two.3, up f.name two.1 two.4)
+
+-- What `offered` says stays true when functions are only renumbered or change hands, each keeping its name.
+pub says_same : (fs fs' : List Function) (n m : ℕ) (o : Offer) → ((i : ℕ) → Offers fs n m i → Offers fs' n m i) →
+    ((i : ℕ) → Offers fs' n m i → Offers fs n m i) → Says fs n m o → Says fs' n m o
+says_same fs fs' n m Nobody up down none = λ i there. none i (down i there)
+says_same fs fs' n m (One i) up down one = (up i one.0, λ j there. one.1 j (down j there))
+says_same fs fs' n m Several up down two = (two.0, two.1, two.2, up two.0 two.3, up two.1 two.4)

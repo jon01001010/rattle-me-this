@@ -1,0 +1,166 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, at_take
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.bridge.types use Piece as BridgePiece
+from Rattle.gate.types use Function, Place
+from Rattle.machine.types use Func, Host, Running
+from Rattle.route.types use Open
+from Rattle.whole.types use Act, Bridge, Carried, Program
+
+-- WHAT OPEN CALLS NEED OF THE TABLES. The tables change under them, but what each of the `n` activations stands on is as it was: its
+from native.List use elements, get_elem?, lengths, set, length-take
+from Rattle.load.crate.proofs.Lists use part_same
+from Rattle.load.crate.proofs.Ready use in_take, part_take
+from Rattle.load.crate.proofs.Running use Same, caller_there, carrying_moved, good_moved, to_there, who_there
+from Rattle.load.specs use AllOpen, CalledKept, Held, Idle, Kept, Shelf
+from Rattle.load.types use Part, Used
+from Rattle.built.types use Extern, Piece, Site, Function as BuiltFunction
+from Rattle.whole.specs use IsNative, part
+
+-- Two tables agree on what counts in both.
+abbrev pub Alike : {A : Type 0} → ℕ → ℕ → List A → List A → Type 0
+Alike n n' xs xs' = (i : ℕ) → i < n → i < n' → get_elem? xs' i ≡ get_elem? xs i
+
+take_alike : {A : Type 0} (n n' i : ℕ) (xs xs' : List A) → Alike n n' xs xs' → i < n → i < n' → get_elem? (take n' xs') i ≡ get_elem? (take n xs) i
+take_alike n n' i xs xs' same low low' = at_take xs' n' i low' ∙ same i low low' ∙ sym (at_take xs n i low)
+
+part_alike : {A : Type 0} (n n' lo m : ℕ) (xs xs' : List A) → Alike n n' xs xs' → lo + m ≤ n → lo + m ≤ n' → part (take n' xs') lo m ≡ part (take n xs) lo m
+part_alike n n' lo m xs xs' same low low' = part_take xs' n' lo m low'
+    ∙ part_same xs xs' lo m (λ i _ high. same i (omega only (high, low)) (omega only (high, low'))) ∙ sym (part_take xs n lo m low)
+
+-- THE OPEN CALLS STAY AS THEY ARE when the tables grow or shrink behind what the calls stand on.
+pub held_moved : (u u' : Used) (progs progs' : List Program) (funcs funcs' : List Func) (hosts hosts' : List Host) (names names' : List ℕ)
+    (places places' : List Place) (functions functions' : List Function) (numbers numbers' : List ℕ) (bridges bridges' : List Bridge)
+    (marks marks' : List ℕ) (calls : List Running) (ns nl : ℕ) (acts : List Act) (n : ℕ) (path : List Open) (depth : ℕ)
+    (carried : List BridgePiece) (jobs : List Carried) →
+    Held u progs funcs hosts names places functions numbers bridges marks calls ns nl acts n path depth carried jobs →
+    ((k : ℕ) (a : Act) (p : Program) → k < n → get_elem? acts k ≡ Some a → a.who < u.mods → get_elem? progs a.who ≡ Some p →
+        (a.who < u'.mods) × (get_elem? progs' a.who ≡ Some p) × (p.funcs_at + p.funcs_len ≤ u.funcs) × (p.funcs_at + p.funcs_len ≤ u'.funcs)
+        × (p.hosts_at + p.hosts_len ≤ u.hosts) × (p.hosts_at + p.hosts_len ≤ u'.hosts)) →
+    ((m : ℕ) (p : Program) → m < u.mods → get_elem? progs m ≡ Some p → p.is_native ≡ true → (m < u'.mods) × IsNative progs' m) →
+    ((k : ℕ) (a : Act) (f : Function) → 0 < k → k < n → get_elem? acts k ≡ Some a → a.to < u.offers → get_elem? functions a.to ≡ Some f → f.owner ≡ a.who →
+        (a.to < u'.offers) × (get_elem? functions' a.to ≡ get_elem? functions a.to) × (get_elem? numbers' a.to ≡ get_elem? numbers a.to)) →
+    ((j : ℕ) (o : Open) → j + 1 < n → get_elem? path j ≡ Some o → o.caller < u.mods → o.caller < u'.mods) →
+    Alike u.funcs u'.funcs funcs funcs' → Alike u.hosts u'.hosts hosts hosts' → Alike u.hosts u'.hosts names names' → Alike u.mods u'.mods places places' →
+    Alike u.mods u'.mods bridges bridges' → Alike u.mods u'.mods marks marks' →
+    ((m : ℕ) (b : Bridge) → u.mods ≤ m → m < u'.mods → get_elem? bridges' m ≡ Some b → get_elem? marks' m ≡ Some b.base) →
+    (u'.mods ≤ length bridges') × (u'.mods ≤ length marks') →
+    Held u' progs' funcs' hosts' names' places' functions' numbers' bridges' marks' calls ns nl acts n path depth carried jobs
+held_moved u u' progs progs' funcs funcs' hosts hosts' names names' places places' functions functions' numbers numbers' bridges bridges' marks marks'
+    calls ns nl acts n path depth carried jobs held own native called caller same_f same_h same_n same_p same_b same_m fresh room = record {
+      good = good_moved (take u.mods progs) (take u'.mods progs') (take u.funcs funcs) (take u'.funcs funcs') (take u.hosts hosts) (take u'.hosts hosts')
+          (take u.hosts names) (take u'.hosts names') (take u.mods places) (take u'.mods places') (take u.offers functions) (take u'.offers functions')
+          (take u.offers numbers) (take u'.offers numbers') acts n path stay calls ns nl depth held.good;
+      carrying = carrying_moved acts n carried jobs (take u.mods bridges) (take u'.mods bridges') (take u.mods marks) (take u'.mods marks')
+          (λ k a lt at.
+            let low = who k a lt at in
+            let low' = (own_of k a lt at).0 in
+            (take_alike u.mods u'.mods a.who bridges bridges' same_b low low', take_alike u.mods u'.mods a.who marks marks' same_m low low'))
+          (λ m b at idle.
+            let new = in_take u'.mods bridges' m b at in
+            let cases : (m < u.mods) ⊎ (u.mods ≤ m) = omega only in
+            elim cases [
+                inl low ↦ take_alike u.mods u'.mods m marks marks' same_m low new.0
+                    ∙ held.carrying.rested m b (at_take bridges u.mods m low ∙ sym (same_b m low new.0) ∙ new.1) idle
+              | inr high ↦ at_take marks' u'.mods m new.0 ∙ fresh m b high new.0 new.1 ])
+          (omega only (length-take u'.mods marks', length-take u'.mods bridges', room)) held.carrying }
+    where
+      who : (k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → a.who < u.mods
+      who k a lt at = omega only (length-take u.mods progs, who_there (take u.mods progs) (take u.funcs funcs) (take u.hosts hosts) (take u.hosts names) (take u.mods places)
+          (take u.offers functions) (take u.offers numbers) calls ns nl acts n path depth held.good k a lt at)
+
+      own_of : (k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → (a.who < u'.mods) × (a.who < u.mods)
+      own_of k a lt at =
+          let fine = held.good.fit.1 k a lt at in
+          let old = in_take u.mods progs a.who fine.0 fine.1 in
+          ((own k a fine.0 lt at old.0 old.1).0, old.0)
+
+      stay : Same (take u.mods progs) (take u'.mods progs') (take u.funcs funcs) (take u'.funcs funcs') (take u.hosts hosts) (take u'.hosts hosts')
+          (take u.hosts names) (take u'.hosts names') (take u.mods places) (take u'.mods places') (take u.offers functions) (take u'.offers functions')
+          (take u.offers numbers) (take u'.offers numbers') acts n path
+      stay = record {
+        prog = λ k a p lt at at_p.
+          let old = in_take u.mods progs a.who p at_p in
+          let new = own k a p lt at old.0 old.1 in
+          ( at_take progs' u'.mods a.who new.0 ∙ new.1
+          , part_alike u.funcs u'.funcs p.funcs_at p.funcs_len funcs funcs' same_f new.2 new.3
+          , part_alike u.hosts u'.hosts p.hosts_at p.hosts_len hosts hosts' same_h new.4 new.5
+          , part_alike u.hosts u'.hosts p.hosts_at p.hosts_len names names' same_n new.4 new.5 );
+        native = λ m is.
+          let old = in_take u.mods progs m is.0 is.1 in
+          let new = native m is.0 old.0 old.1 is.2 in
+          ((new.1.0, at_take progs' u'.mods m new.0 ∙ new.1.1, new.1.2), take_alike u.mods u'.mods m places places' same_p old.0 new.0);
+        called = λ k a some lt at.
+          let there = to_there (take u.mods progs) (take u.funcs funcs) (take u.hosts hosts) (take u.hosts names) (take u.mods places)
+                (take u.offers functions) (take u.offers numbers) calls ns nl acts n path depth held.good k a some lt at in
+          let old = in_take u.offers functions a.to there.0 there.1 in
+          let new = called k a there.0 some lt at old.0 old.1 there.2 in
+          ( at_take functions' u'.offers a.to new.0 ∙ new.1 ∙ sym (at_take functions u.offers a.to old.0)
+          , at_take numbers' u'.offers a.to new.0 ∙ new.2 ∙ sym (at_take numbers u.offers a.to old.0) );
+        placed = λ k a lt at. let w = own_of k a lt at in take_alike u.mods u'.mods a.who places places' same_p w.1 w.0;
+        caller = λ j o lt at.
+          let low : o.caller < u.mods = omega only (length-take u.mods places, caller_there (take u.mods progs) (take u.funcs funcs) (take u.hosts hosts) (take u.hosts names) (take u.mods places)
+                (take u.offers functions) (take u.offers numbers) calls ns nl acts n path depth held.good j o lt at) in
+          take_alike u.mods u'.mods o.caller places places' same_p low (caller j o lt at low) }
+
+mod _ (u u' : Used) (progs progs' : List Program) (parts parts' : List Part) (pages pages' : List ℕ) (bridges bridges' : List Bridge)
+    (places places' : List Place) (funcs funcs' : List Func) (bs bs' : List BuiltFunction) (es es' : List Extern) (ss ss' : List Site)
+    (ds ds' : List Piece) (a b c d e f g a' b' c' d' e' f' g' : ℕ)
+    (old : Shelf u progs parts pages bridges places funcs bs es ss ds a b c d e f g)
+    (new : Shelf u' progs' parts' pages' bridges' places' funcs' bs' es' ss' ds' a' b' c' d' e' f' g') where
+
+  -- One more module lies behind the others, or none: the calls stand on the others.
+  pub held_added : (hosts : List Host) (names : List ℕ) (functions : List Function) (numbers : List ℕ) (marks marks' : List ℕ) (calls : List Running)
+      (ns nl : ℕ) (acts : List Act) (n : ℕ) (path : List Open) (depth : ℕ) (carried : List BridgePiece) (jobs : List Carried) →
+      u.mods ≤ u'.mods → u.hosts ≡ u'.hosts → u.offers ≡ u'.offers → u'.mods ≤ length marks' →
+      Kept u.mods progs progs' → Kept u.funcs funcs funcs' → Kept u.mods bridges bridges' → Kept u.mods marks marks' →
+      ((m : ℕ) (b : Bridge) → u.mods ≤ m → m < u'.mods → get_elem? bridges' m ≡ Some b → get_elem? marks' m ≡ Some b.base) →
+      Held u progs funcs hosts names places functions numbers bridges marks calls ns nl acts n path depth carried jobs →
+      Held u' progs' funcs' hosts names places' functions numbers bridges' marks' calls ns nl acts n path depth carried jobs
+  held_added hosts names functions numbers marks marks' calls ns nl acts n path depth carried jobs more same_h same_o room kept_p kept_f kept_b kept_m fresh held =
+      held_moved u u' progs progs' funcs funcs' hosts hosts names names places places' functions functions numbers numbers bridges bridges' marks marks'
+        calls ns nl acts n path depth carried jobs held
+        (λ k x p lt at low at_p.
+          let low' : x.who < u'.mods = omega only (low, more) in
+          let q = has_some parts x.who (omega only (low, old.slots.1, old.slots.2)) in
+          let q' = has_some parts' x.who (omega only (low', new.slots.1, new.slots.2)) in
+          let at' = kept_p x.who low ∙ at_p in
+          let was = old.loaded.inside x.who p q.0 low at_p q.1 in
+          let is = new.loaded.inside x.who p q'.0 low' at' q'.1 in
+          (low', at', was.funcs, is.funcs, was.hosts, is.hosts))
+        (λ m p low at_p native. (omega only (low, more), (p, kept_p m low ∙ at_p, native)))
+        (λ k x h some lt at low at_h own. (omega only (low, same_o), refl, refl))
+        (λ j o lt at low. omega only (low, more))
+        (λ i low _. kept_f i low) (λ i _ _. refl) (λ i _ _. refl) (λ i low low'. new.free i low' ∙ sym (old.free i low))
+        (λ i low _. kept_b i low) (λ i low _. kept_m i low) fresh
+        (omega only (new.slots.1, new.slots.4), room)
+
+-- The module that no call is in gets its list of functions to ask for outside, and more is offered.
+pub held_joined : (u u' : Used) (who : ℕ) (progs progs' : List Program) (parts : List Part) (pages : List ℕ) (bridges : List Bridge)
+    (places : List Place) (funcs : List Func) (bs : List BuiltFunction) (es : List Extern) (ss : List Site) (ds : List Piece) (a b c d e f g : ℕ)
+    (hosts hosts' : List Host) (names names' : List ℕ) (functions functions' : List Function) (numbers numbers' : List ℕ) (marks : List ℕ)
+    (calls : List Running) (ns nl : ℕ) (acts : List Act) (n : ℕ) (path : List Open) (depth : ℕ) (carried : List BridgePiece) (jobs : List Carried) →
+    Shelf u progs parts pages bridges places funcs bs es ss ds a b c d e f g → Idle acts n who →
+    u'.mods ≡ u.mods → u'.funcs ≡ u.funcs → u.hosts ≤ u'.hosts → u.offers ≤ u'.offers →
+    ((m : ℕ) (p : Program) → m ≢ who → get_elem? progs m ≡ Some p → get_elem? progs' m ≡ Some p) →
+    ((m : ℕ) (p : Program) → get_elem? progs m ≡ Some p → p.is_native ≡ true → IsNative progs' m) →
+    Kept u.hosts hosts hosts' → Kept u.hosts names names' → CalledKept acts n u.offers functions numbers functions' numbers' →
+    Held u progs funcs hosts names places functions numbers bridges marks calls ns nl acts n path depth carried jobs →
+    Held u' progs' funcs hosts' names' places functions' numbers' bridges marks calls ns nl acts n path depth carried jobs
+held_joined u u' who progs progs' parts pages bridges places funcs bs es ss ds a b c d e f g hosts hosts' names names' functions functions' numbers numbers' marks
+    calls ns nl acts n path depth carried jobs shelf idle mods same_f more_h more_o others native kept_h kept_n called held =
+    held_moved u u' progs progs' funcs funcs hosts hosts' names names' places places functions functions' numbers numbers' bridges bridges marks marks
+      calls ns nl acts n path depth carried jobs held
+      (λ k x p lt at low at_p.
+        let q = has_some parts x.who (omega only (low, shelf.slots.1, shelf.slots.2)) in
+        let was = shelf.loaded.inside x.who p q.0 low at_p q.1 in
+        (omega only (low, mods), others x.who p (idle k x lt at) at_p, was.funcs, omega only (was.funcs, same_f), was.hosts, omega only (was.hosts, more_h)))
+      (λ m p low at_p is. (omega only (low, mods), native m p at_p is))
+      (λ k x h some lt at low at_h own. let same = called k x lt at low in (omega only (low, more_o), same.0, same.1))
+      (λ j o lt at low. omega only (low, mods))
+      (λ i _ _. refl) (λ i low _. kept_h i low) (λ i low _. kept_n i low) (λ i _ _. refl) (λ i _ _. refl) (λ i _ _. refl)
+      (λ m x high low at. absurd (omega only (high, low, mods)))
+      ( omega only (mods, shelf.slots.1, shelf.slots.4)
+      , omega only (mods, shelf.slots.1, shelf.slots.4, held.carrying.long.2, length-take u.mods marks, length-take u.mods bridges) )

@@ -1,0 +1,143 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, at_take
+from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.bridge.types use Piece as BridgePiece
+from Rattle.gate.specs use Reaches, Together
+from Rattle.gate.types use Function, Place
+from Rattle.machine.specs use AllFit, CanAsk
+from Rattle.machine.types use Func, Host, Running
+from Rattle.route.types use Open
+from Rattle.whole.specs use Carrying, Fine, Fit, Gate, Good, IsNative, Link, LinkIn, Linked, MadeBy, Wait, opened, part
+from Rattle.whole.types use Act, Bridge, Carried, Program
+
+-- WHAT OPEN CALLS NEED OF THE TABLES. The tables change under them, but what each of the `n` activations stands on is as it was: its
+-- module, that one's parts of the pools, and the function that it was begun for.
+pub record Same (progs progs' : List Program) (funcs funcs' : List Func) (hosts hosts' : List Host) (names names' : List ℕ)
+    (places places' : List Place) (functions functions' : List Function) (numbers numbers' : List ℕ)
+    (acts : List Act) (n : ℕ) (path : List Open) : Type 0 where
+  pub prog : (k : ℕ) (a : Act) (p : Program) → k < n → get_elem? acts k ≡ Some a → get_elem? progs a.who ≡ Some p →
+      (get_elem? progs' a.who ≡ Some p) × (part funcs' p.funcs_at p.funcs_len ≡ part funcs p.funcs_at p.funcs_len)
+      × (part hosts' p.hosts_at p.hosts_len ≡ part hosts p.hosts_at p.hosts_len)
+      × (part names' p.hosts_at p.hosts_len ≡ part names p.hosts_at p.hosts_len)
+  pub native : (m : ℕ) → IsNative progs m → IsNative progs' m × (get_elem? places' m ≡ get_elem? places m)
+  pub called : (k : ℕ) (a : Act) → 0 < k → k < n → get_elem? acts k ≡ Some a →
+      (get_elem? functions' a.to ≡ get_elem? functions a.to) × (get_elem? numbers' a.to ≡ get_elem? numbers a.to)
+  pub placed : (k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → get_elem? places' a.who ≡ get_elem? places a.who
+  pub caller : (j : ℕ) (o : Open) → j + 1 < n → get_elem? path j ≡ Some o → get_elem? places' o.caller ≡ get_elem? places o.caller
+
+mod _ (progs progs' : List Program) (funcs funcs' : List Func) (hosts hosts' : List Host) (names names' : List ℕ)
+    (places places' : List Place) (functions functions' : List Function) (numbers numbers' : List ℕ)
+    (acts : List Act) (n : ℕ) (path : List Open)
+    (same : Same progs progs' funcs funcs' hosts hosts' names names' places places' functions functions' numbers numbers' acts n path) where
+
+  reach_moved : (k whose name : ℕ) (b : Act) (f : Function) → 0 < k → k < n → get_elem? acts k ≡ Some b → get_elem? functions b.to ≡ Some f →
+      f.owner ≡ b.who → get_elem? places' whose ≡ get_elem? places whose → Reaches places functions whose name b.to → Reaches places' functions' whose name b.to
+  reach_moved k whose name b f some lt at_b found owned there reaches =
+      let one : reaches.0 ≡ f = grind only (reaches.1, found) in
+      let who : reaches.0.owner ≡ b.who = ap (λ x. x.owner) one ∙ owned in
+      let theirs : get_elem? places' reaches.0.owner ≡ get_elem? places reaches.0.owner
+            = ap (λ m. get_elem? places' m) who ∙ same.placed k b lt at_b ∙ sym (ap (λ m. get_elem? places m) who) in
+      ( reaches.0, (same.called k b some lt at_b).0 ∙ reaches.1, reaches.2
+      , (reaches.3.0, there ∙ reaches.3.1, theirs ∙ reaches.3.2) )
+
+  link_moved : (k : ℕ) (a b : Act) → k + 1 < n → get_elem? acts k ≡ Some a → get_elem? acts (k + 1) ≡ Some b →
+      Link progs names places functions numbers path k a b → Link progs' names' places' functions' numbers' path k a b
+  link_moved k a b lt at_a at_b link =
+      let p = same.prog k a link.prog (omega only (lt)) at_a link.asker in
+      let f = same.called (k + 1) b omega lt at_b in
+      record {
+        function = link.function; prog = link.prog; name = link.name; noted = link.noted;
+        found = f.0 ∙ link.found; owned = link.owned; number = f.1 ∙ link.number; asker = p.0;
+        asked = ap (λ l. get_elem? l a.h) p.3 ∙ link.asked;
+        reaches = reach_moved (k + 1) a.who link.name b link.function omega lt at_b link.found link.owned
+            (same.placed k a (omega only (lt)) at_a) link.reaches }
+
+  link_in_moved : (k : ℕ) (a b : Act) → k + 1 < n → get_elem? acts k ≡ Some a → get_elem? acts (k + 1) ≡ Some b →
+      LinkIn progs places functions numbers path k a b → LinkIn progs' places' functions' numbers' path k a b
+  link_in_moved k a b lt at_a at_b link =
+      let f = same.called (k + 1) b omega lt at_b in
+      let there : get_elem? places' link.whose ≡ get_elem? places link.whose = elim link.by [
+            inl own ↦ (same.native link.whose own).1
+          | inr made ↦ subst (λ m. get_elem? places' m ≡ get_elem? places m) made.1.2.2
+              (same.caller made.1.0 made.1.2.0 (omega only (made.1.1, lt)) made.1.2.1) ] in
+      record {
+        function = link.function; whose = link.whose; name = link.name; begun = link.begun; noted = link.noted;
+        by = elim link.by [ inl own ↦ inl (same.native link.whose own).0 | inr made ↦ inr made ];
+        found = f.0 ∙ link.found; owned = link.owned; number = f.1 ∙ link.number;
+        reaches = reach_moved (k + 1) link.whose link.name b link.function omega lt at_b link.found link.owned there link.reaches }
+
+  -- So all that the loop keeps of the open calls holds on the new tables too.
+  pub good_moved : (calls : List Running) (ns nl depth : ℕ) → Good progs funcs hosts names places functions numbers calls ns nl acts n path depth →
+      Good progs' funcs' hosts' names' places' functions' numbers' calls ns nl acts n path depth
+  good_moved calls ns nl depth good = record {
+      fit =
+        ( good.fit.0
+        , (λ k a lt at.
+            let fine = good.fit.1 k a lt at in
+            let p = same.prog k a fine.0 lt at fine.1 in
+            (fine.0, p.0, fine.2, fine.3, fine.4, rw p.1 fine.5, fine.6))
+        , good.fit.2 );
+      wait =
+        ( (λ k a lt at plain q at_q. asks k a (omega only (lt)) at (good.wait.0 k a lt at plain) q at_q)
+        , λ a some at asking q at_q. asks (n - 1) a (omega only (some)) at (good.wait.1 a some at asking) q at_q );
+      linked =
+        ( good.linked.0
+        , λ k a b lt at_a at_b. elim (good.linked.1 k a b lt at_a at_b) [
+              inl link ↦ inl (link_moved k a b lt at_a at_b link)
+            | inr link ↦ inr (link_in_moved k a b lt at_a at_b link) ] );
+      deep = good.deep }
+    where
+      asks : (k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a →
+          ((p : Program) → get_elem? progs a.who ≡ Some p → CanAsk (part hosts p.hosts_at p.hosts_len) a.h a.sp (ns - a.sb)) →
+          (q : Program) → get_elem? progs' a.who ≡ Some q → CanAsk (part hosts' q.hosts_at q.hosts_len) a.h a.sp (ns - a.sb)
+      asks k a lt at can q at_q =
+          let fine = good.fit.1 k a lt at in
+          let p = same.prog k a fine.0 lt at fine.1 in
+          let one : fine.0 ≡ q = grind only (p.0, at_q) in
+          subst (λ x. CanAsk (part hosts' x.hosts_at x.hosts_len) a.h a.sp (ns - a.sb)) one (rw p.2 (can fine.0 fine.1))
+
+-- What the open calls carry stays where it is, if the bridges of the modules that they are in do, and all other bridges are free.
+pub carrying_moved : (acts : List Act) (n : ℕ) (pieces : List BridgePiece) (jobs : List Carried) (bridges bridges' : List Bridge) (used used' : List ℕ) →
+    ((k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a →
+        (get_elem? bridges' a.who ≡ get_elem? bridges a.who) × (get_elem? used' a.who ≡ get_elem? used a.who)) →
+    ((m : ℕ) (b : Bridge) → get_elem? bridges' m ≡ Some b → ((k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → a.who ≢ m) →
+        get_elem? used' m ≡ Some b.base) →
+    length used' ≡ length bridges' → Carrying acts n pieces jobs bridges used → Carrying acts n pieces jobs bridges' used'
+carrying_moved acts n pieces jobs bridges bridges' used used' theirs free long it = record {
+    carried = it.carried;
+    above = λ k a j b u lt at_a at_j placed at_b at_u. let own = theirs k a lt at_a in
+        it.above k a j b u lt at_a at_j placed (sym own.0 ∙ at_b) (sym own.1 ∙ at_u);
+    rested = free;
+    long = (it.long.0, it.long.1, long) }
+
+-- WHO IS IN THE OPEN CALLS. The module of each activation is there, and so is each in whose name a call is open.
+mod _ (progs : List Program) (funcs : List Func) (hosts : List Host) (names : List ℕ) (places : List Place) (functions : List Function)
+    (numbers : List ℕ) (calls : List Running) (ns nl : ℕ) (acts : List Act) (n : ℕ) (path : List Open) (depth : ℕ)
+    (good : Good progs funcs hosts names places functions numbers calls ns nl acts n path depth) where
+
+  pub who_there : (k : ℕ) (a : Act) → k < n → get_elem? acts k ≡ Some a → a.who < length progs
+  who_there k a lt at = at_bound progs a.who (good.fit.1 k a lt at).1
+
+  pub caller_there : (j : ℕ) (o : Open) → j + 1 < n → get_elem? path j ≡ Some o → o.caller < length places
+  caller_there j o lt at =
+      let a = has_some acts j (omega only (lt, good.fit.0)) in
+      let b = has_some acts (j + 1) (omega only (lt, good.fit.0)) in
+      elim (good.linked.1 j a.0 b.0 lt a.1 b.1) [
+          inl link ↦ of_that {t = b.0.to} link.reaches (grind only (at, link.noted))
+        | inr link ↦ of_that {t = b.0.to} link.reaches (grind only (at, link.noted)) ]
+    where
+      of_that : {whose name i t : ℕ} → Reaches places functions whose name i → o ≡ opened whose t → o.caller < length places
+      of_that {whose} reaches is = subst (λ m. m < length places) (sym (ap (λ x. x.caller) is)) (at_bound places whose reaches.3.1)
+
+  -- What an activation above the first was begun for is offered, by its own module.
+  pub to_there : (k : ℕ) (b : Act) → 0 < k → k < n → get_elem? acts k ≡ Some b →
+      (f : Function) × (get_elem? functions b.to ≡ Some f) × (f.owner ≡ b.who)
+  to_there k b some lt at =
+      let a = has_some acts (k - 1) (omega only (lt, good.fit.0)) in
+      let up : k - 1 + 1 ≡ k = omega only (some) in
+      elim (good.linked.1 (k - 1) a.0 b (omega only (some, lt)) a.1 (subst (λ i. get_elem? acts i ≡ Some b) (sym up) at)) [
+          inl link ↦ (link.function, link.found, link.owned)
+        | inr link ↦ (link.function, link.found, link.owned) ]

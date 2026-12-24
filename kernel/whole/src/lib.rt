@@ -129,7 +129,7 @@ fn rest(bridges: &[Bridge], used: &mut [usize])
 
 /// Whether one of the first `n` activations is of module `who`.
 #[total]
-fn is_running(acts: &[Act], n: usize, who: usize) -> bool
+pub fn is_running(acts: &[Act], n: usize, who: usize) -> bool
     requires { n ≤ length acts.now }
     ensures yes { result ≡ true → (k : ℕ) × (a : _) × (k < n) × (get_elem? acts.now k ≡ Some a) × (a.who ≡ who) }
     ensures no { result ≡ false → (k : ℕ) (a : _) → k < n → get_elem? acts.now k ≡ Some a → a.who ≢ who }

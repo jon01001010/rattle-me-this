@@ -1,14 +1,14 @@
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
     ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌, ◌++◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, same_elements
-from native.List use elements, get_elem?, lengths, set, get_elem?-eq-none
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, same_elements, at_take
+from native.List use elements, get_elem?, lengths, set, get_elem?-eq-none, length-take
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.load.crate.proofs.Lists use part_at, part_high, part_length, part_low, part_new, part_past, part_same
-from Rattle.load.specs use Blank, Home, Homes
+from Rattle.load.specs use Blank, Home, Homes, Kept
 from Rattle.load.types use Part
 from Rattle.memory.specs use Apart, Sound
-from Rattle.memory.types use Frame
+from Rattle.memory.types use Frame, Held
 from Rattle.whole.specs use AllSound, MapsApart, part
 from Rattle.whole.types use Program
 
@@ -21,14 +21,15 @@ part_whole xs new ys a n inside len is = same_elements (part ys a n) new (λ i.
         inl lt ↦ part_at ys a n i lt ∙ part_new xs new ys a n i inside len lt is
       | inr ge ↦ part_past ys a n i ge ∙ sym (get_elem?-eq-none new (omega only (ge, len))) ])
 
--- One module got frames, in its own map. Every module is still sound.
-pub sound_step : (progs : List Program) (pages : List ℕ) (maps maps' : List (Option ℕ)) (frames frames' : List Frame)
+-- One module's own map has changed, and with it who has the frames. What the others have they still have, so every module is still sound.
+pub sound_theirs : (progs : List Program) (pages : List ℕ) (maps maps' : List (Option ℕ)) (frames frames' : List Frame)
     (bytes bytes' : List ℕ) (me pg : ℕ) (p : Program) (new : List (Option ℕ)) →
     AllSound progs pages maps frames bytes → MapsApart progs → get_elem? progs me ≡ Some p → get_elem? pages me ≡ Some pg →
     p.map_at + p.map_len ≤ length maps → length new ≡ p.map_len →
     maps' ≡ (take p.map_at (take (p.map_at + p.map_len) maps) ++ new) ++ drop (p.map_at + p.map_len) maps →
-    Sound me pg new frames' bytes' → Apart me frames bytes frames' bytes' → AllSound progs pages maps' frames' bytes'
-sound_step progs pages maps maps' frames frames' bytes bytes' me pg p new all apart at_p at_pg inside len is sound moved m pg' q at_q at_pg' =
+    Sound me pg new frames' bytes' →
+    ((f owner g : ℕ) → owner ≢ me → get_elem? frames f ≡ Some (Held owner g) → get_elem? frames' f ≡ Some (Held owner g)) → AllSound progs pages maps' frames' bytes'
+sound_theirs progs pages maps maps' frames frames' bytes bytes' me pg p new all apart at_p at_pg inside len is sound moved m pg' q at_q at_pg' =
     let cases : (m ≡ me) ⊎ (m ≢ me) = omega only in
     elim cases [
         inl same ↦
@@ -46,7 +47,55 @@ sound_step progs pages maps maps' frames frames' bytes bytes' me pg p new all ap
                     | inr after ↦ part_high maps new maps' p.map_at p.map_len i inside len (omega only (low, after)) is ]) in
           subst (λ l. Sound m pg' l frames' bytes') (sym theirs) (record {
             pool = sound.pool; fits = old.fits; most = old.most;
-            mine = λ g f at_g. let held = old.mine g f at_g in (moved.theirs f m g other held.0, held.1) }) ]
+            mine = λ g f at_g. let held = old.mine g f at_g in (moved f m g other held.0, held.1) }) ]
+
+-- One module got frames, in its own map. Every module is still sound.
+pub sound_step : (progs : List Program) (pages : List ℕ) (maps maps' : List (Option ℕ)) (frames frames' : List Frame)
+    (bytes bytes' : List ℕ) (me pg : ℕ) (p : Program) (new : List (Option ℕ)) →
+    AllSound progs pages maps frames bytes → MapsApart progs → get_elem? progs me ≡ Some p → get_elem? pages me ≡ Some pg →
+    p.map_at + p.map_len ≤ length maps → length new ≡ p.map_len →
+    maps' ≡ (take p.map_at (take (p.map_at + p.map_len) maps) ++ new) ++ drop (p.map_at + p.map_len) maps →
+    Sound me pg new frames' bytes' → Apart me frames bytes frames' bytes' → AllSound progs pages maps' frames' bytes'
+sound_step progs pages maps maps' frames frames' bytes bytes' me pg p new all apart at_p at_pg inside len is sound moved =
+    sound_theirs progs pages maps maps' frames frames' bytes bytes' me pg p new all apart at_p at_pg inside len is sound moved.theirs
+
+-- So are the first of them alone.
+pub sound_less : (n n' : ℕ) (progs : List Program) (pages : List ℕ) (maps : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) → n' ≤ n →
+    AllSound (take n progs) (take n pages) maps frames bytes → AllSound (take n' progs) (take n' pages) maps frames bytes
+sound_less n n' progs pages maps frames bytes less all m pg p at_p at_pg =
+    let low : m < n' = omega only (at_bound (take n' progs) m at_p, length-take n' progs) in
+    all m pg p (at_take progs n m (omega only (low, less)) ∙ sym (at_take progs n' m low) ∙ at_p)
+      (at_take pages n m (omega only (low, less)) ∙ sym (at_take pages n' m low) ∙ at_pg)
+
+-- One more module, whose map says that it has no frame.
+pub sound_added : (n : ℕ) (progs progs' : List Program) (pages pages' : List ℕ) (maps maps' : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ)
+    (p : Program) (pg : ℕ) → AllSound (take n progs) (take n pages) maps frames bytes → Kept n progs progs' → Kept n pages pages' →
+    get_elem? progs' n ≡ Some p → get_elem? pages' n ≡ Some pg → length bytes ≡ length frames * 4096 → pg * 16 ≤ p.map_len → pg ≤ 1024 →
+    p.map_at + p.map_len ≤ length maps' → ((g : ℕ) → p.map_at ≤ g → g < p.map_at + p.map_len → get_elem? maps' g ≡ Some None) →
+    ((m : ℕ) (q : Program) → m < n → get_elem? progs m ≡ Some q → part maps' q.map_at q.map_len ≡ part maps q.map_at q.map_len) →
+    AllSound (take (n + 1) progs') (take (n + 1) pages') maps' frames bytes
+sound_added n progs progs' pages pages' maps maps' frames bytes p pg all kept_p kept_g at_p at_pg pool fits most room none same m pg' q at_q at_pg' =
+    let lt : m < n + 1 = omega only (at_bound (take (n + 1) progs') m at_q, length-take (n + 1) progs') in
+    let q_there = sym (at_take progs' (n + 1) m lt) ∙ at_q in
+    let pg_there = sym (at_take pages' (n + 1) m lt) ∙ at_pg' in
+    let cases : (m < n) ⊎ (m ≡ n) = omega only (lt) in
+    elim cases [
+        inl low ↦
+          let was = sym (kept_p m low) ∙ q_there in
+          subst (λ l. Sound m pg' l frames bytes) (sym (same m q low was))
+            (all m pg' q (at_take progs n m low ∙ was) (at_take pages n m low ∙ sym (kept_g m low) ∙ pg_there))
+      | inr is ↦
+          let one : p ≡ q = grind only (subst (λ k. get_elem? progs' k ≡ Some q) is q_there, at_p) in
+          let page : pg ≡ pg' = grind only (subst (λ k. get_elem? pages' k ≡ Some pg') is pg_there, at_pg) in
+          subst (λ x. Sound m x (part maps' q.map_at q.map_len) frames bytes) page
+            (subst (λ x. Sound m pg (part maps' x.map_at x.map_len) frames bytes) one (record {
+              pool = pool; most = most; fits = omega only (fits, part_length maps' p.map_at p.map_len room);
+              mine = λ g f at_g.
+                let low : g < p.map_len = omega only (at_bound (part maps' p.map_at p.map_len) g at_g, part_length maps' p.map_at p.map_len room) in
+                absurd (nothing (none (p.map_at + g) omega (omega only (low))) (sym (part_at maps' p.map_at p.map_len g low) ∙ at_g)) })) ]
+  where
+    nothing : {f : ℕ} {x : Option (Option ℕ)} → x ≡ Some None → x ≡ Some (Some f) → ⊥
+    nothing a b = grind only (a, b)
 
 -- Before any data is placed, every module's memory is as it should be: none has a frame.
 pub blank_sound : (progs : List Program) (pages : List ℕ) (maps : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) →
