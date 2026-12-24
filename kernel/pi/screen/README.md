@@ -148,6 +148,12 @@ from the last report of a poll, and at this pace the report that lets Shift go c
 held for 0.1 s gave `8`, and held for 0.4 s gave `*`, which is what the test does. A pump with one key takes about 42,000 steps and 28 ms, of which 25,000 steps are
 the two polls inside `host_key_poll`.
 
+**On a real Pi 3B+ (2026-12-24).** The full image with 259 modules started on the device: every module loaded and every init ran. The
+desktop's first pump then never ended, and the screen went black. The cause that gives the same two pictures in QEMU: the serial
+line's RX pin had no pull-up, and without a cable it feeds noise in as key presses. Now it has one, as in NEos. One pump takes at
+most 1024 keys, a pump that is cut off is not shown, the USB module is only called between pumps, and the last two lines of the log
+are over the screen's top for two minutes. The device has not confirmed this yet.
+
 **The MMU and the caches.** `mmu.c` turns them on at the start, as NEos's `arch/arm64/mmu.c` does (the same table: RAM cached,
 peripherals as device memory, the framebuffer uncached, the mailbox's and the transfer area's bytes written out of the cache
 before the firmware or the controller reads them). `MMU=0 ./build.sh ...` leaves them off. **In QEMU there is no gain to report:**

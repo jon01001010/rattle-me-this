@@ -3,6 +3,8 @@
  * that goes to the serial line is on the screen too (boot_echo). Nothing here is proven. */
 #include "glue.h"
 #include "fb.h"
+#include "canvas.h"
+#include "input.h"
 #include "neos/font_8x16.h"
 
 extern struct fb screen_fb;
@@ -66,8 +68,46 @@ void boot_echo(void) {
     echoing = 1; echo_x = 8; echo_y = 8;
 }
 
+/* The desktop's first minutes: the last two lines of the serial line's log are over the screen's top, so that a photo of the screen
+ * says what happens, as NEos's status line does. After LOG_MS it goes, unless a pump failed. */
+#ifndef LOG_MS
+#define LOG_MS 120000
+#endif
+#define LOG_ROWS 2
+static char row[LOG_ROWS][161], coming[161];
+static int coming_n, log_on, log_new, log_kept;
+static uint64_t log_until;
+
+void boot_log_start(void) { log_on = LOG_MS > 0; log_new = 1; log_until = milliseconds() + LOG_MS; }
+void boot_log_keep(void) { log_kept = 1; }
+
+void boot_log_show(void) {
+    static uint64_t next;
+    if (!log_on || echoing || !screen_fb.pixels) return;
+    uint64_t now = milliseconds();
+    if (!log_kept && now >= log_until) { log_on = 0; canvas_all(); canvas_show(); cursor_show(); return; }
+    if (!log_new && now < next) return;
+    next = now + 500; log_new = 0;
+    box(0, 0, screen_fb.width, LOG_ROWS * 16, 0xff000000u);
+    for (int i = 0; i < LOG_ROWS; i++) words(4, i * 16, row[i], sizeof row[i]);
+}
+
+static void log_put(char c) {
+    if (c == '\r') return;
+    if (c != '\n') { if (coming_n < 160) coming[coming_n++] = c; return; }
+    coming[coming_n] = 0;
+    /* CherryUSB's own talk is long and says little: its errors are kept. */
+    int dull = coming_n < 4 || (coming_n > 17 && memcmp(coming, "[module usb] [I/", 16) == 0);
+    coming_n = 0;
+    if (dull) return;
+    memcpy(row[0], row[1], sizeof row[0]);
+    memcpy(row[1], coming, sizeof row[1]);
+    log_new = 1;
+}
+
 void boot_put(char c) {
-    if (!echoing || c == '\r') return;
+    if (!echoing) { log_put(c); return; }
+    if (c == '\r') return;
     if (c == '\n' || echo_x + 16 > screen_fb.width) { echo_x = 8; echo_y += 16; if (echo_y > 80) echo_y = 80; if (c == '\n') return; }
     letter(echo_x, echo_y, c, 0xffffffffu, 0xff000080u);
     echo_x += 8;

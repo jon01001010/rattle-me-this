@@ -124,8 +124,13 @@ static int g_peek = -1;    /* decoded key waiting to be read */
 static int32_t now_ms(void) { return (int32_t)(milliseconds() & 0x7fffffff); }
 
 /* Pull bytes from the console and decode at most one key. */
+#define KEYS_A_PUMP KEYS
+static uint64_t keys_before;
 enum { KEY, MORE, NOTHING };
 static int decode(void) {
+    /* A person does not press this many keys while one desktop_pump runs. More is noise or a paste: the rest waits for the next
+     * pump, so that whatever comes in, the desktop is drawn. */
+    if (input_keys_taken - keys_before >= KEYS_A_PUMP) return -1;
     for (;;) {
         int c = key_byte();
         core_option_Option_of_u32 got = {c >= 0, {{(uint32_t)c}}};
@@ -143,7 +148,7 @@ int input_key_pending(void) {
 /* The person acting: set when the module that has desktop_pump takes a real key or a press or release, cleared when it says its
  * input is handled and before each desktop_pump. NEos's host_mod_trust and host_fn_share look at it; this image has neither. */
 static int g_person;
-void input_person_clear(void) { g_person = 0; }
+void input_person_clear(void) { g_person = 0; keys_before = input_keys_taken; }
 
 static void person_note(const struct call* c) {
     long pump = function_named(name_id((const uint8_t*)"desktop_pump", 12, 0));

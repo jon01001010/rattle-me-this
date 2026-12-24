@@ -100,6 +100,7 @@ enum in_name { AS_KERNEL, AS_CALLER };
 /* Runs a function, by its place in the table of functions, to its end. */
 struct ran run_function(enum in_name as, long f, const uint32_t* args, size_t n, const struct give* gives);
 /* The same, with as many steps as it takes: they don't count against the call that is under way. */
+extern uint64_t acts_n;                    /* how many functions are under way, one inside the other: 0 between two calls */
 struct ran run_unlimited(long f, const uint32_t* args, size_t n, const struct give* gives);
 /* A module's state in the registry. One that waits is woken by the first call to it: its init runs, and then the call. */
 enum { WAITS = 1, READY = 2 };

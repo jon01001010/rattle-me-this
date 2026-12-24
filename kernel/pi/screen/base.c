@@ -4,17 +4,27 @@
 #define REGISTER(address) (*(volatile uint32_t*)(uintptr_t)(address))
 #define GPFSEL1 REGISTER(0x3f200004)
 #define MICROSECONDS REGISTER(0x3f003004)
+#define GPFSEL3 REGISTER(0x3f20000c)
 #define GPPUD REGISTER(0x3f200094)
 #define GPPUDCLK0 REGISTER(0x3f200098)
 #define AUX(offset) REGISTER(0x3f215000 + (offset))
 
-void uart_start(void) {
-    GPFSEL1 = (GPFSEL1 & ~(077u << 12)) | (022u << 12);
-    GPPUD = 0;
+static void pull(uint32_t pins, uint32_t way) {
+    GPPUD = way;
     for (volatile int i = 0; i < 150; i++) {}
-    GPPUDCLK0 = 3u << 14;
+    GPPUDCLK0 = pins;
     for (volatile int i = 0; i < 150; i++) {}
     GPPUDCLK0 = 0;
+    GPPUD = 0;
+}
+
+void uart_start(void) {
+    GPFSEL1 = (GPFSEL1 & ~(077u << 12)) | (022u << 12);
+    /* As in NEos's lib/syscalls.c: a pull-up on RX (GPIO 15), so that with no cable on it the pin idles high. Left to float, it
+     * feeds noise in as key presses, without end: on the real Pi the desktop's first pump then never came to draw (2026-12-24). */
+    pull(1u << 14, 0);
+    pull(1u << 15, 2);
+    GPFSEL3 &= ~((7u << 6) | (7u << 9));       /* GPIO 32 and 33, the way to the Bluetooth chip, are plain inputs */
     AUX(0x04) |= 1;
     AUX(0x60) = 0;
     AUX(0x44) = 0;

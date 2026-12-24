@@ -96,8 +96,9 @@ static int32_t pump(void) {
     uint64_t keys = input_keys_taken, events = input_events_taken;
     input_person_clear();
     struct ran ran = run_function(AS_KERNEL, f, NULL, 0, NULL);
-    canvas_show();
-    cursor_show();
+    /* What a pump that was cut off has drawn is half a picture, or none: the last whole one stays. */
+    if (ran.how == RAN_DONE) { canvas_show(); cursor_show(); }
+    boot_log_show();
     uint64_t took = milliseconds() - start, did = steps_taken - steps;
     all.pumps++; all.steps += did; all.ms += took; all.natives += service_calls - calls;
     if (took > all.worst_ms) all.worst_ms = took;
@@ -108,7 +109,10 @@ static int32_t pump(void) {
         say("pump "); say_number(all.pumps); say(": "); say_number(keys); say(" keys, "); say_number(events); say(" pointer events, ");
         say_number(did); say(" steps, "); say_number(service_calls - calls); say(" native calls, "); say_number(took); say(" ms\n");
     }
-    if (ran.how != RAN_DONE) { say("pump "); say_number(all.pumps); say(": DID NOT FINISH: "); say(ran_text(&ran)); say("\n"); return -1; }
+    if (ran.how != RAN_DONE) { say("pump "); say_number(all.pumps); say(": DID NOT FINISH: "); say(ran_text(&ran)); say("\n"); boot_log_keep(); return -1; }
+    if (all.pumps == 1) {
+        say("first picture "); say_number(milliseconds() / 1000); say(" s after the start, "); say_number(did); say(" steps in "); say_number(took); say(" ms\n");
+    }
     return ran.has_value ? (int32_t)ran.value : 1000;
 }
 
@@ -119,6 +123,7 @@ void loop_run(uint64_t ms) {
     if (ms) { say(", for "); say_number(ms); say(" ms"); }
     say("\n");
     cursor_load();
+    boot_log_start();
     uint64_t begin = milliseconds(), slept = 0;
     int source = pointer_state[4];
     while (!input_quit && (!ms || milliseconds() - begin < ms)) {
@@ -146,6 +151,7 @@ void loop_run(uint64_t ms) {
             if (pointer_moved) cursor_show();
             uint64_t now = milliseconds();
             if (now >= deadline) break;
+            boot_log_show();
             uint64_t left = deadline - now;
             sleep_ms(left < KEY_SLICE_MS ? left : KEY_SLICE_MS);
             slept += milliseconds() - now;

@@ -80,6 +80,10 @@ static int32_t mmio_read(const struct call* c, int op) {
     DMB();
     uint32_t v = REGISTER(addr);
     DMB();
+#ifdef USB_DEAF_TEST
+    /* For a test: no transfer ever ends, as when a real Pi's hub is not answered in time. QEMU has no such timing. */
+    if (addr == 0x3F980014u) v &= ~(1u << 25);
+#endif
     return (int32_t)v;
 }
 
@@ -432,6 +436,9 @@ int usb_getc(void) {
     static int32_t next_look;
     if (qn > 0) { int c = q[0]; qn--; for (int i = 0; i < qn; i++) q[i] = q[i + 1]; return c; }
     if (g_usb_rc == -1) return -1;
+    /* Asked from inside desktop_pump: what is there already. The USB module itself is only called between two pumps, by the loop.
+     * NEos calls it here too, but as machine code. Here finding the devices can take seconds, and the picture does not wait for it. */
+    if (acts_n) return -1;
     /* NEos's kernel asks twice a second for a module that may still come from the card. Here no module comes later: without the
      * USB module in the image nothing is asked, and host_input_stat goes on saying "USB not started". */
     if (g_usb_rc == -99 && module_function(kinds[0], 2) < 0) return -1;
