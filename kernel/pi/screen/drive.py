@@ -46,15 +46,25 @@ class Machine:
         self.syncs = 0
         monitor = os.path.join(self.work, "monitor")
         serial = os.path.join(self.work, "serial")
-        command = ["qemu-system-aarch64", "-M", "raspi3b", "-kernel", image, "-display", "none",
+        command = ["qemu-system-aarch64", "-name", "neos,debug-threads=on", "-M", "raspi3b", "-kernel", image, "-display", "none",
                    "-global", "bcm2835-fb.xres=" + width, "-global", "bcm2835-fb.yres=" + height,
                    "-monitor", "unix:%s,server,nowait" % monitor, "-serial", "null", "-serial", "unix:%s,server" % serial]
         if usb: command += ["-usb", "-device", "usb-kbd", "-device", "usb-mouse"]
         self.qemu = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.serial = self.connect(serial)
         self.serial.setblocking(False)
+        self.calm()
         self.monitor = self.connect(monitor)
         self.monitor.setblocking(False)
+
+    def calm(self):
+        """The image runs on core 0. The other three spin in QEMU's own start code, so they get the least of the machine."""
+        threads = "/proc/%d/task" % self.qemu.pid
+        for _ in range(50):
+            spinning = [t for t in os.listdir(threads) if open("%s/%s/comm" % (threads, t)).read()[:5] in ("CPU 1", "CPU 2", "CPU 3")]
+            if len(spinning) == 3: break
+            time.sleep(0.1)
+        for t in spinning: os.setpriority(os.PRIO_PROCESS, int(t), 19)
 
     def connect(self, path):
         for _ in range(100):
@@ -105,6 +115,11 @@ class Machine:
         self.syncs += 1
         self.glue("S %d" % self.syncs)
         return self.wait("sync %d:" % self.syncs, 300)
+
+    def settle(self, dx, dy):
+        self.ask("mouse_move %d %d" % (dx, dy))
+        time.sleep(0.2)
+        return all([self.sync() for _ in range(max(abs(dx), abs(dy)) // 127 // 2 + 2)])
 
     def report(self, wheel=0):
         self.glue("M %d %d %d %d" % (self.x, self.y, self.buttons, wheel))
@@ -218,9 +233,9 @@ def main():
             elif word == "qmove": m.ask("mouse_move " + rest); time.sleep(0.1)
             elif word == "qbutton": m.ask("mouse_button " + rest); time.sleep(0.1)
             elif word in ("qto", "qclick"):
-                m.ask("mouse_move -3000 -3000"); time.sleep(0.6)
-                m.ask("mouse_move " + rest); time.sleep(0.6)
-                ok = m.sync()
+                # QEMU adds a move to the one before it while that one still waits to be read (at most 127 a report), so the
+                # way to the corner has to be read before the next move is made.
+                ok = m.settle(-3000, -3000) and m.settle(*map(int, rest.split()[:2]))
                 if word == "qclick":
                     m.ask("mouse_button 1"); time.sleep(0.3)
                     m.ask("mouse_button 0"); time.sleep(0.3)
