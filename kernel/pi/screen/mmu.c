@@ -21,8 +21,9 @@
 #define DEVICE     (BLOCK | ATTR(1) | AF | UXN | PXN)
 #define UNCACHED   (BLOCK | ATTR(2) | SH_INNER | AF | UXN | PXN)
 
-static uint64_t l1[512] __attribute__((aligned(4096)));
-static uint64_t l2[512] __attribute__((aligned(4096)));
+/* Not in .bss, which start.S zeroes after it has called mmu_start. */
+static uint64_t l1[512] __attribute__((aligned(4096), section(".data.tables")));
+static uint64_t l2[512] __attribute__((aligned(4096), section(".data.tables")));
 static int g_on;
 
 static void tlb_flush(void) {

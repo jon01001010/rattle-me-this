@@ -29,6 +29,7 @@ void put(char c) {
     if (c == '\n') put('\r');
     while (!(AUX(0x54) & 0x20)) {}
     AUX(0x40) = (uint8_t)c;
+    boot_put(c);
 }
 
 /* The next byte that came in on the serial line, or -1. */
@@ -107,6 +108,7 @@ _Noreturn void stop(void) {
 }
 
 void exception(uint64_t vector, uint64_t syndrome, uint64_t address, uint64_t fault) {
+    boot_echo();
     say("\nEXCEPTION "); hex(vector); say(": ESR "); hex(syndrome); say(", ELR "); hex(address); say(", FAR "); hex(fault); say("\n");
     stop();
 }
@@ -114,11 +116,13 @@ void exception(uint64_t vector, uint64_t syndrome, uint64_t address, uint64_t fa
 /* What the translated code calls when it reaches what MIR leaves undefined, or aborts. The proofs say that the crates never do,
  * as long as their caller keeps their `requires`. The glue here is such a caller, and is not proven to keep them. */
 _Noreturn void rt_fault(void) {
+    boot_echo();
     say("\nFAULT at "); hex((uint64_t)(uintptr_t)__builtin_return_address(0)); say("\n");
     stop();
 }
 
 _Noreturn void rt_abort(int kind) {
+    boot_echo();
     say("\nABORT "); hex((uint64_t)kind); say("\n");
     stop();
 }

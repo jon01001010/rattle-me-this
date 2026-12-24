@@ -4,6 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 void uart_start(void);
+void boot_light_start(void);            /* boot.c: what a person sees before the desktop */
+void boot_light(int on);
+void boot_step(const char* what, const char* name, size_t len, size_t done, size_t total);
+void boot_echo(void);
+void boot_put(char c);
 void put(char c);
 int uart_take(void);
 int idle_start(void);                 /* 1: sleeping really stops the processor until the timer */

@@ -114,6 +114,7 @@ static void init_all(void) {
         char name[64];
         size_t len = m->name_len < 63 ? m->name_len : 63;
         memcpy(name, m->name, len); name[len] = 0;
+        boot_step("starting", name, len, who, mods_n - 1);
         if (reg >= 0 && functions[reg].f0 != 0) {
             struct give gives[1] = {{name, NULL, len + 1}};
             uint32_t args[1] = {0};
@@ -140,6 +141,9 @@ static void init_all(void) {
     say("init: "); say_number(ran); say(" modules' inits ran, "); say_number(steps_taken - steps); say(" steps, ");
     say_number(milliseconds() - start); say(" ms, ");
     say_number(woken_n); say(" waiting modules woke on the way\n");
+    boot_step("the desktop", "", 0, 1, 1);
+    canvas_all();
+    boot_light(0);
 }
 
 static void hex8(uint32_t value) {
@@ -154,8 +158,11 @@ void kernel_main(void) {
 #if MMU_ON
     mmu_start();
 #endif
+    boot_light_start();
     uart_start();
+    uint32_t clock = arm_full_speed();
     say("\nscreen: boots, the MMU and the caches are "); say(mmu_is_on() ? "on\n" : "off\n");
+    say("processor: "); if (clock) { say_number(clock / 1000000); say(" MHz\n"); } else say("the firmware did not say its clock\n");
     int answer = fb_start(&screen_fb, SCREEN_W, SCREEN_H);
     if (answer != 0) { say("no framebuffer: "); say_signed(answer); say("\n"); stop(); }
     say("framebuffer "); say_number((uint64_t)screen_fb.width); say("x"); say_number((uint64_t)screen_fb.height); say("\n");
@@ -163,6 +170,7 @@ void kernel_main(void) {
     input_start();
     uint64_t start = milliseconds();
     load_all();
+    canvas_all();                       /* what boot_step drew goes when the first picture comes */
     say("loading took "); say_number(milliseconds() - start); say(" ms\n");
 
     for (const uint8_t* at = script; at < script_end; ) {

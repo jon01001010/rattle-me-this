@@ -17,7 +17,7 @@
  * -4: it answered, and refused. */
 int mbox_call(volatile uint32_t* buffer) {
     uint32_t message = (((uint32_t)(uintptr_t)buffer & 0x3fffffffu) | 0x40000000u) | PROPERTY;
-    uint32_t spin;
+    uint32_t spin, buffer_size = buffer[0];
     for (spin = 0; spin < 10000000u && (MBOX_STATUS & MBOX_FULL); spin++) {}
     if (spin == 10000000u) return -1;
     cache_flush((const void*)(uintptr_t)buffer, buffer[0]);      /* the firmware reads the request in memory, and writes its answer there */
@@ -27,13 +27,31 @@ int mbox_call(volatile uint32_t* buffer) {
         for (spin = 0; spin < 10000000u && (MBOX_STATUS & MBOX_EMPTY); spin++) {}
         if (spin == 10000000u) return -2;
         __asm__ volatile("dmb sy" ::: "memory");
-        if ((MBOX_READ & 15u) == PROPERTY) return buffer[1] == 0x80000000u ? 0 : -4;
+        if ((MBOX_READ & 15u) == PROPERTY) {
+            /* The processor may have fetched the old bytes again on its own while the firmware wrote. Nothing else lives in the
+             * buffer's cache lines, so dropping them loses nothing. */
+            cache_flush((const void*)(uintptr_t)buffer, buffer_size);
+            return buffer[1] == 0x80000000u ? 0 : -4;
+        }
     }
     return -3;
 }
 
+/* The processor at its full clock, as NEos's mbox_arm_full_speed: unless asked, the firmware may leave a Pi 3 at its lowest. The rate
+ * in Hz, 0 if the firmware did not answer. */
+uint32_t arm_full_speed(void) {
+    static volatile uint32_t __attribute__((aligned(64))) m[16];
+    m[0] = 8 * 4; m[1] = 0;
+    m[2] = 0x00030004; m[3] = 8; m[4] = 0; m[5] = 3; m[6] = 0; m[7] = 0;
+    if (mbox_call(m) != 0 || m[6] == 0) return 0;
+    uint32_t most = m[6];
+    m[0] = 9 * 4; m[1] = 0;
+    m[2] = 0x00038002; m[3] = 12; m[4] = 0; m[5] = 3; m[6] = most; m[7] = 0; m[8] = 0;
+    return mbox_call(m) != 0 ? 0 : m[6];
+}
+
 int fb_start(struct fb* fb, int width, int height) {
-    static volatile uint32_t __attribute__((aligned(16))) m[36];
+    static volatile uint32_t __attribute__((aligned(64))) m[48];
     int i = 0;
     m[i++] = 0;
     m[i++] = 0;

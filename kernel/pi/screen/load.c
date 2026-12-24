@@ -66,7 +66,7 @@ static void leave_out(const struct carried* c, const struct module* m, const cha
 }
 
 static _Noreturn void refuse(const char* what, const char* name, size_t len) {
-    say("LOAD REFUSED: "); say(what);
+    boot_echo(); say("LOAD REFUSED: "); say(what);
     if (name) { say(" "); say_bytes((const uint8_t*)name, len); }
     say("\n");
     stop();
@@ -282,7 +282,7 @@ static void link_one(size_t who) {
     switch (linked.tag) {
     case 0: return;
     case 1:
-        say("LOAD REFUSED: "); say_bytes((const uint8_t*)m->name, m->name_len); say(" calls "); say_name(linked.u.v1.f0);
+        boot_echo(); say("LOAD REFUSED: "); say_bytes((const uint8_t*)m->name, m->name_len); say(" calls "); say_name(linked.u.v1.f0);
         say(", has no extern line for it, and no carried module has it\n");
         stop();
     case 2: refuse("too many functions", NULL, 0);
@@ -303,7 +303,11 @@ void load_all(void) {
     if (begun.tag != 1) refuse("the tables do not fit each other", NULL, 0);
     used = begun.u.v1.f0;
     sync();
-    for (uint64_t i = 0; i < carried_count; i++) load_one(&carried[i]);
+    for (uint64_t i = 0; i < carried_count; i++) {
+        load_one(&carried[i]);
+        boot_step("loading", mods[mods_n - 1].name, mods[mods_n - 1].name_len, i + 1, carried_count);
+    }
+    boot_step("connecting the modules", "", 0, 1, 1);
     for (size_t who = 1; who < mods_n; who++) link_one(who);
     /* Every function is there now, so those of one name are chained. Whatever adds or removes one later has to do this again. */
     if (!gate_index(REF(gate_Function, functions, offers_n), MUT(usize, name_first, NAMES + 1), MUT(usize, name_next, OFFERS))) refuse("too many functions or names", NULL, 0);

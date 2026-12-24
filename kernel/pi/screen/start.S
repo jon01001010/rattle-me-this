@@ -24,6 +24,8 @@ _start:
     mov x1, #0x33ff
     msr cptr_el2, x1
     msr hstr_el2, xzr
+    ldr x1, =0x30d00800     // EL1 starts with the MMU and caches off, whatever was there before.
+    msr sctlr_el1, x1
     mov x1, #0x3c5
     msr spsr_el2, x1
     adr x1, at_el1
@@ -31,7 +33,7 @@ _start:
     eret
 
 at_el1:
-    // The MMU and caches stay off. The other bits are those that ARMv8.0 fixes at 1.
+    // The MMU and caches are off. The other bits are those that ARMv8.0 fixes at 1.
     ldr x1, =0x30d00800
     msr sctlr_el1, x1
     mov x1, #(3 << 20)      // EL1 may use the floating-point registers, which NB's f32 words need.
@@ -45,6 +47,10 @@ at_el1:
     add x1, x1, :lo12:_start
     mov sp, x1              // The stack grows down from the image.
 
+#if MMU_ON
+    // The tables are not in .bss. There are hundreds of megabytes to zero, which would take seconds without the caches.
+    bl mmu_start
+#endif
     adrp x1, bss_start
     add x1, x1, :lo12:bss_start
     adrp x2, bss_end

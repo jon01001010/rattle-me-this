@@ -14,6 +14,7 @@ void canvas_start(struct fb* fb, canvas_read read);
 int canvas_call(int op, const int32_t* args, int n, int32_t* result);
 /* Copies what was drawn since the last call to the screen. */
 void canvas_show(void);
+void canvas_all(void);      /* the next canvas_show shows all of it */
 /* How many pixels of the canvas are not the colour of its first pixel. */
 uint64_t canvas_varied(void);
 uint32_t canvas_sum(void);

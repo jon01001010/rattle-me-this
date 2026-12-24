@@ -128,6 +128,8 @@ void canvas_show(void) {
     dirty_x0 = dirty_x1 = dirty_y0 = dirty_y1 = 0;
 }
 
+void canvas_all(void) { dirty_x0 = dirty_y0 = 0; dirty_x1 = W; dirty_y1 = H; }
+
 uint64_t canvas_varied(void) {
     const hd_px* p = (const hd_px*)pixels;
     uint64_t count = 0;

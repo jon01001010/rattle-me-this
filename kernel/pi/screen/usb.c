@@ -175,7 +175,7 @@ static int32_t fw_prop(const struct call* c, int op) {
     const footer_Grant* g = grant_of(c->caller);
     uint32_t tag = c->args[0], words = c->args[2];
     if (!hardware_firmware(TAGS(g), tag, words) || words < 1 || words > 32) { refuse(c->caller, "firmware tag", tag); return -2; }
-    static volatile uint32_t __attribute__((aligned(16))) m[40];
+    static volatile uint32_t __attribute__((aligned(64))) m[48];
     uint8_t req[32 * 4];
     if (mem_get(c->caller, c->args[1], req, words * 4) != 0) return -1;
     m[0] = (6 + words) * 4;
