@@ -1,0 +1,83 @@
+# A program typed in NEos's IDE: run, run again, one more than there is room for, stopped, wrong, saved, and opened again.
+# For the image of scripts/ide.txt, built with -DMODS=32. The text has its name in the last line, where a key changes it.
+wait loop: begins
+click 180 300
+keys call desktop_open "ide"\r
+sleep 2
+sync
+shot 30_ide_open
+click 200 600
+keys // cas9: 1\r// tick: sun_tick\r// extern void host_draw_rect(i32, i32, i32, i32)\r// extern void host_draw_fill(i32, i32, i32)\r// extern void host_draw_circle(i32, i32, i32)\r
+keys global x 60\rglobal px 0\rglobal py 0\rexport func sun_set_pos\rparam a\rparam b\rget a  global_set px  get b  global_set py\rend\rexport func sun_tick\rpush 0  push 0  push 60  call host_draw_fill\rglobal_get px  global_get py  push 240  push 180  call host_draw_rect\rpush 255  push 200  push 0  call host_draw_fill\r
+keys global_get x  push 1  add  global_set x\rglobal_get px  global_get x  push 100  rem_u  add  push 40  add  global_get py  push 80  add  push 40  call host_draw_circle\rend\r// cas10: 1\r// interval: 33\r// w: 240\r// h: 180\r// name: sun
+sleep 1
+sync
+shot 31_ide_typed
+
+# RUN, twice.
+click 780 60
+sleep 2
+sync
+shot 32_ide_run
+sleep 1
+shot 33_ide_run_later
+click 780 60
+sleep 2
+sync
+shot 34_ide_run_twice
+
+# The table of modules is full now: one of another name is refused, and the first one goes on.
+click 200 600
+keys b
+click 780 60
+sleep 2
+sync
+shot 35_ide_full
+click 200 600
+keys \x08
+click 780 60
+sleep 2
+sync
+
+# STOP.
+click 830 60
+sleep 1
+sync
+shot 36_ide_stopped
+
+# The name of a module that the system keeps.
+keys \x08\x08\x08desktop
+click 780 60
+sleep 2
+sync
+shot 36_ide_kept
+keys \x08\x08\x08\x08\x08\x08\x08sun
+
+# One function more, that adds without two numbers on the stack.
+keys \rexport func bad\radd\rend
+click 780 60
+sleep 2
+sync
+shot 37_ide_wrong
+keys \x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08
+
+# SAVE.
+click 884 60
+sleep 2
+sync
+shot 38_ide_saved
+
+# Another text, and the saved one again from the list of examples.
+click 734 60
+sleep 1
+sync
+shot 39_ide_new
+click 760 90
+sleep 1
+sync
+shot 40_ide_examples
+click 694 126
+sleep 1
+sync
+shot 41_ide_opened
+quit

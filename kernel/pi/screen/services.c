@@ -1,5 +1,6 @@
 /* The native functions that this image really has. Every other name that a module asks for, and that no carried module offers, is
- * a stub (load.c): it answers 0, changes nothing, and is counted. services_report prints the count of each.
+ * a stub (load.c): it changes nothing, is counted, and answers what NEos answers when it can't do what was asked. services_report
+ * prints the count of each.
  *
  * What is real here follows NEos's own services: the drawing calls are NEos's code (neos/draw_shapes.c), and the others are
  * written after host/host_time.c, host/host_dispatch.c and the hs_* functions of shell/shell_host.c. Nothing here is proven. */
@@ -189,6 +190,38 @@ static int32_t dirty(const struct call* c, int op) {
     return (int32_t)dirty_seq;
 }
 
+/* host_random(): 32 bits from the chip's generator (bcm2835-rng), mixed with the clock, as NEos's arch.c does it. */
+#define RNG(at) (*(volatile uint32_t*)(uintptr_t)(0x3F104000u + (at)))
+static int32_t random_bits(const struct call* c, int op) {
+    (void)c; (void)op;
+    static int is_on;
+    if (!is_on) { RNG(0x10) |= 1; RNG(4) = 0x40000; RNG(0) |= 1; is_on = 1; }
+    uint32_t v = microseconds();
+    for (uint32_t start = v; microseconds() - start < 50000; ) if (RNG(4) >> 24) { v ^= RNG(8); break; }
+    return (int32_t)(v ^ microseconds() << 7);
+}
+
+/* host_mod_trust(module): every module here is the system's already, which NEos says with 1. -2: no such module. */
+static int32_t mod_trust(const struct call* c, int op) {
+    (void)op;
+    return module_at(c, c->args[0]) ? 1 : -2;
+}
+
+/* host_mem_copy(to, from, n): within the caller's memory; the areas may overlap. n, or -1 if either is outside. */
+static int32_t mem_copy(const struct call* c, int op) {
+    (void)op;
+    uint32_t to = c->args[0], from = c->args[1], n = c->args[2];
+    uint64_t size = mem_size(c->caller);
+    if ((int32_t)n < 0 || (uint64_t)to + n > size || (uint64_t)from + n > size) return -1;
+    for (uint32_t done = 0; done < n; ) {
+        uint8_t part[1024];
+        uint32_t k = n - done < sizeof part ? n - done : (uint32_t)sizeof part, at = to > from ? n - done - k : done;
+        if (mem_get(c->caller, from + at, part, k) != 0 || mem_put(c->caller, to + at, part, k) != 0) return -1;
+        done += k;
+    }
+    return (int32_t)n;
+}
+
 /* host_mod_domain_of(module): -1 if there is no such module. Every carried module is on domain 1. */
 static int32_t domain_of(const struct call* c, int op) {
     (void)op;
@@ -261,6 +294,15 @@ static int32_t call_by_name(const struct call* c, int op) {
     return (int32_t)ran.value;
 }
 
+/* host_post(name, args, n): a call whose answer isn't needed. NEos leaves it to the core that has the module, and on the caller's own
+ * core, the only one here, it makes the call at once. 0, or -1 if it failed. */
+static int32_t post(const struct call* c, int op) {
+    uint32_t args[4] = {c->args[0], c->args[1], c->args[2], 0};
+    struct call inner = {c->level, c->caller, args, 4};
+    call_by_name(&inner, op);
+    return call_ok ? 0 : -1;
+}
+
 /* host_cas10_default(module, key, value): NEos's register module hands each module the shared defaults with this. */
 static int32_t cas10_default(const struct call* c, int op) {
     (void)op;
@@ -268,7 +310,9 @@ static int32_t cas10_default(const struct call* c, int op) {
     const struct module* m = module_at(c, c->args[0]);
     mem_text(c->caller, c->args[1], key, sizeof key);
     mem_text(c->caller, c->args[2], value, 105);
-    if (m && key[0] && strcmp(key, "changed") != 0) footer_default(m, key, value);
+    if (strcmp(key, "changed") == 0) return 0;
+    shared_default(key, value);
+    if (m && key[0]) footer_default(m, key, value);
     return 0;
 }
 
@@ -294,16 +338,24 @@ static int32_t give_bytes(const struct call* c, uint32_t addr, int32_t max, cons
     return mem_put(c->caller, addr, (const uint8_t*)text, len) == 0 ? (int32_t)len : -1;
 }
 
-/* host_kmod_count(), host_kmod_name(index, to, max): the modules that are loaded. Module 0, the native one, is listed too,
- * as NEos lists its host modules. */
+/* host_kmod_count(), host_kmod_name(index, to, max), host_kmod_index(name): the modules that are loaded, without the slots of those
+ * that were taken out. Module 0, the native one, is listed too, as NEos lists its host modules. */
 static int32_t kmod(const struct call* c, int op) {
-    if (op == 0) return (int32_t)mods_n;
-    int32_t i = (int32_t)c->args[0];
-    if (i < 0 || (size_t)i >= mods_n) return -1;
-    return give_bytes(c, c->args[1], (int32_t)c->args[2], mods[i].name, mods[i].name_len);
+    int32_t count = 0, want = op == 1 ? (int32_t)c->args[0] : -1;
+    const struct module* named = op == 2 ? module_at(c, c->args[0]) : NULL;
+    if (op == 1 && want < 0) return -1;
+    if (op == 2 && !named) return -1;
+    for (size_t m = 0; m < mods_n; m++) {
+        if (m > 0 && !is_loaded(m)) continue;
+        if (op == 2 && named == &mods[m]) return count;
+        if (op == 1 && count == want) return give_bytes(c, c->args[1], (int32_t)c->args[2], mods[m].name, mods[m].name_len);
+        count++;
+    }
+    return op == 0 ? count : -1;
 }
 
-/* host_kfn_count(module), host_kfn_name(module, index, to, max): a module's functions that can be called by name. */
+/* host_kfn_count(module), host_kfn_name(module, index, to, max), host_kfn_params(module, index): a module's functions that can be
+ * called by name. The last gives how many numbers one takes, and 256 more if it returns one. */
 static int32_t kfn(const struct call* c, int op) {
     extern uint64_t offers_n;
     const struct module* m = module_at(c, c->args[0]);
@@ -311,8 +363,9 @@ static int32_t kfn(const struct call* c, int op) {
     size_t who = (size_t)(m - mods);
     int32_t count = 0, want = op == 0 ? -1 : (int32_t)c->args[1];
     for (size_t f = 0; f < offers_n; f++) {
-        if (functions[f].f0 != who) continue;
+        if (functions[f].f0 != who || functions[f].f1 == 0) continue;
         if (count++ == want) {
+            if (op == 2) return (int32_t)(shapes[f].f0 + (shapes[f].f1 ? 256 : 0));
             size_t len;
             const char* name = name_text(functions[f].f1, &len);
             return give_bytes(c, c->args[2], (int32_t)c->args[3], name, len);
@@ -344,16 +397,30 @@ static const struct { const char* name; service_fn fn; int op; } real[] = {
     {"host_cas10_default", cas10_default, 0}, {"host_cas10_has", cas10_list, 0}, {"host_cas10_count", cas10_list, 1},
     {"host_cas10_key", cas10_list, 2}, {"host_cas10_val", cas10_list, 3},
     {"host_kmod_count", kmod, 0}, {"host_kmod_name", kmod, 1}, {"host_kfn_count", kfn, 0}, {"host_kfn_name", kfn, 1},
+    {"host_kmod_index", kmod, 2}, {"host_kfn_params", kfn, 2}, {"host_mod_trust", mod_trust, 0}, {"host_mem_copy", mem_copy, 0},
+    {"host_random", random_bits, 0},
     {"host_screen_stat", screen_stat, 0},
-    {"host_mod_domain_of", domain_of, 0}, {"host_providers", providers, 0}, {"host_call_ok", was_ok, 0}, {"host_call", call_by_name, 0},
+    {"host_mod_domain_of", domain_of, 0}, {"host_providers", providers, 0}, {"host_call_ok", was_ok, 0},
+    {"host_call", call_by_name, 0}, {"host_post", post, 0},
 };
 
-/* The stubs that do not answer 0, because 0 means something to the module that asks: each answers what NEos answers when it
- * has nothing to give. They are stubs all the same, and are counted as stubs. */
+/* What a stub answers, where 0 would say that something was done or found: the number that NEos gives when it can't do it or has
+ * nothing to give. The host functions that are not here answer 0, and with NEos that means nothing came, nothing is there, or
+ * nothing is said: host_card_status, host_card_stat, host_serial_read, host_serial_raw, host_hw_watchdog (the
+ * seconds that are set), host_drawq_ops, host_drawq_blob and host_draw_records. In NEos a function that no module offers stops its
+ * caller. Here it answers. */
 static const struct { const char* name; int32_t answer; } absent[] = {
     {"host_kstat", -1},              /* 0 would be "core 0" and "no calls" for every index: sysinfo counts cores until -1 */
-    {"host_kstat_row", -1}, {"host_kstat_fn", -1}, {"host_edge", -1}, {"host_kmod_index", -1}, {"host_caller", -1},
-    {"host_card_list", -1}, {"host_card_read", -1}, {"host_load_failed", -1}, {"host_battery", -1},
+    {"host_kstat_row", -1}, {"host_kstat_fn", -1}, {"host_edge", -1}, {"host_caller", -1},
+    {"host_card_list", -1}, {"host_card_read", -1}, {"host_card_append", -1}, {"host_card_delete", -1}, {"host_card_rescan", -1},
+    {"host_card_volume", -1}, {"host_card_eject", -1}, {"host_card_mount", -1}, {"host_card_mounted", -1}, {"host_card_test", -1},
+    {"host_block_read", -1}, {"host_block_write", -1}, {"host_load_failed", -1}, {"host_load_genesis", -1},
+    {"host_mod_text", -1}, {"host_mod_lines", -1}, {"host_mod_line", -1}, {"host_mod_delete", -1}, {"host_mod_domain", -11}, {"host_fn_share", -11},
+    {"host_on_change", -1}, {"host_clamp_set", -2}, {"host_clamp_allow", -2}, {"host_power", -1},
+    {"host_log_text", -1}, {"host_restart_note", -1}, {"host_mem_stat", -1}, {"host_battery", -1}, {"host_usb_device", -1},
+    {"host_serial_write", -1}, {"host_pbkdf2", -1},
+    /* functions of modules that are not carried */
+    {"net_listen", -1}, {"net_accept", -1}, {"net_write", -1}, {"exprcalc_calc_error", 1},
 };
 
 int32_t stub_answer(const uint8_t* name, size_t len) {
@@ -369,6 +436,8 @@ service_fn service_find(const uint8_t* name, size_t len, int* op) {
     }
     for (size_t i = 0; i < sizeof real / sizeof real[0]; i++)
         if (strlen(real[i].name) == len && memcmp(real[i].name, name, len) == 0) { *op = real[i].op; return real[i].fn; }
+    service_fn source = source_service(name, len, op);
+    if (source) return source;
     *op = 0;
     return input_service(name, len);
 }
@@ -402,7 +471,7 @@ void services_report(void) {
     static const char* const title[] = {
         "REAL native functions, and how often each was called:",
         "STUBS for host functions (each call did nothing and answered 0, or the number shown):",
-        "STUBS for functions of modules that this image does not carry (each call answered 0):",
+        "STUBS for functions of modules that this image does not carry (each call answered 0, or the number shown):",
     };
     for (int kind = 0; kind < 3; kind++) {
         size_t called = 0, silent = 0;

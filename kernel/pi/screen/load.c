@@ -55,7 +55,8 @@ struct refused refused[MODS];
 size_t refused_n;
 
 struct service services[SERVICES];
-size_t services_n;
+size_t services_n;                         /* how many native functions have a number: the crate's `natives` */
+static uint8_t is_real[SERVICES];          /* which of them this image really has: a module that is loaded later can't take their names */
 
 /* A module that cannot be loaded is left out, and said: the others load. (Running out of a pool that all modules share stops the
  * image instead: `refuse`.) */
@@ -88,7 +89,7 @@ long function_named(uint32_t id) {
 }
 
 long module_named(const char* name, size_t len) {
-    for (size_t m = 1; m < mods_n; m++)
+    for (size_t m = 1; len && m < mods_n; m++)
         if (mods[m].name_len == len && memcmp(mods[m].name, name, len) == 0) return (long)m;
     return -1;
 }
@@ -106,7 +107,7 @@ static void say_name(uint32_t id) {
 
 static void sync(void) {
     mods_n = used.f0; code_n = used.f1; funcs_n = used.f2; hosts_n = used.f3; offers_n = used.f7; kinds_n = used.f8; maps_n = used.f9;
-    globals_n = used.f10;
+    globals_n = used.f10; services_n = used.f11;
 }
 
 /* Says what the crate noted. */
@@ -139,7 +140,13 @@ static void serve(size_t i) {
     s->answer = s->fn ? 0 : stub_answer(text, s->name_len);
     s->params = (uint8_t)shapes[i].f0;
     s->returns = shapes[i].f1;
-    services_n++;
+    s->calls = 0;
+    is_real[numbers[i]] = s->fn != NULL;
+}
+
+/* Finds the native function for every entry from `from` on that is the native module's. */
+static void serve_from(size_t from) {
+    for (size_t i = from; i < offers_n; i++) if (functions[i].f0 == 0 && functions[i].f1 != 0) serve(i);
 }
 
 static const uint8_t* line_value(const uint8_t* text, size_t len, const char* key, size_t* value_len) {
@@ -160,14 +167,33 @@ static const uint8_t* line_value(const uint8_t* text, size_t len, const char* ke
     return NULL;
 }
 
+/* A module's text, and where its footer begins. */
+static void set_text(struct module* m, const uint8_t* text, size_t len) {
+    memset(m, 0, sizeof *m);
+    m->text = text;
+    m->text_len = m->footer = len;
+    m->born_ms = milliseconds();
+    for (size_t at = 0; at + 9 <= len; at++)
+        if (text[at] == '/' && memcmp(text + at, "// cas10:", 9) == 0) m->footer = at;
+}
+
+/* Where the crate put its parts, and which of its functions can't run. */
+static void look_at(size_t who) {
+    struct module* m = &mods[who];
+    m->externs_at = parts[who].f0; m->bfuncs_at = progs[who].f2; m->sites_at = parts[who].f2; m->pieces_at = parts[who].f4;
+    for (size_t i = 0; i < progs[who].f3; i++)
+        if (!funcs[progs[who].f2 + i].f5) {
+            say("load: "); say_bytes((const uint8_t*)m->name, m->name_len); say("."); say_function(who, i);
+            say(": its blocks do not match up, so it will stop when it is called\n");
+        }
+}
+
 /* Loads one module, and offers its functions. */
 static void load_one(const struct carried* c) {
     if (mods_n >= MODS) refuse("too many modules", c->path, strlen(c->path));
     size_t who = mods_n;
     struct module* m = &mods[who];
-    memset(m, 0, sizeof *m);
-    m->text = c->text;
-    m->text_len = (size_t)(c->text_end - c->text);
+    set_text(m, c->text, (size_t)(c->text_end - c->text));
     size_t name_len = 0;
     const uint8_t* name = line_value(m->text, m->text_len, "// name:", &name_len);
     m->name = (const char*)name;
@@ -175,11 +201,6 @@ static void load_one(const struct carried* c) {
     if (!name || !name_len) { leave_out(c, m, "no // name: line at its top"); return; }
     if (module_named((const char*)name, name_len) >= 0) { leave_out(c, m, "a module of that name is loaded already"); return; }
     m->name_id = name_id(name, name_len, 1);
-    m->born_ms = milliseconds();
-    m->footer = m->text_len;
-    for (size_t at = 0; at + 9 <= m->text_len; at++)
-        if (m->text[at] == '/' && memcmp(m->text + at, "// cas10:", 9) == 0) m->footer = at;
-
     load_Added added = load_add(
         REF(u8, c->built, c->built_end - c->built), m->name_id, MUT(u8, code, CODE), MUT(u32, ends, CODE), MUT(u32, elses, CODE),
         MUT(built_Extern, externs, EXTERNS), MUT(built_Function, bfuncs, FUNCS), MUT(built_Site, sites, SITES), MUT(built_Piece, pieces, PIECES),
@@ -199,12 +220,7 @@ static void load_one(const struct carried* c) {
     }
     sync();
     m->built = added.u.v0.f0;
-    m->externs_at = parts[who].f0; m->bfuncs_at = progs[who].f2; m->sites_at = parts[who].f2; m->pieces_at = parts[who].f4;
-    for (size_t i = 0; i < progs[who].f3; i++)
-        if (!funcs[progs[who].f2 + i].f5) {
-            say("load: "); say_bytes((const uint8_t*)m->name, m->name_len); say("."); say_function(who, i);
-            say(": its blocks do not match up, so it will stop when it is called\n");
-        }
+    look_at(who);
     if (!load_offer_all(who, REF(u8, code, CODE), REF(built_Function, bfuncs, FUNCS), REF(whole_Program, progs, MODS), MUT(u8, texts, TEXTS),
                         MUT(load_Name, names, NAMES), MUT(usize, slots, NAMES * 2), (uint8_t*)&known, MUT(gate_Function, functions, OFFERS),
                         MUT(route_Shape, shapes, OFFERS), MUT(usize, numbers, OFFERS), MUT(usize, kinds_at, OFFERS), MUT(bridge_Kind, kinds, KINDS),
@@ -261,7 +277,7 @@ static void link_one(size_t who) {
         MUT(gate_Function, functions, OFFERS), MUT(route_Shape, shapes, OFFERS), MUT(usize, numbers, OFFERS), MUT(usize, kinds_at, OFFERS),
         MUT(bridge_Kind, kinds, KINDS), MUT(load_Offer, offered, NAMES), MUT(load_Note, notes, 256), (uint8_t*)&notes_n, (uint8_t*)&used);
     sync();
-    for (size_t i = offers_before; i < offers_n; i++) serve(i);
+    serve_from(offers_before);
     say_notes();
     switch (linked.tag) {
     case 0: return;
@@ -310,4 +326,109 @@ void load_all(void) {
     say(" extern lines, "); say_number(hosts_n); say(" names asked, "); say_number(globals_n); say(" globals, "); say_number(known.f0);
     say(" names, "); say_number(kinds_n); say(" numbers of offered functions, "); say_number(maps_n); say(" granules of addresses\n");
     if (refused_n) { say("not loaded: "); say_number(refused_n); say(" modules\n"); }
+}
+
+/* ── While the system runs ──────────────────────────────────────────── */
+
+extern uint32_t stack[], locals[], depth;
+extern machine_Running calls[];
+extern whole_Act acts[];
+extern route_Open path[];
+extern bridge_Piece carried_pieces[];
+extern whole_Carried jobs[];
+extern uint64_t marks[], acts_n;
+
+/* What is open, as load::load_new and load::take_out take it at their end. */
+#define OPEN REF(u32, stack, STACK), REF(machine_Running, calls, CALLS), REF(u32, locals, LOCALS), REF(whole_Act, acts, ACTS), acts_n, \
+    REF(route_Open, path, PATH), depth, REF(bridge_Piece, carried_pieces, ACTS * 4), REF(whole_Carried, jobs, ACTS)
+
+int is_loaded(size_t who) { return who < mods_n && modules[who].f1.tag != 0; }
+
+const char* text_error;           /* why load_text refused */
+
+/* Loads one more module from its text and the bytes that were made of it. Its slot, or -1: then nothing of it is there, and
+ * text_error says why. The text has to stay where it is until unload(). */
+long load_text(const uint8_t* text, size_t len, const char* name, size_t name_len, const uint8_t* built, size_t built_len) {
+    static const char* const left[] = {
+        "", "built::read refuses it", "built::lay refuses it", "it asks for more memory than a module may have", "a piece of its data is outside its memory",
+        "two of its calls share bytes", "there are too many modules", "there is no room for its code", "there is no room for its memory",
+    };
+    static const char* const unlinked[] = {
+        "", "it calls a function that has no extern line, and that nobody has", "there are too many functions", "there are too many native functions",
+        "there are too many asked functions",
+    };
+    uint32_t id = (uint32_t)load_name_of(REF(u8, (const uint8_t*)name, name_len), MUT(u8, texts, TEXTS), MUT(load_Name, names, NAMES),
+                                         MUT(usize, slots, NAMES * 2), (uint8_t*)&known);
+    if (id == 0) { text_error = "there are too many names"; return -1; }
+    size_t who = mods_n, offers_before = offers_n;
+    load_Joined joined = load_load_new(
+        REF(u8, built, built_len), id, REF(bool, is_real, SERVICES), SERVICES, MUT(u8, code, CODE), MUT(u32, ends, CODE), MUT(u32, elses, CODE),
+        MUT(built_Extern, externs, EXTERNS), MUT(built_Function, bfuncs, FUNCS), MUT(built_Site, sites, SITES), MUT(built_Piece, pieces, PIECES),
+        MUT(machine_Func, funcs, FUNCS), MUT(u32, globals, GLOBALS), MUT(core_option_Option_of_usize, maps, MAPS), MUT(memory_Frame, frames, FRAMES),
+        MUT(u8, bytes, sizeof bytes), MUT(whole_Program, progs, MODS), MUT(load_Part, parts, MODS), MUT(usize, pages, MODS),
+        MUT(whole_Bridge, bridges, MODS), MUT(registry_Module, modules, MODS), MUT(gate_Place, places, MODS), MUT(clamp_Count, counts, MODS),
+        MUT(u32, func_names, FUNCS), MUT(u32, extern_names, EXTERNS), MUT(u32, site_names, SITES), MUT(u8, texts, TEXTS), MUT(load_Name, names, NAMES),
+        MUT(usize, slots, NAMES * 2), (uint8_t*)&known, MUT(usize, func_at, NAMES), MUT(usize, extern_at, NAMES), MUT(usize, host_at, NAMES),
+        MUT(machine_Host, hosts, HOSTS), MUT(u32, host_names, HOSTS), MUT(gate_Function, functions, OFFERS), MUT(usize, name_first, NAMES + 1),
+        MUT(usize, name_next, OFFERS), MUT(route_Shape, shapes, OFFERS), MUT(usize, numbers, OFFERS), MUT(usize, kinds_at, OFFERS),
+        MUT(bridge_Kind, kinds, KINDS), MUT(load_Offer, offered, NAMES), MUT(load_Note, notes, 256), (uint8_t*)&notes_n, (uint8_t*)&used,
+        MUT(usize, marks, MODS), OPEN);
+    if (joined.tag != 0) {
+        /* The crate has taken it out again. */
+        sync();
+        notes_n = 0;
+        switch (joined.tag) {
+        case 1: text_error = left[joined.u.v1.f0.tag]; break;
+        case 2: text_error = "there are too many functions or names"; break;
+        case 3:
+            text_error = unlinked[joined.u.v3.f0.tag];
+            if (joined.u.v3.f0.tag == 1) { say("load: "); say_name(joined.u.v3.f0.u.v1.f0); say(" has no extern line, and nobody has it\n"); }
+            break;
+        default: text_error = "no memory is free for its data";
+        }
+        return -1;
+    }
+    sync();
+    struct module* m = &mods[who];
+    set_text(m, text, len);
+    m->name = name_text(id, &m->name_len);
+    m->name_id = id;
+    m->built.f5 = progs[who].f3;
+    look_at(who);
+    serve_from(offers_before);
+    say_notes();
+    dirty_seq++;
+    return (long)who;
+}
+
+/* Takes a module out. 0: a call into it or from it is open, or there is no such module. */
+int unload(size_t who) {
+    if (!load_take_out(
+            who, REF(u8, code, CODE), REF(u32, ends, CODE), REF(u32, elses, CODE), REF(built_Extern, externs, EXTERNS), REF(built_Function, bfuncs, FUNCS),
+            REF(built_Site, sites, SITES), REF(built_Piece, pieces, PIECES), REF(machine_Func, funcs, FUNCS), REF(u32, globals, GLOBALS),
+            REF(whole_Program, progs, MODS), REF(load_Part, parts, MODS), REF(usize, pages, MODS), REF(whole_Bridge, bridges, MODS),
+            MUT(registry_Module, modules, MODS), REF(gate_Place, places, MODS), REF(clamp_Count, counts, MODS), MUT(core_option_Option_of_usize, maps, MAPS),
+            MUT(memory_Frame, frames, FRAMES), REF(u8, bytes, sizeof bytes), REF(u8, texts, TEXTS), REF(load_Name, names, NAMES),
+            REF(usize, slots, NAMES * 2), known, REF(machine_Host, hosts, HOSTS), REF(u32, host_names, HOSTS), MUT(gate_Function, functions, OFFERS),
+            MUT(usize, name_first, NAMES + 1), MUT(usize, name_next, OFFERS), REF(route_Shape, shapes, OFFERS), MUT(usize, numbers, OFFERS),
+            REF(usize, kinds_at, OFFERS), REF(bridge_Kind, kinds, KINDS), MUT(load_Offer, offered, NAMES), (uint8_t*)&used, REF(usize, marks, MODS), OPEN))
+        return 0;
+    sync();
+    files_forget(&mods[who]);
+    source_forget(mods[who].text);
+    usb_forget(who);
+    memset(&mods[who], 0, sizeof mods[who]);
+    dirty_seq++;
+    return 1;
+}
+
+/* How much of the pools is taken, on the serial line. */
+void say_pools(void) {
+    size_t free_frames = 0, there = 0;
+    for (size_t f = 0; f < FRAMES; f++) free_frames += frames[f].tag == 0;
+    for (size_t m = 1; m < mods_n; m++) there += (size_t)is_loaded(m);
+    say("pools: "); say_number(there); say(" modules, "); say_number(mods_n); say(" slots, "); say_number(code_n); say(" bytes of code, ");
+    say_number(funcs_n); say(" functions, "); say_number(offers_n); say(" offers, "); say_number(services_n); say(" native, "); say_number(kinds_n);
+    say(" kinds, "); say_number(maps_n); say(" granules, "); say_number(globals_n); say(" globals, "); say_number(known.f0); say(" names, ");
+    say_number(free_frames); say(" frames free\n");
 }

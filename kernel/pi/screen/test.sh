@@ -1,5 +1,5 @@
 #!/bin/bash
-# Boots four images in QEMU's Pi 3B and checks what they show:
+# Boots five images in QEMU's Pi 3B and checks what they show:
 #   gfx      NEos's gfx_demo module draws. Its picture is always the same, so its sum is checked against the one kept here.
 #   desktop  NEos's desktop with its windows. The clock moves, so no sum is kept: the modules' calls must all finish, the picture
 #            must have much in it, and the screen must show exactly what the modules drew.
@@ -8,6 +8,10 @@
 #            window, typed lines are answered by the terminal module, the wheel scrolls.
 #   usb      The same with NEos's USB driver module and QEMU's USB keyboard and mouse (scripts/usb.steps): the module finds both
 #            through the Pi's controller, no register is refused, a click gives the focus, a typed line is answered.
+#   ide      The first of these with NEos's IDE and loader module, and room for two modules more than it starts with (scripts/ide.steps):
+#            a program typed in the IDE runs in a window of its own, a second RUN replaces it, one more module than there is room for
+#            is refused, STOP gives back all that it took, a wrong program and a module the system keeps are refused with NEos's
+#            words, SAVE keeps it in memory, and it opens again.
 # In all, the sum that the image prints of what it shows must be the sum of the last screenshot.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -40,7 +44,7 @@ grep -q "^  host_draw_str " "$work/desktop.txt" || fail "desktop: no module drew
 echo "PASS desktop: every call finished, the screen shows what the modules drew (sum $printed, $varied pixels differ from the first)"
 # Builds scripts/$1.txt, drives it with scripts/$2.steps, and checks what is the same for both driven images.
 drive() {
-    "$here/build.sh" "$work/$1" "$here/scripts/$1.txt"
+    "$here/build.sh" "$work/$1" "$here/scripts/$1.txt" ${flags:-}
     "$here/drive.py" "$work/$1/kernel8.img" "$here/scripts/$2.steps" --log "$work/$1.log" --shots "$work/$1.shots" ${3:-} > "$work/$1.shot" \
         || fail "$1: a step did not finish (see $work/$1.shot and $work/$1.log)"
     tr -d "\r" < "$work/$1.log" > "$work/$1.txt"
@@ -96,4 +100,29 @@ check "$shots" "assert not blue('21_usb_pointer', 150, 745) and blue('22_usb_clo
 [ "$(after "| count")" = "| 30" ] || fail "usb: the terminal did not answer the line typed on the USB keyboard with 30, the modules that are loaded"
 check "$shots" "assert differ('23_usb_typed_count', '24_usb_calc', (200, 165, 500, 265))" "usb: no calc window was drawn"
 echo "PASS usb: NEos's driver module found QEMU's USB keyboard and mouse, and a click and a typed line arrived (screen sum $printed)"
+
+flags=-DMODS=32
+drive ide ide
+shots=$work/ide.shots
+sun="(228, 215, 468, 370)"
+same="the same from the loader module and from parse"
+[ "$(grep -c "^\[loader\] sunb*: .* $same$" "$log")" = 5 ] || fail "ide: parse and NEos's loader module did not make the same bytes of each of the five right texts"
+[ "$(grep -c "^source: loaded sun: .*, until its window closes$" "$log")" = 3 ] || fail "ide: RUN did not load the program three times"
+check "$shots" "assert differ('31_ide_typed', '32_ide_run', $sun) \\
+    and max([n for n, colour in shot('32_ide_run').crop($sun).getcolors(9999) if colour == (255, 200, 0)]) > 4000" "ide: the program's yellow circle is not in its window"
+check "$shots" "assert differ('32_ide_run', '33_ide_run_later', $sun)" "ide: the circle does not move"
+# The numbers of the tables after the first RUN, after the second and after the third. Names are never given back, nor counted here.
+sizes() { grep "^pools:" "$log" | sed 's/, [0-9]* names, .*//' | sed -n "$1p"; }
+[ "$(sizes 1)" = "$(sizes 2)" ] && [ "$(sizes 1)" = "$(sizes 3)" ] && [ "$(sizes 1)" = "$(sizes 5)" ] || fail "ide: a program that is replaced leaves something in the tables"
+grep -q "^source: sunb: there are too many modules" "$log" || fail "ide: one module more than there is room for was not refused"
+grep -A1 "^source: sun is unloaded" "$log" | grep -q "^pools: 30 modules, 31 slots, 477302 bytes of code, 1018 functions, 291 offers, 100 native, 571 kinds, 8432 granules, 23 globals" \
+    || fail "ide: STOP did not give back all that the program took"
+check "$shots" "assert not differ('31_ide_typed', '36_ide_stopped', $sun)" "ide: STOP did not take the program's window away"
+grep -q "^shell: compile error: desktop is a module the system keeps (unload: no); choose another name" "$log" || fail "ide: the desktop module was not kept"
+grep -q "sun refused by the checker (1 error), first: bad:0: stack underflow" "$log" || fail "ide: the wrong program was not refused by NEos's checker"
+grep -q "^source: loaded sun: .*, in memory: this image writes no card" "$log" || fail "ide: SAVE did not keep the program"
+check "$shots" "code = (20, 80, 220, 460)
+assert differ('38_ide_saved', '39_ide_new', code) and differ('39_ide_new', '41_ide_opened', code)
+assert not differ('32_ide_run', '41_ide_opened', (80, 100, 220, 460))" "ide: the saved program did not open again"
+echo "PASS ide: a typed program runs, is replaced, stopped, refused when it is wrong or there is no room, saved in memory and opened again"
 echo "PASS"

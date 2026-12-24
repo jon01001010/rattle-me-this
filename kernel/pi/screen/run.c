@@ -28,15 +28,16 @@ extern memory_Frame frames[];
 extern uint8_t bytes[FRAMES * 4096ull];
 extern uint32_t globals[];
 
-static uint32_t stack[STACK], locals[LOCALS];
-static machine_Running calls[CALLS];
+/* What is open: load.c hands these to the crate `load` too, when a module comes or goes meanwhile. */
+uint32_t stack[STACK], locals[LOCALS];
+machine_Running calls[CALLS];
+whole_Act acts[ACTS];
+route_Open path[PATH];
+bridge_Piece carried_pieces[ACTS * 4];
+whole_Carried jobs[ACTS];
+uint64_t marks[MODS], acts_n;
+uint32_t depth;
 static steps_Area areas[CALLS * 32];
-static whole_Act acts[ACTS];
-static route_Open path[PATH];
-static bridge_Piece pieces[ACTS * 4];
-static whole_Carried jobs[ACTS];
-static uint64_t used[MODS], acts_n;
-static uint32_t depth;
 static uint8_t stage[16384];
 static route_Allow allowed[1];
 
@@ -102,7 +103,7 @@ static whole_Turn turn(uint64_t* left) {
         REF(route_Allow, allowed, 0), REF(usize, numbers, offers_n), MUT(clamp_Count, counts, mods_n),
         (uint32_t)(milliseconds() / 1000), REF(whole_Bridge, bridges, mods_n), REF(bridge_Kind, kinds, kinds_n), REF(usize, kinds_at, offers_n),
         MUT(usize, pages, mods_n), MUT(core_option_Option_of_usize, maps, maps_n), MUT(memory_Frame, frames, FRAMES),
-        MUT(u8, bytes, sizeof bytes), MUT(usize, used, mods_n), MUT(bridge_Piece, pieces, ACTS * 4), MUT(whole_Carried, jobs, ACTS),
+        MUT(u8, bytes, sizeof bytes), MUT(usize, marks, mods_n), MUT(bridge_Piece, carried_pieces, ACTS * 4), MUT(whole_Carried, jobs, ACTS),
         MUT(u8, stage, sizeof stage), MUT(u32, globals, globals_n), MUT(u32, stack, STACK), MUT(machine_Running, calls, CALLS),
         MUT(u32, locals, LOCALS), MUT(steps_Area, areas, CALLS * 32), MUT(whole_Act, acts, ACTS), (uint8_t*)&acts_n,
         MUT(route_Open, path, PATH), (uint8_t*)&depth, (uint8_t*)left);
@@ -114,7 +115,7 @@ static whole_Turn resume(int returns, uint32_t value) {
         REF(machine_Func, funcs, funcs_n), REF(machine_Host, hosts, hosts_n), REF(u32, host_names, hosts_n), REF(whole_Program, progs, mods_n),
         REF(gate_Place, places, mods_n), REF(gate_Function, functions, offers_n), REF(usize, numbers, offers_n), REF(whole_Bridge, bridges, mods_n),
         REF(usize, pages, mods_n), MUT(core_option_Option_of_usize, maps, maps_n), MUT(memory_Frame, frames, FRAMES), MUT(u8, bytes, sizeof bytes),
-        MUT(usize, used, mods_n), REF(bridge_Piece, pieces, ACTS * 4), REF(whole_Carried, jobs, ACTS), MUT(u8, stage, sizeof stage),
+        MUT(usize, marks, mods_n), REF(bridge_Piece, carried_pieces, ACTS * 4), REF(whole_Carried, jobs, ACTS), MUT(u8, stage, sizeof stage),
         MUT(u32, stack, STACK), REF(machine_Running, calls, CALLS), REF(u32, locals, LOCALS), MUT(whole_Act, acts, ACTS),
         (uint8_t*)&acts_n, REF(route_Open, path, PATH), (uint8_t*)&depth, answer);
 }
@@ -128,7 +129,7 @@ static whole_Called call_in(enum in_name as, uint32_t name, const uint32_t* args
         REF(route_Allow, allowed, 0), REF(usize, numbers, offers_n), MUT(clamp_Count, counts, mods_n),
         (uint32_t)(milliseconds() / 1000), REF(whole_Bridge, bridges, mods_n), REF(usize, pages, mods_n),
         MUT(core_option_Option_of_usize, maps, maps_n), MUT(memory_Frame, frames, FRAMES), MUT(u8, bytes, sizeof bytes),
-        MUT(usize, used, mods_n), REF(bridge_Piece, pieces, ACTS * 4), MUT(whole_Carried, jobs, ACTS), REF(u8, stage, sizeof stage),
+        MUT(usize, marks, mods_n), REF(bridge_Piece, carried_pieces, ACTS * 4), MUT(whole_Carried, jobs, ACTS), REF(u8, stage, sizeof stage),
         MUT(u32, stack, STACK), MUT(machine_Running, calls, CALLS), MUT(u32, locals, LOCALS), MUT(whole_Act, acts, ACTS),
         (uint8_t*)&acts_n, MUT(route_Open, path, PATH), (uint8_t*)&depth, own, name, REF(u32, args, n), REF(bool, is_text, n), total);
 }
@@ -155,7 +156,7 @@ static void abandon(void) {
         if (s) { say(" "); say_bytes((const uint8_t*)s->name, s->name_len); }
     }
     say("\n");
-    whole_give_up(REF(route_Open, path, PATH), (uint8_t*)&depth, (uint8_t*)&acts_n, REF(whole_Bridge, bridges, mods_n), MUT(usize, used, mods_n));
+    whole_give_up(REF(route_Open, path, PATH), (uint8_t*)&depth, (uint8_t*)&acts_n, REF(whole_Bridge, bridges, mods_n), MUT(usize, marks, mods_n));
     given_up = 1;
 }
 
@@ -236,14 +237,14 @@ static struct ran run_first(size_t f, const uint32_t* args, size_t n, const stru
         wake(who);
         if (given_up) { ran.how = RAN_BUDGET; return ran; }
     }
-    for (size_t m = 0; m < mods_n; m++) used[m] = bridges[m].f0;
+    for (size_t m = 0; m < mods_n; m++) marks[m] = bridges[m].f0;
     for (size_t i = 0; i < n; i++) {
         stack[i] = args[i];
         if (!gives || !gives[i].len) continue;
-        uint64_t at = used[who];
+        uint64_t at = marks[who];
         if (gives[i].len > bridges[who].f1 - at || mem_put(who, (uint32_t)at, gives[i].from, gives[i].len) != 0) { ran.how = RAN_FULL; return ran; }
         stack[i] = (uint32_t)at;
-        used[who] = at + gives[i].len;
+        marks[who] = at + gives[i].len;
     }
     whole_Began began = whole_start(REF(machine_Func, funcs, funcs_n), REF(whole_Program, progs, mods_n), REF(u32, stack, STACK),
                                     MUT(machine_Running, calls, CALLS), MUT(u32, locals, LOCALS), MUT(whole_Act, acts, ACTS),
@@ -304,5 +305,13 @@ struct ran run_function(enum in_name as, long f, const uint32_t* args, size_t n,
     inside++;
     struct ran ran = acts_n == 0 ? run_first((size_t)f, args, n, gives) : run_above(as, (size_t)f, args, n, gives);
     inside--;
+    return ran;
+}
+
+struct ran run_unlimited(long f, const uint32_t* args, size_t n, const struct give* gives) {
+    uint64_t left = budget;
+    if (inside > 0) budget = ~0ull / 2;
+    struct ran ran = run_function(AS_KERNEL, f, args, n, gives);
+    if (inside > 0) budget = left;
     return ran;
 }

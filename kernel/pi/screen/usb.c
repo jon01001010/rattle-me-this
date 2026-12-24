@@ -50,6 +50,9 @@ static const footer_Grant* grant_of(size_t who) {
     return &kept;
 }
 
+/* The module is taken out: its area is nobody's, as in NEos. */
+void usb_forget(size_t who) { if (area_owner == (long)who) area_owner = -1; }
+
 static uint64_t hw_refused;
 static void refuse(size_t who, const char* what, uint32_t v) {
     if (hw_refused++ >= 8) return;

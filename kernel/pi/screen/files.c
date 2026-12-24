@@ -67,8 +67,8 @@ int footer_item(const struct module* m, int index, char* key, char* value, size_
 footer_Grant footer_grant(const struct module* m) { return footer_grants(FOOTER(m)); }
 
 /* Where a block is in its module's text, or that it isn't there: blocks_find walks the whole text, and a module that reads a file in
- * small parts asks for the same block thousands of times. A text is a constant of the image, so an answer stays right, and its address
- * tells which text it is about. */
+ * small parts asks for the same block thousands of times. A text never changes while its module is there, so an answer stays right, and
+ * its address tells which text it is about. */
 static struct place { const uint8_t* text; size_t len; char name[24]; core_option_Option_of_usize at; } places[256];
 static core_option_Option_of_usize place_of(const struct module* m, const char* name) {
     size_t n = strlen(name);
@@ -102,4 +102,11 @@ int block_write(const struct module* m, const char* name, const uint8_t* from, s
     }
     if (name[0] != '~') dirty_seq++;
     return 0;
+}
+
+/* The module is taken out: the next one in its slot, or with its text's memory, starts with nothing of it. */
+void files_forget(const struct module* m) {
+    set_counts[WHO(m)] = 0;
+    blocks_forget(MUT(blocks_Block, blocks, BLOCKS), (uint8_t*)&store, WHO(m));
+    for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) if (places[i].text == m->text) places[i].text = NULL;
 }

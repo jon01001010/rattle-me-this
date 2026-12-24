@@ -55,7 +55,8 @@ mkdir -p "$out/built"
 crates=(call="$k/call/src/lib.rt,clamp,gate,machine,registry,route"
     whole="$k/whole/src/lib.rt,bridge,call,clamp,gate,machine,memory,registry,route,steps" built="$k/built/src/lib.rt,machine"
     load="$k/load/src/lib.rt,bridge,built,clamp,gate,machine,memory,registry,route,steps,whole"
-    hardware="$k/hardware/src/lib.rt" footer="$k/footer/src/lib.rt,hardware" blocks="$k/blocks/src/lib.rt,footer,hardware" input="$k/input/src/lib.rt")
+    hardware="$k/hardware/src/lib.rt" footer="$k/footer/src/lib.rt,hardware" blocks="$k/blocks/src/lib.rt,footer,hardware" input="$k/input/src/lib.rt"
+    literal="$k/literal/src/lib.rt" parse="$k/parse/src/lib.rt,literal")
 roots=(whole::start whole::turn whole::resume
     whole::call_in whole::give_up gate::index
     memory::write load::find load::name_of load::begin_names load::begin load::add
@@ -63,7 +64,8 @@ roots=(whole::start whole::turn whole::resume
     hardware::is_given hardware::write hardware::wait hardware::firmware hardware::area_for
     hardware::may_move hardware::take hardware::first
     footer::read footer::header footer::change footer::give_default footer::nth footer::grants
-    blocks::find blocks::size blocks::read blocks::write
+    blocks::find blocks::size blocks::read blocks::write blocks::forget
+    parse::build load::load_new load::take_out
     input::is_full input::put input::take input::step input::follow input::report)
 if [ "$route" = direct ]; then
     python3 "$k/arm64/compile.py" "$out/direct" "${roots[@]}" -- "${crates[@]}"
@@ -81,8 +83,9 @@ common=(-std=gnu11 -O2 -mcpu=cortex-a53 -mstrict-align -mno-outline-atomics -mfi
     -DSCREEN_W="$width" -DSCREEN_H="$height" -DMMU_ON="${MMU:-1}" -I"$arm" -I"$out" -I"$here")
 if [ "$route" = direct ]; then
     common+=(-I"$out/direct")
-    # Rattle keeps the variant of these two enums among a field's unused values, so they have no `tag` for the glue to read.
-    sed 's/\badded\.tag\b/load_Added_tag(\&added)/g' "$here/load.c" > "$out/direct/load.c"
+    # Rattle keeps the variant of these enums among a field's unused values, so they have no `tag` for the glue to read.
+    sed -e 's/\badded\.tag\b/load_Added_tag(\&added)/g' -e 's/\bjoined\.tag\b/load_Joined_tag(\&joined)/g' \
+        -e 's/\bjoined\.u\.v1\.f0\.tag\b/load_Added_tag(\&joined.u.v1.f0)/g' "$here/load.c" > "$out/direct/load.c"
     sed 's/\bbegan\.tag\b/whole_Began_tag(\&began)/g' "$here/run.c" > "$out/direct/run.c"
     glue=$out/direct
     code=("$k/arm64/direct.S" "$out/direct/image.S")
@@ -95,6 +98,6 @@ fi
 "${tool}gcc" "${common[@]}" -w -I"$here/libc" -I"$here/neos" -c "$here/neos/draw_shapes.c" -o "$out/draw_shapes.o"
 "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused-parameter -Wno-type-limits -nostdlib -static -Wl,--build-id=none,--no-warn-rwx-segments \
     -Wl,-T,"$here/../link.ld" "$@" "$here/start.S" "$out/modules.S" "$here/base.c" "$here/mmu.c" "$here/fb.c" "$here/libm.c" "$here/canvas.c" \
-    "$here/files.c" "$glue/load.c" "$glue/run.c" "$here/services.c" "$here/input.c" "$here/usb.c" "$here/loop.c" "$here/main.c" "${code[@]}" "$out/draw_shapes.o" -lgcc \
+    "$here/files.c" "$glue/load.c" "$glue/run.c" "$here/services.c" "$here/source.c" "$here/input.c" "$here/usb.c" "$here/loop.c" "$here/main.c" "${code[@]}" "$out/draw_shapes.o" -lgcc \
     -o "$out/kernel8.elf"
 "${tool}objcopy" -O binary "$out/kernel8.elf" "$out/kernel8.img"

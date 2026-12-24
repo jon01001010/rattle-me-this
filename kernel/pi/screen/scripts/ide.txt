@@ -1,0 +1,34 @@
+# The desktop with NEos's IDE, and NEos's loader module (checker.nb), which the kernel asks about each text before the proven crates build it:
+# see live.txt. NEos's Opcode compiler (genesis_opcode.nb) isn't in this repository, so the texts that the test runs are NB.
+module modules/cas10.nb
+module modules/register.nb
+module modules/button.nb
+module modules/pointer.nb
+module modules/scroller.nb
+module modules/field.nb
+module modules/list.nb
+module modules/progress.nb
+module modules/confirm.nb
+module modules/frame.nb
+module modules/icon.nb
+module modules/wallpaper.nb
+module modules/taskbar.nb
+module modules/winedit.nb
+module modules/desktop.nb
+module modules/clock.nb
+module modules/sysinfo.nb
+module modules/terminal.nb
+module modules/todo.nb
+module modules/launcher.nb
+module modules/openlist.nb
+module modules/folder.nb
+module modules/source.nb
+module modules/screenfit.nb
+module modules/settings.nb
+module modules/notes.nb
+module modules/calc.nb
+module modules/doc.nb
+module modules/checker.nb
+module modules/ide.nb
+init
+loop

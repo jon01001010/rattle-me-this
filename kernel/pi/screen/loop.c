@@ -82,8 +82,16 @@ void cursor_show(void) {
 
 static struct { uint64_t pumps, steps, ms, natives, worst_ms, worst_steps; } all, with_input;
 
-/* One desktop_pump. The milliseconds it asks to wait, or -1 if it did not finish. */
-static int32_t pump(long f) {
+static long pump_function(void) {
+    long f = function_named(name_id((const uint8_t*)"desktop_pump", 12, 0));
+    return f < 0 || functions[f].f0 == 0 || shapes[f].f0 != 0 ? -1 : f;
+}
+
+/* One desktop_pump. The milliseconds it asks to wait, or -1 if it did not finish. The function is looked up each time: the module
+ * may have been replaced. */
+static int32_t pump(void) {
+    long f = pump_function();
+    if (f < 0) { say("loop: no module has desktop_pump now\n"); return -1; }
     uint64_t steps = steps_taken, calls = service_calls, start = milliseconds();
     uint64_t keys = input_keys_taken, events = input_events_taken;
     input_person_clear();
@@ -105,8 +113,7 @@ static int32_t pump(long f) {
 }
 
 void loop_run(uint64_t ms) {
-    long f = function_named(name_id((const uint8_t*)"desktop_pump", 12, 0));
-    if (f < 0 || functions[f].f0 == 0 || shapes[f].f0 != 0) { say("loop: no carried module has desktop_pump\n"); return; }
+    if (pump_function() < 0) { say("loop: no carried module has desktop_pump\n"); return; }
     int sleeps = idle_start();
     say("loop: begins, "); say(sleeps ? "the processor sleeps between events" : "no timer to wake the processor: it waits by the clock");
     if (ms) { say(", for "); say_number(ms); say(" ms"); }
@@ -115,7 +122,7 @@ void loop_run(uint64_t ms) {
     uint64_t begin = milliseconds(), slept = 0;
     int source = pointer_state[4];
     while (!input_quit && (!ms || milliseconds() - begin < ms)) {
-        int32_t wait = pump(f);
+        int32_t wait = pump();
         if (wait < 0) wait = 1000;
         if (wait > MAX_WAIT_MS) wait = MAX_WAIT_MS;
         if (input_sync >= 0) {
@@ -123,7 +130,7 @@ void loop_run(uint64_t ms) {
             int n = input_sync;
             uint64_t steps = steps_taken, start = milliseconds();
             input_sync = -1;
-            wait = pump(f);
+            wait = pump();
             if (wait < 0) wait = 1000;
             say("sync "); say_number((uint64_t)n); say(": the pump after it took "); say_number(steps_taken - steps); say(" steps, ");
             say_number(milliseconds() - start); say(" ms; pointer "); say_number((uint64_t)pointer_state[0]); say(" ");

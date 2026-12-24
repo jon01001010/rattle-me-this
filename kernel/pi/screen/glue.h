@@ -8,7 +8,9 @@
 #include "base.h"
 
 /* How much of everything there is. A module set that needs more is refused at load, with the name of what ran out. */
+#ifndef MODS
 #define MODS 256
+#endif
 #define CODE (16u << 20)          /* bytes of built modules, all together */
 #define FUNCS 65536               /* functions of modules */
 #define HOSTS 32768               /* names that modules ask for, each module's own list */
@@ -79,6 +81,12 @@ extern uint64_t name_first[NAMES + 1], name_next[OFFERS];   /* the functions of 
 extern route_Shape shapes[OFFERS];
 extern uint64_t numbers[OFFERS];
 extern whole_Program progs[MODS];
+/* Modules that come and go while the system runs. */
+int is_loaded(size_t who);
+long load_text(const uint8_t* text, size_t len, const char* name, size_t name_len, const uint8_t* built, size_t built_len);  /* its slot, or -1 */
+extern const char* text_error;                                        /* why load_text refused */
+int unload(size_t who);                                               /* 0: it can't go now */
+void say_pools(void);
 
 /* run.c */
 enum { RAN_DONE, RAN_TRAPPED, RAN_STOPPED, RAN_BUSY, RAN_BAD, RAN_FULL, RAN_BUDGET };
@@ -91,6 +99,8 @@ struct give { const void* from; void* back; size_t len; };
 enum in_name { AS_KERNEL, AS_CALLER };
 /* Runs a function, by its place in the table of functions, to its end. */
 struct ran run_function(enum in_name as, long f, const uint32_t* args, size_t n, const struct give* gives);
+/* The same, with as many steps as it takes: they don't count against the call that is under way. */
+struct ran run_unlimited(long f, const uint32_t* args, size_t n, const struct give* gives);
 /* A module's state in the registry. One that waits is woken by the first call to it: its init runs, and then the call. */
 enum { WAITS = 1, READY = 2 };
 const char* trap_name(int trap);
@@ -122,5 +132,14 @@ long block_read(const struct module* m, const char* name, size_t offset, uint8_t
 int block_write(const struct module* m, const char* name, const uint8_t* from, size_t n);
 int header_get(const struct module* m, const char* key, char* to, size_t max);
 footer_Grant footer_grant(const struct module* m);                                      /* the hardware that its footer gives it */
+void files_forget(const struct module* m);                                              /* the module is taken out */
 extern uint32_t dirty_seq;
+
+/* usb.c */
+void usb_forget(size_t who);                                                            /* the module is taken out */
+
+/* source.c: a program's text is compiled and loaded while the system runs, as in NEos's shell. */
+service_fn source_service(const uint8_t* name, size_t len, int* op);
+void shared_default(const char* key, const char* value);          /* a default that some module was given: a program gets it too */
+void source_forget(const uint8_t* text);                          /* the text's memory is free again */
 #endif
