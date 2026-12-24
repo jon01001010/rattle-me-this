@@ -224,8 +224,8 @@ for ever, where NEos would say "looking". The firmware's power flags (15) are no
 `source.c` follows NEos's `shell_host.c`. RUN, SAVE and STOP in the IDE are `host_run_source`, `host_load_source` and `host_mod_unload`:
 
 1. Text without `// cas9:` or `export func` is Opcode. The module that has `oc_compile` makes NB of it, and the footer is written as
-   NEos writes it. **That module, NEos's `genesis_opcode.nb`, isn't in this repository.** Without it, the IDE shows "this is not NB text,
-   and no module provides oc_compile to compile Opcode". With a copy from NEos beside it, RUN of an Opcode program worked in QEMU.
+   NEos writes it. That module is `genesis_opcode.nb`, which the full image carries. The smaller `ide` image doesn't, and there the IDE shows
+   "this is not NB text, and no module provides oc_compile to compile Opcode".
 2. NEos's `checker.nb` parses and checks the text, and its words are the error messages.
 3. The proven crate `parse` makes the bytes. The serial line says whether the loader module made the same ones.
 4. The old module of that name goes out with `load::take_out`, and the new one comes in with `load::load_new`. Both are proven to keep
@@ -296,11 +296,17 @@ pixel on the screen is one that a module's call drew.
 
 ## All of NEos's modules
 
-`modules/` holds 194 of NEos's modules, unchanged, and `gfx_demo.nb`. `order.py` writes `scripts/full.txt`, which loads them all in
-NEos's own order. 147 wait until they are first called.
+`modules/` holds 251 of NEos's modules, unchanged, and `gfx_demo.nb`: 194 from its `modules/shell`, the 29 example programs of the
+IDE, and the 28 of `modules/genesis`, the Opcode compiler among them. `order.py` writes `scripts/full.txt`, which loads them all in
+NEos's own order. 202 wait until they are first called.
 
     SCREEN_W=1024 SCREEN_H=600 ./build.sh OUT scripts/full.txt
     ./drive.py OUT/kernel8.img scripts/full.steps --usb --size 1024x600 --shots OUT/shots --log OUT/log
+
+Tried in QEMU: every one of the 194 opened its window, and all 29 examples ran. An Opcode program was typed, run and stopped in the
+IDE. Not every function of every module was called.
+
+![the example programs](shots/42_examples.png)
 
 Not here: `cyw43455_fw.nb`. It holds the Wi-Fi chip's firmware under Cypress's licence and board settings under the GPL-2.0, so
 Wi-Fi can't start from this folder alone. Modules that were made from other people's C carry its sources and notices in their

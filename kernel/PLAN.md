@@ -221,8 +221,8 @@ other way around it, which is a module that writes where it shouldn't.
 proved for every module.
 
 **The IDE's RUN, STOP and SAVE work in QEMU** (`pi/screen/`). Proven: making the bytes, and putting a module into and taking it out of
-the running tables. Tested only: the C between these and the modules. Open: SAVE to a card, and NEos's Opcode compiler, which this
-repository doesn't carry.
+the running tables. Tested only: the C between these and the modules. NEos's Opcode
+compiler, a module, makes the NB of an Opcode program on it. Open: SAVE to a card.
 
 ## Step 8. Boot on the Pi 3B+
 
