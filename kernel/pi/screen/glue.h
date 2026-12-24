@@ -9,7 +9,7 @@
 
 /* How much of everything there is. A module set that needs more is refused at load, with the name of what ran out. */
 #ifndef MODS
-#define MODS 256
+#define MODS 320
 #endif
 #define CODE (16u << 20)          /* bytes of built modules, all together */
 #define FUNCS 65536               /* functions of modules */
