@@ -7,6 +7,7 @@
 //! - `write` makes the block hold exactly the bytes that were given. Every other block, of this module or another, holds what it held
 //!   (`Elsewhere`). If there is no room, nothing changes.
 //! - No two written blocks share memory (`Sound`).
+//! - After `forget`, nothing that a module wrote is left, and every other module's blocks hold what they held.
 //!
 //! The caller's part, which nothing here checks: `text` is the text of module `who`, `place` is what `find` gave for that text and that
 //! name (it stays right for as long as the text is the same, whatever is written), and the table, the memory and the `Store` are given
@@ -380,4 +381,67 @@ fn place(blocks: &mut [Block], store: &mut Store, memory: &mut [u8], who: usize,
     ensures sound { specs.Sound blocks.new store.new (length memory.new) }
 {
     put(blocks, store, memory, who, name, from, s);
+}
+
+/// The owner of an entry that is no module's any more.
+pub const NOBODY: usize = 18446744073709551615;
+
+/// The entries of module `who` are nobody's.
+#[total]
+fn disown(blocks: &mut [Block], n: usize, who: usize)
+    requires { n ≤ length blocks.old }
+    ensures { specs.Disowned blocks.old blocks.new n who }
+{
+    let mut i = 0usize;
+    while i < n {
+        if blocks[i].owner == who {
+            blocks[i].owner = NOBODY;
+        }
+        i += 1;
+    }
+}
+
+/// How far the memory of the first `n` blocks reaches.
+#[total]
+fn reach(blocks: &[Block], n: usize, most: usize) -> usize
+    requires { n ≤ length blocks.now }
+    requires below { (i : ℕ) (b : types.Block) → i < n → get_elem? blocks.now i ≡ Some b → b.at + b.room ≤ most }
+    ensures { result ≤ most }
+    ensures all { (i : ℕ) (b : types.Block) → i < n → get_elem? blocks.now i ≡ Some b → b.at + b.room ≤ result }
+{
+    let mut to = 0usize;
+    let mut i = 0usize;
+    while i < n {
+        let end = blocks[i].at + blocks[i].room;
+        if end > to {
+            to = end;
+        }
+        i += 1;
+    }
+    to
+}
+
+/// Module `who` is gone: what it wrote is forgotten. The memory behind the last block that is left can be given out again. What lay
+/// between the blocks of others stays unused until those after it are gone too.
+#[total]
+pub fn forget(blocks: &mut [Block], store: &mut Store, who: usize)
+    requires sound { (size : ℕ) × specs.Sound blocks.old store.old size }
+    requires module { who ≢ specs.nobody }
+    ensures none { (name : List ℕ) → specs.Missing blocks.new store.new.blocks who name }
+    ensures others {
+        (text memory : List ℕ) (w : ℕ) (k : List ℕ) → w ≢ who → w ≢ specs.nobody →
+            ((bytes : List ℕ) → specs.Holds text blocks.old store.old.blocks memory w k bytes
+                ↔ specs.Holds text blocks.new store.new.blocks memory w k bytes)
+            × (specs.HoldsNone text blocks.old store.old.blocks w k ↔ specs.HoldsNone text blocks.new store.new.blocks w k)
+    }
+    ensures sound { (size : ℕ) → specs.Sound blocks.old store.old size → specs.Sound blocks.new store.new size }
+    ensures fewer { (store.new.blocks ≤ store.old.blocks) × (store.new.used ≤ store.old.used) }
+{
+    disown(blocks, store.blocks, who);
+    let mut n = store.blocks;
+    while n > 0 && blocks[n - 1].owner == NOBODY {
+        n -= 1;
+    }
+    store.used = reach(blocks, n, store.used);
+    store.blocks = n;
 }

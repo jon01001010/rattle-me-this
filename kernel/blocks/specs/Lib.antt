@@ -107,3 +107,14 @@ Fits blocks store size who name need s = (need ≤ s.room) × (s.at + s.room ≤
 abbrev pub NoRoom : List Block → Store → ℕ → ℕ → List ℕ → ℕ → Type 0
 NoRoom blocks store size who name need =
     (Missing blocks store.blocks who name × (length blocks ≤ store.blocks)) ⊎ (size < store.used + need + 1024)
+
+-- A MODULE THAT IS GONE
+
+abbrev pub nobody : ℕ
+nobody = 18446744073709551615
+
+-- Of the first `n` entries, those of module `who` are nobody's now. Everything else is as it was.
+abbrev pub Disowned : List Block → List Block → ℕ → ℕ → Type 0
+Disowned blocks blocks' n who = (length blocks' ≡ length blocks)
+    × ((i : ℕ) (b' : Block) → get_elem? blocks' i ≡ Some b' → (b : Block) × (get_elem? blocks i ≡ Some b)
+        × (((b.owner ≢ who) × (b' ≡ b)) ⊎ ((b.owner ≡ who) × (b' ≡ record b { owner = nobody })) ⊎ ((n ≤ i) × (b' ≡ b))))

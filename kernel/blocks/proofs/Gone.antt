@@ -1,0 +1,107 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Gone ⦃this_target : ThisTarget⦄ where
+
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next, written_next
+from native.List use
+    drop-drop, drop-set_of_lt, drop_of_length-le, length-drop, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, length-set, lengths, replicate, set, drop-take, take-take, length-append, length-drop, length-take, length-take_of_le, take-append, take-append_of_le, drop-append, drop-append_of_le, take-length, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.footer.specs use part
+from Rattle.blocks.specs use Apart, Disowned, Holds, HoldsNone, Missing, Named, Sound, nobody
+from Rattle.blocks.types use Block, Store
+from Rattle.blocks.crate.proofs.Written use Seen, holds, missing
+
+-- WHAT IS LEFT WHEN A MODULE'S BLOCKS ARE FORGOTTEN: `n` entries were in use, and `n'` are. Those between are nobody's.
+
+abbrev pub Tail : List Block → ℕ → ℕ → Type 0
+Tail blocks' n' n = (j : ℕ) (c : Block) → n' ≤ j → j < n → get_elem? blocks' j ≡ Some c → c.owner ≡ nobody
+
+pub to : (blocks blocks' : List Block) (n n' who w : ℕ) (k : List ℕ) → Disowned blocks blocks' n who → n ≤ length blocks → Tail blocks' n' n → w ≢ who → w ≢ nobody →
+    (j : ℕ) (c : Block) → Seen blocks n w k j c → Seen blocks' n' w k j c
+to blocks blocks' n n' who w k did room tail other someone j c seen =
+    let there : j < length blocks' = omega only (seen.0, room, did.0) in
+    let x = has_some blocks' j there in
+    let was = did.1 j x.0 x.1 in
+    let one : was.0 ≡ c = grind only (was.1, seen.1) in
+    let same : x.0 ≡ c = elim was.2
+          [ inl a ↦ a.1 ∙ one
+          | inr more ↦ elim more
+              [ inl a ↦ absurd (other (sym seen.2.0 ∙ ap (λ b. b.owner) (sym one) ∙ a.0))
+              | inr a ↦ a.1 ∙ one ] ] in
+    let at_j : get_elem? blocks' j ≡ Some c = x.1 ∙ ap (λ b. Some b) same in
+    let cases : (j < n') ⊎ (n' ≤ j) = omega in
+    elim cases
+      [ inl low ↦ (low, at_j, seen.2)
+      | inr high ↦ absurd (someone (sym seen.2.0 ∙ tail j c high seen.0 at_j)) ]
+
+pub back : (blocks blocks' : List Block) (n n' who w : ℕ) (k : List ℕ) → Disowned blocks blocks' n who → n' ≤ n → w ≢ nobody →
+    (j : ℕ) (c : Block) → Seen blocks' n' w k j c → Seen blocks n w k j c
+back blocks blocks' n n' who w k did fewer someone j c seen =
+    let was = did.1 j c seen.1 in
+    let same : c ≡ was.0 = elim was.2
+          [ inl a ↦ a.1
+          | inr more ↦ elim more
+              [ inl a ↦ absurd (someone (sym seen.2.0 ∙ ap (λ b. b.owner) a.1))
+              | inr a ↦ a.1 ] ] in
+    (omega only (seen.0, fewer), was.1 ∙ ap (λ b. Some b) (sym same), seen.2)
+
+pub others : (blocks blocks' : List Block) (n n' who : ℕ) → Disowned blocks blocks' n who → n ≤ length blocks → n' ≤ n → Tail blocks' n' n →
+    (text memory : List ℕ) (w : ℕ) (k : List ℕ) → w ≢ who → w ≢ nobody →
+    ((bytes : List ℕ) → Holds text blocks n memory w k bytes ↔ Holds text blocks' n' memory w k bytes)
+    × (HoldsNone text blocks n w k ↔ HoldsNone text blocks' n' w k)
+others blocks blocks' n n' who did room fewer tail text memory w k other someone =
+    let f = to blocks blocks' n n' who w k did room tail other someone in
+    let g = back blocks blocks' n n' who w k did fewer someone in
+    (λ bytes. (holds text blocks n memory w k blocks' n' memory f g (λ j c seen. refl) bytes,
+               holds text blocks' n' memory w k blocks n memory g f (λ j c seen. refl) bytes),
+     (λ none. (missing blocks n w k blocks' n' g none.0, none.1),
+      λ none. (missing blocks' n' w k blocks n f none.0, none.1)))
+
+-- One more entry of module `who` is nobody's.
+pub one_more : (blocks now : List Block) (i who : ℕ) (b : Block) → Disowned blocks now i who → get_elem? now i ≡ Some b → b.owner ≡ who →
+    Disowned blocks (set now i (record b { owner = nobody })) (i + 1) who
+one_more blocks now i who b did at_i mine =
+    (length-set now i (record b { owner = nobody }) ∙ did.0,
+     λ j c at_j.
+        elim (at_set now i j (record b { owner = nobody }) at_j)
+          [ inl here ↦
+              let was = did.1 j b (ap (λ k. get_elem? now k) here.0 ∙ at_i) in
+              let same : b ≡ was.0 → c ≡ record was.0 { owner = nobody } =
+                    λ is. here.1 ∙ ap (λ x. record x { owner = nobody }) is in
+              let owned : b ≡ was.0 → was.0.owner ≡ who = λ is. ap (λ x. x.owner) (sym is) ∙ mine in
+              (was.0, was.1, inr (inl (elim was.2
+                [ inl a ↦ (owned a.1, same a.1)
+                | inr more ↦ elim more
+                    [ inl a ↦ (a.0, here.1 ∙ ap (λ x. record x { owner = nobody }) a.1) | inr a ↦ (owned a.1, same a.1) ] ])))
+          | inr old ↦
+              let was = did.1 j c old.1 in
+              (was.0, was.1, elim was.2
+                [ inl a ↦ inl a
+                | inr more ↦ elim more [ inl a ↦ inr (inl a) | inr a ↦ inr (inr (omega only (a.0, old.0), a.1)) ] ]) ])
+
+pub none_more : (blocks now : List Block) (i who : ℕ) (b : Block) → Disowned blocks now i who → get_elem? now i ≡ Some b → b.owner ≢ who →
+    Disowned blocks now (i + 1) who
+none_more blocks now i who b did at_i other =
+    (did.0,
+     λ j c at_j.
+        let was = did.1 j c at_j in
+        (was.0, was.1, elim was.2
+          [ inl a ↦ inl a
+          | inr more ↦ elim more
+              [ inl a ↦ inr (inl a)
+              | inr a ↦
+                  let cases : (i ≡ j) ⊎ (i + 1 ≤ j) = omega only (a.0) in
+                  elim cases
+                    [ inl here ↦
+                        let one : b ≡ c = grind only (here, at_i, at_j) in
+                        inl (λ is. other (ap (λ x. x.owner) (one ∙ a.1) ∙ is), a.1)
+                    | inr far ↦ inr (inr (far, a.1)) ] ] ]))

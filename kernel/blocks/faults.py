@@ -54,6 +54,15 @@ FAULTS = [
     ("a name may be longer than its room", CODE, "name.is_empty() || name.len() >= NAME", "name.is_empty()"),
     ("the size doesn't ask that the place is the block's", CODE, "    requires found { (start : ℕ) → place ≡ Some start → specs.Marked text.now name.now start × (start ≤ length text.now + 1) }\n    requires none { place ≡ None → specs.Unmarked text.now name.now }\n    ensures some {\n        (n : ℕ) → result ≡ Some n → (bytes : List ℕ) × specs.Holds text.now blocks.now store.now.blocks memory.now who name.now bytes\n            × (n ≡", "    ensures some {\n        (n : ℕ) → result ≡ Some n → (bytes : List ℕ) × specs.Holds text.now blocks.now store.now.blocks memory.now who name.now bytes\n            × (n ≡"),
     ("a part is read from the line behind the place", CODE, "Some(start) => Some(read_in(text, start, offset, out)),", "Some(start) => Some(read_in(text, until(text, 10, start), offset, out)),"),
+    # A module that is gone.
+    ("the blocks of a module that is gone stay", CODE, "            blocks[i].owner = NOBODY;\n", ""),
+    ("everybody's blocks are forgotten", CODE, "        if blocks[i].owner == who {\n            blocks[i].owner = NOBODY;\n        }\n", "        blocks[i].owner = NOBODY;\n"),
+    ("the blocks of the next module are forgotten too", CODE, "        if blocks[i].owner == who {\n", "        if blocks[i].owner == who || blocks[i].owner == who + 1 {\n"),
+    ("the last block is always given up", CODE, "    while n > 0 && blocks[n - 1].owner == NOBODY {\n        n -= 1;\n    }\n", "    if n > 0 {\n        n -= 1;\n    }\n"),
+    ("the last entry is taken for the count", CODE, "    while n > 0 && blocks[n - 1].owner == NOBODY {", "    while n > 0 && blocks[0].owner == NOBODY {"),
+    ("all memory is given out again", CODE, "    store.used = reach(blocks, n, store.used);\n", "    store.used = 0;\n"),
+    ("the memory reaches to where the last block begins", CODE, "        let end = blocks[i].at + blocks[i].room;", "        let end = blocks[i].at;"),
+    ("only the bytes in use count, not their room", CODE, "        let end = blocks[i].at + blocks[i].room;", "        let end = blocks[i].at + blocks[i].len;"),
     # What is claimed.
     ("the claim: blocks share no memory, and none touches another", SPECS, "Apart at room c = (c.at + c.room ≤ at)", "Apart at room c = (c.at + c.room < at)"),
     ("the claim: writing changes nothing at all", SPECS, "(w ≢ who) ⊎ (k ≢ name) →\n    ((bytes", "(w ≢ who) ⊎ (w ≡ who) →\n    ((bytes"),

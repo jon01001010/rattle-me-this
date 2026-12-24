@@ -77,7 +77,7 @@ entered blocks n w k blocks' n' to from i b is =
         let back = from j c (omega only (below, there.0), at_j, named) in
         is.3 j c below back.1 back.2)
 
-missing : (blocks : List Block) (n w : ℕ) (k : List ℕ) (blocks' : List Block) (n' : ℕ) →
+pub missing : (blocks : List Block) (n w : ℕ) (k : List ℕ) (blocks' : List Block) (n' : ℕ) →
     ((j : ℕ) (c : Block) → Seen blocks' n' w k j c → Seen blocks n w k j c) → Missing blocks n w k → Missing blocks' n' w k
 missing blocks n w k blocks' n' from none j c below at_j named =
     let back = from j c (below, at_j, named) in
@@ -120,7 +120,7 @@ seen_from blocks store memory blocks' store' memory' who name from s b fits did 
                 [ inl over ↦ omega only (over.1, seen.0, did.5) | inr new ↦ omega only (new.1, new.2, seen.0, did.5, old.0) ] in
           (few, old.1, seen.2) ]
 
-holds : (text : List ℕ) (blocks : List Block) (n : ℕ) (memory : List ℕ) (w : ℕ) (k : List ℕ) (blocks' : List Block) (n' : ℕ) (memory' : List ℕ) →
+pub holds : (text : List ℕ) (blocks : List Block) (n : ℕ) (memory : List ℕ) (w : ℕ) (k : List ℕ) (blocks' : List Block) (n' : ℕ) (memory' : List ℕ) →
     ((j : ℕ) (c : Block) → Seen blocks n w k j c → Seen blocks' n' w k j c) → ((j : ℕ) (c : Block) → Seen blocks' n' w k j c → Seen blocks n w k j c) →
     ((j : ℕ) (c : Block) → Seen blocks n w k j c → part memory' c.at (c.at + c.len) ≡ part memory c.at (c.at + c.len)) →
     (bytes : List ℕ) → Holds text blocks n memory w k bytes → Holds text blocks' n' memory' w k bytes

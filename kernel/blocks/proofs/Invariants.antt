@@ -6,9 +6,9 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, length, min, take, true, false, ℕ, ⊤, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_or, set
 from Rattle.footer.specs use line
-from Rattle.blocks.specs use Marks, Named, body, rows
+from Rattle.blocks.specs use Disowned, nobody, Marks, Named, body, rows
 from Rattle.blocks.types use Block, Store
-from Rattle.blocks.crate.given use append-given, find-given, mine-given, read_in-given, size_in-given
+from Rattle.blocks.crate.given use append-given, disown-given, find-given, forget-given, reach-given, mine-given, read_in-given, size_in-given
 
 abbrev pub find {𝓁} : find-given {𝓁, _}
 find = record {
@@ -45,4 +45,24 @@ abbrev pub mine {𝓁} : mine-given {𝓁, _}
 mine = record {
   loop-i = λ now. (j : ℕ) (c : Block) → j < now.i → get_elem? now.blocks.now j ≡ Some c → ¬ Named c now.who now.name.now;
   loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub disown {𝓁} : disown-given {𝓁, _}
+disown = record {
+  loop-i = λ now. (now.i ≤ now.n) × Disowned now.args.blocks.old now.blocks.old now.i now.who;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub reach {𝓁} : reach-given {𝓁, _}
+reach = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.to ≤ now.most)
+      × ((j : ℕ) (b : Block) → j < now.i → get_elem? now.blocks.now j ≡ Some b → b.at + b.room ≤ now.to);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub forget {𝓁} : forget-given {𝓁, _}
+forget = record {
+  loop-n = λ now. (now.n ≤ now.args.store.old.blocks)
+      × ((j : ℕ) (b : Block) → now.n ≤ j → j < now.args.store.old.blocks → get_elem? now.blocks.old j ≡ Some b → b.owner ≡ nobody);
+  loop-n-measure = λ now. now.n;
 }

@@ -17,12 +17,15 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.footer.specs use line, line_end, part, trimmed
 from Rattle.blocks.specs use Marks, Marked, Unmarked, after, body, is_row, marker, row_end, row_start, rows
 
+from Rattle.blocks.crate.proofs.Gone use none_more, one_more as one_gone, others
 from Rattle.blocks.crate.proofs.Texts use copied, cut, ended, filled, no_row, one_more, one_row, row_length, skipped, uncut
 from Rattle.blocks.crate.proofs.Written use elsewhere, elsewhere_same, sound_after, written
+pub mod Gone
 pub mod Texts
 pub mod Written
 
 from Rattle.blocks.crate.needs use
+    disown-loop-i-preserved-goal, forget-returns-clause-others-goal,
     find-lines-preserved-goal, find-returns-clause-none-goal, append-loop-i-init-goal, append-loop-i-preserved-goal,
     append-returns-then-n-len-clause-bytes-goal, append-returns-clause-bytes-goal, append-returns-clause-all-goal, size-returns-in-Some-clause-some-goal, read-returns-in-Some-clause-some-goal,
     place-returns-clause-done-goal, place-returns-clause-elsewhere-goal, place-returns-clause-sound-goal, entry-returns-goal, append-returns-clause-fits-goal,
@@ -253,3 +256,22 @@ place-returns-clause-sound known =
         known.args.who known.args.name.now known.args.from.now known.args.s e.0 known.requires.sound known.requires.fits
         (e.1, e.2, e.3, e.4, e.5, known.put.ensures.store.0, known.put.ensures.store.1, known.put.ensures.bytes, known.put.ensures.rest)
         known.borrow-put-3.length)
+
+pub disown-loop-i-preserved {𝓁} : disown-loop-i-preserved-goal {𝓁}
+disown-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let next = known.i.is in
+    let b = known.element-blocks.value in
+    (omega only (known.loop-i-test.is, next),
+     elim known.if-owner-who.branch
+       [ inl way ↦ rw (way.blocks-is, next)
+           (one_gone known.args.blocks.old known.loop-i.blocks known.loop-i.i known.args.who b inv.1 known.element-blocks.is way.if-owner-who.is)
+       | inr way ↦ rw (way.blocks-is, next)
+           (none_more known.args.blocks.old known.loop-i.blocks known.loop-i.i known.args.who b inv.1 known.element-blocks.is way.if-owner-who.is) ])
+
+pub forget-returns-clause-others {𝓁} : forget-returns-clause-others-goal {𝓁}
+forget-returns-clause-others known text memory w k other someone =
+    let inv = known.loop-n.invariant in
+    rw (known.end-store, known.end-blocks)
+      (others known.args.blocks.old known.borrow-disown.new known.args.store.old.blocks known.loop-n.n known.args.who known.disown.ensures.value
+         known.requires.sound.1.0 inv.0 inv.1 text memory w k other someone)
