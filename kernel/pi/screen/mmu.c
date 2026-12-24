@@ -5,7 +5,7 @@
  *   0x40000000-0x7FFFFFFF  the timers and interrupts of the cores, device memory
  * mmu_uncache() turns a range (the framebuffer, which the screen's hardware reads behind our back) into uncached memory, and
  * cache_flush() writes a range out before the firmware or a controller reads it, and drops it before they have written it.
- * build.sh leaves this out with MMU=0. Nothing here is proven, and it has only run in QEMU, which has no caches to get wrong. */
+ * build.sh leaves this out with MMU=0. Nothing here is proven. QEMU has no caches to get wrong; a real Pi 3B+ has started with it. */
 #include <stddef.h>
 #include <stdint.h>
 #include "base.h"

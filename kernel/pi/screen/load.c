@@ -168,7 +168,7 @@ static const uint8_t* line_value(const uint8_t* text, size_t len, const char* ke
 }
 
 /* A module's text, and where its footer begins. */
-static void set_text(struct module* m, const uint8_t* text, size_t len) {
+void set_text(struct module* m, const uint8_t* text, size_t len) {
     memset(m, 0, sizeof *m);
     m->text = text;
     m->text_len = m->footer = len;
@@ -228,6 +228,15 @@ static void load_one(const struct carried* c) {
         refuse("too many functions or names", NULL, 0);
     sync();
     say_notes();
+}
+
+/* Loads a module from its text alone, as a file of the card has it: `parse` makes its bytes here. The text stays where it is. */
+void load_file(const char* path, const uint8_t* text, size_t len) {
+    const uint8_t* built;
+    long n = parse_text(path, (const char*)text, len, &built);
+    struct carried c = {path, text, text + len, built, built + (n < 0 ? 0 : n)};
+    if (n < 0) leave_out(&c, &mods[0], "it could not be parsed");
+    else load_one(&c);
 }
 
 /* Puts a module's pieces of data into its memory. */
@@ -303,6 +312,7 @@ void load_all(void) {
     if (begun.tag != 1) refuse("the tables do not fit each other", NULL, 0);
     used = begun.u.v1.f0;
     sync();
+    if (carried_count == 0) card_load();       /* the kernel's own way. Only the images of test.sh carry modules */
     for (uint64_t i = 0; i < carried_count; i++) {
         load_one(&carried[i]);
         boot_step("loading", mods[mods_n - 1].name, mods[mods_n - 1].name_len, i + 1, carried_count);

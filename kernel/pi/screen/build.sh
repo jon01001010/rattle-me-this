@@ -2,6 +2,7 @@
 # Builds FOLDER/kernel8.img from the proven crates, the glue in this folder, and the modules that SCRIPT names:
 #     build.sh FOLDER [SCRIPT] [COMPILER OPTION]...
 # SCRIPT is scripts/NAME.txt (default: scripts/desktop.txt). Each `module PATH` line of it names a .nb file in this folder. The file's
+# (Only the tests do that. The kernel is scripts/card.txt, which names none: it reads the modules from the SD card.) The file's
 # text goes into the image as it is, and beside it the NBW1 bytes that NEos's own parser and bytecode maker (tool/) make of it here.
 # With ROUTE=direct, the crates go to ARM64 without C, by ../../arm64. Its README.md says what differs.
 set -euo pipefail
@@ -90,14 +91,29 @@ if [ "$route" = direct ]; then
     glue=$out/direct
     code=("$k/arm64/direct.S" "$out/direct/image.S")
 else
-    "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused -Wno-unused-parameter -Wno-type-limits -Werror=conversion -Werror=sign-conversion \
-        -Werror=int-conversion -Werror=incompatible-pointer-types -c "$out/kernel.c" -o "$out/kernel.o"
+    strict=(-Wall -Wextra -Wno-unused -Wno-unused-parameter -Wno-type-limits -Werror=conversion -Werror=sign-conversion
+        -Werror=int-conversion -Werror=incompatible-pointer-types)
+    # The time of a module's step is made here. The translated C is full of copies of what doesn't change: clang takes them out, gcc
+    # leaves most of them in, and its interpreter needs about twice as many instructions a step. gcc still checks the types.
+    if command -v clang > /dev/null; then
+        "${tool}gcc" "${common[@]}" "${strict[@]}" -fsyntax-only "$out/kernel.c"
+        # (The processor's fault 843419 is mended by the linker, for every object: see the last gcc below.)
+        clang --target=aarch64-linux-gnu "${common[@]/-mfix-cortex-a53-843419/-O3}" -w -c "$out/kernel.c" -o "$out/kernel.o"
+    else
+        echo "build.sh: no clang: modules will run at about half the speed, and USB on a real Pi may be too slow" >&2
+        "${tool}gcc" "${common[@]}" "${strict[@]}" -O3 -c "$out/kernel.c" -o "$out/kernel.o"
+    fi
     code=("$out/kernel.o")
     glue=$here
 fi
 "${tool}gcc" "${common[@]}" -w -I"$here/libc" -I"$here/neos" -c "$here/neos/draw_shapes.c" -o "$out/draw_shapes.o"
+neos=()
+for f in pi_sdhost pi_emmc pi_block fat_boot; do
+    "${tool}gcc" "${common[@]}" -w -I"$here/libc" -I"$here/neos" -c "$here/neos/$f.c" -o "$out/$f.o"
+    neos+=("$out/$f.o")
+done
 "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused-parameter -Wno-type-limits -nostdlib -static -Wl,--build-id=none,--no-warn-rwx-segments \
     -Wl,-T,"$here/../link.ld" "$@" "$here/start.S" "$out/modules.S" "$here/base.c" "$here/boot.c" "$here/mmu.c" "$here/fb.c" "$here/libm.c" "$here/canvas.c" \
-    "$here/files.c" "$glue/load.c" "$glue/run.c" "$here/services.c" "$here/source.c" "$here/input.c" "$here/usb.c" "$here/loop.c" "$here/main.c" "${code[@]}" "$out/draw_shapes.o" -lgcc \
+    "$here/files.c" "$here/card.c" "$glue/load.c" "$glue/run.c" "$here/services.c" "$here/source.c" "$here/input.c" "$here/usb.c" "$here/loop.c" "$here/main.c" "${code[@]}" "$out/draw_shapes.o" "${neos[@]}" -lgcc \
     -o "$out/kernel8.elf"
 "${tool}objcopy" -O binary "$out/kernel8.elf" "$out/kernel8.img"

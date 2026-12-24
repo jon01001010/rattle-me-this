@@ -200,6 +200,8 @@ pub fn step(
             if let Some(trap) = load(width, offset, me, *pages, map, frames, bytes, stack, *sp, here.base) {
                 return Next::Stop(trap);
             }
+            here.at += size;
+            return Next::Go;
         }
         Op::Store(width) => {
             let offset = here.offset;
@@ -207,12 +209,20 @@ pub fn step(
             if let Some(trap) = store(width, offset, me, *pages, map, frames, bytes, stack, sp, here.base) {
                 return Next::Stop(trap);
             }
+            here.at += size;
+            return Next::Go;
         }
-        Op::Offset => here.offset = arg,
+        Op::Offset => {
+            here.offset = arg;
+            here.at += size;
+            return Next::Go;
+        }
         Op::Float(word) => {
             if let Some(trap) = reals(word, stack, sp, here.base) {
                 return Next::Stop(trap);
             }
+            here.at += size;
+            return Next::Go;
         }
         Op::MemGrow => {
             let more = match pop(stack, sp, here.base) {
@@ -224,6 +234,8 @@ pub fn step(
             if !push(stack, sp, answer) {
                 return Next::Stop(Trap::Overflow);
             }
+            here.at += size;
+            return Next::Go;
         }
         Op::Call => {
             here.at += size;
@@ -248,10 +260,14 @@ pub fn step(
                 None => return Next::Stop(Trap::Underflow),
             }
         }
-        _ => {
+        Op::Else | Op::End | Op::Block | Op::Loop | Op::Jump | Op::Return => {}
+        Op::Nop | Op::Push | Op::Get | Op::Set | Op::Tee | Op::Drop | Op::Dup | Op::GlobalGet | Op::GlobalSet | Op::Work(_) | Op::EqZ
+        | Op::Select | Op::MemSize => {
             if let Some(trap) = values(op, arg, *pages, here.base, stack, sp, locals, globals) {
                 return Next::Stop(trap);
             }
+            here.at += size;
+            return Next::Go;
         }
     }
     match turn(op, arg, here.at as u32, ends[at], elses[at], taken, areas, &mut here.areas) {
@@ -266,6 +282,47 @@ pub fn step(
         Turn::Finish => Next::Leave,
         Turn::Stop(trap) => Next::Stop(trap),
     }
+}
+
+/// Goes on with one function, step after step, for as long as it stays in it. What it gives is what `run` has to do next. `Go`: the
+/// steps are used up.
+///
+/// This is where the time goes, so what stays the same from step to step is not looked up again: the function, its locals and its
+/// blocks.
+#[total]
+pub fn stay(
+    code: &[u8], ends: &[u32], elses: &[u32], hosts: &[Host], func: Func, here: &mut Running, me: usize, pages: &mut usize,
+    map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], stack: &mut [u32], sp: &mut usize, locals: &mut [u32],
+    globals: &mut [u32], areas: &mut [Area], left: &mut usize,
+) -> Next
+    requires place {
+        (func.start + func.len ≤ length code.now) × (length code.now ≤ length ends.now) × (length code.now ≤ length elses.now)
+            × (length code.now < 4294967295)
+    }
+    requires room { (sp.old ≤ length stack.old) × (length areas.old ≡ 32) × (here.old.areas ≤ 32) }
+    requires sound { Sound me pages.old map.old frames.old bytes.old }
+    ensures sound { Sound me pages.new map.new frames.new bytes.new }
+    ensures apart { Apart me frames.old bytes.old frames.new bytes.new }
+    ensures bounds { (sp.new ≤ length stack.new) × (here.new.areas ≤ 32) }
+    ensures same { (here.new.func ≡ here.old.func) × (here.new.first ≡ here.old.first) × (here.new.base ≡ here.old.base) }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length locals.new ≡ length locals.old) × (length globals.new ≡ length globals.old)
+            × (length areas.new ≡ length areas.old) × (length map.new ≡ length map.old) × (length frames.new ≡ length frames.old)
+    }
+    ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
+    ensures steps { (left.new ≤ left.old) × ((f : ℕ) → result ≡ types.Next.Enter f → left.new < left.old) }
+{
+    while here.at < func.len {
+        if *left == 0 {
+            return Next::Go;
+        }
+        *left -= 1;
+        match step(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+            Next::Go => {}
+            next => return next,
+        }
+    }
+    Next::Leave
 }
 
 /// Goes on with the module, for at most `left` steps.
@@ -305,20 +362,14 @@ pub fn run(
     while *depth > 0 {
         let mut now = calls[*depth - 1];
         let func = funcs[now.func];
-        let next = if now.at >= func.len { Next::Leave } else {
-            if *left == 0 {
-                return Exit::Paused;
-            }
-            *left -= 1;
-            let own = func.params + func.locals;
-            let mine = now.first;
-            let first = (*depth - 1) * NEST;
-            step(code, ends, elses, hosts, func, &mut now, me, pages, map, frames, bytes, stack, sp,
-                &mut locals[mine..mine + own], globals, &mut areas[first..first + NEST])
-        };
+        let own = func.params + func.locals;
+        let mine = now.first;
+        let first = (*depth - 1) * NEST;
+        let next = stay(code, ends, elses, hosts, func, &mut now, me, pages, map, frames, bytes, stack, sp,
+            &mut locals[mine..mine + own], globals, &mut areas[first..first + NEST], left);
         calls[*depth - 1] = now;
         match next {
-            Next::Go => {}
+            Next::Go => return Exit::Paused,
             Next::Enter(which) => {
                 if let Some(trap) = enter(which, funcs, calls, depth, stack, sp, locals) {
                     return Exit::Stopped(trap);

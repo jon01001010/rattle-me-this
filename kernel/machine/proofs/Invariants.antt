@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, Some, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≤◌
 from native.List use get_elem?
-from Rattle.machine.crate.given use enter-given, link-given, run-given
+from Rattle.machine.crate.given use enter-given, link-given, run-given, stay-given
 from Rattle.machine.specs use AllFit
 from Rattle.memory.specs use Apart, Sound
 
@@ -33,4 +33,17 @@ run = record {
     × (0 < now.depth.old → 0 < now.args.depth.old)
     × ((r q : _) → 0 < now.depth.old → get_elem? now.args.calls.old 0 ≡ Some r → get_elem? now.calls.old 0 ≡ Some q → q.func ≡ r.func);
   loop-depth-measure = λ now. now.left * 2 + now.depth;
+}
+
+abbrev pub stay {𝓁} : stay-given {𝓁, _}
+stay = record {
+  loop-here = λ now. Sound now.me now.pages.old now.map.old now.frames.old now.bytes.old
+    × Apart now.me now.args.frames.old now.args.bytes.old now.frames.old now.bytes.old
+    × (now.sp.old ≤ length now.stack.old) × (now.here.old.areas ≤ 32)
+    × (now.here.old.func ≡ now.args.here.old.func) × (now.here.old.first ≡ now.args.here.old.first) × (now.here.old.base ≡ now.args.here.old.base)
+    × (length now.stack.old ≡ length now.args.stack.old) × (length now.locals.old ≡ length now.args.locals.old)
+    × (length now.globals.old ≡ length now.args.globals.old) × (length now.areas.old ≡ length now.args.areas.old)
+    × (length now.map.old ≡ length now.args.map.old) × (length now.frames.old ≡ length now.args.frames.old)
+    × (now.left.old ≤ now.args.left.old);
+  loop-here-measure = λ now. now.left;
 }

@@ -7,7 +7,36 @@ its own. The desktop is NEos's: the `.nb` files in
 step of them and every call between them, and `hardware` decides what the USB driver module may do to the machine.
 
 **Nothing in this folder is proven.** Everything here is glue in C around the proven crates, written to get a picture that moves,
-and checked only by booting it and looking. The crates themselves are not changed. It has only run in QEMU, never on a real Pi.
+and checked only by booting it and looking. It runs in QEMU, and starts on a real Pi 3B+ (below).
+
+## The kernel has no modules
+
+`scripts/card.txt` builds the kernel, 0.24 MB. As in NEos, no module is in it: `card.c` reads every `.nb` file of the SD card's folder
+`modules` at the start, in NEos's order, and the proven crate `parse` makes each one's bytes on the device. The card's drivers and the
+FAT reader are NEos's own files, unchanged (`neos/pi_*.c`, `neos/fat_boot.c`; they are not proven). They only read: nothing is written
+to the card. A file that can't be parsed is named and left out. Without a card, or without the folder, the screen says so.
+
+    ./build.sh OUT scripts/card.txt
+    ./mkcard.sh card.img FOLDER_WITH_NB_FILES [MB]          # a card for QEMU. Needs dosfstools and mtools
+    qemu-system-aarch64 -M raspi3b -kernel OUT/kernel8.img -drive file=card.img,if=sd,format=raw -serial null -serial stdio
+
+With the 261 modules of NEos's card, 52.8 MB of text, QEMU reads for 28 seconds and shows the desktop after 51. NEos reads only the top
+of a file whose module waits for its first call. This kernel still reads all of it.
+
+The other scripts name modules, and those are built into the image. That is for the tests only.
+
+## What a step costs
+
+The interpreter is `machine::run`. A step took about 440 instructions, and takes about 81 now (counted in QEMU on the checker's init).
+Two things did it, and what the modules do is the same, step for step:
+
+- `machine::stay`, proven like the rest, goes on inside one function without looking the function, its locals and its blocks up again.
+- `clang` compiles the translated crates. `gcc` leaves in most of the copies that the translation makes. Without clang, `build.sh`
+  takes gcc and says so.
+
+This decides whether a USB keyboard works on a real Pi. Its keyboard hangs behind a hub that wants to be asked for its answer within a few
+eighths of a millisecond. The module takes about 2,100 steps for that. At the old speed a real Pi found the keyboard and never got a key
+(39,497 of 39,499 reads given up). **Whether the new speed is enough is not known yet:** QEMU has no such hub.
 
 ![the terminal has answered `help` and `count`](shots/17_terminal_count.png)
 
@@ -17,9 +46,9 @@ and checked only by booting it and looking. The crates themselves are not change
     ./build.sh OUT [scripts/NAME.txt]     # OUT/kernel8.img
     ./shot.sh [NAME] [OUT.png]            # builds scripts/NAME.txt, boots it in QEMU, saves the screen, prints the serial text
     ./drive.py IMAGE STEPS [--usb] ...    # boots an image without a window and drives it: keys, pointer, pictures on the way
-    ./test.sh                             # boots five images and checks them (below). A few minutes.
+    ./test.sh [PART...]                   # boots six images and checks them (below). Parts can run at the same time.
 
-They need `aarch64-linux-gnu-gcc`, `qemu-system-aarch64`, a `gcc` for this computer, `python3` with Pillow, and the Rattle compiler
+They need `aarch64-linux-gnu-gcc`, `clang`, `qemu-system-aarch64`, a `gcc` for this computer, `python3` with Pillow, and the Rattle compiler
 that `../../arm/mir.sh` uses. The screen is 1024x768 (`SCREEN_W`, `SCREEN_H` for `build.sh` and `run.sh`, `--size` for `shot.py`
 and `drive.py`).
 
@@ -152,14 +181,14 @@ the two polls inside `host_key_poll`.
 desktop's first pump then never ended, and the screen went black. The cause that gives the same two pictures in QEMU: the serial
 line's RX pin had no pull-up, and without a cable it feeds noise in as key presses. Now it has one, as in NEos. One pump takes at
 most 1024 keys, a pump that is cut off is not shown, the USB module is only called between pumps, and the last two lines of the log
-are over the screen's top for two minutes. The device has not confirmed this yet.
+are over the screen's top for two minutes. The second image showed the
+desktop on the device, with the clock running. It found the keyboard and the mouse, and got nothing from them (above).
 
 **The MMU and the caches.** `mmu.c` turns them on at the start, as NEos's `arch/arm64/mmu.c` does (the same table: RAM cached,
 peripherals as device memory, the framebuffer uncached, the mailbox's and the transfer area's bytes written out of the cache
 before the firmware or the controller reads them). `MMU=0 ./build.sh ...` leaves them off. **In QEMU there is no gain to report:**
 QEMU has no caches, and the same run took the same time both ways (a poll 16.8 ms on and 15.9 ms off on a busy computer, the
-modules' start 1,151 and 1,155 ms). On a real Pi the caches are what makes it tens of times faster, by NEos's own notes. Nothing
-here has run on a real Pi.
+modules' start 1,151 and 1,155 ms). On a real Pi the caches are what makes it tens of times faster, by NEos's own notes.
 
 ## What `test.sh` checks
 

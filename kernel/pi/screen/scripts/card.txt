@@ -1,0 +1,3 @@
+# The kernel. It has no modules: with none named here, all are read from the SD card's folder `modules` (card.c).
+init
+loop

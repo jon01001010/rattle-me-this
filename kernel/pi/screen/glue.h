@@ -75,6 +75,10 @@ long function_named(uint32_t id);                                     /* its pla
 long module_named(const char* name, size_t len);
 void say_function(size_t who, size_t func);                           /* the name of a module's function, by its number */
 long init_function(size_t who);                                       /* the function NEos would call to start it, or -1 */
+void set_text(struct module* m, const uint8_t* text, size_t len);
+void load_file(const char* path, const uint8_t* text, size_t len);
+void card_load(void);                                                 /* card.c: every module of the card's folder MODULES */
+long parse_text(const char* name, const char* text, size_t len, const uint8_t** built);   /* source.c: its bytes, until the next one */
 void place_data(size_t who);                                          /* puts its pieces of data into its memory */
 extern gate_Function functions[OFFERS];
 extern uint64_t name_first[NAMES + 1], name_next[OFFERS];   /* the functions of one name, chained by gate::index: the gate goes over those alone */

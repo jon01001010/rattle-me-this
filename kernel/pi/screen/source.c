@@ -441,6 +441,22 @@ done:;
     return answer;
 }
 
+/* The bytes that the proven crate `parse` makes of a text, or -1 after saying why not. A text of more than SOURCE_MOST bytes, which only
+ * the card has, gets as much room as one of that size: the largest are mostly comments and data. If it is not enough, parse says so. */
+long parse_text(const char* name, const char* text, size_t len, const uint8_t** built) {
+    size_t for_len = len < SOURCE_MOST ? len : SOURCE_MOST;
+    core_result_Result_of_usize_parse_Refused r = parse_build(
+        REF(u8, text, len), MUT(u8, out_bytes, for_len * 8 + 1024), MUT(parse_Span, toks, 64), MUT(parse_Const, consts, for_len / 4 + 2),
+        MUT(parse_Global, p_globals, for_len / 8 + 1), MUT(parse_Extern, p_externs, for_len / 10 + 1), MUT(parse_Func, p_funcs, for_len / 7 + 1),
+        MUT(parse_Var, p_vars, for_len / 8 + 1), MUT(parse_Data, p_strings, for_len / 10 + 1), MUT(parse_Site, p_sites, for_len / 7 + 1));
+    *built = out_bytes;
+    if (r.tag == 0) return (long)r.u.v0.f0;
+    size_t why = (size_t)r.u.v1.f0.f1.tag;
+    say("shell: parse errors in "); say(name); say(":\n  line "); say_number(r.u.v1.f0.f0); say(": ");
+    say(why < sizeof parse_words / sizeof parse_words[0] ? parse_words[why] : "?"); say("\n");
+    return -1;
+}
+
 /* NB text of module `name` to bytes in out_bytes: how many, or -1 after saying why not. */
 static long build(const char* name, const char* text, size_t len) {
     int32_t made = 0;
@@ -451,17 +467,8 @@ static long build(const char* name, const char* text, size_t len) {
     uint64_t took = milliseconds() - start;
     if (checked > 0) return -1;
     if (checked < 0) { say("[nb] "); say(name); say(" runs unchecked: no loader module could check it\n"); }
-    core_result_Result_of_usize_parse_Refused r = parse_build(
-        REF(u8, text, len), MUT(u8, out_bytes, len * 8 + 1024), MUT(parse_Span, toks, 64), MUT(parse_Const, consts, len / 4 + 2),
-        MUT(parse_Global, p_globals, len / 8 + 1), MUT(parse_Extern, p_externs, len / 10 + 1), MUT(parse_Func, p_funcs, len / 7 + 1),
-        MUT(parse_Var, p_vars, len / 8 + 1), MUT(parse_Data, p_strings, len / 10 + 1), MUT(parse_Site, p_sites, len / 7 + 1));
-    long n = -1;
-    if (r.tag == 0) n = (long)r.u.v0.f0;
-    else {
-        size_t why = (size_t)r.u.v1.f0.f1.tag;
-        say("shell: parse errors in "); say(name); say(":\n  line "); say_number(r.u.v1.f0.f0); say(": ");
-        say(why < sizeof parse_words / sizeof parse_words[0] ? parse_words[why] : "?"); say("\n");
-    }
+    const uint8_t* built;
+    long n = parse_text(name, text, len, &built);
     if (checked == 0) {
         /* The loader module made bytes too. They should be the same. */
         int same = n == made;

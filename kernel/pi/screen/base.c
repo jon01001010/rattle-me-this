@@ -140,7 +140,10 @@ _Noreturn void rt_abort(int kind) {
 void* memcpy(void* to, const void* from, size_t size) {
     uint8_t* t = to;
     const uint8_t* f = from;
-    for (size_t i = 0; i < size; i++) t[i] = f[i];
+    size_t i = 0;
+    if ((((uintptr_t)t | (uintptr_t)f) & 7) == 0)
+        for (; size - i >= 8; i += 8) *(uint64_t*)(void*)(t + i) = *(const uint64_t*)(const void*)(f + i);
+    for (; i < size; i++) t[i] = f[i];
     return to;
 }
 

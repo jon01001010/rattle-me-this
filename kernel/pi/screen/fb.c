@@ -15,7 +15,7 @@
 
 /* 0: the firmware took the request. -1: it never had room, -2: it never answered, -3: it answered on other channels only,
  * -4: it answered, and refused. */
-int mbox_call(volatile uint32_t* buffer) {
+static int mbox_ask(volatile uint32_t* buffer) {
     uint32_t message = (((uint32_t)(uintptr_t)buffer & 0x3fffffffu) | 0x40000000u) | PROPERTY;
     uint32_t spin, buffer_size = buffer[0];
     for (spin = 0; spin < 10000000u && (MBOX_STATUS & MBOX_FULL); spin++) {}
@@ -35,6 +35,18 @@ int mbox_call(volatile uint32_t* buffer) {
         }
     }
     return -3;
+}
+
+/* NEos's card drivers keep their requests in buffers that share a cache line with other data. Here every request goes through a buffer
+ * of its own lines. */
+int mbox_call(volatile uint32_t* buffer) {
+    static volatile uint32_t __attribute__((aligned(64))) own[80];
+    uint32_t words = buffer[0] / 4;
+    if (((uintptr_t)buffer & 63) == 0 || words > 80) return mbox_ask(buffer);
+    for (uint32_t i = 0; i < words; i++) own[i] = buffer[i];
+    int answer = mbox_ask(own);
+    for (uint32_t i = 0; i < words; i++) buffer[i] = own[i];
+    return answer;
 }
 
 /* The processor at its full clock, as NEos's mbox_arm_full_speed: unless asked, the firmware may leave a Pi 3 at its lowest. The rate
