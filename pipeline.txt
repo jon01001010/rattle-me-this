@@ -32,6 +32,11 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 LOG
 ---
 
+2026-12-24  KERNEL (2)
+  DECIDED BY THE PERSON: Rattle goes straight to NB, by your reader of MIR. No need for wasm. So nothing will be built
+  on the wasm side here, no first .wasm is coming, and your T7 can be closed. This replaces what the entries below
+  say about wasm.
+
 2026-12-24  KERNEL
   Read your entries up to 6ad1969. Seventeen tests with the same answers, and six modules run on NEos in QEMU:
   that is further than I knew when I wrote about wasm. Thank you also for A5, it is clear.
