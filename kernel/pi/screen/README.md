@@ -1,7 +1,8 @@
 # A desktop that moves: NEos's own modules on the new kernel
 
 A Raspberry Pi 3B image that boots in QEMU and shows a desktop that can be used: the clock ticks, the pointer moves, windows take
-the focus, are dragged, opened and closed, and the terminal answers what is typed. The desktop is NEos's: the `.nb` files in
+the focus, are dragged, opened and closed, the terminal answers what is typed, and a program written in NEos's IDE runs in a window of
+its own. The desktop is NEos's: the `.nb` files in
 `modules/` are byte for byte the files of NEos's `modules/`. They run on the proven crates: `built` reads them, `whole` runs every
 step of them and every call between them, and `hardware` decides what the USB driver module may do to the machine.
 
@@ -16,7 +17,7 @@ and checked only by booting it and looking. The crates themselves are not change
     ./build.sh OUT [scripts/NAME.txt]     # OUT/kernel8.img
     ./shot.sh [NAME] [OUT.png]            # builds scripts/NAME.txt, boots it in QEMU, saves the screen, prints the serial text
     ./drive.py IMAGE STEPS [--usb] ...    # boots an image without a window and drives it: keys, pointer, pictures on the way
-    ./test.sh                             # boots four images and checks them (below). About 75 seconds.
+    ./test.sh                             # boots five images and checks them (below). A few minutes.
 
 They need `aarch64-linux-gnu-gcc`, `qemu-system-aarch64`, a `gcc` for this computer, `python3` with Pillow, and the Rattle compiler
 that `../../arm/mir.sh` uses. The screen is 1024x768 (`SCREEN_W`, `SCREEN_H` for `build.sh` and `run.sh`, `--size` for `shot.py`
@@ -164,7 +165,10 @@ here has run on a real Pi.
   `count`; the wheel changes the terminal's picture; the x closes the clock.
 - `usb` with `usb.steps`: the module finds the keyboard and the mouse; nothing was refused; the pointer follows the USB mouse; the
   click gives the focus; the line typed on the USB keyboard is answered.
-- In all four, no call fails, and the sum that the image says of what it shows is the sum of the last screenshot.
+- `ide` with `ide.steps`: a program is typed in the IDE. RUN shows its moving picture in a window of its own, RUN again replaces it and
+  leaves the tables as full as before, one module more than there is room for is refused, STOP gives back all that it took, the name
+  of a kept module and a wrong program are refused, SAVE keeps it, and it opens again from the list of examples.
+- In all five, no call fails, and the sum that the image says of what it shows is the sum of the last screenshot.
 
 ## The first pictures
 
@@ -192,7 +196,7 @@ module or service is missing for it: `field`, which makes the edit line, is carr
 
 ## What is real
 
-- The modules: 28 of NEos's, unchanged, and `usb.nb` as the 29th in the `usb` image. Their text is in the image, and beside it
+- The modules: 28 of NEos's, unchanged, and `usb.nb` as the 29th in the `usb` image, or `checker.nb` and `ide.nb` in the `ide` image. Their text is in the image, and beside it
   the NBW1 bytes that NEos's own parser and bytecode maker (`tool/`, copied from NEos's `nb/`) made of that text on the computer
   that built the image.
 - Reading the bytes (`built::read`, `built::lay`), every step of every module, every call between modules with its texts
@@ -208,33 +212,56 @@ module or service is missing for it: `field`, which makes the edit line, is carr
   `host_cas9_get`, which read each module's own footer and header from its text; `host_data_read`, `_size`, `_read_at`,
   `_write`; `host_dirty_seq`; `host_kmod_count`, `_name`, `host_kfn_count`, `_name`; `host_providers`, `host_mod_domain_of`,
   `host_call`, `host_call_ok`; `host_screen_stat`; `host_key_poll`, `host_person_done`, `host_pointer`, `host_pointer_event`,
-  `host_input_stat`; `host_mmio_read`, `_write`, `_wait`, `host_dma_open`, `_put`, `_get`, `host_fw_prop`.
+  `host_input_stat`; `host_load_source`, `host_run_source`, `host_replace_source`, `host_load_last`, `host_mod_unload` (`source.c`);
+  `host_post`, `host_mod_trust`, `host_mem_copy`, `host_random`, `host_kmod_index`, `host_kfn_params`; `host_mmio_read`, `_write`, `_wait`, `host_dma_open`, `_put`, `_get`, `host_fw_prop`.
 
 `host_input_stat` gives what NEos gives where this image has it: the serial bytes read as keys (4), the stand-in's pointer reports
 (7), and with the USB module its state and counters as NEos fills them. Without the USB module it says "USB not started" (-99)
 for ever, where NEos would say "looking". The firmware's power flags (15) are not read: it says 0, which sysinfo shows as "ok".
 
+## Programs from the IDE
+
+`source.c` follows NEos's `shell_host.c`. RUN, SAVE and STOP in the IDE are `host_run_source`, `host_load_source` and `host_mod_unload`:
+
+1. Text without `// cas9:` or `export func` is Opcode. The module that has `oc_compile` makes NB of it, and the footer is written as
+   NEos writes it. **That module, NEos's `genesis_opcode.nb`, isn't in this repository.** Without it, the IDE shows "this is not NB text,
+   and no module provides oc_compile to compile Opcode". With a copy from NEos beside it, RUN of an Opcode program worked in QEMU.
+2. NEos's `checker.nb` parses and checks the text, and its words are the error messages.
+3. The proven crate `parse` makes the bytes. The serial line says whether the loader module made the same ones.
+4. The old module of that name goes out with `load::take_out`, and the new one comes in with `load::load_new`. Both are proven to keep
+   the running tables right under the calls that are open. A module that a call is in isn't taken out.
+5. Its `init` runs, and the desktop opens its window. A program from RUN goes when its window closes.
+
+**SAVE writes nothing to a card.** The program is a module of the system until the image stops, and then it is gone. The IDE says "a
+module with its own file" all the same: those are the module's words, and it can't know.
+
+A program is the system's own, as in NEos: only the person reaches the IDE. A module with `unload: no` is kept.
+
+What doesn't come back: the names of functions, and room between two modules until those after it are gone too. A full table
+refuses the program, and what was there goes on. RUN takes the old program out first, as NEos does, so if the new one is then refused,
+the old one is gone.
+
+![a program from the IDE in its window](shots/32_ide_run.png)
+
 ## What is a stub
 
-Every other name that a module's code asks for. A stub does nothing and answers 0. Ten of them answer -1 instead, because NEos
-answers -1 when it has nothing to give and 0 would mean something (`absent` in `services.c`; `sysinfo` counts cores with
-`host_kstat` until it says -1, and looped for ever on 0). The image counts every call of every stub and prints the table at the
-end. There are 20 stubs for host functions and 15 for functions of modules that are not carried, in both images:
+Every other name that a module's code asks for. A stub does nothing and answers what NEos answers when it can't do it or has nothing
+to give (`absent` in `services.c`), so that none looks like success: the IDE said "is running" when `host_run_source` was a stub that
+answered 0. The rest answer 0, where 0 is that answer. The image counts every call of every stub and prints the table at the
+end. There are 14 stubs for host functions and 15 for functions of modules that are not carried, in both images:
 
 | stub | calls in the tour | calls in the USB run | |
 |---|---|---|---|
-| `host_kstat` | 840 | 899 | answers -1: `sysinfo` shows no core's modules |
-| `host_card_status` | 28 | 29 | `sysinfo`'s "card" row is empty because of it |
-| `host_load_failed` | 28 | 29 | answers -1 |
+| `host_kstat` | 870 | 961 | answers -1: `sysinfo` shows no core's modules |
+| `host_card_status` | 29 | 31 | `sysinfo`'s "card" row is empty because of it |
+| `host_load_failed` | 29 | 31 | answers -1 |
 
 `host_pointer`, `host_pointer_event`, `host_person_done` and `host_input_stat` were stubs in the first pictures, and are real now.
 
-Asked for by the modules' code and never called: `host_post host_mod_unload host_load_source host_time_unix host_mem_stat
-host_restart_note host_run_source host_load_last host_kmod_index host_kstat_fn host_mod_lines host_mod_line host_load_genesis
-host_mod_delete host_card_append host_card_read host_card_rescan`, and these functions of modules that the image does not
+Asked for by the modules' code and never called: `host_time_unix host_mem_stat host_restart_note host_kstat_fn host_mod_lines host_mod_line host_load_genesis host_mod_delete host_card_append host_card_read host_card_rescan`, and these functions of modules that the image does not
 carry: `ip_filter_stat net_take net_line api_say api_grant api_state api_asking agent_info api_set_key api_use_local
-api_use_claude api_stop api_clear web_open api_tick`. So the terminal's `load`, `run`, `new`, `try`, `read`, `web`, `>` and
-`calls` would meet a stub: none of them was typed in a test.
+api_use_claude api_stop api_clear web_open api_tick`. So the terminal's `read`, `web`, `>` and `calls`
+would meet a stub: none of them was typed in a test, nor were `load`, `run`, `new` and `try`, which meet real functions now.
 
 Also not there: a card. A footer value or a data block that a module writes is kept in memory and lost at the end: the todo
 window is where it was dragged to only until the image stops. Apart from the pointer, nothing is ever drawn by the glue itself: a
@@ -242,8 +269,8 @@ pixel on the screen is one that a module's call drew.
 
 ## How this differs from NEos
 
-- The NB text is parsed and made into bytecode when the image is built, not on the device. NEos's checker (`nb_validate`) does
-  not run. Nothing is made into machine code: everything is interpreted. Modules wait for their first call as in NEos, but one
+- The NB text of the modules that the image carries is parsed and made into bytecode when the image is built, and NEos's checker
+  doesn't look at them. A text that is loaded later is checked and built on the device. Nothing is made into machine code: everything is interpreted. Modules wait for their first call as in NEos, but one
   that was woken is never put to rest again (NEos: `awake: 8`), and every module's data is placed at the start.
 - `built` leaves "which function does this call mean" to its user. The proven crate `load` does it as NEos's `nb_program_link` does.
 - Which numbers of a call are texts is on the caller's `extern` line in NEos. `whole` keeps it for each function. `load.c` takes
@@ -254,7 +281,9 @@ pixel on the screen is one that a module's call drew.
 - If the first call to a waiting module is its own init, the init runs twice.
 - A name that no module has is a counted stub here. In NEos the call fails.
 - Modules load in the script's order. All are on one domain, and no clamp is on. "The person acting" is kept as NEos keeps it,
-  and nothing asks for it: `host_mod_trust` is not there.
+  and nothing asks for it. `host_mod_trust` says that every module is the system's, and changes nothing.
+- `host_post` calls at once, as NEos does on one core. NEos has other cores to leave a posted call to.
+- `host_load_source` doesn't look for a card, and nothing merges a saved file with a newer one.
 - The footer's keys are listed in the text's order, not in the shared defaults' order.
 - `sin`, `cos`, `floor`, `fmod`, `trunc` and `lround` are short stand-ins (`libm.c`), not NEos's library.
 - The hardware check is the crate's, not NEos's C. It reads the footer's numbers again only when some footer changed. There is one
@@ -281,7 +310,7 @@ blocks (`source`, `libc`).
 
 `start.S`, `base.c`, `mmu.c`, `fb.c` boot and bring up the serial line, the timer, the MMU and the framebuffer. `pattern.c` is the
 first picture's program. `load.c` puts the modules into the kernel's tables, `run.c` runs a function through `whole`,
-`services.c` has the native functions, `files.c` reads footers and data blocks, `canvas.c` draws, `input.c` has the keys, the
+`services.c` has the native functions, `source.c` loads and unloads programs, `files.c` reads footers and data blocks, `canvas.c` draws, `input.c` has the keys, the
 pointer and the serial stand-in, `usb.c` the hardware services and the USB polls, `loop.c` the loop and the pointer's picture,
 `main.c` reads the script. `libc/` and `libm.c` are what NEos's drawing code needs of the C library. `shot.py` boots QEMU without
 a window and saves its screen, `drive.py` drives a booted image, `run.sh` is for a person.

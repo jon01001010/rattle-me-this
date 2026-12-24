@@ -279,10 +279,24 @@ functions by name. The loop asks for much of its tables, and this is what makes 
 | Each piece of data is in the module's own memory at its address, and no other module's memory changed | `place_data`: `data`, `others`; `load_all`: `filled` |
 | Exactly the exported functions are offered, with their name, number, parameters and result | `offer_all`: `exports` |
 
-`python3 load/faults.py` plants 124 faults. 120 are refused. 4 pass, and the file lists them: they are what is not proven here.
+`python3 load/faults.py` plants 162 faults. 155 are refused. 7 pass, and the file lists them: they are what is not proven here.
 `reference/loads.sh` compares the tables with those of the C that did this before.
 
-**Not proven:** the C that calls these in order (`pi/screen/load.c`), the index among them; the globals' first values as one
+**While the system runs,** `load_new` puts in one more module, and `take_out` takes one out:
+
+| In words | Where it is proven |
+|---|---|
+| The tables stay as the loop asks for, with every call that is open | `load_new`, `take_out`: `shelf`, `index`, `sound`, `held` |
+| Only an idle module goes, and never the native one. If it can't go, nothing changed | `take_out`: `idle`, `refused` |
+| Nothing that is offered afterwards is the removed module's, and it holds no memory | `take_out`: `nothing`, `freed` |
+| What the other modules offer keeps its number and its owner, and they keep their memory | `others`, `wanted`, `theirs`, `there` |
+| The new module's calls and data are what its file says | `load_new`: `patched`, `filled` |
+| A name that nobody offered goes to the module that comes with it, unless a call to the old function is open | `offer_new` is proven to keep the tables right. That the name then goes there is tested |
+
+A removed module's room comes back when nothing after it is left, since open calls point into the tables and nothing is moved.
+Names are never forgotten. **Tested, not proven:** that a module that couldn't be loaded leaves nothing behind.
+
+**Not proven:** the C that calls these (`pi/screen/load.c`, `source.c`), the index among them; the globals' first values as one
 sentence about all modules at the end; that a patched call never lies inside a piece of data; which numbers are texts.
 
 **Unlike NEos:** a module whose call sites overlap or are out of order is left out.
@@ -298,9 +312,10 @@ What comes from outside is a module's text, keys and the pointer. `footer/` read
 | A set changes only that module's key. A default never replaces a value | `change`: `elsewhere`; `give_default`: `kept` |
 | **The hardware that a module may touch is exactly what its footer writes** (the first 16 `mmio` numbers, 12 of `dma_regs`, 8 tags) | `grants`, against `specs.Granted` |
 | A block's bytes are that block's. A write changes only that block | `blocks::read`, `size`, `write`: `done`, `elsewhere` |
+| A module that goes leaves no written block, and the others' stay | `blocks::forget`: `none`, `others` |
 | Keys and events come out in order, once. A full queue refuses | `input` |
 
-`faults.py` of each: 58 of 58, 45 of 45 and 39 of 41 are refused. The two that pass are which arrow key a sequence means, and the wait
+`faults.py` of each: 58 of 58, 54 of 54 and 39 of 41 are refused. The two that pass are which arrow key a sequence means, and the wait
 after ESC: these are compared with NEos's C and not proven. `reference/footers.sh` and `inputs.sh` compare.
 
 **Not proven:** that `nth` lists all keys in order; that the C passes the right module's text; the two caches in C (`usb.c` keeps the
@@ -314,8 +329,8 @@ No key is locked: a system module may change any, as in NEos.
 taskbar, and windows for the clock, sysinfo, terminal and todo. Every pixel comes from a module's own drawing call, through the
 proven loop. `pi/screen/test.sh` boots it in QEMU and checks the picture; `shots/` has the pictures.
 
-**All of that folder is unproven glue**, and much is a stand-in: there is no pointer, no keyboard and no card, and services that
-aren't there yet answer "none" and are counted on the serial line. Its `README.md` lists what is real and what is a stub, and what the
+**All of that folder is unproven glue**, and much is a stand-in: there is no card, and services that aren't there yet answer
+"none" and are counted on the serial line. A program typed in NEos's IDE is compiled, loaded, shown and unloaded while the desktop runs. Its `README.md` lists what is real and what is a stub, and what the
 proven crates can't do yet for real modules. The loading of modules, the footers and data blocks, and the queues of keys and
 pointer events are proven crates since: see "Loading modules" and "Footers, data blocks and input".
 
