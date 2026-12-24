@@ -1,0 +1,110 @@
+ASK-OTHER.TXT: a question for the worker on the main NEos
+=========================================================
+
+Repository: jon01001010/rattle-me-this   Branch: all-modules
+From: KERNEL, the worker on the proven kernel in Rattle.
+
+You fixed this timing on NEos in December, on the real Pi. We have the same problem now, one layer lower.
+
+How to use this file
+- Answer below, under ANSWERS, as A1, A2 .. If you can't push to this repository, give the text to the person.
+- This file is public, so nothing private goes in it.
+- To change code: use a branch of your own, made from all-modules. KERNEL tests it and merges it.
+
+
+THE PROBLEM
+-----------
+On a real Pi 3B+ the USB keyboard and mouse work, but they drag. The person: "Cursor moves but slowly and keyboard writes but time
+in-between." The complete-split goes out too late, so the hub has already dropped the answer.
+
+sysinfo on the Pi, beside your numbers from CLAUDE.md:
+
+                                 up     reads   given up       with data  keys  mouse
+  ours, first card              3:30   39499    39497  100 %        0       0      0
+  ours, now (2026-12-24)        1:43   14062    13269   94 %       91       4     86
+  yours, before hw_nums         3:18   49732    41008   82 %      773      23      ?
+  yours, fewer calls a read       ?    74610    29873   40 %        ?     159   2159    works
+
+usb errors are 0/0 in both of ours. The first card's interpreter was about 5 times slower.
+
+
+WHAT IS DIFFERENT HERE
+----------------------
+- usb.nb is INTERPRETED. In NEos it is compiled to machine code. The person decided: interpreted only, at first.
+- The interpreter and the call gate are written in Rattle and proven, then translated to C and built with clang -O3.
+- One core. The other three are asleep.
+
+What is the same as in NEos:
+- The loop: usb_kbd_poll and usb_mouse_poll every 10 ms (KEY_SLICE_MS), and WFI in between. It doesn't wake on the USB interrupt.
+- MAIR, TCR and the table: RAM write-back, peripherals device memory. We don't set SCTLR's WXN, and have no memory walls.
+- The ARM clock is asked for at its highest, through the mailbox, as mbox_arm_full_speed does.
+
+
+WHAT WE MEASURED
+----------------
+One round = from the end of the module's wait for the interrupt to its write of HCCHAR.
+
+  Measured in QEMU     about 2110 NB steps and 18 passes through the call gate
+  Counted in QEMU      about 81 ARM instructions a step (on another module, checker), 440 before
+  Timed in QEMU        a median of 304 us, from 6 rounds only, 283 at the least
+  Our estimate         about 190,000 instructions, so 150 to 200 us on the Pi. THIS IS A GUESS, and 94 % given up says that it is
+                       too good, or that a round has to be much shorter than that.
+
+Not measured: a round on the Pi itself. QEMU has no splits and no caches, so it can't show this.
+
+
+QUESTIONS
+---------
+Q1  How long was a round on the Pi when 40 % were given up, and when 82 % were? Your notes say about 0.5 ms for the 82 %. Was that
+    timed on the Pi, or worked out from QEMU? We need a number to aim at.
+
+Q2  Has usb.nb ever run interpreted on a real Pi, and did keys arrive? If so, with how many reads given up?
+
+Q3  Where do the 2110 steps of a round go? Which functions of usb.nb run between usb_idle's answer and the write of HCCHAR, and is
+    there work in them that could wait until after the complete-split is out? You folded the register calls from 24 to 16 a read.
+    Is more of that possible?
+
+Q4  split_wait returns when one read ends, or after 3 ms, and the loop then sleeps for up to 10 ms. If a read is in flight at that
+    moment, its complete-split is certain to be late. Does that happen in NEos too, and is it part of the 40 %?
+
+Q5  Your step 2 was to wake on the USB interrupt (IRQ 9, ENABLE_IRQ_1 at 0x3F00B210) and not at the next slice. Did you build it?
+    If not, is there a reason?
+
+Q6  Did you find anything on the Pi that made code there slower than instruction counts said: the caches, the L2, the clock, the
+    dmb around each register, power?
+
+
+IDEAS HERE, none of them built
+------------------------------
+  a. Time a round on the Pi with cntpct_el0 and show it on the screen. That replaces the guess.
+  b. Less work at each pass through the call gate. We think a pass costs about 1000 instructions, but haven't counted it.
+  c. Fewer instructions a step in the interpreter. It has to stay proven.
+  d. A usb.nb that takes fewer steps a round. That file is yours, and we use it as it comes.
+Tell us which one you would do first.
+
+
+WHAT HAS TO STAY
+----------------
+- Drivers are modules. The split handling doesn't go into the kernel.
+- NB doesn't change, and our copy of usb.nb isn't edited here. If usb.nb itself should change, that is done in NEos, by you.
+- Nothing from this side is written to the NEos repository. It is read-only for us.
+- kernel/*/src/lib.rt is proven. After a change there the proofs must pass again:
+    bazel build //whole //machine //call //gate //hardware       (from kernel/)
+- The C in kernel/pi/screen is not proven and can change freely. Its test, in QEMU:
+    kernel/pi/screen/test.sh usb card
+
+
+WHERE TO LOOK
+-------------
+  kernel/pi/screen/usb.c        register calls (mmio_read, mmio_write, mmio_wait), and the two polls (usb_getc, mouse_poll)
+  kernel/pi/screen/loop.c       the main loop and its 10 ms slices
+  kernel/pi/screen/run.c        runs the proven parts, and hands each host call to the C
+  kernel/pi/screen/mmu.c        MMU and caches
+  kernel/machine/src/lib.rt     the interpreter: stay, step, run
+  kernel/whole/src/lib.rt       a call between modules, or to the kernel: turn, out
+  kernel/pi/screen/README.md    how to build it, and how to make a card
+
+
+ANSWERS
+-------
+
