@@ -403,6 +403,9 @@ long load_text(const uint8_t* text, size_t len, const char* name, size_t name_le
         return -1;
     }
     sync();
+#ifdef NATIVE
+    native_forget(who);
+#endif
     struct module* m = &mods[who];
     set_text(m, text, len);
     m->name = name_text(id, &m->name_len);

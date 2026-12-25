@@ -112,6 +112,8 @@ enum { WAITS = 1, READY = 2 };
 const char* trap_name(int trap);
 const char* refusal_name(int refusal);
 extern uint64_t steps_taken, turns_taken, service_calls, woken_n;
+void native_forget(size_t who);          /* (with -DNATIVE) a module's slot gets another module: its machine code counts no more */
+extern uint64_t nat_modules, nat_refused, nat_runs;
 
 /* A module's memory, for the services. */
 uint64_t mem_size(size_t who);

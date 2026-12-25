@@ -183,12 +183,24 @@ int run_has_module(size_t who) {
     return 0;
 }
 
-/* Turn after turn, until the function that was begun last is done or stopped. */
-static struct ran until_done(void) {
+#define ALL (~0ull)
+#ifdef NATIVE
+#include "native.c"
+#endif
+
+/* Turn after turn, until the function that was begun last is done or stopped; or, for machine code that has called a name, until
+ * its activation `level` is the newest again and has its answer. */
+static struct ran until(uint64_t level) {
     struct ran ran = {RAN_DONE, 0, 0, 0};
     for (;;) {
+        if (level != ALL && acts_n == level + 1 && !acts[level].f10) return ran;
         uint64_t left = budget > 100000000 ? 100000000 : budget, before = left;
+#ifdef NATIVE
+        whole_Turn t = nat_fresh() ? nat_go() : turn(&left);
+        if (t.tag == NAT_ENDED) return nat_ended;
+#else
         whole_Turn t = turn(&left);
+#endif
         steps_taken += before - left;
         budget -= before - left;
         turns_taken++;
@@ -261,7 +273,7 @@ static struct ran run_first(size_t f, const uint32_t* args, size_t n, const stru
         if (began.tag == 3) ran.detail = (int)began.u.v3.f0.tag;
         return ran;
     }
-    ran = until_done();
+    ran = until(ALL);
     uint64_t at = bridges[who].f0;
     for (size_t i = 0; gives && ran.how == RAN_DONE && i < n; i++) {
         if (gives[i].back) mem_get(who, (uint32_t)at, gives[i].back, gives[i].len);
@@ -298,7 +310,7 @@ static struct ran run_above(enum in_name as, size_t f, const uint32_t* args, siz
         case 5: ran.how = RAN_TRAPPED; ran.detail = (int)called.u.v5.f0.tag; return ran;
         default: ran.how = RAN_BAD; return ran;
         }
-        ran = until_done();
+        ran = until(ALL);
         /* What it was given is on the stage again. */
         for (size_t i = 0; gives && ran.how == RAN_DONE && i < n; i++)
             if (gives[i].back) memcpy(gives[i].back, stage + values[i], gives[i].len);

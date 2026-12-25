@@ -24,7 +24,7 @@ wants() { [[ $parts == *" $1 "* ]]; }
 fail() { echo "FAIL: $1"; exit 1; }
 
 run() {
-    "$here/build.sh" "$work/$1" "$here/scripts/$1.txt"
+    "$here/build.sh" "$work/$1" "$here/scripts/$1.txt" ${KERNEL_FLAGS:-}
     "$here/shot.py" "$work/$1/kernel8.img" "$work/$1.png" --until "SCRIPT DONE" --timeout 240 --log "$work/$1.log" > "$work/$1.shot" \
         || fail "$1: the serial line never said SCRIPT DONE (see $work/$1.log)"
     tr -d "\r" < "$work/$1.log" > "$work/$1.txt"
@@ -38,7 +38,7 @@ run() {
 
 # Builds scripts/$1.txt, drives it with scripts/$2.steps, and checks what is the same for both driven images.
 drive() {
-    "$here/build.sh" "$work/$1" "$here/scripts/$1.txt" ${flags:-}
+    "$here/build.sh" "$work/$1" "$here/scripts/$1.txt" ${flags:-} ${KERNEL_FLAGS:-}
     "$here/drive.py" "$work/$1/kernel8.img" "$here/scripts/$2.steps" --log "$work/$1.log" --shots "$work/$1.shots" ${3:-} > "$work/$1.shot" \
         || fail "$1: a step did not finish (see $work/$1.shot and $work/$1.log)"
     tr -d "\r" < "$work/$1.log" > "$work/$1.txt"

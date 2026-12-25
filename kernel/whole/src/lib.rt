@@ -200,7 +200,7 @@ fn pop(acts: &[Act], n: &mut usize, path: &[Open], depth: &mut u32, bridges: &[B
 /// The newest activation stopped. It falls, with those below it, down to the newest one that the kernel has called in for: `true`, and
 /// that one goes on. If there is none, nothing is left: `false`.
 #[total]
-fn fall(acts: &[Act], n: &mut usize, path: &[Open], depth: &mut u32, bridges: &[Bridge], used: &mut [usize]) -> bool
+pub fn fall(acts: &[Act], n: &mut usize, path: &[Open], depth: &mut u32, bridges: &[Bridge], used: &mut [usize]) -> bool
     requires { (0 < n.old) × (n.old ≤ length acts.now) × (depth.old + 1 ≡ n.old) × (depth.old ≤ length path.now) }
     ensures landed {
         result ≡ true → (0 < n.new)

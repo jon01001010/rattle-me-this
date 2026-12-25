@@ -1,0 +1,1697 @@
+//! NB bytecode to AArch64 machine code: NEos's `nb/nb_native.c`, written again in Rattle, for this kernel's tables.
+//!
+//! Each NB function becomes one native function. The compiler walks the bytecode once and keeps a picture of the value stack:
+//! NB's control flow is structured, so the depth at every word is known, and each slot has a fixed home:
+//!
+//!   slot d < 9    in w0..w8
+//!   any slot      in memory at frame[d] (the interpreter's own stack)
+//!
+//! A slot may also be "lazy": a constant, a copy of a local, or a comparison still in the flags. At every branch, label and call
+//! the slots are put where all paths agree (a register below 9, memory above).
+//!
+//! Fixed registers:
+//!   x19  the run (`struct native_run` in ../pi/screen/native.c: steps left, the stack's end, the memory's tables)
+//!   x20  the module's map of granules (16 bytes each: held or not, and the frame)
+//!   x21  the bytes of all frames
+//!   x22  the bytes of the module's memory (its pages)
+//!   x23  steps left before the budget is used up (it counts down; used up is bit 63 turning on)
+//!   x24  this function's part of the value stack
+//! Locals: x25..x28 (kept across calls), x9..x15; the rest in the machine stack's frame. Scratch: x16 x17 x18 x30.
+//!
+//! What is not NEos's: memory is held in granules of 4096 bytes that lie anywhere, so an access looks its granule up (NEos has one
+//! piece from 0); one that crosses two granules, or reaches one that isn't held, goes to the module's stub and from there to the
+//! kernel's own `memory` crate. The words for `f32` call the interpreter's own function. There is no code for a wall (NEos's user
+//! level), and a function that can't be compiled leaves its whole module to the interpreter.
+//!
+//! Nothing here is proven about the code that is made. What Rattle checks is that the compiler itself stays inside the tables it is
+//! handed: every read and write below goes through `get`, `put`, `byte` or `emit`, which look at the length first.
+
+use machine::{Func, Host};
+
+const NONE: u32 = 4294967295;
+const HALF: u32 = 2147483648;
+
+const R_X: u32 = 19;
+const R_MEM: u32 = 20;
+const R_MB: u32 = 21;
+const R_MS: u32 = 22;
+const R_BUD: u32 = 23;
+const R_FB: u32 = 24;
+const ZR: u32 = 31;
+const SP: u32 = 31;
+const T0: u32 = 16;
+const T1: u32 = 17;
+const T2: u32 = 30;
+const T3: u32 = 18;
+
+const NG_SLOT: u32 = 9;
+const MAXD: u32 = 1000;
+const NGPOOL: u32 = 11;
+const NG_KEPT: u32 = 4;
+const POOL_EVERY: u32 = 131072;
+
+// The places in the run that the code reads (../pi/screen/native.c has the same numbers).
+const XO_BUD: u32 = 0;
+const XO_END: u32 = 8;
+const XO_MAP: u32 = 16;
+const XO_BYTES: u32 = 24;
+const XO_SIZE: u32 = 32;
+const XO_DEPTH: u32 = 40;
+const XO_DMAX: u32 = 44;
+const XO_FLOOR: u32 = 48;
+
+// The helpers' places in a module's pool of addresses.
+const LIT_GLOBALS: u32 = 0;
+const LIT_TRAP: u32 = 1;
+const LIT_HOST: u32 = 2;
+const LIT_GROW: u32 = 3;
+const LIT_MEM: u32 = 4;
+const LIT_REAL: u32 = 5;
+pub const N_LIT: u32 = 6;
+
+// Why a function stops: the numbers of `steps::Trap`, and two of our own.
+const T_OVERFLOW: u32 = 1;
+const T_BYZERO: u32 = 4;
+const T_TOOLARGE: u32 = 5;
+const T_TOODEEP: u32 = 14;
+const T_NORESULT: u32 = 16;
+const T_LIMIT: u32 = 100;
+const T_MEM: u32 = 200;
+
+// The parts of the work table `t`.
+const NLAB: u32 = 32768;
+const NFX: u32 = 65536;
+const NTS: u32 = 16384;
+const NSS: u32 = 16384;
+const NCF: u32 = 65536;
+const NLOC: u32 = 4096;
+const NCS: u32 = 32;
+const NPOOL: u32 = 1024;
+const LABP: u32 = 0;
+const LABD: u32 = 32768;
+const FX: u32 = 65536;
+const TS: u32 = 262144;
+const SS: u32 = 311296;
+const CF: u32 = 393216;
+const ST: u32 = 524288;
+const LK: u32 = 526336;
+const LH: u32 = 530432;
+const LW: u32 = 534528;
+const CS: u32 = 538624;
+const POOLS: u32 = 538880;
+/// How long the work table has to be.
+pub const TABLE: u32 = 539904;
+
+const K_G: u32 = 0;
+const K_M: u32 = 2;
+const K_C: u32 = 3;
+const K_L: u32 = 4;
+const K_CMP: u32 = 5;
+
+const C_EQ: u32 = 0;
+const C_NE: u32 = 1;
+const C_HS: u32 = 2;
+const C_LO: u32 = 3;
+const C_VS: u32 = 6;
+const C_HI: u32 = 8;
+const C_LS: u32 = 9;
+const C_GE: u32 = 10;
+const C_LT: u32 = 11;
+const C_GT: u32 = 12;
+const C_LE: u32 = 13;
+
+const B_: u32 = 0x14000000;
+const BL_: u32 = 0x94000000;
+const RET_: u32 = 0xD65F03C0;
+
+/// What the compiler is at.
+#[derive(Clone, Copy)]
+pub struct S {
+    n: u32, fail: u32, longbr: u32,
+    fi: u32, params: u32, nl: u32, returns: u32, fstart: u32, flen: u32,
+    nlab: u32, nfx: u32, nts: u32, nss: u32, ncf: u32,
+    stub_at: u32, lit_at: u32, npool: u32,
+    d: u32, maxd: u32, reach: u32, pend: u32, memoff: u32, csp: u32,
+    ngl: u32, frame: u32, off_spill: u32, at_maxd: u32,
+    l_ret: u32, l_exit: u32, l_restore: u32, l_budget: u32, l_trap: u32, l_fallback: u32, l_depth: u32,
+    nglobals: u32, nfuncs: u32, nhosts: u32, code_at: u32,
+}
+
+/// What `compile` made: `words` of code (0: nothing, the module stays with the interpreter, for the reason `fail` in function `func`).
+#[derive(Clone, Copy)]
+pub struct Made { pub words: u32, pub fail: u32, pub func: u32, pub pools: u32 }
+
+fn gpool(k: u32) -> u32 {
+    match k { 0 => 25, 1 => 26, 2 => 27, 3 => 28, 4 => 9, 5 => 10, 6 => 11, 7 => 12, 8 => 13, 9 => 14, _ => 15 }
+}
+
+fn get(t: &[u32], i: u32) -> u32 {
+    let k = i as usize;
+    if k < t.len() { t[k] } else { 0 }
+}
+
+fn put(s: &mut S, t: &mut [u32], i: u32, v: u32) {
+    let k = i as usize;
+    if k < t.len() { t[k] = v; } else if s.fail == 0 { s.fail = 1; }
+}
+
+fn byte(code: &[u8], i: u32) -> u32 {
+    let k = i as usize;
+    if k < code.len() { code[k] as u32 } else { 0 }
+}
+
+fn low(x: usize) -> u32 {
+    if x < 4294967295 { x as u32 } else { NONE }
+}
+
+fn failed(s: &mut S, why: u32) {
+    if s.fail == 0 { s.fail = why; }
+}
+
+fn emit(s: &mut S, w: &mut [u32], ins: u32) {
+    let k = s.n as usize;
+    if k >= w.len() || s.n >= 33554432 {
+        failed(s, 1);
+        return;
+    }
+    w[k] = ins;
+    s.n = s.n.wrapping_add(1);
+}
+
+// ─── Instructions ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn r3(base: u32, d: u32, n: u32, m: u32) -> u32 { base | m << 16 | n << 5 | d }
+fn ri(base: u32, d: u32, n: u32, i: u32) -> u32 { base | (i & 4095) << 10 | n << 5 | d }
+fn addw(d: u32, n: u32, m: u32) -> u32 { r3(0x0B000000, d, n, m) }
+fn addx(d: u32, n: u32, m: u32) -> u32 { r3(0x8B000000, d, n, m) }
+fn addx_lsl(d: u32, n: u32, m: u32, by: u32) -> u32 { r3(0x8B000000, d, n, m) | by << 10 }
+fn subw(d: u32, n: u32, m: u32) -> u32 { r3(0x4B000000, d, n, m) }
+fn addiw(d: u32, n: u32, i: u32) -> u32 { ri(0x11000000, d, n, i) }
+fn addix(d: u32, n: u32, i: u32) -> u32 { ri(0x91000000, d, n, i) }
+fn subiw(d: u32, n: u32, i: u32) -> u32 { ri(0x51000000, d, n, i) }
+fn subix(d: u32, n: u32, i: u32) -> u32 { ri(0xD1000000, d, n, i) }
+fn cmpw(n: u32, m: u32) -> u32 { r3(0x6B00001F, 0, n, m) }
+fn cmpx(n: u32, m: u32) -> u32 { r3(0xEB00001F, 0, n, m) }
+fn cmpiw(n: u32, i: u32) -> u32 { ri(0x7100001F, 0, n, i) }
+fn cmniw(n: u32, i: u32) -> u32 { ri(0x3100001F, 0, n, i) }
+fn msubw(d: u32, n: u32, m: u32, a: u32) -> u32 { r3(0x1B008000, d, n, m) | a << 10 }
+fn ubfmw(d: u32, n: u32, r: u32, to: u32) -> u32 { 0x53000000 | r << 16 | to << 10 | n << 5 | d }
+fn sbfmw(d: u32, n: u32, r: u32, to: u32) -> u32 { 0x13000000 | r << 16 | to << 10 | n << 5 | d }
+fn lsrix(d: u32, n: u32, by: u32) -> u32 { 0xD340FC00 | by << 16 | n << 5 | d }
+fn andx_fff(d: u32, n: u32) -> u32 { 0x92402C00 | n << 5 | d }
+fn movw(d: u32, m: u32) -> u32 { 0x2A0003E0 | m << 16 | d }
+fn movx(d: u32, m: u32) -> u32 { 0xAA0003E0 | m << 16 | d }
+fn movzw(d: u32, i: u32, h: u32) -> u32 { 0x52800000 | h << 21 | (i & 65535) << 5 | d }
+fn movnw(d: u32, i: u32, h: u32) -> u32 { 0x12800000 | h << 21 | (i & 65535) << 5 | d }
+fn movkw(d: u32, i: u32, h: u32) -> u32 { 0x72800000 | h << 21 | (i & 65535) << 5 | d }
+fn csetw(d: u32, c: u32) -> u32 { 0x1A9F07E0 | (c ^ 1) << 12 | d }
+fn cselw(d: u32, n: u32, m: u32, c: u32) -> u32 { 0x1A800000 | m << 16 | c << 12 | n << 5 | d }
+fn ldrwi(r: u32, n: u32, o: u32) -> u32 { ri(0xB9400000, r, n, o >> 2) }
+fn strwi(r: u32, n: u32, o: u32) -> u32 { ri(0xB9000000, r, n, o >> 2) }
+fn ldrxi(r: u32, n: u32, o: u32) -> u32 { ri(0xF9400000, r, n, o >> 3) }
+fn strxi(r: u32, n: u32, o: u32) -> u32 { ri(0xF9000000, r, n, o >> 3) }
+fn stpxi(r: u32, r2: u32, n: u32, o: u32) -> u32 { 0xA9000000 | ((o >> 3) & 127) << 15 | r2 << 10 | n << 5 | r }
+fn ldpxi(r: u32, r2: u32, n: u32, o: u32) -> u32 { 0xA9400000 | ((o >> 3) & 127) << 15 | r2 << 10 | n << 5 | r }
+fn bc(c: u32) -> u32 { 0x54000000 | c }
+fn blr(n: u32) -> u32 { 0xD63F0000 | n << 5 }
+
+// ─── Labels and branches ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn newlabel(s: &mut S, t: &mut [u32]) -> u32 {
+    if s.nlab >= NLAB {
+        failed(s, 1);
+        return 0;
+    }
+    let l = s.nlab;
+    put(s, t, LABP.wrapping_add(l), NONE);
+    put(s, t, LABD.wrapping_add(l), NONE);
+    s.nlab = l + 1;
+    l
+}
+
+fn fix(s: &mut S, t: &mut [u32], lab: u32, kind: u32) {
+    if s.nfx >= NFX {
+        failed(s, 1);
+        return;
+    }
+    let at = FX.wrapping_add(s.nfx.wrapping_mul(3));
+    put(s, t, at, s.n);
+    put(s, t, at.wrapping_add(1), lab);
+    put(s, t, at.wrapping_add(2), kind);
+    s.nfx = s.nfx.wrapping_add(1);
+}
+
+fn bind(s: &mut S, t: &mut [u32], lab: u32) {
+    let n = s.n;
+    put(s, t, LABP.wrapping_add(lab), n);
+}
+
+fn br(s: &mut S, w: &mut [u32], t: &mut [u32], lab: u32) {
+    fix(s, t, lab, 26);
+    emit(s, w, B_);
+}
+
+/// Branches; when the short ones don't reach, a conditional one becomes "skip; b".
+fn brc(s: &mut S, w: &mut [u32], t: &mut [u32], cond: u32, lab: u32) {
+    if s.longbr != 0 {
+        emit(s, w, bc(cond ^ 1) | 2 << 5);
+        br(s, w, t, lab);
+        return;
+    }
+    fix(s, t, lab, 19);
+    emit(s, w, bc(cond));
+}
+
+fn brz(s: &mut S, w: &mut [u32], t: &mut [u32], reg: u32, nz: bool, lab: u32) {
+    if s.longbr != 0 {
+        emit(s, w, (if nz { 0x34000000 } else { 0x35000000 }) | reg | 2 << 5);
+        br(s, w, t, lab);
+        return;
+    }
+    fix(s, t, lab, 19);
+    emit(s, w, (if nz { 0x35000000 } else { 0x34000000 }) | reg);
+}
+
+fn br_budget(s: &mut S, w: &mut [u32], t: &mut [u32]) {
+    let l = s.l_budget;
+    if s.longbr != 0 {
+        emit(s, w, 0xB6F80000 | R_BUD | 2 << 5);
+        br(s, w, t, l);
+        return;
+    }
+    fix(s, t, l, 14);
+    emit(s, w, 0xB7F80000 | R_BUD);
+}
+
+fn add_pool(s: &mut S, t: &mut [u32], at: u32) {
+    if s.npool >= NPOOL {
+        failed(s, 1);
+        return;
+    }
+    put(s, t, POOLS.wrapping_add(s.npool), at);
+    s.npool = s.npool.wrapping_add(1);
+}
+
+/// Another pool here when the last is half its reach behind. Inside a function (`over`) the code goes round it.
+fn pool_near(s: &mut S, w: &mut [u32], t: &mut [u32], over: bool) {
+    if s.n.wrapping_sub(s.lit_at) <= POOL_EVERY {
+        return;
+    }
+    if over {
+        emit(s, w, B_ | (N_LIT * 2 + 1));
+    }
+    s.lit_at = s.n;
+    let at = s.n;
+    add_pool(s, t, at);
+    let mut k = 0u32;
+    while k < N_LIT * 2 {
+        emit(s, w, 0);
+        k = k.wrapping_add(1);
+    }
+}
+
+fn ldr_lit(s: &mut S, w: &mut [u32], reg: u32, lit: u32) {
+    let to = s.lit_at.wrapping_add(lit << 1);
+    if s.n.wrapping_sub(to) > 262144 {
+        failed(s, 19);
+    }
+    emit(s, w, 0x58000000 | reg | (to.wrapping_sub(s.n) & 0x7FFFF) << 5);
+}
+
+fn call_lit(s: &mut S, w: &mut [u32], lit: u32) {
+    ldr_lit(s, w, T0, lit);
+    emit(s, w, blr(T0));
+}
+
+fn movi(s: &mut S, w: &mut [u32], r: u32, v: u32) {
+    if v & 0xFFFF0000 == 0 {
+        emit(s, w, movzw(r, v, 0));
+    } else if v & 0xFFFF == 0 {
+        emit(s, w, movzw(r, v >> 16, 1));
+    } else if !v & 0xFFFF0000 == 0 {
+        emit(s, w, movnw(r, !v & 0xFFFF, 0));
+    } else if !v & 0xFFFF == 0 {
+        emit(s, w, movnw(r, !v >> 16, 1));
+    } else {
+        emit(s, w, movzw(r, v & 0xFFFF, 0));
+        emit(s, w, movkw(r, v >> 16, 1));
+    }
+}
+
+/// d = n + imm (32 bits), any imm.
+fn addimm_w(s: &mut S, w: &mut [u32], d: u32, n: u32, imm: u32) {
+    if imm < 4096 {
+        emit(s, w, addiw(d, n, imm));
+    } else if imm > 0xFFFFF000 {
+        emit(s, w, subiw(d, n, 0u32.wrapping_sub(imm)));
+    } else {
+        movi(s, w, T1, imm);
+        emit(s, w, addw(d, n, T1));
+    }
+}
+
+/// x register plus a count of bytes that isn't negative. `n` must not be x17.
+fn addimm_x(s: &mut S, w: &mut [u32], d: u32, n: u32, imm: u32) {
+    if imm < 4096 {
+        emit(s, w, addix(d, n, imm));
+    } else {
+        movi(s, w, T1, imm);
+        emit(s, w, addx(d, n, T1));
+    }
+}
+
+fn reload_mem(s: &mut S, w: &mut [u32]) { emit(s, w, ldrxi(R_MS, R_X, XO_SIZE)); }
+fn sync_out(s: &mut S, w: &mut [u32]) { emit(s, w, strxi(R_BUD, R_X, XO_BUD)); }
+fn sync_in(s: &mut S, w: &mut [u32]) { emit(s, w, ldrxi(R_BUD, R_X, XO_BUD)); }
+
+fn count_down(s: &mut S, w: &mut [u32], n: u32) {
+    let mut n = n;
+    while n > 0 {
+        let k = if n > 4095 { 4095 } else { n };
+        emit(s, w, subix(R_BUD, R_BUD, k));
+        n = n.wrapping_sub(k);
+    }
+}
+
+/// Count the words of the run so far and check the budget.
+fn flush(s: &mut S, w: &mut [u32], t: &mut [u32]) {
+    if s.pend == 0 {
+        return;
+    }
+    let n = s.pend;
+    count_down(s, w, n);
+    br_budget(s, w, t);
+    s.pend = 0;
+}
+
+// ─── Slots and locals ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn sk(t: &[u32], j: u32) -> u32 { get(t, ST.wrapping_add(j << 1)) }
+fn sv(t: &[u32], j: u32) -> u32 { get(t, ST.wrapping_add(j << 1).wrapping_add(1)) }
+fn sset(s: &mut S, t: &mut [u32], j: u32, k: u32, v: u32) {
+    put(s, t, ST.wrapping_add(j << 1), k);
+    put(s, t, ST.wrapping_add(j << 1).wrapping_add(1), v);
+}
+fn skind(s: &mut S, t: &mut [u32], j: u32, k: u32) { put(s, t, ST.wrapping_add(j << 1), k); }
+fn lk(t: &[u32], i: u32) -> u32 { get(t, LK.wrapping_add(i)) }
+fn lh(t: &[u32], i: u32) -> u32 { get(t, LH.wrapping_add(i)) }
+
+/// Local i in a w register (its own, or `tmp`).
+fn local_g(s: &mut S, w: &mut [u32], t: &[u32], i: u32, tmp: u32) -> u32 {
+    if lk(t, i) == 0 {
+        return lh(t, i);
+    }
+    emit(s, w, ldrwi(tmp, SP, lh(t, i)));
+    tmp
+}
+
+/// The value of slot j in a w register.
+fn gsrc(s: &mut S, w: &mut [u32], t: &[u32], j: u32, tmp: u32) -> u32 {
+    let k = sk(t, j);
+    let v = sv(t, j);
+    if k == K_G {
+        return j;
+    }
+    if k == K_M {
+        emit(s, w, ldrwi(tmp, R_FB, j << 2));
+    } else if k == K_C {
+        movi(s, w, tmp, v);
+    } else if k == K_L {
+        return local_g(s, w, t, v, tmp);
+    } else {
+        emit(s, w, csetw(tmp, v));
+    }
+    tmp
+}
+
+/// Slot j to its place in memory (frame[j]).
+fn to_mem(s: &mut S, w: &mut [u32], t: &mut [u32], j: u32) {
+    let k = sk(t, j);
+    if k == K_M {
+        return;
+    }
+    if k == K_C && sv(t, j) == 0 {
+        emit(s, w, strwi(ZR, R_FB, j << 2));
+    } else {
+        let r = gsrc(s, w, t, j, T0);
+        emit(s, w, strwi(r, R_FB, j << 2));
+    }
+    skind(s, t, j, K_M);
+}
+
+/// Slot j where every path agrees it is: a w register below NG_SLOT, memory above.
+fn canon1(s: &mut S, w: &mut [u32], t: &mut [u32], j: u32) {
+    if j < NG_SLOT {
+        if sk(t, j) == K_G {
+            return;
+        }
+        let r = gsrc(s, w, t, j, j);
+        if r != j {
+            emit(s, w, movw(j, r));
+        }
+        skind(s, t, j, K_G);
+    } else {
+        to_mem(s, w, t, j);
+    }
+}
+
+fn canon(s: &mut S, w: &mut [u32], t: &mut [u32]) {
+    let mut j = 0u32;
+    while j < s.d {
+        canon1(s, w, t, j);
+        j = j.wrapping_add(1);
+    }
+}
+
+/// Before local i changes: no slot may still be a lazy copy of it.
+fn unshare_local(s: &mut S, w: &mut [u32], t: &mut [u32], i: u32, except: u32) {
+    let mut j = 0u32;
+    while j < s.d {
+        if j != except && sk(t, j) == K_L && sv(t, j) == i {
+            canon1(s, w, t, j);
+        }
+        j = j.wrapping_add(1);
+    }
+}
+
+/// Slot j's value into local i.
+fn write_local(s: &mut S, w: &mut [u32], t: &mut [u32], i: u32, j: u32) {
+    let k = sk(t, j);
+    let v = sv(t, j);
+    if k == K_L && v == i {
+        return;
+    }
+    if lk(t, i) == 0 {
+        let to = lh(t, i);
+        if k == K_M {
+            emit(s, w, ldrwi(to, R_FB, j << 2));
+        } else if k == K_C {
+            movi(s, w, to, v);
+        } else if k == K_CMP {
+            emit(s, w, csetw(to, v));
+        } else {
+            let r = gsrc(s, w, t, j, T0);
+            if r != to {
+                emit(s, w, movw(to, r));
+            }
+        }
+    } else {
+        let r = gsrc(s, w, t, j, T0);
+        emit(s, w, strwi(r, SP, lh(t, i)));
+    }
+}
+
+fn gdst(j: u32) -> u32 { if j < NG_SLOT { j } else { T0 } }
+fn gtmp(j: u32, scratch: u32) -> u32 { if j < NG_SLOT { j } else { scratch } }
+
+fn gfin(s: &mut S, w: &mut [u32], t: &mut [u32], j: u32) {
+    if j < NG_SLOT {
+        skind(s, t, j, K_G);
+    } else {
+        emit(s, w, strwi(T0, R_FB, j << 2));
+        skind(s, t, j, K_M);
+    }
+}
+
+fn push(s: &mut S, t: &mut [u32], k: u32, v: u32) {
+    let d = s.d;
+    sset(s, t, d, k, v);
+    s.d = d.wrapping_add(1);
+    if s.d > s.maxd {
+        s.maxd = s.d;
+    }
+}
+
+// ─── Calls ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// Before a call: the arguments (the top `nargs` slots) and every slot in a register go to memory.
+fn spill_for_call(s: &mut S, w: &mut [u32], t: &mut [u32], nargs: u32) {
+    let mut j = 0u32;
+    while j < s.d {
+        let k = sk(t, j);
+        if j >= s.d.wrapping_sub(nargs) || k == K_G || k == K_CMP {
+            to_mem(s, w, t, j);
+        }
+        j = j.wrapping_add(1);
+    }
+}
+
+/// The locals in registers that a call doesn't keep, to the frame and back.
+fn save_locals(s: &mut S, w: &mut [u32], restore: bool) {
+    let mut o = s.off_spill;
+    let mut k = NG_KEPT;
+    while k < s.ngl && k < NGPOOL {
+        emit(s, w, if restore { ldrxi(gpool(k), SP, o) } else { strxi(gpool(k), SP, o) });
+        o = o.wrapping_add(8);
+        k = k.wrapping_add(1);
+    }
+}
+
+// ─── Labels and control flow ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// A path reaches label l with the stack as it is now.
+fn incoming(s: &mut S, t: &mut [u32], l: u32) {
+    if s.memoff != 0 {
+        failed(s, 3);
+        return;
+    }
+    let depth = get(t, LABD.wrapping_add(l));
+    if depth == NONE {
+        let d = s.d;
+        put(s, t, LABD.wrapping_add(l), d);
+    } else if depth != s.d {
+        failed(s, 2);
+    }
+}
+
+fn bind_label(s: &mut S, t: &mut [u32], l: u32) {
+    bind(s, t, l);
+    let depth = get(t, LABD.wrapping_add(l));
+    if depth == NONE {
+        s.reach = 0;
+        return;
+    }
+    s.reach = 1;
+    s.d = depth;
+    let mut j = 0u32;
+    while j < depth && j < MAXD {
+        skind(s, t, j, if j < NG_SLOT { K_G } else { K_M });
+        j = j.wrapping_add(1);
+    }
+    s.pend = 0;
+    s.memoff = 0;
+}
+
+/// The condition in slot j (already popped) as a branch: taken when it isn't zero (`nz`), or when it is.
+fn branch_on(s: &mut S, w: &mut [u32], t: &mut [u32], j: u32, nz: bool, l: u32) {
+    let k = sk(t, j);
+    let v = sv(t, j);
+    if k == K_CMP {
+        canon(s, w, t);
+        flush(s, w, t);
+        brc(s, w, t, if nz { v } else { v ^ 1 }, l);
+        return;
+    }
+    if k == K_C {
+        canon(s, w, t);
+        flush(s, w, t);
+        if (v != 0) == nz {
+            br(s, w, t, l);
+        }
+        return;
+    }
+    let mut r = gsrc(s, w, t, j, gtmp(j, T2));
+    if r == T0 || r == T1 {
+        emit(s, w, movw(T2, r));
+        r = T2;
+    }
+    canon(s, w, t);
+    flush(s, w, t);
+    brz(s, w, t, r, nz, l);
+}
+
+fn emit_return(s: &mut S, w: &mut [u32], t: &mut [u32]) {
+    if s.returns != 0 {
+        if s.d < 1 {
+            flush(s, w, t);
+            emit(s, w, movzw(1, T_NORESULT, 0));
+            let l = s.l_trap;
+            br(s, w, t, l);
+            return;
+        }
+        let r = gsrc(s, w, t, s.d - 1, T0);
+        emit(s, w, strwi(r, R_FB, 0));
+    }
+    flush(s, w, t);
+    let l = s.l_ret;
+    br(s, w, t, l);
+}
+
+fn trap_at(s: &mut S, t: &mut [u32], kind: u32) -> u32 {
+    if s.nts >= NTS {
+        failed(s, 1);
+        return 0;
+    }
+    let l = newlabel(s, t);
+    let at = TS.wrapping_add(s.nts.wrapping_mul(3));
+    put(s, t, at, l);
+    put(s, t, at.wrapping_add(1), kind);
+    let pend = s.pend;
+    put(s, t, at.wrapping_add(2), pend);
+    s.nts = s.nts.wrapping_add(1);
+    l
+}
+
+// ─── The words ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn op_ibin(s: &mut S, w: &mut [u32], t: &mut [u32], op: u32) {
+    let a = s.d.wrapping_sub(2);
+    let b = a.wrapping_add(1);
+    let rd = gdst(a);
+    let known = sk(t, b) == K_C;
+    let kv = sv(t, b);
+    if known {
+        if (op == 10 || op == 11) && (kv < 4096 || kv > 0xFFFFF000) {
+            let ra = gsrc(s, w, t, a, gtmp(a, T0));
+            let k = if op == 11 { 0u32.wrapping_sub(kv) } else { kv };
+            if k < HALF {
+                emit(s, w, addiw(rd, ra, k));
+            } else {
+                emit(s, w, subiw(rd, ra, 0u32.wrapping_sub(k)));
+            }
+            s.d = b;
+            gfin(s, w, t, a);
+            return;
+        }
+        if op == 33 || op == 34 || op == 35 {
+            let by = kv & 31;
+            let ra = gsrc(s, w, t, a, gtmp(a, T0));
+            if by == 0 {
+                if rd != ra {
+                    emit(s, w, movw(rd, ra));
+                }
+            } else if op == 33 {
+                emit(s, w, ubfmw(rd, ra, (32 - by) & 31, 31 - by));
+            } else if op == 34 {
+                emit(s, w, sbfmw(rd, ra, by, 31));
+            } else {
+                emit(s, w, ubfmw(rd, ra, by, 31));
+            }
+            s.d = b;
+            gfin(s, w, t, a);
+            return;
+        }
+    }
+    let ra = gsrc(s, w, t, a, gtmp(a, T0));
+    let rb = gsrc(s, w, t, b, gtmp(b, T1));
+    if op == 10 {
+        emit(s, w, addw(rd, ra, rb));
+    } else if op == 11 {
+        emit(s, w, subw(rd, ra, rb));
+    } else if op == 12 {
+        emit(s, w, r3(0x1B007C00, rd, ra, rb));
+    } else if op == 30 {
+        emit(s, w, r3(0x0A000000, rd, ra, rb));
+    } else if op == 31 {
+        emit(s, w, r3(0x2A000000, rd, ra, rb));
+    } else if op == 32 {
+        emit(s, w, r3(0x4A000000, rd, ra, rb));
+    } else if op == 33 {
+        emit(s, w, r3(0x1AC02000, rd, ra, rb));
+    } else if op == 34 {
+        emit(s, w, r3(0x1AC02800, rd, ra, rb));
+    } else if op == 35 {
+        emit(s, w, r3(0x1AC02400, rd, ra, rb));
+    } else {
+        // 13 div, 14 mod, 15 div_u, 16 mod_u
+        if !known || kv == 0 {
+            let l = trap_at(s, t, T_BYZERO);
+            brz(s, w, t, rb, false, l);
+        }
+        if op == 13 && (!known || kv == NONE) {
+            // the least number by -1
+            let ok = newlabel(s, t);
+            let l = trap_at(s, t, T_TOOLARGE);
+            emit(s, w, cmniw(rb, 1));
+            brc(s, w, t, C_NE, ok);
+            emit(s, w, cmpiw(ra, 1));
+            brc(s, w, t, C_VS, l);
+            bind(s, t, ok);
+        }
+        if op == 13 {
+            emit(s, w, r3(0x1AC00C00, rd, ra, rb));
+        } else if op == 15 {
+            emit(s, w, r3(0x1AC00800, rd, ra, rb));
+        } else if op == 14 {
+            emit(s, w, r3(0x1AC00C00, T2, ra, rb));
+            emit(s, w, msubw(rd, T2, rb, ra));
+        } else {
+            emit(s, w, r3(0x1AC00800, T2, ra, rb));
+            emit(s, w, msubw(rd, T2, rb, ra));
+        }
+    }
+    s.d = b;
+    gfin(s, w, t, a);
+}
+
+fn icond(op: u32) -> u32 {
+    match op {
+        20 => C_EQ, 21 => C_NE, 22 => C_LT, 23 => C_GT, 24 => C_LE, 25 => C_GE, 27 => C_LO, 28 => C_HI, 29 => C_LS, _ => C_HS,
+    }
+}
+
+fn op_icmp(s: &mut S, w: &mut [u32], t: &mut [u32], op: u32) {
+    let a = s.d.wrapping_sub(2);
+    let b = a.wrapping_add(1);
+    let ra = gsrc(s, w, t, a, gtmp(a, T0));
+    let kv = sv(t, b);
+    if sk(t, b) == K_C && kv < 4096 {
+        emit(s, w, cmpiw(ra, kv));
+    } else if sk(t, b) == K_C && kv > 0xFFFFF000 {
+        emit(s, w, cmniw(ra, 0u32.wrapping_sub(kv)));
+    } else {
+        let rb = gsrc(s, w, t, b, gtmp(b, T1));
+        emit(s, w, cmpw(ra, rb));
+    }
+    s.d = b;
+    sset(s, t, a, K_CMP, icond(op));
+}
+
+/// Where a memory access is: the granule's bytes in x17 and the place in it in x18, when the granule is held and the access is
+/// all in it. Otherwise the stub does the access itself (the site's slow path, in the epilogue). Returns the site's number.
+fn mem_addr(s: &mut S, w: &mut [u32], t: &mut [u32], j: u32, size: u32, store: u32) -> u32 {
+    if sk(t, j) == K_C {
+        movi(s, w, T0, sv(t, j).wrapping_add(s.memoff));
+    } else {
+        let r = gsrc(s, w, t, j, gtmp(j, T0));
+        if s.memoff != 0 {
+            let off = s.memoff;
+            addimm_w(s, w, T0, r, off);
+        } else if r != T0 {
+            emit(s, w, movw(T0, r));
+        }
+    }
+    s.memoff = 0;
+    let trap = trap_at(s, t, T_MEM);
+    let slow = newlabel(s, t);
+    let back = newlabel(s, t);
+    emit(s, w, addix(T1, T0, size));
+    emit(s, w, cmpx(T1, R_MS));
+    brc(s, w, t, C_HI, slow);
+    emit(s, w, lsrix(T1, T0, 12));
+    emit(s, w, addx_lsl(T1, R_MEM, T1, 4));
+    emit(s, w, ldrwi(T3, T1, 0));
+    brz(s, w, t, T3, false, slow);
+    emit(s, w, ldrxi(T1, T1, 8));
+    emit(s, w, addx_lsl(T1, R_MB, T1, 12));
+    emit(s, w, andx_fff(T3, T0));
+    if size > 1 {
+        emit(s, w, cmpiw(T3, 4096u32.wrapping_sub(size)));
+        brc(s, w, t, C_HI, slow);
+    }
+    if s.nss >= NSS {
+        failed(s, 1);
+        return 0;
+    }
+    let at = SS.wrapping_add(s.nss.wrapping_mul(5));
+    put(s, t, at, slow);
+    put(s, t, at.wrapping_add(1), back);
+    put(s, t, at.wrapping_add(2), trap);
+    put(s, t, at.wrapping_add(3), size | store << 8);
+    s.nss = s.nss.wrapping_add(1);
+    at
+}
+
+fn op_load(s: &mut S, w: &mut [u32], t: &mut [u32], op: u32) {
+    let a = s.d.wrapping_sub(1);
+    let size = if op == 42 { 1 } else if op == 44 { 2 } else { 4 };
+    let site = mem_addr(s, w, t, a, size, 0);
+    let to = gdst(a);
+    emit(s, w, r3(if size == 1 { 0x38606800 } else if size == 2 { 0x78606800 } else { 0xB8606800 }, to, T1, T3));
+    put(s, t, site.wrapping_add(4), to);
+    let back = get(t, site.wrapping_add(1));
+    bind(s, t, back);
+    gfin(s, w, t, a);
+}
+
+fn op_store(s: &mut S, w: &mut [u32], t: &mut [u32], op: u32) {
+    let a = s.d.wrapping_sub(2);
+    let v = a.wrapping_add(1);
+    let mut rv = ZR;
+    if !(sk(t, v) == K_C && sv(t, v) == 0) {
+        rv = gsrc(s, w, t, v, gtmp(v, T2));
+    }
+    if rv == T0 || rv == T1 {
+        emit(s, w, movw(T2, rv));
+        rv = T2;
+    }
+    let size = if op == 43 { 1 } else if op == 45 { 2 } else { 4 };
+    let site = mem_addr(s, w, t, a, size, 1);
+    emit(s, w, r3(if size == 1 { 0x38206800 } else if size == 2 { 0x78206800 } else { 0xB8206800 }, rv, T1, T3));
+    put(s, t, site.wrapping_add(4), rv);
+    let back = get(t, site.wrapping_add(1));
+    bind(s, t, back);
+    s.d = a;
+}
+
+fn op_call(s: &mut S, w: &mut [u32], t: &mut [u32], funcs: &[Func], hosts: &[Host], u: u32) {
+    if u >= HALF {
+        let hi = u - HALF;
+        if hi >= s.nhosts || hi as usize >= hosts.len() {
+            failed(s, 12);
+            return;
+        }
+        let h = hosts[hi as usize];
+        let n = low(h.params);
+        if s.d < n {
+            failed(s, 13);
+            return;
+        }
+        spill_for_call(s, w, t, n);
+        flush(s, w, t);
+        save_locals(s, w, false);
+        sync_out(s, w);
+        emit(s, w, movx(0, R_X));
+        movi(s, w, 1, hi);
+        addimm_x(s, w, 2, R_FB, s.d << 2);
+        movi(s, w, 3, s.fi);
+        call_lit(s, w, LIT_HOST);
+        sync_in(s, w);
+        let l = s.l_exit;
+        brz(s, w, t, 0, true, l);
+        save_locals(s, w, true);
+        reload_mem(s, w);
+        s.d = s.d.wrapping_sub(n);
+        if h.returns {
+            push(s, t, K_M, 0);
+        }
+    } else {
+        if u >= s.nfuncs || u as usize >= funcs.len() {
+            failed(s, 14);
+            return;
+        }
+        let g = funcs[u as usize];
+        let n = low(g.params);
+        if s.d < n {
+            failed(s, 15);
+            return;
+        }
+        spill_for_call(s, w, t, n);
+        flush(s, w, t);
+        save_locals(s, w, false);
+        addimm_x(s, w, 0, R_FB, s.d.wrapping_sub(n) << 2);
+        if s.ncf >= NCF {
+            failed(s, 1);
+            return;
+        }
+        let at = CF.wrapping_add((s.ncf << 1));
+        let here = s.n;
+        put(s, t, at, here);
+        put(s, t, at.wrapping_add(1), u);
+        s.ncf = s.ncf.wrapping_add(1);
+        emit(s, w, BL_);
+        let l = s.l_exit;
+        brz(s, w, t, 0, true, l);
+        save_locals(s, w, true);
+        reload_mem(s, w);
+        s.d = s.d.wrapping_sub(n);
+        if g.returns {
+            push(s, t, K_M, 0);
+        }
+    }
+}
+
+/// A word for `f32`: the interpreter's own function does it, on the stack in memory.
+fn op_real(s: &mut S, w: &mut [u32], t: &mut [u32], op: u32, two: bool) {
+    let n = if two { 2 } else { 1 };
+    spill_for_call(s, w, t, n);
+    save_locals(s, w, false);
+    emit(s, w, movx(0, R_X));
+    movi(s, w, 1, op);
+    addimm_x(s, w, 2, R_FB, s.d << 2);
+    call_lit(s, w, LIT_REAL);
+    save_locals(s, w, true);
+    if two {
+        s.d = s.d.wrapping_sub(1);
+    }
+    let top = s.d.wrapping_sub(1);
+    skind(s, t, top, K_M);
+}
+
+// ─── One function ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn rd32(code: &[u8], at: u32) -> u32 {
+    byte(code, at) | byte(code, at.wrapping_add(1)) << 8 | byte(code, at.wrapping_add(2)) << 16 | byte(code, at.wrapping_add(3)) << 24
+}
+
+fn has_arg(op: u32) -> bool {
+    op == 1 || op == 2 || op == 3 || op == 4 || op == 5 || op == 8 || op == 9 || op == 46 || op == 55 || op == 56 || op == 57
+}
+
+fn weight(loops: u32) -> u32 {
+    match loops { 0 => 1, 1 => 8, 2 => 64, 3 => 512, 4 => 4096, _ => 32768 }
+}
+
+/// The most used locals get registers (uses inside loops count more).
+fn alloc_locals(s: &mut S, t: &mut [u32], code: &[u8]) {
+    let nl = s.nl;
+    if nl > NLOC {
+        failed(s, 20);
+        return;
+    }
+    let mut i = 0u32;
+    while i < nl {
+        put(s, t, LW.wrapping_add(i), 0);
+        i = i.wrapping_add(1);
+    }
+    let mut loops = 0u32;
+    let mut kinds = 0u32;      // bit k: the block at depth k is a loop (the first 32)
+    let mut nk = 0u32;
+    let mut pc = 0u32;
+    while pc < s.flen {
+        let op = byte(code, s.fstart.wrapping_add(pc));
+        let arg = if has_arg(op) && s.flen - pc >= 5 { rd32(code, s.fstart.wrapping_add(pc).wrapping_add(1)) } else { 0 };
+        if op == 50 || op == 53 || op == 54 {
+            if nk < 32 {
+                let bit = 1u32 << (nk % 32);
+                kinds = if op == 54 { kinds | bit } else { kinds & !bit };
+            }
+            nk = nk.wrapping_add(1);
+            if op == 54 {
+                loops = loops.wrapping_add(1);
+            }
+        } else if op == 52 && nk > 0 {
+            nk = nk.wrapping_sub(1);
+            if nk < 32 && kinds & (1u32 << (nk % 32)) != 0 && loops > 0 {
+                loops = loops.wrapping_sub(1);
+            }
+        } else if (op == 3 || op == 4 || op == 5) && arg < nl {
+            let was = get(t, LW.wrapping_add(arg));
+            if was < 1073741824 {
+                put(s, t, LW.wrapping_add(arg), was.wrapping_add(weight(loops)));
+            }
+        }
+        pc = pc.wrapping_add(if has_arg(op) { 5 } else { 1 });
+    }
+    let mut ng = 0u32;
+    let mut moff = 0u32;
+    let mut done = 0u32;
+    while done < nl {
+        let mut best = NONE;
+        let mut most = 0u32;
+        let mut k = 0u32;
+        while k < nl {
+            let wk = get(t, LW.wrapping_add(k));
+            if wk != NONE && (best == NONE || wk > most) {
+                best = k;
+                most = wk;
+            }
+            k = k.wrapping_add(1);
+        }
+        if best == NONE {
+            break;
+        }
+        if ng < NGPOOL {
+            put(s, t, LK.wrapping_add(best), 0);
+            put(s, t, LH.wrapping_add(best), gpool(ng));
+            ng = ng.wrapping_add(1);
+        } else {
+            put(s, t, LK.wrapping_add(best), 2);
+            put(s, t, LH.wrapping_add(best), moff);
+            moff = moff.wrapping_add(4);
+        }
+        put(s, t, LW.wrapping_add(best), NONE);
+        done = done.wrapping_add(1);
+    }
+    s.ngl = ng;
+    // the frame: x29 x30 | x24..x28 | the locals in registers that calls don't keep | the locals in the frame
+    s.off_spill = 64;
+    let nsp = if ng > NG_KEPT { ng - NG_KEPT } else { 0 };
+    let locbase = 64u32.wrapping_add(nsp << 3);
+    let mut i = 0u32;
+    while i < nl {
+        if lk(t, i) == 2 {
+            let o = lh(t, i).wrapping_add(locbase);
+            put(s, t, LH.wrapping_add(i), o);
+        }
+        i = i.wrapping_add(1);
+    }
+    s.frame = locbase.wrapping_add(moff).wrapping_add(15) & !15;
+    if s.frame > 4080 {
+        failed(s, 16);
+    }
+}
+
+fn prologue(s: &mut S, w: &mut [u32], t: &mut [u32]) {
+    emit(s, w, subix(SP, SP, s.frame));
+    emit(s, w, stpxi(29, 30, SP, 0));
+    emit(s, w, addix(29, SP, 0));
+    emit(s, w, stpxi(24, 25, SP, 16));
+    emit(s, w, stpxi(26, 27, SP, 32));
+    emit(s, w, strxi(28, SP, 48));
+    emit(s, w, movx(R_FB, 0));
+    // room on the value stack? (how deep it gets is put in later)
+    s.at_maxd = s.n;
+    emit(s, w, addix(T0, R_FB, 0));
+    emit(s, w, ldrxi(T1, R_X, XO_END));
+    emit(s, w, cmpx(T0, T1));
+    let l = s.l_fallback;
+    brc(s, w, t, C_HI, l);
+    // room on the machine's stack?
+    emit(s, w, addix(T0, SP, 0));
+    emit(s, w, ldrxi(T1, R_X, XO_FLOOR));
+    emit(s, w, cmpx(T0, T1));
+    let l = s.l_depth;
+    brc(s, w, t, C_LO, l);
+    // how deep the calls are
+    emit(s, w, ldrwi(T0, R_X, XO_DEPTH));
+    emit(s, w, addiw(T0, T0, 1));
+    emit(s, w, strwi(T0, R_X, XO_DEPTH));
+    emit(s, w, ldrwi(T1, R_X, XO_DMAX));
+    emit(s, w, cmpw(T0, T1));
+    brc(s, w, t, C_HI, l);
+    // the parameters from the value stack, the other locals zero
+    let mut i = 0u32;
+    while i < s.nl {
+        let h = lh(t, i);
+        if lk(t, i) == 0 {
+            emit(s, w, if i < s.params { ldrwi(h, R_FB, i << 2) } else { movw(h, ZR) });
+        } else if i < s.params {
+            emit(s, w, ldrwi(T0, R_FB, i << 2));
+            emit(s, w, strwi(T0, SP, h));
+        } else {
+            emit(s, w, strwi(ZR, SP, h));
+        }
+        i = i.wrapping_add(1);
+    }
+}
+
+fn stop_with(s: &mut S, w: &mut [u32]) {
+    emit(s, w, movx(0, R_X));
+    movi(s, w, 2, s.fi);
+    call_lit(s, w, LIT_TRAP);
+    emit(s, w, movzw(0, 1, 0));
+}
+
+fn epilogue(s: &mut S, w: &mut [u32], t: &mut [u32]) {
+    let l = s.l_ret;
+    bind(s, t, l);
+    emit(s, w, movzw(0, 0, 0));
+    let l = s.l_exit;
+    bind(s, t, l);
+    emit(s, w, ldrwi(T0, R_X, XO_DEPTH));
+    emit(s, w, subiw(T0, T0, 1));
+    emit(s, w, strwi(T0, R_X, XO_DEPTH));
+    let l = s.l_restore;
+    bind(s, t, l);
+    emit(s, w, ldpxi(24, 25, SP, 16));
+    emit(s, w, ldpxi(26, 27, SP, 32));
+    emit(s, w, ldrxi(28, SP, 48));
+    emit(s, w, ldpxi(29, 30, SP, 0));
+    emit(s, w, addix(SP, SP, s.frame));
+    emit(s, w, RET_);
+    // the accesses that the stub does (x30 is kept: it may hold a value that is being stored)
+    let mut k = 0u32;
+    while k < s.nss {
+        let at = SS.wrapping_add(k.wrapping_mul(5));
+        let sizeop = get(t, at.wrapping_add(3));
+        let reg = get(t, at.wrapping_add(4));
+        let lab = get(t, at);
+        bind(s, t, lab);
+        if sizeop >= 256 {
+            emit(s, w, movw(T3, reg));
+        }
+        emit(s, w, movzw(T1, sizeop, 0));
+        emit(s, w, 0xF81F0FFE);                                         // str x30, [sp, #-16]!
+        emit(s, w, BL_ | (s.stub_at.wrapping_sub(s.n) & 0x3FFFFFF));
+        emit(s, w, 0xF84107FE);                                         // ldr x30, [sp], #16
+        let trap = get(t, at.wrapping_add(2));
+        brz(s, w, t, T1, true, trap);
+        if sizeop < 256 && reg != T0 {
+            emit(s, w, movw(reg, T0));
+        }
+        let back = get(t, at.wrapping_add(1));
+        br(s, w, t, back);
+        k = k.wrapping_add(1);
+    }
+    // a trap at a site: count what ran, then the common path
+    let mut k = 0u32;
+    while k < s.nts {
+        let at = TS.wrapping_add(k.wrapping_mul(3));
+        let lab = get(t, at);
+        bind(s, t, lab);
+        let pend = get(t, at.wrapping_add(2));
+        count_down(s, w, pend);
+        let kind = get(t, at.wrapping_add(1));
+        if kind == T_MEM {
+            emit(s, w, movw(1, T1));
+        } else {
+            emit(s, w, movzw(1, kind, 0));
+        }
+        let l = s.l_trap;
+        br(s, w, t, l);
+        k = k.wrapping_add(1);
+    }
+    pool_near(s, w, t, true);
+    let l = s.l_budget;
+    bind(s, t, l);
+    emit(s, w, movzw(1, T_LIMIT, 0));
+    let l = s.l_trap;
+    bind(s, t, l);
+    stop_with(s, w);
+    let l = s.l_exit;
+    br(s, w, t, l);
+    // too deep, or no room: nothing was counted yet, so nothing is counted back
+    let l = s.l_depth;
+    bind(s, t, l);
+    emit(s, w, movzw(1, T_TOODEEP, 0));
+    stop_with(s, w);
+    let l = s.l_restore;
+    br(s, w, t, l);
+    let l = s.l_fallback;
+    bind(s, t, l);
+    emit(s, w, movzw(1, T_OVERFLOW, 0));
+    stop_with(s, w);
+    let l = s.l_restore;
+    br(s, w, t, l);
+}
+
+fn cs_get(t: &[u32], k: u32, field: u32) -> u32 { get(t, CS.wrapping_add(k << 2).wrapping_add(field)) }
+
+/// A new block: its kind (0 block, 1 loop, 2 if), and the labels of its end, its else and its top.
+fn cs_push(s: &mut S, t: &mut [u32], kind: u32, lend: u32, lelse: u32, ltop: u32) {
+    let at = CS.wrapping_add(s.csp << 2);
+    put(s, t, at, kind);
+    put(s, t, at.wrapping_add(1), lend);
+    put(s, t, at.wrapping_add(2), lelse);
+    put(s, t, at.wrapping_add(3), ltop);
+    s.csp = s.csp.wrapping_add(1);
+}
+
+fn body(s: &mut S, w: &mut [u32], t: &mut [u32], code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host]) {
+    let len = s.flen;
+    let nl = s.nl;
+    let mut pc = 0u32;
+    s.reach = 1;
+    s.d = 0;
+    s.maxd = 0;
+    s.pend = 0;
+    s.memoff = 0;
+    s.csp = 0;
+    while pc < len && s.fail == 0 {
+        pool_near(s, w, t, true);
+        let here = s.fstart.wrapping_add(pc);
+        let op = byte(code, here);
+        let mut arg = 0u32;
+        let mut size = 1u32;
+        if has_arg(op) {
+            if len - pc < 5 {
+                failed(s, 10);
+                return;
+            }
+            arg = rd32(code, here.wrapping_add(1));
+            size = 5;
+        }
+        pc = pc.wrapping_add(size);
+        let has_else = get(elses, here) != get(ends, here);
+
+        if s.reach == 0 {
+            // code that nothing reaches: only the blocks matter
+            if op == 50 || op == 53 || op == 54 {
+                if s.csp >= NCS {
+                    failed(s, 7);
+                    return;
+                }
+                let lend = newlabel(s, t);
+                let lelse = newlabel(s, t);
+                cs_push(s, t, if op == 54 { 1 } else if op == 50 { 2 } else { 0 }, lend, lelse, NONE);
+            } else if op == 51 {
+                if s.csp == 0 {
+                    failed(s, 8);
+                    return;
+                }
+                let l = cs_get(t, s.csp - 1, 2);
+                bind_label(s, t, l);
+            } else if op == 52 {
+                if s.csp == 0 {
+                    pc = len;
+                } else {
+                    s.csp = s.csp.wrapping_sub(1);
+                    let l = cs_get(t, s.csp, 1);
+                    bind_label(s, t, l);
+                }
+            }
+            continue;
+        }
+
+        // a comparison stays in the flags only for the word that uses it
+        if s.d > 0 && sk(t, s.d - 1) == K_CMP && op != 26 && op != 55 && op != 50 && op != 59 && op != 6 && op != 4 && op != 5 {
+            let j = s.d - 1;
+            let cond = sv(t, j);
+            if j < NG_SLOT {
+                emit(s, w, csetw(j, cond));
+                skind(s, t, j, K_G);
+            } else {
+                emit(s, w, csetw(T0, cond));
+                emit(s, w, strwi(T0, R_FB, j << 2));
+                skind(s, t, j, K_M);
+            }
+        }
+        s.pend = s.pend.wrapping_add(1);
+        if s.d >= MAXD {
+            failed(s, 11);
+            return;
+        }
+        let d = s.d;
+        let need = if op == 4 || op == 5 || op == 6 || op == 7 || op == 9 || op == 26 || op == 40 || op == 42 || op == 44 || op == 67
+            || op == 50 || op == 55 || op == 80 || op == 64 || op == 65 || op == 66 || op == 69 || op == 76 { 1 }
+            else if (op >= 10 && op <= 16) || (op >= 20 && op <= 25) || (op >= 27 && op <= 36) || op == 41 || op == 43 || op == 45
+                || op == 68 || (op >= 60 && op <= 63) || (op >= 70 && op <= 75) || op == 77 || op == 78 { 2 }
+            else if op == 59 { 3 } else { 0 };
+        if d < need {
+            failed(s, 4);
+            return;
+        }
+        if op == 0 {
+        } else if op == 1 || op == 2 {
+            push(s, t, K_C, arg);
+        } else if op == 3 {
+            if arg >= nl {
+                failed(s, 5);
+                return;
+            }
+            push(s, t, K_L, arg);
+        } else if op == 4 || op == 5 {
+            if arg >= nl {
+                failed(s, 5);
+                return;
+            }
+            unshare_local(s, w, t, arg, d - 1);
+            write_local(s, w, t, arg, d - 1);
+            if op == 4 {
+                s.d = d - 1;
+            } else {
+                sset(s, t, d - 1, K_L, arg);
+            }
+        } else if op == 6 {
+            s.d = d - 1;
+        } else if op == 7 {
+            let j = d - 1;
+            let k = sk(t, j);
+            if k == K_C || k == K_L {
+                let v = sv(t, j);
+                push(s, t, k, v);
+            } else {
+                let r = gsrc(s, w, t, j, gtmp(j, T0));
+                if d < NG_SLOT {
+                    emit(s, w, movw(d, r));
+                    push(s, t, K_G, 0);
+                } else {
+                    emit(s, w, strwi(r, R_FB, d << 2));
+                    push(s, t, K_M, 0);
+                }
+            }
+        } else if op == 8 {
+            if arg >= s.nglobals || arg > 4095 {
+                failed(s, 6);
+                return;
+            }
+            ldr_lit(s, w, T1, LIT_GLOBALS);
+            emit(s, w, ldrwi(gdst(d), T1, arg << 2));
+            push(s, t, K_G, 0);
+            gfin(s, w, t, d);
+        } else if op == 9 {
+            if arg >= s.nglobals || arg > 4095 {
+                failed(s, 6);
+                return;
+            }
+            let r = gsrc(s, w, t, d - 1, gtmp(d - 1, T0));
+            ldr_lit(s, w, T1, LIT_GLOBALS);
+            emit(s, w, strwi(r, T1, arg << 2));
+            s.d = d - 1;
+        } else if (op >= 10 && op <= 16) || (op >= 30 && op <= 35) {
+            op_ibin(s, w, t, op);
+        } else if (op >= 20 && op <= 25) || (op >= 27 && op <= 29) || op == 36 {
+            op_icmp(s, w, t, op);
+        } else if op == 26 {
+            let j = d - 1;
+            if sk(t, j) == K_CMP {
+                let v = sv(t, j);
+                sset(s, t, j, K_CMP, v ^ 1);
+            } else {
+                let r = gsrc(s, w, t, j, gtmp(j, T0));
+                emit(s, w, cmpiw(r, 0));
+                sset(s, t, j, K_CMP, C_EQ);
+            }
+        } else if op == 40 || op == 42 || op == 44 || op == 67 {
+            op_load(s, w, t, op);
+        } else if op == 41 || op == 43 || op == 45 || op == 68 {
+            op_store(s, w, t, op);
+        } else if op == 46 {
+            s.memoff = arg;
+        } else if op == 59 {
+            let cj = d - 1;
+            let b = d - 2;
+            let a = d - 3;
+            let mut cond = C_NE;
+            if sk(t, cj) == K_CMP {
+                cond = sv(t, cj);
+            } else {
+                let r = gsrc(s, w, t, cj, gtmp(cj, T2));
+                emit(s, w, cmpiw(r, 0));
+            }
+            let ra = gsrc(s, w, t, a, gtmp(a, T0));
+            let rb = gsrc(s, w, t, b, gtmp(b, T1));
+            emit(s, w, cselw(gdst(a), ra, rb, cond));
+            s.d = d - 2;
+            gfin(s, w, t, a);
+        } else if (op >= 60 && op <= 63) || (op >= 70 && op <= 75) || op == 77 || op == 78 {
+            op_real(s, w, t, op, true);
+        } else if op == 64 || op == 65 || op == 66 || op == 69 || op == 76 {
+            op_real(s, w, t, op, false);
+        } else if op == 79 {
+            emit(s, w, lsrix(gdst(d), R_MS, 16));
+            push(s, t, K_G, 0);
+            gfin(s, w, t, d);
+        } else if op == 80 {
+            spill_for_call(s, w, t, d);
+            flush(s, w, t);
+            save_locals(s, w, false);
+            emit(s, w, ldrwi(1, R_FB, (d - 1) << 2));
+            emit(s, w, movx(0, R_X));
+            call_lit(s, w, LIT_GROW);
+            emit(s, w, strwi(0, R_FB, (d - 1) << 2));
+            save_locals(s, w, true);
+            reload_mem(s, w);
+        } else if op == 53 || op == 54 {
+            if s.csp >= NCS {
+                failed(s, 7);
+                return;
+            }
+            let lend = newlabel(s, t);
+            let mut ltop = NONE;
+            if op == 54 {
+                canon(s, w, t);
+                flush(s, w, t);
+                ltop = newlabel(s, t);
+                incoming(s, t, ltop);
+                bind_label(s, t, ltop);
+            }
+            cs_push(s, t, if op == 54 { 1 } else { 0 }, lend, NONE, ltop);
+        } else if op == 50 {
+            if s.csp >= NCS {
+                failed(s, 7);
+                return;
+            }
+            let lend = newlabel(s, t);
+            let lelse = newlabel(s, t);
+            cs_push(s, t, 2, lend, lelse, NONE);
+            let l = if has_else { lelse } else { lend };
+            s.d = d - 1;
+            branch_on(s, w, t, d - 1, false, l);
+            incoming(s, t, l);
+        } else if op == 51 {
+            if s.csp == 0 || cs_get(t, s.csp - 1, 0) != 2 {
+                failed(s, 8);
+                return;
+            }
+            let lend = cs_get(t, s.csp - 1, 1);
+            let lelse = cs_get(t, s.csp - 1, 2);
+            canon(s, w, t);
+            flush(s, w, t);
+            incoming(s, t, lend);
+            br(s, w, t, lend);
+            s.reach = 0;
+            bind_label(s, t, lelse);
+        } else if op == 52 {
+            if s.csp == 0 {
+                // the function's end
+                emit_return(s, w, t);
+                s.reach = 0;
+                pc = len;
+            } else {
+                s.csp = s.csp.wrapping_sub(1);
+                let lend = cs_get(t, s.csp, 1);
+                canon(s, w, t);
+                flush(s, w, t);
+                incoming(s, t, lend);
+                bind_label(s, t, lend);
+            }
+        } else if op == 55 || op == 56 {
+            if arg >= s.csp {
+                failed(s, 17);
+                return;
+            }
+            let k = s.csp - 1 - arg;
+            let l = if cs_get(t, k, 0) == 1 { cs_get(t, k, 3) } else { cs_get(t, k, 1) };
+            if op == 55 {
+                s.d = d - 1;
+                branch_on(s, w, t, d - 1, true, l);
+                incoming(s, t, l);
+            } else {
+                canon(s, w, t);
+                flush(s, w, t);
+                incoming(s, t, l);
+                br(s, w, t, l);
+                s.reach = 0;
+            }
+        } else if op == 57 {
+            op_call(s, w, t, funcs, hosts, arg);
+        } else if op == 58 {
+            emit_return(s, w, t);
+            s.reach = 0;
+        } else {
+            failed(s, 9);
+            return;
+        }
+    }
+    if s.fail == 0 && s.reach != 0 {
+        // ran off the end of the bytecode
+        emit_return(s, w, t);
+    }
+}
+
+/// Put the function's branches right. 0, or why not: 17 one doesn't reach, 18 a label was never put down.
+fn resolve(s: &mut S, w: &mut [u32], t: &[u32]) -> u32 {
+    let mut k = 0u32;
+    while k < s.nfx {
+        let x = FX.wrapping_add(k.wrapping_mul(3));
+        let at = get(t, x);
+        let pos = get(t, LABP.wrapping_add(get(t, x.wrapping_add(1))));
+        let kind = get(t, x.wrapping_add(2));
+        if pos == NONE {
+            return 18;
+        }
+        let off = pos.wrapping_sub(at);
+        let i = at as usize;
+        if i >= w.len() {
+            return 18;
+        }
+        if kind == 26 {
+            if off >= 33554432 && off < 0u32.wrapping_sub(33554432) {
+                return 17;
+            }
+            w[i] = w[i] | (off & 0x3FFFFFF);
+        } else if kind == 19 {
+            if off >= 262144 && off < 0u32.wrapping_sub(262144) {
+                return 17;
+            }
+            w[i] = w[i] | (off & 0x7FFFF) << 5;
+        } else {
+            if off >= 8192 && off < 0u32.wrapping_sub(8192) {
+                return 17;
+            }
+            w[i] = w[i] | (off & 0x3FFF) << 5;
+        }
+        k = k.wrapping_add(1);
+    }
+    0
+}
+
+fn compile_func(
+    s: &mut S, w: &mut [u32], t: &mut [u32], code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host], fi: u32,
+) {
+    if fi as usize >= funcs.len() {
+        failed(s, 14);
+        return;
+    }
+    let f = funcs[fi as usize];
+    s.fi = fi;
+    s.params = low(f.params);
+    s.nl = low(f.params).wrapping_add(low(f.locals));
+    s.returns = if f.returns { 1 } else { 0 };
+    s.fstart = low(f.start);
+    s.flen = low(f.len);
+    if !f.is_linked || s.params > NLOC || low(f.locals) > NLOC {
+        failed(s, 20);
+        return;
+    }
+    let start = s.n;
+    let lit = s.lit_at;
+    let npool = s.npool;
+    let ncf = s.ncf;
+    let mut attempt = 0u32;
+    while attempt < 2 {
+        s.n = start;
+        s.lit_at = lit;
+        s.npool = npool;
+        s.ncf = ncf;
+        s.nlab = 0;
+        s.nfx = 0;
+        s.nts = 0;
+        s.nss = 0;
+        s.fail = 0;
+        s.longbr = attempt;
+        alloc_locals(s, t, code);
+        if s.fail != 0 {
+            return;
+        }
+        s.l_ret = newlabel(s, t);
+        s.l_exit = newlabel(s, t);
+        s.l_restore = newlabel(s, t);
+        s.l_budget = newlabel(s, t);
+        s.l_trap = newlabel(s, t);
+        s.l_fallback = newlabel(s, t);
+        s.l_depth = newlabel(s, t);
+        prologue(s, w, t);
+        body(s, w, t, code, ends, elses, funcs, hosts);
+        if s.fail != 0 {
+            return;
+        }
+        if s.maxd > 1023 {
+            failed(s, 11);
+            return;
+        }
+        let at = s.at_maxd as usize;
+        if at < w.len() {
+            w[at] = w[at] | (s.maxd << 2) << 10;
+        }
+        epilogue(s, w, t);
+        if s.fail != 0 {
+            return;
+        }
+        let r = resolve(s, w, t);
+        if r == 0 {
+            return;
+        }
+        if r == 18 {
+            failed(s, 18);
+            return;
+        }
+        attempt = attempt.wrapping_add(1);
+    }
+    failed(s, 17);
+}
+
+/// The module's stub for a memory access that the code doesn't do itself: x16 the address, w17 the bytes (and 256 for a store),
+/// w18 the value to store. It calls the kernel with every register kept. Out: w16 the value read, w17 0 or why it stops.
+fn mem_stub(s: &mut S, w: &mut [u32]) {
+    s.stub_at = s.n;
+    emit(s, w, subix(SP, SP, 144));
+    let mut r = 0u32;
+    while r < 16 {
+        emit(s, w, stpxi(r, r + 1, SP, r << 3));
+        r = r.wrapping_add(2);
+    }
+    emit(s, w, strxi(30, SP, 128));
+    emit(s, w, movx(0, R_X));
+    emit(s, w, movw(1, T0));
+    emit(s, w, movw(2, T1));
+    emit(s, w, movw(3, T3));
+    call_lit(s, w, LIT_MEM);
+    emit(s, w, movw(T0, 0));
+    emit(s, w, lsrix(T1, 0, 32));
+    let mut r = 0u32;
+    while r < 16 {
+        emit(s, w, ldpxi(r, r + 1, SP, r << 3));
+        r = r.wrapping_add(2);
+    }
+    emit(s, w, ldrxi(30, SP, 128));
+    emit(s, w, addix(SP, SP, 144));
+    emit(s, w, RET_);
+}
+
+fn fresh() -> S {
+    S {
+        n: 0, fail: 0, longbr: 0, fi: 0, params: 0, nl: 0, returns: 0, fstart: 0, flen: 0, nlab: 0, nfx: 0, nts: 0, nss: 0, ncf: 0,
+        stub_at: 0, lit_at: 0, npool: 0, d: 0, maxd: 0, reach: 0, pend: 0, memoff: 0, csp: 0, ngl: 0, frame: 0, off_spill: 0,
+        at_maxd: 0, l_ret: 0, l_exit: 0, l_restore: 0, l_budget: 0, l_trap: 0, l_fallback: 0, l_depth: 0, nglobals: 0, nfuncs: 0,
+        nhosts: 0, code_at: 0,
+    }
+}
+
+/// The way in from C: `entry(run, code, frame)`. It keeps the registers that C wants kept, loads the fixed ones from the run, and
+/// calls the function with its frame. Returns the words written, 0 when `w` is too short.
+pub fn entry(w: &mut [u32]) -> u32 {
+    let mut s = fresh();
+    emit(&mut s, w, subix(SP, SP, 96));
+    emit(&mut s, w, stpxi(29, 30, SP, 0));
+    emit(&mut s, w, addix(29, SP, 0));
+    let mut r = 19u32;
+    while r < 29 {
+        emit(&mut s, w, stpxi(r, r + 1, SP, r.wrapping_sub(17) << 3));
+        r = r.wrapping_add(2);
+    }
+    emit(&mut s, w, movx(R_X, 0));
+    emit(&mut s, w, ldrxi(R_MEM, R_X, XO_MAP));
+    emit(&mut s, w, ldrxi(R_MB, R_X, XO_BYTES));
+    reload_mem(&mut s, w);
+    sync_in(&mut s, w);
+    emit(&mut s, w, movx(0, 2));
+    emit(&mut s, w, blr(1));
+    sync_out(&mut s, w);
+    let mut r = 19u32;
+    while r < 29 {
+        emit(&mut s, w, ldpxi(r, r + 1, SP, r.wrapping_sub(17) << 3));
+        r = r.wrapping_add(2);
+    }
+    emit(&mut s, w, ldpxi(29, 30, SP, 0));
+    emit(&mut s, w, addix(SP, SP, 96));
+    emit(&mut s, w, RET_);
+    if s.fail != 0 { 0 } else { s.n }
+}
+
+/// A module's code: `code`, `ends`, `elses`, `funcs` and `hosts` are its own parts of the kernel's tables, `w` is where the code
+/// goes, `t` the work table (TABLE long), `lits` the addresses for the pool (two halves each, the low one first). `starts` gets
+/// each function's first word and `deep` how much of the value stack it needs.
+pub fn compile(
+    code: &[u8], ends: &[u32], elses: &[u32], funcs: &[Func], hosts: &[Host], nglobals: usize, w: &mut [u32], t: &mut [u32],
+    lits: &[u32], starts: &mut [u32], deep: &mut [u32],
+) -> Made {
+    let mut s = fresh();
+    s.nglobals = low(nglobals);
+    s.nfuncs = low(funcs.len());
+    s.nhosts = low(hosts.len());
+    let nf = s.nfuncs;
+    if t.len() < TABLE as usize || starts.len() < funcs.len() || deep.len() < funcs.len() || nf == NONE {
+        return Made { words: 0, fail: 1, func: 0, pools: 0 };
+    }
+    let mut k = 0u32;
+    while k < N_LIT * 2 {
+        emit(&mut s, w, 0);
+        k = k.wrapping_add(1);
+    }
+    add_pool(&mut s, t, 0);
+    mem_stub(&mut s, w);
+    let mut fi = 0u32;
+    while fi < nf {
+        pool_near(&mut s, w, t, false);
+        let at = s.n;
+        compile_func(&mut s, w, t, code, ends, elses, funcs, hosts, fi);
+        if s.fail != 0 {
+            return Made { words: 0, fail: s.fail, func: fi, pools: 0 };
+        }
+        let i = fi as usize;
+        if i < starts.len() && i < deep.len() {
+            starts[i] = at;
+            deep[i] = s.maxd;
+        }
+        fi = fi.wrapping_add(1);
+    }
+    // the calls between the module's functions
+    let mut k = 0u32;
+    while k < s.ncf {
+        let at = get(t, CF.wrapping_add((k << 1)));
+        let to = get(starts, get(t, CF.wrapping_add(k << 1).wrapping_add(1)));
+        let i = at as usize;
+        if i < w.len() {
+            w[i] = w[i] | (to.wrapping_sub(at) & 0x3FFFFFF);
+        }
+        k = k.wrapping_add(1);
+    }
+    // the pools
+    let mut k = 0u32;
+    while k < s.npool {
+        let at = get(t, POOLS.wrapping_add(k));
+        let mut j = 0u32;
+        while j < N_LIT * 2 {
+            let i = at.wrapping_add(j) as usize;
+            if i < w.len() {
+                w[i] = get(lits, j);
+            }
+            j = j.wrapping_add(1);
+        }
+        k = k.wrapping_add(1);
+    }
+    Made { words: s.n, fail: 0, func: 0, pools: s.npool }
+}

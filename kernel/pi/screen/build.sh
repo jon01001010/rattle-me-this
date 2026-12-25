@@ -57,7 +57,7 @@ crates=(call="$k/call/src/lib.rt,clamp,gate,machine,registry,route"
     whole="$k/whole/src/lib.rt,bridge,call,clamp,gate,machine,memory,registry,route,steps" built="$k/built/src/lib.rt,machine"
     load="$k/load/src/lib.rt,bridge,built,clamp,gate,machine,memory,registry,route,steps,whole"
     hardware="$k/hardware/src/lib.rt" footer="$k/footer/src/lib.rt,hardware" blocks="$k/blocks/src/lib.rt,footer,hardware" input="$k/input/src/lib.rt"
-    literal="$k/literal/src/lib.rt" parse="$k/parse/src/lib.rt,literal")
+    literal="$k/literal/src/lib.rt" parse="$k/parse/src/lib.rt,literal" native="$k/native/src/lib.rt,machine")
 roots=(whole::start whole::turn whole::resume
     whole::call_in whole::give_up gate::index
     memory::write load::find load::name_of load::begin_names load::begin load::add
@@ -67,6 +67,7 @@ roots=(whole::start whole::turn whole::resume
     footer::read footer::header footer::change footer::give_default footer::nth footer::grants
     blocks::find blocks::size blocks::read blocks::write blocks::forget
     parse::build load::load_new load::take_out
+    native::entry native::compile whole::fall memory::grow steps::reals
     input::is_full input::put input::take input::step input::follow input::report)
 if [ "$route" = direct ]; then
     python3 "$k/arm64/compile.py" "$out/direct" "${roots[@]}" -- "${crates[@]}"
