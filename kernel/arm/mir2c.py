@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Translates Rattle's MIR to freestanding C, for the kernel's crates. See README.md for what it covers.
 
-    mir2c.py --out FILE.c [--header FILE.h] [--count] [--proven CRATE,...] [--inline NAME,...] --root NAME ... FILE.mir ...
+    mir2c.py --out FILE.c [--header FILE.h] [--count] [--proven CRATE,...] [--twice CRATE,...] [--inline NAME,...] [--wide NAME,...] --root NAME ... FILE.mir ...
 
 A root is a function's whole name, such as `route::send`, or a crate or module, which stands for every function in it that
 has no generic parameters.
 
 --proven: these crates' functions are only called by proven code, so what they require holds, and the C goes without the checks that
-the proofs make needless. --inline: a copy of these functions goes to each place that calls them.
+the proofs make needless. --twice: these crates' functions are written twice. The one with the checks is for C and for functions with checks. The other, NAME_bare,
+is without them, and only functions without checks call it: there, what it requires is proven. --inline: a copy of these functions goes to
+each place that calls them.
+--wide: these enums without fields take 8 bytes, not 4. For one that is carried in another enum beside a number of 8 bytes: the compiler
+keeps such a result in registers only if all that it can carry is as wide. Nothing else changes.
 
 Every function that a root reaches is copied once for each set of generic arguments, so the C has no generics, no
 tables and no witnesses. Anything that the translator does not know stops it with an error. It never guesses.
@@ -181,7 +185,7 @@ class Emitter:
         self.todo = []
         self.roots = []
         self.prototypes, self.bodies = [], []
-        self.proven, self.inlined = [], []
+        self.proven, self.inlined, self.wide, self.twice = [], [], [], []
         self.statics, self.static_text = {}, []
         self.counts = {}
 
@@ -282,7 +286,8 @@ class Emitter:
         if len(variants) == 1:
             body = members(parts[0]) or "uint8_t nothing;"
         else:
-            body = "uint32_t tag;"
+            # (--wide: see the top of the file.)
+            body = "uint64_t tag;" if self.p.name(c[1]) in self.wide and not any(parts) else "uint32_t tag;"
             inner = " ".join("struct { %s } v%d;" % (members(p), i) for i, p in enumerate(parts) if p)
             if inner:
                 body += " union { %s } u;" % inner
@@ -430,14 +435,20 @@ class Emitter:
 
     # ---- functions
 
-    def instance(self, ident, arguments, root=False):
+    def instance(self, ident, arguments, root=False, bare=False):
         key = (ident, tuple(arguments))
+        wanted = clean(self.p.name(ident))
+        # --twice: the copy without checks, for a function without checks that calls it.
+        twice = bare and wanted.startswith(tuple(crate + "_" for crate in self.twice))
+        if twice:
+            key += ("bare",)
         if key not in self.instances:
             for a in arguments:
                 used(a, "a generic argument of %s" % self.p.name(ident))
-            wanted = clean(self.p.name(ident))
             if arguments:
                 wanted += "_of_" + "_".join(self.mangle(a) for a in arguments)
+            if twice:
+                wanted += "_bare"
             self.instances[key] = self.fresh(wanted, self.function_names)
             self.todo.append(key)
             if root:
@@ -471,6 +482,7 @@ class Body:
 
     def __init__(self, emitter, key):
         self.e, self.p, self.key = emitter, emitter.p, key
+        self.is_bare = len(key) == 3 or emitter.is_proven(emitter.instances[key])
         self.f = self.p.function(key[0])
         self.env = self.p.instantiate(self.f["generics"], list(key[1]), self.p.name(key[0]))
         self.local_types = [self.p.resolve(self.env, t) for t in self.f["parameters"] + self.f["variables"]]
@@ -517,11 +529,11 @@ class Body:
 
     def callee(self, ref):
         if ref[0] == "Function":
-            return self.e.instance(ref[1], [self.generic(a) for a in ref[2]])
+            return self.e.instance(ref[1], [self.generic(a) for a in ref[2]], bare=self.is_bare)
         if ref[0] == "Method":
             witness = used(self.generic(ref[1]), "a witness")
             function, arguments = self.p.method(witness, ref[2], ref[3])
-            return self.e.instance(function, list(arguments) + [self.generic(a) for a in ref[4]])
+            return self.e.instance(function, list(arguments) + [self.generic(a) for a in ref[4]], bare=self.is_bare)
         raise Refused("a call through a pointer (%s)" % ref[0])
 
     # ---- places
@@ -694,7 +706,7 @@ class Body:
         inner = c[1] if c[0] == "M" else c
         if inner[0] != "I":
             raise Refused("the variant of what is not a named type")
-        return "%s.tag" % text if self.e.variant_count(inner) > 1 else "((uint32_t)0)"
+        return "((uint32_t)%s.tag)" % text if self.e.variant_count(inner) > 1 else "((uint32_t)0)"
 
     def intrinsic(self, name, sources):
         values = [self.operand(s) for s in sources]
@@ -898,11 +910,14 @@ class Body:
         parameters = ", ".join("%s l%d" % (e.cty(used(self.local_types[i], "a parameter's type")), i)
                                for i in range(count)) or "void"
         self.body(self.f["body"])
-        linkage = "" if self.key in e.roots else "static inline __attribute__((always_inline)) " if name in e.inlined else "static "
-        head = "%s%s %s(%s)" % (linkage, result, name, parameters)
+        linkage = "" if self.key in e.roots else "static inline __attribute__((always_inline)) " if name in e.inlined or name.endswith("_bare") and name[:-5] in e.inlined else "static "
+        declared = "%s%s %s(%s)" % (linkage, result, name, parameters)
+        # A root that is named with --inline is declared as the others, so every file can call it. Where its text is, it is put in
+        # place: that is for C that is compiled together with this file.
+        head = "inline __attribute__((always_inline)) " + declared if self.key in e.roots and name in e.inlined else declared
         generic = ", ".join(e.mangle(a) for a in self.key[1])
         note = "// %s%s" % (self.p.name(self.key[0]), " with " + generic if generic else "")
-        e.prototypes.append((self.key in e.roots, note, head + ";"))
+        e.prototypes.append((self.key in e.roots, note, declared + ";"))
         text = [note, head, "{"]
         for n in sorted(self.used_locals):
             if n >= count:
@@ -915,7 +930,7 @@ class Body:
         text += self.lines
         text += ["    rt_fault();", "}", ""]
         text = AFTER.sub(r"\1 = rt_after_u64(\1, \2);", "\n".join(text))
-        if e.is_proven(name):
+        if self.is_bare:
             text = CHECKS.sub(lambda m: "RTP" + m[1] if m[1] else "rtp" + m[2], text).replace("rt_fault();", "rtp_FAULT();")
         e.bodies.append(text)
 
@@ -941,7 +956,7 @@ def write(emitter, out, header, command):
 
 def main(argv):
     out = header = None
-    roots, paths, count, proven, inlined = [], [], False, [], []
+    roots, paths, count, proven, inlined, wide, twice = [], [], False, [], [], [], []
     args = argv[1:]
     while args:
         a = args.pop(0)
@@ -955,6 +970,10 @@ def main(argv):
             proven = args.pop(0).split(",")
         elif a == "--inline":
             inlined = args.pop(0).split(",")
+        elif a == "--twice":
+            twice = args.pop(0).split(",")
+        elif a == "--wide":
+            wide = args.pop(0).split(",")
         elif a == "--count":
             count = True
         elif a.startswith("--"):
@@ -965,7 +984,8 @@ def main(argv):
         sys.exit(__doc__)
     try:
         emitter = Emitter(Program(paths))
-        emitter.proven, emitter.inlined = proven, [name.replace("::", "_") for name in inlined]
+        emitter.proven, emitter.inlined, emitter.wide = proven, [name.replace("::", "_") for name in inlined], wide
+        emitter.twice = twice
         for root in roots:
             emitter.add_root(root)
         emitter.run()

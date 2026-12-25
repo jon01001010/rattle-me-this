@@ -77,7 +77,8 @@ else
     for root in "${roots[@]}"; do named+=(--root "$root"); done
     # The interpreter is only called by proven code, so it goes without the checks that the proofs make needless: a third of its time.
     # The crates that this folder's C calls keep theirs.
-    python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" --proven machine,steps,words --inline machine::act "${named[@]}" "$out"/mir/*.mir
+    # `memory` is written twice, with and without: the interpreter's loads and stores call the one without. (../../arm/README.md)
+    python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" --proven machine,steps,words --twice memory --inline machine::act,whole::turn,whole::resume,steps::load,steps::store,memory::write,memory::write_byte,memory::read_byte,memory::is_inside,memory::hold_all --wide steps::Trap "${named[@]}" "$out"/mir/*.mir
 fi
 
 # The translated crates are compiled with the flags of ../loop/build.sh. The glue and NEos's drawing code are plain C.
@@ -100,7 +101,11 @@ else
     if command -v clang > /dev/null; then
         "${tool}gcc" "${common[@]}" "${strict[@]}" -fsyntax-only "$out/kernel.c"
         # (The processor's fault 843419 is mended by the linker, for every object: see the last gcc below.)
-        clang --target=aarch64-linux-gnu "${common[@]/-mfix-cortex-a53-843419/-O3}" -w -c "$out/kernel.c" -o "$out/kernel.o"
+        # run.c is compiled together with the crates: it asks for turn after turn, and the compiler then sees through both.
+        "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused-parameter -Wno-type-limits "$@" -fsyntax-only "$here/run.c"
+        printf '#include "kernel.c"\n#include "run.c"\n' > "$out/together.c"
+        clang --target=aarch64-linux-gnu "${common[@]/-mfix-cortex-a53-843419/-O3}" "$@" -w -c "$out/together.c" -o "$out/kernel.o"
+        run=()
     else
         echo "build.sh: no clang: modules will run at about half the speed, and USB on a real Pi may be too slow" >&2
         "${tool}gcc" "${common[@]}" "${strict[@]}" -O3 -c "$out/kernel.c" -o "$out/kernel.o"
@@ -108,6 +113,7 @@ else
     code=("$out/kernel.o")
     glue=$here
 fi
+[ -n "${run+set}" ] || run=("$glue/run.c")
 "${tool}gcc" "${common[@]}" -w -I"$here/libc" -I"$here/neos" -c "$here/neos/draw_shapes.c" -o "$out/draw_shapes.o"
 neos=()
 for f in pi_sdhost pi_emmc pi_block fat_boot; do
@@ -116,6 +122,6 @@ for f in pi_sdhost pi_emmc pi_block fat_boot; do
 done
 "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused-parameter -Wno-type-limits -nostdlib -static -Wl,--build-id=none,--no-warn-rwx-segments \
     -Wl,-T,"$here/../link.ld" "$@" "$here/start.S" "$out/modules.S" "$here/base.c" "$here/boot.c" "$here/mmu.c" "$here/fb.c" "$here/libm.c" "$here/canvas.c" \
-    "$here/files.c" "$here/card.c" "$glue/load.c" "$glue/run.c" "$here/services.c" "$here/source.c" "$here/input.c" "$here/usb.c" "$here/meter.c" "$here/loop.c" "$here/main.c" "${code[@]}" "$out/draw_shapes.o" "${neos[@]}" -lgcc \
+    "$here/files.c" "$here/card.c" "$glue/load.c" "${run[@]}" "$here/services.c" "$here/source.c" "$here/input.c" "$here/usb.c" "$here/meter.c" "$here/loop.c" "$here/main.c" "${code[@]}" "$out/draw_shapes.o" "${neos[@]}" -lgcc \
     -o "$out/kernel8.elf"
 "${tool}objcopy" -O binary "$out/kernel8.elf" "$out/kernel8.img"

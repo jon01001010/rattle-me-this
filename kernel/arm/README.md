@@ -125,3 +125,16 @@ besides the proofs is `mir2c.py` and the compiler, as before; but a mistake in t
 of `pi/loop` and `pi/rattle` keep all checks.
 
 `--inline NAME,...` puts a copy of a function in each place that calls it. `machine::act` needs it: in each copy the word is a known one.
+
+`--twice CRATE,...` writes a crate's functions twice. `memory_write` keeps its checks, and is what the glue calls. `memory_write_bare` has
+none, and only functions without checks call it, such as the interpreter's `store`: there the proofs cover what it requires. `pi/screen/build.sh`
+names `memory`, since every load and store of a module goes through it.
+
+`--wide NAME,...` gives an enum without fields 8 bytes, not 4. `steps::Trap` needs it. What a step comes to is either a number of 8 bytes or
+a trap, in one union. With a trap of 4 bytes the compiler kept that result in memory, and wrote and read it at every step; with both as wide
+it stays in registers.
+
+`pi/screen/build.sh` also compiles `run.c` together with the translated crates, as one file, with `whole::turn` and `whole::resume` put in
+place. The glue asks for turn after turn with the same forty slices, and the compiler then sets them up once.
+
+Together these take a step of a module from about 83 instructions to about 68, counted in QEMU while USB is polled.
