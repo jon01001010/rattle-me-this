@@ -29,8 +29,29 @@ static int texted(core_option_Option_of_usize n, char* to) {
     return (int)n.u.v1.f0;
 }
 
+/* A value is asked for far more often than it changes (the desktop asks about 80 times a second, and a footer has about 80 lines
+ * to go through). NEos keeps each module's footer as a table of keys; here the answers of footer::read are remembered, until
+ * anything about any footer or any module changes (dirty_seq). */
+static struct remembered { uint32_t seq; uint16_t who; int16_t len; uint32_t cap; const uint8_t* text; char key[24]; char value[64]; } remembered[1024];
+
 int footer_get(const struct module* m, const char* key, char* to, size_t max) {
-    return texted(footer_read(FOOTER(m), KEY(key), MUT(u8, to, max - 1)), to);
+    size_t kn = strlen(key);
+    uint32_t h = (uint32_t)WHO(m) * 2654435761u;
+    for (size_t i = 0; i < kn; i++) h = (h ^ (uint8_t)key[i]) * 16777619u;
+    struct remembered* r = &remembered[(h >> 10) & 1023];
+    if (kn < sizeof r->key && r->seq == dirty_seq + 1 && r->who == WHO(m) && r->text == m->text && memcmp(r->key, key, kn + 1) == 0
+        && (r->len < 0 ? r->cap == max : (size_t)r->len + 1 < max)) {
+        if (r->len < 0) return -1;
+        memcpy(to, r->value, (size_t)r->len + 1);
+        return r->len;
+    }
+    int n = texted(footer_read(FOOTER(m), KEY(key), MUT(u8, to, max - 1)), to);
+    if (kn < sizeof r->key && n < (int)sizeof r->value && (n < 0 || (size_t)n + 1 < max)) {
+        r->seq = dirty_seq + 1; r->who = (uint16_t)WHO(m); r->len = (int16_t)n; r->cap = (uint32_t)max; r->text = m->text;
+        memcpy(r->key, key, kn + 1);
+        if (n >= 0) memcpy(r->value, to, (size_t)n + 1);
+    }
+    return n;
 }
 
 int header_get(const struct module* m, const char* key, char* to, size_t max) {
