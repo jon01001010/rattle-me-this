@@ -106,6 +106,9 @@ static void say_name(uint32_t id) {
 }
 
 static void sync(void) {
+#ifdef NATIVE
+    native_epoch++;
+#endif
     mods_n = used.f0; code_n = used.f1; funcs_n = used.f2; hosts_n = used.f3; offers_n = used.f7; kinds_n = used.f8; maps_n = used.f9;
     globals_n = used.f10; services_n = used.f11;
 }

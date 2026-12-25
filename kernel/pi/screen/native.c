@@ -57,6 +57,25 @@ static void nat_trap(struct native_run* x, uint32_t kind, uint32_t fi, uint32_t 
     if (!x->trap) x->trap = kind + 1;
 }
 
+/* A name that the kernel's own function answers, as NEos binds it: the proven loop routes the first call (gate, clamp), and when
+ * that went to a native function whose numbers are plain, the answer is kept for this module's name. Later calls go straight to
+ * the function, and are not counted against the caller's clamp. Kept until a module comes or goes (native_epoch). Not for the
+ * functions that call in as their caller: those need their own activation. */
+uint32_t native_epoch = 1;
+uint64_t nat_direct;
+static uint32_t nat_bound[HOSTS], nat_bound_at[HOSTS];
+
+static void nat_learn(uint64_t level, size_t f) {
+    const whole_Act* a = &acts[level];
+    size_t g = progs[a->f0].f4 + a->f8;
+    const struct service* s = &services[numbers[f]];
+    if (g >= HOSTS || nat_state[a->f0] != 1) return;
+    if ((s->name_len == 9 && memcmp(s->name, "host_call", 9) == 0) || (s->name_len == 9 && memcmp(s->name, "host_post", 9) == 0)) return;
+    for (uint64_t k = 0; k < hosts[g].f0; k++) if (kinds[kinds_at[f] + k].tag != 0) return;
+    nat_bound[g] = (uint32_t)f + 1;
+    nat_bound_at[g] = native_epoch;
+}
+
 /* The code calls a name. As machine::act and whole::turn do it: the numbers are on the stack below `top`. */
 static int nat_host(struct native_run* x, uint32_t hi, uint32_t* top, uint32_t fi) {
     whole_Act* a = &acts[x->act];
@@ -67,6 +86,24 @@ static int nat_host(struct native_run* x, uint32_t hi, uint32_t* top, uint32_t f
     if (sp < h->f0) { nat_trap(x, 0, fi, 0); return 1; }
     if (h->f1 && sp - h->f0 >= STACK - a->f3) { nat_trap(x, 1, fi, 0); return 1; }
     a->f4 = sp; a->f8 = hi; a->f10 = 1;
+    size_t g = p->f4 + hi;
+    if (g < HOSTS && nat_bound_at[g] == native_epoch && nat_bound[g]) {
+        /* (The activation says "asking" meanwhile: a function that calls in as the kernel begins above it, as a waking module does.) */
+        size_t f = nat_bound[g] - 1;
+        struct service* s = &services[numbers[f]];
+        struct call c = {inside, x->who, top - h->f0, h->f0};
+        budget = x->budget > 0 ? (uint64_t)x->budget : 0;
+        uint64_t had = budget;
+        s->calls++; service_calls++; nat_direct++;
+        lately[lately_n++ % 8] = s;
+        int32_t answer = s->fn ? s->fn(&c, s->op) : s->answer;
+        x->nested += had - budget;
+        x->budget = (int64_t)budget;
+        if (given_up || acts_n != x->act + 1) { x->ended = 1; nat_ended = (struct ran){RAN_BUDGET, 0, 0, 0}; return 1; }
+        acts[x->act].f10 = 0;
+        if (h->f1) top[-(ptrdiff_t)h->f0] = (uint32_t)answer;
+        return 0;
+    }
     budget = x->budget > 0 ? (uint64_t)x->budget : 0;
     uint64_t before = budget;
     struct ran ran = until(x->act);

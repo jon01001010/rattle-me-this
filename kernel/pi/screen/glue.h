@@ -114,6 +114,7 @@ const char* refusal_name(int refusal);
 extern uint64_t steps_taken, turns_taken, service_calls, woken_n;
 void native_forget(size_t who);          /* (with -DNATIVE) a module's slot gets another module: its machine code counts no more */
 extern uint64_t nat_modules, nat_refused, nat_runs;
+extern uint32_t native_epoch;             /* counts the changes of the module set */
 
 /* A module's memory, for the services. */
 uint64_t mem_size(size_t who);

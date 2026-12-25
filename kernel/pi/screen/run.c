@@ -224,6 +224,9 @@ static struct ran until(uint64_t level) {
             struct service* s = &services[numbers[f]];
             const whole_Act* top = &acts[acts_n - 1];
             struct call c = {inside, acts[acts_n - 2].f0, stack + top->f3, top->f4};
+#ifdef NATIVE
+            if (level != ALL && acts_n == level + 2) nat_learn(level, f);
+#endif
             usb_between();        /* (it comes back with the stack and `c` as they are: its own calls are above, and done) */
             s->calls++;
             service_calls++;
