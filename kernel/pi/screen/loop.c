@@ -106,8 +106,12 @@ static int32_t pump(void) {
     keys = input_keys_taken - keys; events = input_events_taken - events;
     if (keys || events) {
         with_input.pumps++; with_input.steps += did; with_input.ms += took;
+#ifdef PUMP_SAYS
+        /* A line for each pump that had a key or a pointer event. On a Pi the serial line takes about 8 ms for it, and nothing
+         * else happens meanwhile: USB's answers are lost just when somebody types. So it is only said when asked for. */
         say("pump "); say_number(all.pumps); say(": "); say_number(keys); say(" keys, "); say_number(events); say(" pointer events, ");
         say_number(did); say(" steps, "); say_number(service_calls - calls); say(" native calls, "); say_number(took); say(" ms\n");
+#endif
     }
     if (ran.how != RAN_DONE) { say("pump "); say_number(all.pumps); say(": DID NOT FINISH: "); say(ran_text(&ran)); say("\n"); boot_log_keep(); return -1; }
     if (all.pumps == 1) {
