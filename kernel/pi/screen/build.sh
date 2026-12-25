@@ -85,6 +85,7 @@ fi
 common=(-std=gnu11 -O2 -mcpu=cortex-a53 -mstrict-align -mno-outline-atomics -mfix-cortex-a53-835769 -mfix-cortex-a53-843419
     -ffp-contract=off -fno-math-errno -fno-strict-aliasing -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -no-pie
     -DSCREEN_W="$width" -DSCREEN_H="$height" -DMMU_ON="${MMU:-1}" -I"$arm" -I"$out" -I"$here")
+together=
 if [ "$route" = direct ]; then
     common+=(-I"$out/direct")
     # Rattle keeps the variant of these enums among a field's unused values, so they have no `tag` for the glue to read.
@@ -105,7 +106,7 @@ else
         "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused-parameter -Wno-type-limits "$@" -fsyntax-only "$here/run.c"
         printf '#include "kernel.c"\n#include "run.c"\n' > "$out/together.c"
         clang --target=aarch64-linux-gnu "${common[@]/-mfix-cortex-a53-843419/-O3}" "$@" -w -c "$out/together.c" -o "$out/kernel.o"
-        run=()
+        together=1
     else
         echo "build.sh: no clang: modules will run at about half the speed, and USB on a real Pi may be too slow" >&2
         "${tool}gcc" "${common[@]}" "${strict[@]}" -O3 -c "$out/kernel.c" -o "$out/kernel.o"
@@ -113,7 +114,8 @@ else
     code=("$out/kernel.o")
     glue=$here
 fi
-[ -n "${run+set}" ] || run=("$glue/run.c")
+run=("$glue/run.c")
+[ -z "$together" ] || run=()
 "${tool}gcc" "${common[@]}" -w -I"$here/libc" -I"$here/neos" -c "$here/neos/draw_shapes.c" -o "$out/draw_shapes.o"
 neos=()
 for f in pi_sdhost pi_emmc pi_block fat_boot; do
