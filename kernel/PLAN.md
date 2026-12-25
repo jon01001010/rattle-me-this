@@ -360,6 +360,20 @@ The result says "proved", "tested only" or "broken", and is tied to the file's c
 ✅ `kernel/promises/` proves code with `if`, blocks, loops, calls within a module, globals and memory on a PC, with the solver Z3. It can
 read 3,716 of NEos's 14,666 functions, with everything that they call. Next would be calls to other modules, strings and floats. Its README says what it covers and what it trusts.
 
+## To do later: more of the kernel in Rattle
+
+On 2026-12-25 the Pi image is 9,293 lines of Rattle, 3,750 lines of C that we wrote and 2,105 lines of NEos's C (lines of code, without
+the meter): 61 of 100 in Rattle. The person asked for 90. After the USB timing, in this order:
+
+1. The kernel's own bookkeeping: `run.c`, `loop.c`, `load.c`, `input.c`, `services.c`, `main.c` (about 1,650 lines).
+2. Reading the modules and files from the card: `source.c`, `files.c`, `card.c` (about 780).
+3. The kernel's side of USB and the screen: `usb.c`, `canvas.c`, `fb.c`, `boot.c` (about 770).
+4. NEos's shape drawing (`draw_shapes.c`, 780) leaves when drawing is a module's, as NEos plans for the pointer.
+5. NEos's SD card driver and boot reader (about 1,330), last. These stay in the kernel by the person's decision, so 90 needs them.
+
+The start-up assembly, the memory mapping and the reads and writes of hardware registers stay C or assembly: about 400 to 500 lines.
+Each part says whether it is proven or only written in Rattle. A driver's proof is as good as its description of the hardware.
+
 ## What can run at the same time
 
 ```
