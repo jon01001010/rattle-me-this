@@ -14,6 +14,7 @@
 #include "canvas.h"
 #include "input.h"
 #include "fb.h"
+#include "meter.h"
 
 #define REGISTER(address) (*(volatile uint32_t*)(uintptr_t)(address))
 #define DMB() __asm__ volatile("dmb sy" ::: "memory")
@@ -102,6 +103,7 @@ static int32_t mmio_write(const struct call* c, int op) {
         return 0;
     }
     hw_writes++;
+    meter_write(w.u.v0.f0.f0, w.u.v0.f0.f1);
     DMB();
     REGISTER(w.u.v0.f0.f0) = w.u.v0.f0.f1;
     DMB();
@@ -124,6 +126,7 @@ static int32_t mmio_wait(const struct call* c, int op) {
     }
     hw_waits++;
     hw_waited_us += count_us() - start;
+    meter_wait_ends(v != 0);
     return (int32_t)v;
 }
 
@@ -209,6 +212,7 @@ service_fn usb_service(const uint8_t* name, size_t len) {
 }
 
 void usb_start(void) {
+    meter_start();
     for (uint32_t i = 0; i < PAIRS; i++) {
         pairs[i] = (hardware_Pair){0x3F980514u + 0x20u * i, 0x3F980510u + 0x20u * i, 0x7FFFFu};
         spans[i] = (hardware_Span){~0ull, 0, 0};
@@ -429,6 +433,8 @@ static void mouse_poll(void) {
     input_stats[8] = g_m.err;
     if (g_m.state != 3) g_mouse_rc = -2;
 }
+
+int usb_is_up(void) { return g_usb_rc == 0 || g_mouse_rc == 0; }
 
 /* The next key from the USB keyboard, or -1. The pointer is polled on the way. */
 int usb_getc(void) {

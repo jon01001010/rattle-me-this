@@ -27,7 +27,7 @@ COMPILER = os.path.abspath(os.environ.get("ARM64_COMPILER", here))      # test.s
 LIBRARY = "core,os,access,heap,global,alloc,std"
 NINE = ["gate=gate/src/lib.rt,core", "clamp=clamp/src/lib.rt,core", "registry=registry/src/lib.rt,core,gate,clamp",
         "memory=memory/src/lib.rt,core", "bridge=bridge/src/lib.rt,core,memory", "words=words/src/lib.rt,core",
-        "steps=steps/src/lib.rt,core,memory,words", "machine=machine/src/lib.rt,core,memory,steps",
+        "steps=steps/src/lib.rt,core,memory,words", "machine=machine/src/lib.rt,core,memory,words,steps",
         "route=route/src/lib.rt,core,gate,clamp,registry"]
 USES = """use Arm64.Survey
 use Arm64.Program

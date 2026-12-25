@@ -8,31 +8,44 @@
 _Noreturn void rt_fault(void);
 _Noreturn void rt_abort(int kind);
 
-#define RT_INTEGER(N, T, BITS) \
-    static inline T rt_add_##N(T a, T b) { T r; if (__builtin_add_overflow(a, b, &r)) rt_fault(); return r; } \
-    static inline T rt_sub_##N(T a, T b) { T r; if (__builtin_sub_overflow(a, b, &r)) rt_fault(); return r; } \
-    static inline T rt_mul_##N(T a, T b) { T r; if (__builtin_mul_overflow(a, b, &r)) rt_fault(); return r; } \
-    static inline T rt_div_##N(T a, T b) { if (b == 0 || ((T)-1 < 0 && b == (T)-1 && a == (T)((uint64_t)1 << (BITS - 1)))) rt_fault(); return (T)(a / b); } \
-    static inline T rt_rem_##N(T a, T b) { if (b == 0 || ((T)-1 < 0 && b == (T)-1 && a == (T)((uint64_t)1 << (BITS - 1)))) rt_fault(); return (T)(a % b); } \
-    static inline T rt_shl_strict_##N(T a, uint64_t by) { if (by >= BITS) rt_fault(); return (T)((uint64_t)a << by); } \
-    static inline T rt_shr_strict_##N(T a, uint64_t by) { if (by >= BITS) rt_fault(); return (T)(a >> by); } \
+// What a check does when it fails. `rt_` stops. `rtp_` is for the crates that mir2c.py was told are only called by proven code
+// (--proven): there the compiler takes it that the check can't fail, which is what the proofs say, and leaves the check out.
+#define rt_FAULT() rt_fault()
+#define rtp_FAULT() __builtin_unreachable()
+
+#define RT_INTEGER(P, N, T, BITS) \
+    static inline T P##_add_##N(T a, T b) { T r; if (__builtin_add_overflow(a, b, &r)) P##_FAULT(); return r; } \
+    static inline T P##_sub_##N(T a, T b) { T r; if (__builtin_sub_overflow(a, b, &r)) P##_FAULT(); return r; } \
+    static inline T P##_mul_##N(T a, T b) { T r; if (__builtin_mul_overflow(a, b, &r)) P##_FAULT(); return r; } \
+    static inline T P##_div_##N(T a, T b) { if (b == 0 || ((T)-1 < 0 && b == (T)-1 && a == (T)((uint64_t)1 << (BITS - 1)))) P##_FAULT(); return (T)(a / b); } \
+    static inline T P##_rem_##N(T a, T b) { if (b == 0 || ((T)-1 < 0 && b == (T)-1 && a == (T)((uint64_t)1 << (BITS - 1)))) P##_FAULT(); return (T)(a % b); } \
+    static inline T P##_shl_strict_##N(T a, uint64_t by) { if (by >= BITS) P##_FAULT(); return (T)((uint64_t)a << by); } \
+    static inline T P##_shr_strict_##N(T a, uint64_t by) { if (by >= BITS) P##_FAULT(); return (T)(a >> by); }
+#define RT_WRAPPING(N, T, BITS) \
     static inline T rt_shl_wrapping_##N(T a, uint64_t by) { return (T)((uint64_t)a << (by & (BITS - 1))); } \
     static inline T rt_shr_wrapping_##N(T a, uint64_t by) { return (T)(a >> (by & (BITS - 1))); }
 
-RT_INTEGER(u8, uint8_t, 8)
-RT_INTEGER(u16, uint16_t, 16)
-RT_INTEGER(u32, uint32_t, 32)
-RT_INTEGER(u64, uint64_t, 64)
-RT_INTEGER(i8, int8_t, 8)
-RT_INTEGER(i16, int16_t, 16)
-RT_INTEGER(i32, int32_t, 32)
-RT_INTEGER(i64, int64_t, 64)
+#define RT_BOTH(N, T, BITS) RT_INTEGER(rt, N, T, BITS) RT_INTEGER(rtp, N, T, BITS) RT_WRAPPING(N, T, BITS)
+RT_BOTH(u8, uint8_t, 8)
+RT_BOTH(u16, uint16_t, 16)
+RT_BOTH(u32, uint32_t, 32)
+RT_BOTH(u64, uint64_t, 64)
+RT_BOTH(i8, int8_t, 8)
+RT_BOTH(i16, int16_t, 16)
+RT_BOTH(i32, int32_t, 32)
+RT_BOTH(i64, int64_t, 64)
+
+// What is left of `length` after `index`, which has to be inside. Two checks in MIR, one here.
+static inline uint64_t rt_after_u64(uint64_t length, uint64_t index) { if (index >= length) rt_fault(); return length - index - 1; }
+static inline uint64_t rtp_after_u64(uint64_t length, uint64_t index) { if (index >= length) rtp_FAULT(); return length - index - 1; }
 
 // A cast that has to keep the number.
 #define RT_CAST(TO, value) ({ TO rt_r; if (__builtin_add_overflow((value), 0, &rt_r)) rt_fault(); rt_r; })
+#define RTP_CAST(TO, value) ({ TO rt_r; if (__builtin_add_overflow((value), 0, &rt_r)) rtp_FAULT(); rt_r; })
 
 // The variant that a field is read from has to be the one that the value has.
 #define RT_VARIANT(pointer, variant) ({ __typeof__(pointer) rt_p = (pointer); if (rt_p->tag != (variant)) rt_fault(); rt_p; })
+#define RTP_VARIANT(pointer, variant) ({ __typeof__(pointer) rt_p = (pointer); if (rt_p->tag != (variant)) rtp_FAULT(); rt_p; })
 
 // An array of `count` copies.
 #define RT_REPEAT(TYPE, value, count) ({ TYPE rt_a; for (uint64_t rt_i = 0; rt_i < (count); rt_i++) rt_a.a[rt_i] = (value); rt_a; })

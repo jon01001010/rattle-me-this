@@ -29,7 +29,7 @@ one memory "$k/memory/src/lib.rt" core
 one bridge "$k/bridge/src/lib.rt" core memory
 one words "$k/words/src/lib.rt" core
 one steps "$k/steps/src/lib.rt" core memory words
-one machine "$k/machine/src/lib.rt" core memory steps
+one machine "$k/machine/src/lib.rt" core memory words steps
 one route "$k/route/src/lib.rt" core gate clamp registry
 for extra in "$@"; do
     name=${extra%%=*}

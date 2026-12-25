@@ -17,7 +17,7 @@ flags=$(cat "$here/flags")
 "$t/native.sh" "$work/words.rattle" "$t/words_main.rt" words="$k/words/src/lib.rt" text="$t/text.rt" words_lib="$t/words_lib.rt,words,text"
 "$t/native.sh" "$work/words.reference" "$k/reference/words.rt" words="$k/words/src/lib.rt"
 machine=(memory="$k/memory/src/lib.rt" words="$k/words/src/lib.rt" steps="$k/steps/src/lib.rt,memory,words"
-    machine="$k/machine/src/lib.rt,memory,steps")
+    machine="$k/machine/src/lib.rt,memory,words,steps")
 "$t/native.sh" "$work/modules.rattle" "$t/modules_main.rt" "${machine[@]}" text="$t/text.rt" \
     modules_lib="$t/modules_lib.rt,memory,steps,machine,text"
 "$t/native.sh" "$work/modules.reference" "$k/reference/modules.rt" "${machine[@]}"

@@ -199,3 +199,9 @@ Added since, read on 2026-12-23:
 
 1. **When permission counts for a queued call.** NEos checks when it is queued. This hardly matters there, since nothing is shared with a
    fenced module and none of its code runs. It matters if we ever take trust or a share back.
+
+## Still in the kernel, and meant to leave it
+
+- **Drawing the pointer.** Its shape is the pointer module's (`pointer_shape`); putting it over the screen is `cursor_show` in
+  `pi/screen/loop.c`, a copy of `pointer_show` in NEos's `init/kernel_main.c`. NEos's `CLAUDE.md` says to move it to the pointer module
+  (kernelout step 3). When that module draws it, ours goes too. (The person, 2026-12-25: "the pointer still in the kernel?")

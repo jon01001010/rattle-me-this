@@ -255,7 +255,11 @@ impl<'a> World<'a> {
                 self.most = self.n;
             }
             self.turns += 1;
-            match self.turn() {
+            let turn = self.turn();
+            if self.n > self.most {
+                self.most = self.n;
+            }
+            match turn {
                 Turn::Go => {}
                 Turn::Paused => {
                     self.text.word(what);

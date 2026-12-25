@@ -79,7 +79,7 @@ done
 below=(memory="$k/memory/src/lib.rt" words="$k/words/src/lib.rt")
 "$t/native.sh" "$work/words.rattle" "$t/words_main.rt" "${below[1]}" "${words[@]}"
 "$t/native.sh" "$work/modules.rattle" "$t/modules_main.rt" "${below[@]}" steps="$k/steps/src/lib.rt,memory,words" \
-    machine="$k/machine/src/lib.rt,memory,steps" "${modules[@]}"
+    machine="$k/machine/src/lib.rt,memory,words,steps" "${modules[@]}"
 "$t/native.sh" "$work/crates.rattle" "$t/crates_main.rt" gate="$k/gate/src/lib.rt" clamp="$k/clamp/src/lib.rt" \
     registry="$k/registry/src/lib.rt,gate,clamp" "${below[0]}" bridge="$k/bridge/src/lib.rt,memory" "${crates[@]}"
 "$t/native.sh" "$work/more.rattle" "$here/tests/more_main.rt" "${more[@]}"

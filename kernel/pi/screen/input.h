@@ -24,6 +24,7 @@ extern struct usb_times usb_times[4];
 extern uint64_t usb_keys;
 service_fn usb_service(const uint8_t* name, size_t len);
 void usb_start(void);
+int usb_is_up(void);                   /* a keyboard or a mouse was found */
 int usb_getc(void);                    /* the next key from the USB keyboard, or -1; the mouse is polled on the way */
 void usb_report(void);
 

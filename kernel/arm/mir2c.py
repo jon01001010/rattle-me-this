@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Translates Rattle's MIR to freestanding C, for the kernel's crates. See README.md for what it covers.
 
-    mir2c.py --out FILE.c [--header FILE.h] [--count] --root NAME ... FILE.mir ...
+    mir2c.py --out FILE.c [--header FILE.h] [--count] [--proven CRATE,...] [--inline NAME,...] --root NAME ... FILE.mir ...
 
 A root is a function's whole name, such as `route::send`, or a crate or module, which stands for every function in it that
 has no generic parameters.
 
+--proven: these crates' functions are only called by proven code, so what they require holds, and the C goes without the checks that
+the proofs make needless. --inline: a copy of these functions goes to each place that calls them.
+
 Every function that a root reaches is copied once for each set of generic arguments, so the C has no generics, no
 tables and no witnesses. Anything that the translator does not know stops it with an error. It never guesses.
 """
+import re
 import sys
 from mirread import Unit, Refused
 
@@ -177,6 +181,7 @@ class Emitter:
         self.todo = []
         self.roots = []
         self.prototypes, self.bodies = [], []
+        self.proven, self.inlined = [], []
         self.statics, self.static_text = {}, []
         self.counts = {}
 
@@ -204,6 +209,11 @@ class Emitter:
                 raise Refused("a float of 64 bits")
             return "float"
         raise Refused("a scalar of kind %s" % kind)
+
+    def is_proven(self, name):
+        """Whether the function belongs to a crate that only proven code calls (--proven). An element's address is taken only after its
+        index was checked, by whoever takes it."""
+        return bool(self.proven) and name.startswith(tuple(crate + "_" for crate in self.proven) + ("core_slice_element_of_",))
 
     def mangle(self, c):
         kind = c[0]
@@ -888,7 +898,7 @@ class Body:
         parameters = ", ".join("%s l%d" % (e.cty(used(self.local_types[i], "a parameter's type")), i)
                                for i in range(count)) or "void"
         self.body(self.f["body"])
-        linkage = "" if self.key in e.roots else "static "
+        linkage = "" if self.key in e.roots else "static inline __attribute__((always_inline)) " if name in e.inlined else "static "
         head = "%s%s %s(%s)" % (linkage, result, name, parameters)
         generic = ", ".join(e.mangle(a) for a in self.key[1])
         note = "// %s%s" % (self.p.name(self.key[0]), " with " + generic if generic else "")
@@ -904,7 +914,15 @@ class Body:
             text.append("    %s %s;" % (ctype, storage))
         text += self.lines
         text += ["    rt_fault();", "}", ""]
-        e.bodies.append("\n".join(text))
+        text = AFTER.sub(r"\1 = rt_after_u64(\1, \2);", "\n".join(text))
+        if e.is_proven(name):
+            text = CHECKS.sub(lambda m: "RTP" + m[1] if m[1] else "rtp" + m[2], text).replace("rt_fault();", "rtp_FAULT();")
+        e.bodies.append(text)
+
+
+# A slice's length less an index, less 1: the check of the index, which MIR makes in two steps.
+AFTER = re.compile(r"\b(l\d+) = rt_sub_u64\(\1, ([^;]*)\);\n\s*\1 = rt_sub_u64\(\1, \(\(uint64_t\)1ull\)\);")
+CHECKS = re.compile(r"\bRT(_CAST|_VARIANT)\b|\brt(_(?:add|sub|mul|div|rem|after|shl_strict|shr_strict)_[ui]\d+)\b")
 
 
 def write(emitter, out, header, command):
@@ -923,7 +941,7 @@ def write(emitter, out, header, command):
 
 def main(argv):
     out = header = None
-    roots, paths, count = [], [], False
+    roots, paths, count, proven, inlined = [], [], False, [], []
     args = argv[1:]
     while args:
         a = args.pop(0)
@@ -933,6 +951,10 @@ def main(argv):
             header = args.pop(0)
         elif a == "--root":
             roots.append(args.pop(0))
+        elif a == "--proven":
+            proven = args.pop(0).split(",")
+        elif a == "--inline":
+            inlined = args.pop(0).split(",")
         elif a == "--count":
             count = True
         elif a.startswith("--"):
@@ -943,6 +965,7 @@ def main(argv):
         sys.exit(__doc__)
     try:
         emitter = Emitter(Program(paths))
+        emitter.proven, emitter.inlined = proven, [name.replace("::", "_") for name in inlined]
         for root in roots:
             emitter.add_root(root)
         emitter.run()

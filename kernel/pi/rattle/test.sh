@@ -11,7 +11,7 @@ trap 'rm -rf "$work"' EXIT
 
 "$t/native.sh" "$work/demo" "$here/demo_main.rt" gate="$k/gate/src/lib.rt" clamp="$k/clamp/src/lib.rt" \
     registry="$k/registry/src/lib.rt,gate,clamp" memory="$k/memory/src/lib.rt" words="$k/words/src/lib.rt" \
-    steps="$k/steps/src/lib.rt,memory,words" machine="$k/machine/src/lib.rt,memory,steps" route="$k/route/src/lib.rt,gate,clamp,registry" \
+    steps="$k/steps/src/lib.rt,memory,words" machine="$k/machine/src/lib.rt,memory,words,steps" route="$k/route/src/lib.rt,gate,clamp,registry" \
     text="$t/text.rt" demo="$here/demo.rt,gate,clamp,registry,memory,steps,machine,route,text"
 "$work/demo" | cmp - "$here/expected.txt"
 echo "== expected.txt is what Rattle's own build of demo.rt prints"

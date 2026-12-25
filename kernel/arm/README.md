@@ -114,3 +114,14 @@ as the nine are.
 - The C is for gcc. clang would likely take it, and has not been tried.
 - Nothing here has run on a real Pi. ARM64 means `qemu-aarch64` here, and `qemu-system-aarch64 -M raspi3b` for the image.
 - The tests' Rattle programs and the demo are built with `--unproved`. They are drivers, and have no contracts.
+
+## Checks that are left out
+
+The C stops at what MIR calls undefined: an index past the end, a sum that doesn't fit. The proofs say that this never happens, as long as the
+caller keeps what a function requires. `--proven CRATE,...` leaves those checks out of the named crates. It is for crates that only proven code
+calls, so that what they require is proven too. `pi/screen/build.sh` names `machine`, `steps` and `words`, the interpreter. Everything that the C
+glue calls itself, such as `whole` and `memory`, keeps its checks, because nothing proves that the glue keeps to the rules. What this rests on
+besides the proofs is `mir2c.py` and the compiler, as before; but a mistake in those that a check would have stopped now goes on. The test images
+of `pi/loop` and `pi/rattle` keep all checks.
+
+`--inline NAME,...` puts a copy of a function in each place that calls it. `machine::act` needs it: in each copy the word is a known one.

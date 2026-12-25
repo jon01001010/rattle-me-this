@@ -153,6 +153,11 @@ void loop_run(uint64_t ms) {
             if (now >= deadline) break;
             boot_log_show();
             uint64_t left = deadline - now;
+#ifdef USB_NO_SLEEP
+            /* The module starts its next read as one ends, and the hub's answer to that is lost if nobody comes for it at once. So
+             * with a keyboard or a mouse there is no sleep: the next poll waits for the controller itself. */
+            if (usb_is_up()) { input_poll(); continue; }
+#endif
             sleep_ms(left < KEY_SLICE_MS ? left : KEY_SLICE_MS);
             slept += milliseconds() - now;
             input_poll();

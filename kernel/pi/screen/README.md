@@ -52,6 +52,11 @@ They need `aarch64-linux-gnu-gcc`, `clang`, `qemu-system-aarch64`, a `gcc` for t
 that `../../arm/mir.sh` uses. The screen is 1024x768 (`SCREEN_W`, `SCREEN_H` for `build.sh` and `run.sh`, `--size` for `shot.py`
 and `drive.py`).
 
+To measure the USB timing on a real Pi, build with `-DMETER` (`meter.c`): four lines over the screen's top say how long the hub waits for
+each answer, how much of that is the kernel's round, and what the processor did meanwhile. QEMU has no split transactions, so there the lines
+stay at 0; `-DMETER_TEST` counts QEMU's plain reads instead, which only shows that the counting works. `-DUSB_NO_SLEEP` leaves out the sleep
+between polls while a keyboard or a mouse is there. Both are off unless asked for, and neither has been tried on a Pi yet.
+
 A script (`scripts/NAME.txt`) says which modules the image carries and what it does with them: `module PATH`, `init` (start the
 modules as NEos starts them), `call NAME [numbers, "texts", W, H]`, `wait MS`, `say TEXT`, and `loop [MS]` (pump the desktop as
 NEos's kernel does, for that long or for ever).

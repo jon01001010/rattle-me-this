@@ -13,7 +13,7 @@ trap 'rm -rf "$work"' EXIT
 "$t/native.sh" "$work/tied" "$here/tied_main.rt" gate="$k/gate/src/lib.rt" clamp="$k/clamp/src/lib.rt" \
     registry="$k/registry/src/lib.rt,gate,clamp" memory="$k/memory/src/lib.rt" bridge="$k/bridge/src/lib.rt,memory" \
     words="$k/words/src/lib.rt" \
-    steps="$k/steps/src/lib.rt,memory,words" machine="$k/machine/src/lib.rt,memory,steps" route="$k/route/src/lib.rt,gate,clamp,registry" \
+    steps="$k/steps/src/lib.rt,memory,words" machine="$k/machine/src/lib.rt,memory,words,steps" route="$k/route/src/lib.rt,gate,clamp,registry" \
     call="$k/call/src/lib.rt,clamp,gate,machine,registry,route" \
     whole="$k/whole/src/lib.rt,bridge,call,clamp,gate,machine,memory,registry,route,steps" text="$t/text.rt" \
     tied="$here/tied.rt,bridge,gate,clamp,registry,memory,steps,machine,route,whole,text"

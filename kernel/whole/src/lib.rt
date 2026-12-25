@@ -794,7 +794,11 @@ fn out(
                         funcs, progs, stack, calls, locals, acts, n, function.owner, number, i, begin, given, top.cb + top.cd,
                         top.lb + taken,
                     ) {
-                        None => Turn::Go,
+                        // A native function: whoever runs this has to answer it next, so it is told at once.
+                        None => {
+                            let newest = acts[*n - 1];
+                            if newest.is_service { Turn::Service(newest.to) } else { Turn::Go }
+                        }
                         Some(trap) => {
                             // It never began: its call is closed, and its module's bridge has the room again.
                             finish(path, depth);

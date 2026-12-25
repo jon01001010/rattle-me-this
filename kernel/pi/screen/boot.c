@@ -5,6 +5,7 @@
 #include "fb.h"
 #include "canvas.h"
 #include "input.h"
+#include "meter.h"
 #include "neos/font_8x16.h"
 
 extern struct fb screen_fb;
@@ -74,6 +75,11 @@ void boot_echo(void) {
 #define LOG_MS 120000
 #endif
 #define LOG_ROWS 2
+#ifdef METER
+#define SHOWN_ROWS METER_ROWS
+#else
+#define SHOWN_ROWS LOG_ROWS
+#endif
 static char row[LOG_ROWS][161], coming[161];
 static int coming_n, log_on, log_new, log_kept;
 static uint64_t log_until;
@@ -85,6 +91,16 @@ void boot_log_show(void) {
     static uint64_t next;
     if (!log_on || echoing || !screen_fb.pixels) return;
     uint64_t now = milliseconds();
+#ifdef METER
+    /* What was measured, for as long as the image runs, unless a pump failed: then the log. */
+    if (!log_kept) {
+        if (now < next) return;
+        next = now + 500;
+        box(0, 0, screen_fb.width, SHOWN_ROWS * 16, 0xff000000u);
+        for (int i = 0; i < SHOWN_ROWS; i++) { const char* text = meter_text(i); words(4, i * 16, text, 161); }
+        return;
+    }
+#endif
     if (!log_kept && now >= log_until) { log_on = 0; canvas_all(); canvas_show(); cursor_show(); return; }
     if (!log_new && now < next) return;
     next = now + 500; log_new = 0;

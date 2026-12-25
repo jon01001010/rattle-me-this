@@ -6,5 +6,6 @@ rattle_library(
     deps = [
         "//memory",
         "//steps",
+        "//words",
     ],
 )
