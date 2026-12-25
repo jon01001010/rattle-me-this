@@ -3,17 +3,15 @@
  *
  * A keyboard or a mouse behind the hub is read in two parts. The start-split asks the hub, and the complete-split fetches the answer,
  * which the hub drops after a few eighths of a millisecond.
- *   hub    from a start-split's write to HCCHAR to that of its first complete-split. This is what the hub sees.
- *   round  from the end of the module's wait for an interrupt to the write of the complete-split. This is what the kernel can make
- *          faster. A complete-split that no wait came before (its interrupt was there when the poll began) has no round.
- * And what the processor did in the rounds, by its own counters: cycles, instructions, what the caches did not have. */
+ *   first asked   from a start-split's write to HCCHAR to that of its first complete-split. This is what the hub sees.
+ *   our part      of that, from the end of the module's last wait for an interrupt. This is what the kernel can make faster.
+ *   hub said      what the hub answered to each complete-split, by how long after the start-split it was asked: ok (a report, or
+ *                 nothing new), or "not yet". After two frames of "not yet" the module gives the read up.
+ * (The first card with this showed the processor's counters too: 1.4 GHz and 0.9 instructions a cycle. The caches are not the matter.) */
 #ifdef METER
 #include "glue.h"
 #include "input.h"
 #include "meter.h"
-
-enum { CYCLES, INSTRUCTIONS, L1D, L1I, L2, BRANCHES, COUNTS };
-static const uint32_t events[COUNTS] = {0, 0x08, 0x03, 0x01, 0x17, 0x10};
 
 static uint64_t now_ns10(void) {      /* tenths of a microsecond */
     uint64_t c, f;
@@ -22,54 +20,37 @@ static uint64_t now_ns10(void) {      /* tenths of a microsecond */
     return f ? c * 10000000ull / f : 0;
 }
 
-static void look(uint32_t v[COUNTS]) {
-    uint64_t c;
-    __asm__ volatile("isb\n mrs %0, pmccntr_el0" : "=r"(c)); v[CYCLES] = (uint32_t)c;
-    __asm__ volatile("mrs %0, pmevcntr0_el0" : "=r"(c)); v[1] = (uint32_t)c;
-    __asm__ volatile("mrs %0, pmevcntr1_el0" : "=r"(c)); v[2] = (uint32_t)c;
-    __asm__ volatile("mrs %0, pmevcntr2_el0" : "=r"(c)); v[3] = (uint32_t)c;
-    __asm__ volatile("mrs %0, pmevcntr3_el0" : "=r"(c)); v[4] = (uint32_t)c;
-    __asm__ volatile("mrs %0, pmevcntr4_el0" : "=r"(c)); v[5] = (uint32_t)c;
-}
+void meter_start(void) {}
 
-/* The processor has six counters (QEMU's may have fewer: those say 0). */
-static int counters;
-void meter_start(void) {
-    uint64_t v;
-    __asm__ volatile("mrs %0, pmcr_el0" : "=r"(v));
-    counters = (int)(v >> 11 & 31);
-    if (counters < 5) return;
-    __asm__ volatile("msr pmevtyper0_el0, %0" :: "r"((uint64_t)events[1]));
-    __asm__ volatile("msr pmevtyper1_el0, %0" :: "r"((uint64_t)events[2]));
-    __asm__ volatile("msr pmevtyper2_el0, %0" :: "r"((uint64_t)events[3]));
-    __asm__ volatile("msr pmevtyper3_el0, %0" :: "r"((uint64_t)events[4]));
-    __asm__ volatile("msr pmevtyper4_el0, %0" :: "r"((uint64_t)events[5]));
-    __asm__ volatile("msr pmccfiltr_el0, xzr");
-    __asm__ volatile("msr pmcntenset_el0, %0" :: "r"((uint64_t)(1u << 31 | 31u)));
-    __asm__ volatile("msr pmcr_el0, %0\n isb" :: "r"((uint64_t)7));      /* on, and all from 0 */
-}
+/* Per channel: when its start-split was written, how often its complete-split was asked since, and the ask whose answer is awaited. */
+static uint64_t started[16], woke, splits, unwaited, least_asked, least_ours;
+static uint32_t splt[16], tries[16];
+static int awaited[16];               /* the bucket of that ask, or 0: none; 1 + bucket */
+static uint64_t asked[5], ours[5];    /* the first ask: after the start-split, and after the wait's end, by time */
+static uint64_t said_ok[6], said_not_yet[6], with_data, nothing_new, errors, asks;
 
-struct times { uint64_t n, sum, least, most; };
-static struct times hub, rounds;
-static uint64_t under[5];             /* hub: under 125, 250, 375, 500 us, and more */
-static uint64_t sums[COUNTS], splits, unwaited, round_turns;
-static uint64_t started[16], woke;
-static uint32_t splt[16], at_wake[COUNTS];
-static uint64_t woke_turns;
-static int armed;
-
-static void note(struct times* t, uint64_t v) {
-    if (!t->n || v < t->least) t->least = v;
-    if (v > t->most) t->most = v;
-    t->n++; t->sum += v;
+static int bucket(uint64_t tenths, int n, const uint16_t* ends) {
+    int b = 0;
+    while (b < n - 1 && tenths >= (uint64_t)ends[b] * 10) b++;
+    return b;
 }
+static const uint16_t asked_ends[4] = {125, 250, 375, 500}, ours_ends[4] = {60, 125, 190, 250}, said_ends[5] = {125, 250, 375, 500, 1000};
 
 void meter_wait_ends(int has_bit) {
-    armed = has_bit;
-    if (!has_bit) return;
-    woke = now_ns10();
-    woke_turns = turns_taken;
-    if (counters >= 5) look(at_wake);
+    if (has_bit) woke = now_ns10();
+}
+
+/* What the controller says of a channel (HCINT): the hub's answer to the complete-split that is awaited. */
+void meter_read(uint32_t address, uint32_t value) {
+    if (address < 0x3F980500u || address >= 0x3F980700u || address % 0x20 != 8) return;
+    uint32_t channel = (address - 0x3F980500u) / 0x20;
+    if (!awaited[channel] || !(value & 0x7d9)) return;
+    int b = awaited[channel] - 1;
+    awaited[channel] = 0;
+    if (value & 1u << 6) { said_not_yet[b]++; return; }
+    if (value & 1) { said_ok[b]++; with_data++; return; }
+    if (value & 1u << 4) { said_ok[b]++; nothing_new++; return; }
+    errors++;
 }
 
 void meter_write(uint32_t address, uint32_t value) {
@@ -84,20 +65,18 @@ void meter_write(uint32_t address, uint32_t value) {
     if (which != 0 || !(value >> 31) || value >> 30 & 1 || !(splt[channel] >> 31)) return;     /* it starts, isn't stopped, is a split */
     if ((value >> 18 & 3) != 3) return;                                                        /* a keyboard's or a mouse's kind of read */
     uint64_t now = now_ns10();
-    if (!(splt[channel] >> 16 & 1)) { started[channel] = now; splits++; return; }
-    if (!started[channel]) return;                        /* asked again: the first time counts */
+    if (!(splt[channel] >> 16 & 1)) { started[channel] = now; tries[channel] = 0; awaited[channel] = 0; splits++; return; }
+    if (!started[channel]) return;
     uint64_t took = now - started[channel];
-    started[channel] = 0;
-    note(&hub, took);
-    under[took < 1250 ? 0 : took < 2500 ? 1 : took < 3750 ? 2 : took < 5000 ? 3 : 4]++;
-    if (!armed) { unwaited++; return; }
-    armed = 0;
-    note(&rounds, now - woke);
-    round_turns += turns_taken - woke_turns;
-    if (counters < 5) return;
-    uint32_t v[COUNTS];
-    look(v);
-    for (int i = 0; i < COUNTS; i++) sums[i] += (uint32_t)(v[i] - at_wake[i]);
+    asks++;
+    awaited[channel] = 1 + bucket(took, 6, said_ends);
+    if (tries[channel]++) return;                         /* asked again: the first time is what is timed */
+    asked[bucket(took, 5, asked_ends)]++;
+    if (!least_asked || took < least_asked) least_asked = took;
+    if (woke <= started[channel]) { unwaited++; return; }
+    uint64_t mine = now - woke;
+    ours[bucket(mine, 5, ours_ends)]++;
+    if (!least_ours || mine < least_ours) least_ours = mine;
 }
 
 /* The text, made without the serial line. */
@@ -109,9 +88,13 @@ static void add_number(int r, uint64_t v) {
     do { d[--n] = (char)('0' + v % 10); v /= 10; } while (v);
     add(r, d + n);
 }
-static void add_times(int r, const char* name, const struct times* t) {
-    add(r, name); add_number(r, t->least / 10); add(r, " least, "); add_number(r, t->n ? t->sum / t->n / 10 : 0); add(r, " average, ");
-    add_number(r, t->most / 10); add(r, " most us, "); add_number(r, t->n); add(r, " times");
+static void add_shares(int r, const uint64_t* v, const uint16_t* ends) {
+    uint64_t n = v[0] + v[1] + v[2] + v[3] + v[4];
+    if (!n) n = 1;
+    for (int i = 0; i < 5; i++) {
+        if (i < 4) { add(r, " <"); add_number(r, ends[i]); } else add(r, " more");
+        add(r, " "); add_number(r, v[i] * 100 / n); add(r, "%");
+    }
 }
 
 #ifndef METER_NAME
@@ -130,17 +113,16 @@ const char* meter_text(int r) {
         }
         col = 0; add(0, METER_NAME ": "); add_number(0, percent); add(0, "% too late in the last 5 s; all: "); add_number(0, up); add(0, " of "); add_number(0, splits);
         add(0, "; keys "); add_number(0, usb_keys); add(0, ", mouse "); add_number(0, (uint64_t)(uint32_t)input_stats[7]);
-        col = 0; add_times(1, "hub   ", &hub);
-        if (hub.n) {
-            add(1, "; <125 "); add_number(1, under[0] * 100 / hub.n); add(1, "% <250 "); add_number(1, under[1] * 100 / hub.n); add(1, "% <375 ");
-            add_number(1, under[2] * 100 / hub.n); add(1, "% <500 "); add_number(1, under[3] * 100 / hub.n); add(1, "% more "); add_number(1, under[4] * 100 / hub.n); add(1, "%");
+        col = 0; add(1, " first asked, us after the start:"); add_shares(1, asked, asked_ends); add(1, "; least "); add_number(1, least_asked / 10);
+        col = 0; add(2, " our part of that, us:"); add_shares(2, ours, ours_ends); add(2, "; least "); add_number(2, least_ours / 10);
+        add(2, "; no wait before "); add_number(2, unwaited);
+        col = 0; add(3, " hub said ok/not yet, by us:");
+        for (int i = 0; i < 6; i++) {
+            if (i < 5) { add(3, " <"); add_number(3, said_ends[i]); } else add(3, " more");
+            add(3, " "); add_number(3, said_ok[i]); add(3, "/"); add_number(3, said_not_yet[i]);
         }
-        col = 0; add_times(2, "round ", &rounds); add(2, "; not waited for "); add_number(2, unwaited);
-        uint64_t n = rounds.n ? rounds.n : 1;
-        col = 0; add(3, "a round: "); add_number(3, sums[CYCLES] / n); add(3, " cycles, "); add_number(3, sums[INSTRUCTIONS] / n); add(3, " instr, turns ");
-        add_number(3, round_turns / n); add(3, "; misses L1D "); add_number(3, sums[L1D] / n); add(3, ", L1I "); add_number(3, sums[L1I] / n);
-        add(3, ", L2 "); add_number(3, sums[L2] / n); add(3, ", branch "); add_number(3, sums[BRANCHES] / n);
-        add(3, "; "); add_number(3, rounds.sum ? sums[CYCLES] * 10 / rounds.sum : 0); add(3, " MHz");
+        col = 0; add(4, " asks "); add_number(4, asks); add(4, " for "); add_number(4, splits); add(4, " reads; ok with data "); add_number(4, with_data);
+        add(4, ", nothing new "); add_number(4, nothing_new); add(4, "; errors "); add_number(4, errors);
     }
     return text[r];
 }

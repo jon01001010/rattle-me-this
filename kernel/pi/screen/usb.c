@@ -85,6 +85,7 @@ static int32_t mmio_read(const struct call* c, int op) {
     /* For a test: no transfer ever ends, as when a real Pi's hub is not answered in time. QEMU has no such timing. */
     if (addr == 0x3F980014u) v &= ~(1u << 25);
 #endif
+    meter_read(addr, v);
     return (int32_t)v;
 }
 
