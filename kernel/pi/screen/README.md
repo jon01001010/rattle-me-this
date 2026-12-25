@@ -57,6 +57,11 @@ To measure the USB timing on a real Pi, build with `-DMETER` (`meter.c`): five l
 each answer, how much of that is the kernel's round, and what the processor did meanwhile. QEMU has no split transactions, so there the lines
 stay at 0; `-DMETER_TEST` counts QEMU's plain reads instead, which only shows that the counting works. `-DUSB_NO_SLEEP` leaves out the sleep
 between polls while a keyboard or a mouse is there. Both are off unless asked for. On a Pi 3B+ the reads that were given up went from 94 of 100 to 15 with them and a faster interpreter.
+`-DNATIVE` runs modules as ARM64 machine code (the crate `native`, and `native.c` here); `-DNATIVE_SAYS` names each module that stays
+interpreted, and why. `KERNEL_FLAGS="-DNATIVE" ./test.sh` runs the tests with it. Counted in QEMU, the first picture then takes 252
+million instructions and not 782; a call of a native function still costs about 1,500, and that is most of what is left. On a Pi 3B+
+typing and the pointer were right with it (card 10), which they were not quite before.
+`-DPUMP_SAYS` says a line for each pump that had a key or a pointer event; on a Pi the serial line takes about 8 ms for it.
 `-DUSB_BETWEEN` asks the USB module from inside a pump too, each time the module that runs asks for a native function and 120
 microseconds have passed (`usb_between` in `usb.c`). A pump that draws takes milliseconds, and the hub keeps an answer for a quarter of
 one. NEos has other cores for the drawing; this kernel has one. `read MOD` in the terminal works for every module: `host_mod_lines` and

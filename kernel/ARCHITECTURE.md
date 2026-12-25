@@ -116,6 +116,13 @@ NEos lists 5 places where security is decided: the gate, memory maps, hardware g
 **Modules are interpreted only, at first.** Speed comes later. The native compiler isn't part of the proven kernel. Compiled code could
 come back afterwards, at EL0.
 
+**Since 2026-12-25 "later" is here.** The crate `native` is NEos's `nb/nb_native.c` written again in Rattle, and `pi/screen/native.c`
+runs what it makes (built with `-DNATIVE`). A module is compiled when one of its functions is first begun. The machine code only
+computes: a call of a name still goes through `whole::turn`, so the gate, the clamps and the bridge are the proven ones, and a
+function's end and a trap are closed by `whole` too. The code is not proven, and it runs at EL1, not behind a wall. What is checked:
+Rattle proves that the compiler stays inside its tables; the screen tests pass with it, and `gfx` draws the same picture as the
+interpreter. It ran on a Pi 3B+ the same day. Where it leaves NEos's way is said at the top of `native/src/lib.rt`.
+
 **NB doesn't change.** It has 71 words, all on 32-bit values. The new kernel takes exactly those, so today's `.nb` files run as they are.
 The pipeline's `NB-DICTIONARY.md` lists them, and matched NEos's code at 7bb88b4 word for word and number for number. What needs
 more, such as 64-bit maths, is a module. So the interpreter can be proved once, against a language that stays still.
