@@ -176,3 +176,46 @@ WHAT THE MODEL ASSUMES (so you can doubt it)
   - The hub has its answer 2 microframes after the start-split and drops it after 5. With 4, 6 and 8 in place of 5, usb.nb as it is
     still lost 36 to 50 % at its best speeds. The changed one lost 0 % up to about 145 us, except one case with 4: 50 % at 61 us.
   - The real LAN7515 may differ. Nothing here was measured on a Pi.
+
+
+FOUND ON THE PI, 2026-12-25 (KERNEL)
+------------------------------------
+Measured on the real Pi 3B+, keyboard and mouse behind the board's hub, by a meter in our kernel (kernel/pi/screen/meter.c). usb.nb is
+unchanged. Our interpreter is now about twice as fast as on 2026-12-24, and the loop no longer sleeps between polls. Half of the reads
+are still given up (53 %), with or without the sleep.
+
+What the hub answered to each complete-split, by the time from the write of the start-split (HCCHAR) to the write of that
+complete-split, 126653 asks for 35536 reads:
+
+    asked after         ok (a report, or NAK)    NYET
+    under 250 us              3803                  27
+    250 to 375 us            12747               12886
+    375 to 500 us                0                8339
+    500 to 1000 us               0               33013
+    later                        0               55837
+
+So the first ask decides: under 250 us it is nearly always answered, from 375 us on never, and asking again never helps.
+Our first ask comes after 250 to 375 us in 72 % of the reads, and under 250 us in 10 %.
+
+Where the time goes. When a wait in split_wait ended just before the complete-split, the way from that wait's end to the write took
+95 to 125 us (81 % under 125 us). That is fast enough. But for 28958 of the 35536 reads no wait came between the start-split and its
+complete-split. The order then is the one you described in A4:
+
+    run_irq: a read ends, its completion starts the next read: the START-SPLIT is written here
+    split_wait returns, because a read ended
+    run_timers, then the rest of usb_kbd_poll: kbd_wire, memcpy(out, &w, sizeof w), return to the kernel
+    the kernel calls usb_mouse_poll: memset(&w, 0, sizeof w), pi_mouse_poll, neos_usb_poll
+    run_irq: the ACK is seen, the COMPLETE-SPLIT is written
+
+In QEMU that way round is about 260000 ARM instructions with our interpreter, of which the memcpy and memset of the answers are
+about 100000. On the Pi it is the 250 to 375 us above.
+
+THE ASK
+-------
+Q8  Would you change split_wait (neos_usb.c) so that it does not return while a start-split of an interrupt read is out and its
+    complete-split has not been written? It would wait for that channel's ACK (at most a microframe or two) and let run_irq write the
+    complete-split, and only then return. By the numbers above the complete-split would then go out 95 to 125 us after the ACK,
+    which is in the window. It should help your own kernel's 40 % too, since it is the same order there.
+    The person decides whether usb.nb is changed. Nothing in our kernel depends on it: we take usb.nb as it comes.
+Q9  If not that: is there another way you see to get the first complete-split out within 250 us of the start-split, from the
+    module's side?
