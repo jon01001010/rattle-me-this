@@ -78,7 +78,7 @@ else
     # The interpreter is only called by proven code, so it goes without the checks that the proofs make needless: a third of its time.
     # The crates that this folder's C calls keep theirs.
     # `memory` is written twice, with and without: the interpreter's loads and stores call the one without. (../../arm/README.md)
-    python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" --proven machine,steps,words --twice memory --inline machine::act,whole::turn,whole::resume,steps::load,steps::store,memory::write,memory::write_byte,memory::read_byte,memory::is_inside,memory::hold_all --wide steps::Trap "${named[@]}" "$out"/mir/*.mir
+    python3 "$arm/mir2c.py" --out "$out/kernel.c" --header "$out/kernel.h" --proven machine,steps,words --twice memory --inline machine::act,machine::step,machine::stay,machine::after_work,machine::after_push,machine::after_second,machine::after_get,machine::after_mark,whole::turn,whole::resume,steps::load,steps::store,memory::write,memory::write_byte,memory::read_byte,memory::is_inside,memory::hold_all --wide steps::Trap "${named[@]}" "$out"/mir/*.mir
 fi
 
 # The translated crates are compiled with the flags of ../loop/build.sh. The glue and NEos's drawing code are plain C.

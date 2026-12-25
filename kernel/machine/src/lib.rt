@@ -283,6 +283,265 @@ fn act(
     }
 }
 
+/// The step after a word such as `add` or `lt_u`, if it is `set` or `if`. These `after_` functions take the step that most
+/// often comes next at once, where the word before is known: `get a push 4 add set b` is then one way through, not four. A step is
+/// taken from `left` for each, as `stay` does, and any other word is left to `stay`: they do nothing that `stay` wouldn't.
+#[total]
+fn after_work(
+    code: &[u8], ends: &[u32], elses: &[u32], hosts: &[Host], func: Func, here: &mut Running, me: usize, pages: &mut usize,
+    map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], stack: &mut [u32], sp: &mut usize, locals: &mut [u32],
+    globals: &mut [u32], areas: &mut [Area], left: &mut usize,
+) -> Next
+    requires place {
+        (func.start + func.len ≤ length code.now) × (length code.now ≤ length ends.now) × (length code.now ≤ length elses.now)
+            × (length code.now < 4294967295)
+    }
+    requires room { (sp.old ≤ length stack.old) × (length areas.old ≡ 32) × (here.old.areas ≤ 32) }
+    requires sound { Sound me pages.old map.old frames.old bytes.old }
+    ensures sound { Sound me pages.new map.new frames.new bytes.new }
+    ensures apart { Apart me frames.old bytes.old frames.new bytes.new }
+    ensures bounds { (sp.new ≤ length stack.new) × (here.new.areas ≤ 32) }
+    ensures same { (here.new.func ≡ here.old.func) × (here.new.first ≡ here.old.first) × (here.new.base ≡ here.old.base) }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length locals.new ≡ length locals.old) × (length globals.new ≡ length globals.old)
+            × (length areas.new ≡ length areas.old) × (length map.new ≡ length map.old) × (length frames.new ≡ length frames.old)
+    }
+    ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
+    ensures steps { (left.new ≤ left.old) × ((f : ℕ) → result ≡ types.Next.Enter f → left.new < left.old) }
+{
+    if here.at >= func.len || *left == 0 {
+        return Next::Go;
+    }
+    match code[func.start + here.at] {
+        4 => { *left -= 1; act(Op::Set, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) }
+        50 => { *left -= 1; act(Op::If, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) }
+        _ => Next::Go,
+    }
+}
+
+/// The step after `push`, if it is a word that takes two numbers.
+#[total]
+fn after_push(
+    code: &[u8], ends: &[u32], elses: &[u32], hosts: &[Host], func: Func, here: &mut Running, me: usize, pages: &mut usize,
+    map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], stack: &mut [u32], sp: &mut usize, locals: &mut [u32],
+    globals: &mut [u32], areas: &mut [Area], left: &mut usize,
+) -> Next
+    requires place {
+        (func.start + func.len ≤ length code.now) × (length code.now ≤ length ends.now) × (length code.now ≤ length elses.now)
+            × (length code.now < 4294967295)
+    }
+    requires room { (sp.old ≤ length stack.old) × (length areas.old ≡ 32) × (here.old.areas ≤ 32) }
+    requires sound { Sound me pages.old map.old frames.old bytes.old }
+    ensures sound { Sound me pages.new map.new frames.new bytes.new }
+    ensures apart { Apart me frames.old bytes.old frames.new bytes.new }
+    ensures bounds { (sp.new ≤ length stack.new) × (here.new.areas ≤ 32) }
+    ensures same { (here.new.func ≡ here.old.func) × (here.new.first ≡ here.old.first) × (here.new.base ≡ here.old.base) }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length locals.new ≡ length locals.old) × (length globals.new ≡ length globals.old)
+            × (length areas.new ≡ length areas.old) × (length map.new ≡ length map.old) × (length frames.new ≡ length frames.old)
+    }
+    ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
+    ensures steps { (left.new ≤ left.old) × ((f : ℕ) → result ≡ types.Next.Enter f → left.new < left.old) }
+{
+    if here.at >= func.len || *left == 0 {
+        return Next::Go;
+    }
+    match code[func.start + here.at] {
+        10 => {
+            *left -= 1;
+            match act(Op::Work(Word::Add), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        11 => {
+            *left -= 1;
+            match act(Op::Work(Word::Sub), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        20 => {
+            *left -= 1;
+            match act(Op::Work(Word::Eq), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        21 => {
+            *left -= 1;
+            match act(Op::Work(Word::Ne), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        27 => {
+            *left -= 1;
+            match act(Op::Work(Word::LtU), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        28 => {
+            *left -= 1;
+            match act(Op::Work(Word::GtU), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        30 => {
+            *left -= 1;
+            match act(Op::Work(Word::And), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        _ => Next::Go,
+    }
+}
+
+/// The step after a second `get`.
+#[total]
+fn after_second(
+    code: &[u8], ends: &[u32], elses: &[u32], hosts: &[Host], func: Func, here: &mut Running, me: usize, pages: &mut usize,
+    map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], stack: &mut [u32], sp: &mut usize, locals: &mut [u32],
+    globals: &mut [u32], areas: &mut [Area], left: &mut usize,
+) -> Next
+    requires place {
+        (func.start + func.len ≤ length code.now) × (length code.now ≤ length ends.now) × (length code.now ≤ length elses.now)
+            × (length code.now < 4294967295)
+    }
+    requires room { (sp.old ≤ length stack.old) × (length areas.old ≡ 32) × (here.old.areas ≤ 32) }
+    requires sound { Sound me pages.old map.old frames.old bytes.old }
+    ensures sound { Sound me pages.new map.new frames.new bytes.new }
+    ensures apart { Apart me frames.old bytes.old frames.new bytes.new }
+    ensures bounds { (sp.new ≤ length stack.new) × (here.new.areas ≤ 32) }
+    ensures same { (here.new.func ≡ here.old.func) × (here.new.first ≡ here.old.first) × (here.new.base ≡ here.old.base) }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length locals.new ≡ length locals.old) × (length globals.new ≡ length globals.old)
+            × (length areas.new ≡ length areas.old) × (length map.new ≡ length map.old) × (length frames.new ≡ length frames.old)
+    }
+    ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
+    ensures steps { (left.new ≤ left.old) × ((f : ℕ) → result ≡ types.Next.Enter f → left.new < left.old) }
+{
+    if here.at >= func.len || *left == 0 {
+        return Next::Go;
+    }
+    match code[func.start + here.at] {
+        1 | 2 => {
+            *left -= 1;
+            match act(Op::Push, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_push(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        10 => {
+            *left -= 1;
+            match act(Op::Work(Word::Add), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        40 | 67 => { *left -= 1; act(Op::Load(Width::Four), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) }
+        _ => Next::Go,
+    }
+}
+
+/// The step after `get`.
+#[total]
+fn after_get(
+    code: &[u8], ends: &[u32], elses: &[u32], hosts: &[Host], func: Func, here: &mut Running, me: usize, pages: &mut usize,
+    map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], stack: &mut [u32], sp: &mut usize, locals: &mut [u32],
+    globals: &mut [u32], areas: &mut [Area], left: &mut usize,
+) -> Next
+    requires place {
+        (func.start + func.len ≤ length code.now) × (length code.now ≤ length ends.now) × (length code.now ≤ length elses.now)
+            × (length code.now < 4294967295)
+    }
+    requires room { (sp.old ≤ length stack.old) × (length areas.old ≡ 32) × (here.old.areas ≤ 32) }
+    requires sound { Sound me pages.old map.old frames.old bytes.old }
+    ensures sound { Sound me pages.new map.new frames.new bytes.new }
+    ensures apart { Apart me frames.old bytes.old frames.new bytes.new }
+    ensures bounds { (sp.new ≤ length stack.new) × (here.new.areas ≤ 32) }
+    ensures same { (here.new.func ≡ here.old.func) × (here.new.first ≡ here.old.first) × (here.new.base ≡ here.old.base) }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length locals.new ≡ length locals.old) × (length globals.new ≡ length globals.old)
+            × (length areas.new ≡ length areas.old) × (length map.new ≡ length map.old) × (length frames.new ≡ length frames.old)
+    }
+    ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
+    ensures steps { (left.new ≤ left.old) × ((f : ℕ) → result ≡ types.Next.Enter f → left.new < left.old) }
+{
+    if here.at >= func.len || *left == 0 {
+        return Next::Go;
+    }
+    match code[func.start + here.at] {
+        1 | 2 => {
+            *left -= 1;
+            match act(Op::Push, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_push(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        3 => {
+            *left -= 1;
+            match act(Op::Get, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_second(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        10 => {
+            *left -= 1;
+            match act(Op::Work(Word::Add), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        40 | 67 => { *left -= 1; act(Op::Load(Width::Four), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) }
+        42 => { *left -= 1; act(Op::Load(Width::One), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) }
+        46 => { *left -= 1; act(Op::Offset, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) }
+        _ => Next::Go,
+    }
+}
+
+/// The step after `set` or `if`, if it is `get`.
+#[total]
+fn after_mark(
+    code: &[u8], ends: &[u32], elses: &[u32], hosts: &[Host], func: Func, here: &mut Running, me: usize, pages: &mut usize,
+    map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], stack: &mut [u32], sp: &mut usize, locals: &mut [u32],
+    globals: &mut [u32], areas: &mut [Area], left: &mut usize,
+) -> Next
+    requires place {
+        (func.start + func.len ≤ length code.now) × (length code.now ≤ length ends.now) × (length code.now ≤ length elses.now)
+            × (length code.now < 4294967295)
+    }
+    requires room { (sp.old ≤ length stack.old) × (length areas.old ≡ 32) × (here.old.areas ≤ 32) }
+    requires sound { Sound me pages.old map.old frames.old bytes.old }
+    ensures sound { Sound me pages.new map.new frames.new bytes.new }
+    ensures apart { Apart me frames.old bytes.old frames.new bytes.new }
+    ensures bounds { (sp.new ≤ length stack.new) × (here.new.areas ≤ 32) }
+    ensures same { (here.new.func ≡ here.old.func) × (here.new.first ≡ here.old.first) × (here.new.base ≡ here.old.base) }
+    ensures long {
+        (length stack.new ≡ length stack.old) × (length locals.new ≡ length locals.old) × (length globals.new ≡ length globals.old)
+            × (length areas.new ≡ length areas.old) × (length map.new ≡ length map.old) × (length frames.new ≡ length frames.old)
+    }
+    ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
+    ensures steps { (left.new ≤ left.old) × ((f : ℕ) → result ≡ types.Next.Enter f → left.new < left.old) }
+{
+    if here.at >= func.len || *left == 0 {
+        return Next::Go;
+    }
+    match code[func.start + here.at] {
+        3 => {
+            *left -= 1;
+            match act(Op::Get, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+                Next::Go => after_get(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+                next => next,
+            }
+        }
+        _ => Next::Go,
+    }
+}
+
 /// One step of the function `func`, which is at `here`.
 ///
 /// The words that modules use most are named here one by one. Each becomes a copy of `act` in which the word is known, so the
@@ -291,7 +550,7 @@ fn act(
 pub fn step(
     code: &[u8], ends: &[u32], elses: &[u32], hosts: &[Host], func: Func, here: &mut Running, me: usize, pages: &mut usize,
     map: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], stack: &mut [u32], sp: &mut usize, locals: &mut [u32],
-    globals: &mut [u32], areas: &mut [Area],
+    globals: &mut [u32], areas: &mut [Area], left: &mut usize,
 ) -> Next
     requires place {
         (func.start + func.len ≤ length code.now) × (length code.now ≤ length ends.now) × (length code.now ≤ length elses.now)
@@ -308,15 +567,28 @@ pub fn step(
             × (length areas.new ≡ length areas.old) × (length map.new ≡ length map.old) × (length frames.new ≡ length frames.old)
     }
     ensures out { (h : ℕ) → result ≡ types.Next.Out h → specs.CanAsk hosts.now h sp.new (length stack.new) }
+    ensures steps { left.new ≤ left.old }
 {
     match code[func.start + here.at] {
-        1 | 2 => act(Op::Push, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
-        3 => act(Op::Get, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
-        4 => act(Op::Set, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
+        1 | 2 => match act(Op::Push, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+            Next::Go => after_push(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+            next => next,
+        },
+        3 => match act(Op::Get, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+            Next::Go => after_get(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+            next => next,
+        },
+        4 => match act(Op::Set, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+            Next::Go => after_mark(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+            next => next,
+        },
         5 => act(Op::Tee, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         6 => act(Op::Drop, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         8 => act(Op::GlobalGet, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
-        10 => act(Op::Work(Word::Add), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
+        10 => match act(Op::Work(Word::Add), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+            Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+            next => next,
+        },
         11 => act(Op::Work(Word::Sub), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         12 => act(Op::Work(Word::Mul), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         20 => act(Op::Work(Word::Eq), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
@@ -326,7 +598,10 @@ pub fn step(
         24 => act(Op::Work(Word::Le), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         25 => act(Op::Work(Word::Ge), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         26 => act(Op::EqZ, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
-        27 => act(Op::Work(Word::LtU), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
+        27 => match act(Op::Work(Word::LtU), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+            Next::Go => after_work(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+            next => next,
+        },
         28 => act(Op::Work(Word::GtU), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         30 => act(Op::Work(Word::And), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         31 => act(Op::Work(Word::Or), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
@@ -340,7 +615,10 @@ pub fn step(
         43 => act(Op::Store(Width::One), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         44 => act(Op::Load(Width::Two), code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         46 => act(Op::Offset, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
-        50 => act(Op::If, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
+        50 => match act(Op::If, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+            Next::Go => after_mark(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left),
+            next => next,
+        },
         51 => act(Op::Else, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         52 => act(Op::End, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
         53 => act(Op::Block, code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas),
@@ -389,7 +667,7 @@ pub fn stay(
             return Next::Go;
         }
         *left -= 1;
-        match step(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas) {
+        match step(code, ends, elses, hosts, func, here, me, pages, map, frames, bytes, stack, sp, locals, globals, areas, left) {
             Next::Go => {}
             next => return next,
         }

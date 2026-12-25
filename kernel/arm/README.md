@@ -138,3 +138,8 @@ it stays in registers.
 place. The glue asks for turn after turn with the same forty slices, and the compiler then sets them up once.
 
 Together these take a step of a module from about 83 instructions to about 68, counted in QEMU while USB is polled.
+
+The interpreter also takes the step that most often comes next at once (`machine::after_get` and the others, all put in place with
+`--inline`): after `get` it looks whether `push` follows, after that whether `add` does, and so on. While USB is polled, 4 steps of 10 are
+taken that way, and not through the table of all words. In QEMU that is 2 instructions of 100 less. It is there for the processor of the
+Pi, which guesses badly where a jump through a table goes; what it gains there is measured on the Pi.
