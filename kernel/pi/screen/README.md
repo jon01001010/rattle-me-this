@@ -52,10 +52,15 @@ They need `aarch64-linux-gnu-gcc`, `clang`, `qemu-system-aarch64`, a `gcc` for t
 that `../../arm/mir.sh` uses. The screen is 1024x768 (`SCREEN_W`, `SCREEN_H` for `build.sh` and `run.sh`, `--size` for `shot.py`
 and `drive.py`).
 
-To measure the USB timing on a real Pi, build with `-DMETER` (`meter.c`): four lines over the screen's top say how long the hub waits for
+To measure the USB timing on a real Pi, build with `-DMETER` (`meter.c`): five lines, which the terminal's `read meter` prints (with
+`-DMETER_SHOWN` they are drawn over the screen's top twice a second, which itself takes time between two polls), say how long the hub waits for
 each answer, how much of that is the kernel's round, and what the processor did meanwhile. QEMU has no split transactions, so there the lines
 stay at 0; `-DMETER_TEST` counts QEMU's plain reads instead, which only shows that the counting works. `-DUSB_NO_SLEEP` leaves out the sleep
 between polls while a keyboard or a mouse is there. Both are off unless asked for, and neither has been tried on a Pi yet.
+`-DUSB_BETWEEN` asks the USB module from inside a pump too, each time the module that runs asks for a native function and 120
+microseconds have passed (`usb_between` in `usb.c`). A pump that draws takes milliseconds, and the hub keeps an answer for a quarter of
+one. NEos has other cores for the drawing; this kernel has one. `read MOD` in the terminal works for every module: `host_mod_lines` and
+`host_mod_line` are no longer stubs.
 
 A script (`scripts/NAME.txt`) says which modules the image carries and what it does with them: `module PATH`, `init` (start the
 modules as NEos starts them), `call NAME [numbers, "texts", W, H]`, `wait MS`, `say TEXT`, and `loop [MS]` (pump the desktop as

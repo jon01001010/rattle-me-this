@@ -7,6 +7,7 @@
  * file takes turns again until it is done. When a call goes to a module that waits, the loop says so before anything is counted:
  * the module's own init runs then, and the call goes again. */
 #include "glue.h"
+#include "input.h"
 
 extern uint8_t code[];
 extern uint32_t ends[], elses[];
@@ -177,6 +178,11 @@ static void wake(size_t who) {
     say("\n");
 }
 
+int run_has_module(size_t who) {
+    for (uint64_t a = 0; a < acts_n; a++) if (acts[a].f0 == who) return 1;
+    return 0;
+}
+
 /* Turn after turn, until the function that was begun last is done or stopped. */
 static struct ran until_done(void) {
     struct ran ran = {RAN_DONE, 0, 0, 0};
@@ -206,6 +212,7 @@ static struct ran until_done(void) {
             struct service* s = &services[numbers[f]];
             const whole_Act* top = &acts[acts_n - 1];
             struct call c = {inside, acts[acts_n - 2].f0, stack + top->f3, top->f4};
+            usb_between();        /* (it comes back with the stack and `c` as they are: its own calls are above, and done) */
             s->calls++;
             service_calls++;
             lately[lately_n++ % 8] = s;

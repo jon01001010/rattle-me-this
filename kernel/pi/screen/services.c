@@ -5,6 +5,7 @@
  * What is real here follows NEos's own services: the drawing calls are NEos's code (neos/draw_shapes.c), and the others are
  * written after host/host_time.c, host/host_dispatch.c and the hs_* functions of shell/shell_host.c. Nothing here is proven. */
 #include "glue.h"
+#include "meter.h"
 #include "canvas.h"
 #include "input.h"
 
@@ -36,6 +37,66 @@ static int32_t time_ms(const struct call* c, int op) {
 static int32_t time_us(const struct call* c, int op) {
     (void)c; (void)op;
     return (int32_t)microseconds();
+}
+
+/* host_mod_lines(name) and host_mod_line(name, n, to, max), as in NEos's shell/footsvc_core.h: a module's text line by line, which the
+ * terminal's `read MOD` prints. The text is the one that was loaded. With -DMETER, `read meter` gives what meter.c measured. */
+static const char* text_named(const struct call* c, size_t* len, int* measured) {
+    char name[64];
+    size_t n = mem_text(c->caller, c->args[0], name, sizeof name);
+    *measured = 0;
+#ifdef METER
+    if (n == 5 && !memcmp(name, "meter", 5)) { *measured = 1; *len = 0; return ""; }
+#endif
+    long who = module_named(name, n);
+    if (who < 0) return NULL;
+    *len = mods[who].text_len;
+    return (const char*)mods[who].text;
+}
+
+static int32_t mod_lines(const struct call* c, int op) {
+    size_t len;
+    int measured;
+    const char* text = text_named(c, &len, &measured);
+    if (!text) return -1;
+#ifdef METER
+    if (measured) return METER_ROWS;
+#endif
+    int32_t lines = 0;
+    for (size_t i = 0; i < len; i++) if (text[i] == '\n') lines++;
+    if (len && text[len - 1] != '\n') lines++;
+    return lines;
+}
+
+static int32_t mod_line(const struct call* c, int op) {
+    size_t len;
+    int measured;
+    const char* text = text_named(c, &len, &measured);
+    int32_t n = (int32_t)c->args[1], max = (int32_t)c->args[3];
+    if (!text || n < 0 || max < 1) return -1;
+    const char* line = NULL;
+    size_t line_len = 0;
+#ifdef METER
+    if (measured) {
+        if (n >= METER_ROWS) return -1;
+        line = meter_text(n);
+        line_len = strlen(line);
+    }
+#endif
+    if (!measured) {
+        size_t at = 0;
+        while (n > 0 && at < len) { if (text[at++] == '\n') n--; }
+        if (n > 0 || at >= len) return -1;
+        line = text + at;
+        while (at + line_len < len && line[line_len] != '\n') line_len++;
+    }
+    char out[256];
+    if (line_len > sizeof out - 1) line_len = sizeof out - 1;
+    if (line_len > (size_t)max - 1) line_len = (size_t)max - 1;
+    memcpy(out, line, line_len);
+    out[line_len] = 0;
+    if (mem_put(c->caller, c->args[2], (const uint8_t*)out, line_len + 1) != 0) return -1;
+    return (int32_t)line_len;
 }
 
 static int32_t print(const struct call* c, int op) {
@@ -389,6 +450,7 @@ static int32_t screen_stat(const struct call* c, int op) {
 
 static const struct { const char* name; service_fn fn; int op; } real[] = {
     {"host_time_ms", time_ms, 0}, {"host_time_us", time_us, 0},
+    {"host_mod_lines", mod_lines, 0}, {"host_mod_line", mod_line, 0},
     {"host_print", print, 0}, {"host_printnum", print, 0}, {"host_print_str", print_str, 0},
     {"host_cas10_str", cas10_str, 0}, {"host_cas10_num", cas10_num, 0}, {"host_cas10_get", cas10_get, 0},
     {"host_cas10_set", cas10_set, 0}, {"host_cas10_put", cas10_set, 1}, {"host_cas9_get", cas9_get, 0},
@@ -415,7 +477,7 @@ static const struct { const char* name; int32_t answer; } absent[] = {
     {"host_card_list", -1}, {"host_card_read", -1}, {"host_card_append", -1}, {"host_card_delete", -1}, {"host_card_rescan", -1},
     {"host_card_volume", -1}, {"host_card_eject", -1}, {"host_card_mount", -1}, {"host_card_mounted", -1}, {"host_card_test", -1},
     {"host_block_read", -1}, {"host_block_write", -1}, {"host_load_failed", -1}, {"host_load_genesis", -1},
-    {"host_mod_text", -1}, {"host_mod_lines", -1}, {"host_mod_line", -1}, {"host_mod_delete", -1}, {"host_mod_domain", -11}, {"host_fn_share", -11},
+    {"host_mod_text", -1}, {"host_mod_delete", -1}, {"host_mod_domain", -11}, {"host_fn_share", -11},
     {"host_on_change", -1}, {"host_clamp_set", -2}, {"host_clamp_allow", -2}, {"host_power", -1},
     {"host_log_text", -1}, {"host_restart_note", -1}, {"host_mem_stat", -1}, {"host_battery", -1}, {"host_usb_device", -1},
     {"host_serial_write", -1}, {"host_pbkdf2", -1},

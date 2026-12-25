@@ -75,7 +75,7 @@ void boot_echo(void) {
 #define LOG_MS 120000
 #endif
 #define LOG_ROWS 2
-#ifdef METER
+#ifdef METER_SHOWN
 #define SHOWN_ROWS METER_ROWS
 #else
 #define SHOWN_ROWS LOG_ROWS
@@ -91,8 +91,9 @@ void boot_log_show(void) {
     static uint64_t next;
     if (!log_on || echoing || !screen_fb.pixels) return;
     uint64_t now = milliseconds();
-#ifdef METER
-    /* What was measured, for as long as the image runs, unless a pump failed: then the log. */
+#ifdef METER_SHOWN
+    /* What was measured, over the top of the screen for as long as the image runs, unless a pump failed: then the log. Drawing it
+     * takes time between two polls of USB, so it is asked for with -DMETER_SHOWN; without, the terminal's `read meter` prints it. */
     if (!log_kept) {
         if (now < next) return;
         next = now + 500;

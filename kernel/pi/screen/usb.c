@@ -437,21 +437,24 @@ static void mouse_poll(void) {
 
 int usb_is_up(void) { return g_usb_rc == 0 || g_mouse_rc == 0; }
 
-/* The next key from the USB keyboard, or -1. The pointer is polled on the way. */
-int usb_getc(void) {
-    static int q[8], qn;
+static int q[8], qn;       /* keys that came and are not taken yet */
+static int g_between;      /* usb_between is asking */
+static int g_round;        /* a round is under way */
+static uint32_t g_asked;   /* microseconds() when the module was asked last */
+
+/* One round: the keyboard is asked, its keys go to `q`, and the pointer is asked. */
+static void usb_round(void) {
     static int32_t next_look;
-    if (qn > 0) { int c = q[0]; qn--; for (int i = 0; i < qn; i++) q[i] = q[i + 1]; return c; }
-    if (g_usb_rc == -1) return -1;
-    /* Asked from inside desktop_pump: what is there already. The USB module itself is only called between two pumps, by the loop.
-     * NEos calls it here too, but as machine code. Here finding the devices can take seconds, and the picture does not wait for it. */
-    if (acts_n) return -1;
+    if (g_usb_rc == -1) return;
+    /* Asked from inside desktop_pump: what is there already. NEos calls the module here too, but as machine code. Here finding the
+     * devices can take seconds, and the picture does not wait for it; once they are found, usb_between asks. */
+    if (acts_n && !g_between) return;
     /* NEos's kernel asks twice a second for a module that may still come from the card. Here no module comes later: without the
      * USB module in the image nothing is asked, and host_input_stat goes on saying "USB not started". */
-    if (g_usb_rc == -99 && module_function(kinds[0], 2) < 0) return -1;
+    if (g_usb_rc == -99 && module_function(kinds[0], 2) < 0) return;
     if (g_usb_rc != 0) {
         int32_t now = now_ms();
-        if (now < USB_START_MS || now < next_look) return -1;
+        if (now < USB_START_MS || now < next_look) return;
         next_look = now + 500;                 /* look twice a second */
         int rc = pi_kbd_init();
         if (rc != g_usb_rc) {
@@ -460,8 +463,9 @@ int usb_getc(void) {
             say(", "); say_number(milliseconds()); say(" ms since the start\n");
         }
         input_stats[0] = rc;
-        if (rc != 0) { mouse_poll(); return -1; }
+        if (rc != 0) { mouse_poll(); return; }
     }
+    g_round = 1;
     int code[4], down[4];
     int n = pi_kbd_poll(code, down, 4);
     for (int k = 0; k < n && qn < 8; k++) {
@@ -501,8 +505,34 @@ int usb_getc(void) {
     input_stats[1] = g_k.ok; input_stats[2] = g_k.err;
     if (g_k.state != 3) g_usb_rc = -2;  /* keyboard went away: look again */
     mouse_poll();
+    g_asked = microseconds();
+    g_round = 0;
+}
+
+/* The next key from the USB keyboard, or -1. The pointer is polled on the way. */
+int usb_getc(void) {
+    if (qn == 0) usb_round();
     if (qn > 0) { int c = q[0]; qn--; for (int i = 0; i < qn; i++) q[i] = q[i + 1]; return c; }
     return -1;
+}
+
+/* While another module runs: run.c calls this each time that module asks for a native function. The USB module starts its next read
+ * as one ends, and the hub keeps its answer for about a quarter of a millisecond. A pump that draws takes far longer, and NEos has
+ * other cores for that; here there is one. So the module is asked from inside the pump too, once USB_BETWEEN_US have passed, unless
+ * it is itself among the functions that are open. What came waits in `q` and in the pointer's state, as between two pumps. */
+#ifndef USB_BETWEEN_US
+#define USB_BETWEEN_US 120
+#endif
+void usb_between(void) {
+#ifdef USB_BETWEEN
+    if (g_round || g_between || g_usb_rc != 0 || qn >= 4) return;
+    if ((uint32_t)(microseconds() - g_asked) < USB_BETWEEN_US) return;
+    long f = module_function(kinds[1], 2);
+    if (f < 0 || run_has_module(functions[f].f0)) return;
+    g_between = 1;
+    usb_round();
+    g_between = 0;
+#endif
 }
 
 uint64_t usb_keys;
