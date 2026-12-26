@@ -5,7 +5,7 @@
 // description: HTTP for every module: requests out (http and https, over wifi or the serial relay; redirects, chunked answers, read a piece at a time) and the head of a server's request and reply
 // format: nb
 // decoder: kernel
-// memory: 1
+// memory: 2
 // budget: 2000000000
 // init:
 // public: http_ready http_begin http_header http_write http_status http_get_header http_header_at http_read http_url http_close http_why http_resolve http_head_end http_head_num http_method http_target http_reply
@@ -29,6 +29,7 @@
 // extern i32 host_tls_read(i32, out, i32)
 // extern i32 host_tls_close(i32)
 // extern i32 host_net_why(out, i32)
+// extern i32 host_time_ms()
 //
 // ONE PLACE FOR HTTP (the person, 2026-12-02: "it is all supposed to be
 // universal"). The browser, the agent (claudeapi) and the paste page each
@@ -67,7 +68,10 @@
 // Errors: -1 no network, -2 not an address, -3 could not connect, -4
 // the request could not be sent, -5 the answer could not be read, -6 no
 // answer in time (footer `read_wait`, seconds), -9 not a request.
-// Two requests at a time (slots); one more takes the older slot.
+// Four requests at a time (slots). Each has a number of its own: a number
+// from before finds nothing, so a request is only its opener's. One more
+// takes the slot its caller has not asked for the longest; that caller is
+// told -9 from then on, never another's answer.
 //
 // A SERVER'S SIDE (paste.nb): the request is the caller's bytes (the
 // bridge carries 4 KB: a request's head fits)
@@ -93,8 +97,8 @@ const WHYB 256
 const WHY_MAX 600
 const TMP 1024
 const TMP_MAX 3000
-// the slots (below 40960: the strings start there)
-const NSLOT 2
+// the slots (below 106496: the strings start there)
+const NSLOT 4
 const SLOTS 4096
 const SLOT_SZ 17920
 const F_USED 0
@@ -118,6 +122,8 @@ const F_BLEN 68
 const F_INN 72
 const F_POFF 76
 const F_URLN 80
+const F_ID 84
+const F_AT 88
 const F_METH 96
 const F_HOST 128
 const F_URL 384
@@ -370,16 +376,34 @@ end
 func slot -> i32
   param h
   local s
-  get h  push 1  lt  get h  push NSLOT  gt  or
+  get h  push 1  lt
   if
     push 0  return
   end
-  push SLOTS  get h  push 1  sub  push SLOT_SZ  mul  add  set s
+  push SLOTS  get h  push 1  sub  push NSLOT  rem_u  push SLOT_SZ  mul  add  set s
   get s  push F_USED  add  load  eqz
   if
     push 0  return
   end
+  get s  push F_ID  add  load  get h  ne
+  if
+    push 0  return
+  end
+  get s  push F_AT  add  call host_time_ms  store
   get s
+end
+
+// slot i's new number: the clock with the place in it, never the last one
+func number -> i32
+  param i
+  local n
+  call host_time_ms  push 268435455  and  set n
+  get n  push S_NEXT  load  eq
+  if
+    get n  push 1  add  push 268435455  and  set n
+  end
+  push S_NEXT  get n  store
+  get n  push NSLOT  mul  get i  add  push 1  add
 end
 
 // the slot wiped (the request's head may hold a key)
@@ -1022,23 +1046,40 @@ export func http_begin -> i32
   local h
   local s
   local n
-  // a free slot, else the older one
-  push 1  set h
+  local i
+  local k
+  local now
+  local most
+  // a free slot, else the one not asked for the longest
+  call host_time_ms  set now
+  push -1  set most
   block loop
-    get h  push NSLOT  gt  branch 1
-    push SLOTS  get h  push 1  sub  push SLOT_SZ  mul  add  push F_USED  add  load  eqz  branch 1
-    get h  push 1  add  set h
+    get i  push NSLOT  ge  branch 1
+    push SLOTS  get i  push SLOT_SZ  mul  add  set s
+    get s  push F_USED  add  load  eqz
+    if
+      push 2147483647  set n
+    else
+      get now  get s  push F_AT  add  load  sub  push 2147483646  and  set n
+    end
+    get n  get most  gt
+    if
+      get n  set most
+      get i  set k
+    end
+    get i  push 1  add  set i
     jump 0
   end end
-  get h  push NSLOT  gt
+  push SLOTS  get k  push SLOT_SZ  mul  add  set s
+  get s  push F_USED  add  load
   if
-    push S_NEXT  load  push NSLOT  rem_u  push 1  add  set h
-    push S_NEXT  push S_NEXT  load  push 1  add  store
-    get h  call http_close  drop
+    get s  call c_close
   end
-  push SLOTS  get h  push 1  sub  push SLOT_SZ  mul  add  set s
   get s  call wipe
   get s  push F_USED  add  push 1  store
+  get k  call number  set h
+  get s  push F_ID  add  get h  store
+  get s  push F_AT  add  get now  store
   get s  push F_BLEN  add  get blen  store
   get m  call slen  push 15  call imin  set n
   get s  push F_METH  add  get m  get n  call mcopy
@@ -1628,7 +1669,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

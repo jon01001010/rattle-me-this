@@ -28,6 +28,48 @@
 //| note). Known broken already: frame_slice and the frame editor (the
 //| frameslice stub). Could be partly automatic: set a key in QEMU, take
 //| a screenshot, compare with the default.
+//|
+//| DONE ON THE PI'S KERNEL (2026-12-24, exo QEMU, four cores, the OS
+//| worker's turn), by tools/qemu/keycheck.py: five windows side by
+//| side, each shared key set from the terminal, the screen before and
+//| after compared pixel by pixel, the value put back:
+//|   python3 tools/qemu/keycheck.py --kernel build/exo4/kernel8.img
+//|     --card build/exo/card.img --out DIR [KEY ...]
+//| 70 shared keys now. What was found:
+//|   works at once: the place (x y w h), the frame (sides
+//|     frame_style frame_color frame_slice title glow shadow_size
+//|     shadow_color bg bg_top bg_bot see_through bg_picture grip
+//|     grip_color), text (label_color hint_color font font_size align
+//|     wrap cursor status), icons (icon_show icon_place icon_color
+//|     icon_sides icon_border icon_map icon_map_color group), views
+//|     (view show_source scale grid pen color), bars (scrollbar
+//|     scrollbar_color scrollbar_thumb), the layout (brand toolbar
+//|     toolbar_main panel panel_tab panel_w keywords accent bar
+//|     panel_bg border kw_color num_color str_color), the buttons
+//|     (btn_color btn_sel_color btn_radius btn_edge_color
+//|     btn_text_color)
+//|   PUT RIGHT: scroll_y scroll_x follow_end: read only when the window
+//|     opened; now the window goes there at once (scroller_refit, asked
+//|     by the desktop when a footer changed)
+//|   REMOVED: button_color: nothing read it since the buttons are the
+//|     button module's (2026-12-17); btn_color is the one
+//|   by meaning not at once: open (read at the start), focus (kept by
+//|     the desktop), data (the list of saved blocks, NEos's own)
+//|   not seen in a picture: interval (how often a window is painted)
+//|   ALSO PUT RIGHT: a status line longer than its window ran on over
+//|     the desktop beside it.
+//|
+//| THE MODULES' OWN KEYS (2026-12-24): tools/check_keys.py, in make
+//| check: a key that no code reads by name is an error (422 keys, none
+//| left). keycheck.py --own tries those that show.
+//|   PUT RIGHT: sound wave (the start tune's wave), button press_color (a
+//|     button lights up the moment it is hit: press_look in the desktop)
+//|     ide examples_per_page examples_per_row (the list is written again)
+//|   REMOVED: frame mark_color (nobody drew that mark)
+//|   by meaning not at once: pointer show (at the next start)
+//| LEFT: the watch (its QEMU or the watch itself); keys only the compact
+//| layout, a battery or a fault shows (the keyboard's, the insets,
+//| taskbar marks battery_text alert_color, frame alert_color).
 // end info
 
 // cas10: 1
@@ -89,7 +131,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -102,4 +143,4 @@
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// stub: Check every footer (cas10) key works on the Pi and the watch, touch and mouse
+// stub: Footer keys: all tried on the Pi; left: the watch and compact-only keys

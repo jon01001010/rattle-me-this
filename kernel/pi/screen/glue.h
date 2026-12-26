@@ -79,6 +79,7 @@ void set_text(struct module* m, const uint8_t* text, size_t len);
 void load_file(const char* path, const uint8_t* text, size_t len);
 void card_load(void);                                                 /* card.c: every module of the card's folder MODULES */
 long parse_text(const char* name, const char* text, size_t len, const uint8_t** built);   /* source.c: its bytes, until the next one */
+int place_lines(size_t who);                                          /* NEos's `// place:` lines: 0, or -1 and it must not run */
 void place_data(size_t who);                                          /* puts its pieces of data into its memory */
 extern gate_Function functions[OFFERS];
 extern uint64_t name_first[NAMES + 1], name_next[OFFERS];   /* the functions of one name, chained by gate::index: the gate goes over those alone */

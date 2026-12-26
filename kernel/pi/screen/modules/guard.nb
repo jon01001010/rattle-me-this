@@ -43,6 +43,18 @@
 // here); in a file edited elsewhere, write `pin`. Write `auto` to give
 // the module back to the policy.
 //
+// WHEN ITS TABLE IS WRITTEN (2026-12-23; a write is a save of this
+// module's file): when a line's trust, clamp or budget changed or a
+// module is new to the table, at once; and at most once a minute while
+// a module that is not yet trusted has made or taken calls since the
+// last write, so the calls it has earned are kept through a restart.
+// The call counts and the clock of a system whose modules are all
+// trusted are run-time numbers: they are in this module's memory (its
+// window shows them) and go into the block only with the next such
+// write. Before, the block was written every minute something happened,
+// for the counts alone. So `clock` and the calls column are as of the
+// last write, not of now.
+//
 // Only when something has changed (host_on_change calls guard_step: a
 // module registered or left, a call was refused, a clamp changed, a
 // module saved a change, the user moved, clicked or typed (at most once
@@ -146,6 +158,8 @@ const E_LASTREF 96
 // its budget
 const E_APPLIED 100
 const E_APPB 104
+// its calls (base + this run's) as last written into the block
+const E_WROTE 108
 
 string SELF "guard"
 string B_TRUST "trust"
@@ -540,6 +554,7 @@ func read_line
       return
     end
     get e  push E_BASE  add  get calls  store
+    get e  push E_WROTE  add  get calls  store
   else
     // read again after a change: a changed clamp is a hand edit
     get e  push E_CLAMP  add  load  get c  ne  get e  push E_BUDGET  add  load  get b  ne  or
@@ -612,8 +627,17 @@ func load_trust -> i32
   if
     push FIRST  push 1  store
   end
+  // read again after a change made by hand: written back (a changed
+  // line is pinned). The first read after a start writes nothing: the
+  // block is what this module wrote (before, every start wrote it again,
+  // for the counts alone).
+  push LOADED  load
+  if
+    push DIRTY  push 1  store
+  end
   push LOADED  push 1  store
-  push DIRTY  push 1  store
+  // what was read is what a hand edit is looked for against
+  push WSUM  push BLK  get n  call sum  store
   push 1
 end
 
@@ -641,6 +665,7 @@ func write_trust
     get e  push E_FIRST  add  load  call out_num
     push 54  call out_pad
     get e  push E_BASE  add  load  get e  push E_LASTK  add  load  add  call out_num
+    get e  push E_WROTE  add  get e  push E_BASE  add  load  get e  push E_LASTK  add  load  add  store
     push 66  call out_pad
     get e  push E_PIN  add  load
     if
@@ -955,6 +980,26 @@ func notice
   end
 end
 
+// 1 if a module that is not trusted yet has made or taken calls since
+// the table was last written: there is something of its to keep
+func earned -> i32
+  local i
+  local e
+  local r
+  block loop
+    get i  push NTAB  load  ge  branch 1
+    get r  branch 1
+    get i  call ent_at  set e
+    get e  push E_TRUST  add  load  push 2  ne
+    if
+      get e  push E_BASE  add  load  get e  push E_LASTK  add  load  add  get e  push E_WROTE  add  load  ne  set r
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get r
+end
+
 // Called when something has changed (host_on_change), window open or not.
 export func guard_step
   local n
@@ -977,9 +1022,19 @@ export func guard_step
   end end
   push FIRST  push 0  store
   push RUNS  push RUNS  load  push 1  add  store
-  push DIRTY  load  push CLOCK  load  push LASTW  load  sub  push 60  ge  or
+  // written when a line changed; else at most once a minute, and only
+  // for calls a module still earning its trust has made (earned)
+  push DIRTY  load
   if
     call write_trust
+    return
+  end
+  push CLOCK  load  push LASTW  load  sub  push 60  ge
+  if
+    call earned
+    if
+      call write_trust
+    end
   end
 end
 
@@ -1264,7 +1319,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

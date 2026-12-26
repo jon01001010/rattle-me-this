@@ -184,6 +184,7 @@ const S_CUR 28
 // the entry being made (0: none), the place kept for a file that comes
 // in meanwhile
 const S_MAKE 32
+const S_AROW 36         // the line the answer row is on (answer_row)
 const SAVEB 31300
 // the trust question's rights: the keys asked (footer rights), a word,
 // a value
@@ -1242,8 +1243,8 @@ func ask_show
   push 0  call ask_at  set e
   get e  push A_MOVE  add  load  push 2  eq  get e  push 0  ne  and
   if
-    // a module waiting to be trusted: the question, a line, the answer
-    // row (the third line, as a file's); nothing is typed
+    // a module waiting to be trusted: the question, a line, what it asks
+    // for, the answer row; nothing is typed
     get e  push S_CUR  load  ne
     if
       push S_CUR  get e  store
@@ -1290,7 +1291,7 @@ func ask_show
     end
     push TXT  get n  add  push 10  store8
     get n  push 1  add  set n
-    push TXT  get n  add  push 200  call confirm_line  set v
+    get n  call answer_row  set v
     get v  push 0  gt
     if
       get n  get v  add  set n
@@ -1537,6 +1538,22 @@ func rights_text -> i32
   get n
 end
 
+// confirm's row at n in the text; the line it stands on is kept: a tap
+// there is an answer (wrap_click)
+func answer_row -> i32
+  param n
+  local i
+  local row
+  block loop
+    get i  get n  ge  branch 1
+    push TXT  get i  add  load8  push 10  eq  get row  add  set row
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push S_AROW  get row  store
+  push TXT  get n  add  push 200  call confirm_line
+end
+
 // a trust question's three lines into TXT: its length
 func trust_text -> i32
   param e
@@ -1551,7 +1568,7 @@ func trust_text -> i32
   push TXT  get n  add  push 10  store8
   get n  push 1  add  set n
   get e  get n  call rights_text  set n
-  push TXT  get n  add  push 200  call confirm_line  set v
+  get n  call answer_row  set v
   get v  push 0  gt
   if
     get n  get v  add  set n
@@ -1804,7 +1821,7 @@ func ask_done
   end
 end
 
-// a tap in the pop-up: the answer row (its third line)
+// a tap in the pop-up: on its answer row, an answer
 export func wrap_click
   param col
   param row
@@ -1813,7 +1830,8 @@ export func wrap_click
   if
     return
   end
-  get row  push 2  ne
+  // the answer row: how many lines the question takes differs
+  get row  push S_AROW  load  ne
   if
     return
   end
@@ -1956,7 +1974,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -1973,3 +1990,4 @@ end
 // keyboard: 0                          
 // step_ms: 250                         
 // background: 0                        
+// open_keep: 0                         

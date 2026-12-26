@@ -10,12 +10,17 @@
 // public:
 // host:
 //
-// STUB: this part of the system is not built yet. The file has no code.
-// Its window is the text below, and the `stub` line in its footer is
-// what the To Do list shows. To finish it, give the module its real
-// content and remove the `stub` line; it then leaves the list.
+// A note, no code: its window is the text below. Off the To Do list.
 
 // data info
+//| DONE, the part the person said yes to (2026-12-24, "Yes to data and
+//| wake"): step 2: wifi.nb's net_wake posts host_net_poll as a join
+//| begins, so netstack is built on its own core during the join. Also
+//| since then: the loader ten times faster on a large text, and
+//| netstack's data put in place by the loader (6.4 million instructions
+//| less at its start). OFF THE LIST; the rest below waits for the
+//| person, the compiled code kept on the card too.
+//|
 //| Faster first wifi load on kernel8-exo.img (the person, 2026-12-10:
 //| "initial load was 5-8 times faster, wifi load was slower"; "put on
 //| todo, i think about it"). Nothing built; waits for the person.
@@ -96,7 +101,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -109,4 +113,3 @@
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// stub: wifi loads slower on the exo kernel: wake netstack faster

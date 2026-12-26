@@ -387,7 +387,6 @@ string P_PBTNR "panel_button_rows"
 string P_STATUS "status"
 string P_ACCENT "accent"
 string P_BAR "bar"
-string P_BUTTON "button_color"
 string P_PANEL_BG "panel_bg"
 string P_BORDER "border"
 string P_KEYWORDS "keywords"
@@ -3479,7 +3478,7 @@ end
 //   panel_w: 45                the panel's width, percent of the window
 //   status: ~status            one line along the bottom; a block that
 //                              starts with ! is shown with a red dot
-//   accent, bar, button, panel_bg, border: r g b
+//   accent, bar, panel_bg, border: r g b (the buttons: btn_color)
 // The view itself is drawn in what is left.
 
 // where the view goes, set by lay_rect for the paint in progress
@@ -3993,6 +3992,13 @@ func lay_status
   end
   get x  push 10  add  get y  get rh  push 2  div  add  push 1  add  push 6  push 6  call host_draw_rect
   get p  call ink_dim
+  // cut where the window ends (its resize corner left free): a longer one
+  // ran on over the desktop beside it
+  get w  push 40  sub  get p  call scale  push 8  mul  div  push 0  call imax  get s  add  set n
+  get n  push 200  lt
+  if
+    push LINE  get n  add  push 0  store8
+  end
   get x  push 24  add  get y  push 4  add  push LINE  get s  add  call host_draw_str
 end
 
@@ -4602,7 +4608,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

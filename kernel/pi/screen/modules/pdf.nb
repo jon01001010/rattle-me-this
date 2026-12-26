@@ -9,18 +9,29 @@
 // init: pdf__nb_init
 // budget: 2000000000
 // public: pdf_view pdf_key pdf_cell pdf_stat pdf_forget
+// place: tinfl 8192 685 hex
+// place: enc_wi 8880 556 hex
+// place: gnames 9440 800 hex
+// place: str_21 10240 466 hex
+// place: str_70 10706 460 text
+// place: str_12 11166 466 text
+// place: str_18 11632 323 text
+// place: latB 11968 508 hex
+// place: w_helv 12480 388 hex
+// place: w_time 12880 552 hex
 // host:
 // extern i32 host_data_read_at(i32, i32, i32, i32, i32)
 // extern i32 host_cas10_get(i32, i32, i32)
 // extern i32 host_data_write(i32, i32, i32, i32)
 //
 // TRANSLATED FROM C, not compiled: this is the C below (data blocks
-// `source`: 8 files, `libc`: the C library pieces it uses, 19 files) written as NB, function by function.
+// `source`: 9 files, `libc`: the C library pieces it uses, 19 files) written as NB, function by function.
 // Each function keeps its C name and starts with its C signature and
 // the lines it came from; a comment gives the C line a statement came
 // from. The C's data are the data blocks at the end, one per C symbol,
-// copied into memory at the same addresses by pdf__nb_init.
-//   from:       pdf_neos.c miniz_tinfl.c miniz.h miniz_common.h miniz_tinfl.h miniz_tdef.h miniz_zip.h miniz_export.h
+// put in place by the loader before the first call (the `place` lines
+// above: block, address, bytes, how it is written; nb/nb_place.h).
+//   from:       pdf_neos.c miniz_tinfl.c fold_ascii.h miniz.h miniz_common.h miniz_tinfl.h miniz_tdef.h miniz_zip.h miniz_export.h
 //   clang:      clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -nostdlib -mno-bulk-memory -nostdinc -isystem libc/include -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -Wl,--no-merge-data-segments -Wl,--stack-first -Wl,-z,stack-size=8192 pdf_neos.c
 //   public:     pdf_neos.c (only the functions of this file are exported; the rest stay inside)
 //   C library:  19 files (block libc), from tools/pipeline/libc: musl 1.2.5 (MIT,
@@ -28,8 +39,8 @@
 //               file), NEos's glue (libc/src/neos); headers from libc/include,
 //               not carried; built with: clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -mno-bulk-memory -std=c99 -fno-strict-aliasing -D_XOPEN_SOURCE=700 -nostdinc -Ilibc/arch/neos -Ilibc/src/include -Ilibc/src/internal -isystem libc/include -w
 //   clang is:   Ubuntu clang version 18.1.3 (1ubuntu1)
-//   translator: tools/pipeline/wasm2nb_neos.js 9 (tools/pipeline/c2nb.sh)
-//   translated: 2026-12-22
+//   translator: tools/pipeline/wasm2nb_neos.js 11 (tools/pipeline/c2nb.sh)
+//   translated: 2026-12-24
 //   again:      sh tools/pipeline/c2nb.sh --check THIS.nb (the source must give this text)
 //
 // Memory (as clang laid it out; NB memory is the same addresses):
@@ -37,8 +48,7 @@
 //   8192 .. 23016  the C's data (the blocks below, and zeroed data)
 //   23024 .. 65536  free for a heap (__heap_base .. __heap_end)
 //   65536 .. 131072  the page NEos adds (memory: is clang's pages + 1): a scratch
-//       word at 65536, the loader's buffer at 65552 (4 KB, used only by the init),
-//       the `string` constants and the bridge (callers' strings) in its top 24 KB.
+//       word at 65536, the `string` constants and the bridge (callers' strings) in its top 24 KB.
 //   A heap ends at __heap_end; memory.grow adds pages above the added one.
 //
 // 64-bit numbers (C's long long, int64_t; tools/pipeline/NEOS-STATUS.md part 3):
@@ -64,39 +74,25 @@
 //     __heap_end first, then from memory.grow's pages, which lie above the
 //     page NEos adds (never handed out: the bridge is there);
 //
-// Each exported function (but one this C calls itself) starts by setting
-// the C stack pointer to its top (8192): every call out of this module goes to the kernel's services or
-// the pipeline's libraries, none of which call back, so no call into it is
-// running then; a call that trapped (NEos's 256-deep calls, the budget)
-// leaves nothing on the C stack for the next one.
-
-string __nb_self "pdf"
-string __nb_b_tinfl "tinfl"
-string __nb_b_enc_wi "enc_wi"
-string __nb_b_gnames "gnames"
-string __nb_b_str_21 "str_21"
-string __nb_b_str_70 "str_70"
-string __nb_b_str_12 "str_12"
-string __nb_b_str_18 "str_18"
-string __nb_b_latB "latB"
-string __nb_b_w_helv "w_helv"
-string __nb_b_w_time "w_time"
+// A call that trapped (NEos's 256-deep calls, the budget) leaves its frames
+// on the C stack: the shell calls pdf__nb_after_trap once no call
+// into this module is under way, which gives them back.
 
 global __stack_pointer i32 8192
 
-// The module's start: the C's data into memory, then C's constructors.
+// The module's start: C's constructors. The C's data is in memory already
+// (the place lines in the header): a loader that does not know them is stopped here.
 export func pdf__nb_init
-  push __nb_b_tinfl push 8192 push 685 push 1 call __nb_data
-  push __nb_b_enc_wi push 8880 push 556 push 1 call __nb_data
-  push __nb_b_gnames push 9440 push 800 push 1 call __nb_data
-  push __nb_b_str_21 push 10240 push 466 push 1 call __nb_data
-  push __nb_b_str_70 push 10706 push 460 push 0 call __nb_data
-  push __nb_b_str_12 push 11166 push 466 push 0 call __nb_data
-  push __nb_b_str_18 push 11632 push 323 push 0 call __nb_data
-  push __nb_b_latB push 11968 push 508 push 1 call __nb_data
-  push __nb_b_w_helv push 12480 push 388 push 1 call __nb_data
-  push __nb_b_w_time push 12880 push 552 push 1 call __nb_data
+  push 8192 load push 262147 ne
+  if
+    call __nb_trap_the_loader_did_not_place_the_data
+  end
   call __wasm_call_ctors
+end
+
+// After a call that trapped: the C stack at its top again (the shell calls this).
+export func pdf__nb_after_trap
+  push 8192  global_set __stack_pointer
 end
 
 // (clang's own: __wasm_call_ctors)
@@ -6378,26 +6374,25 @@ func tinfl_decompressor_free
 end
 
 // C: void view(const char * name)
-//    pdf_neos.c lines 2222-2226
+//    pdf_neos.c lines 2157-2161
 export func pdf_view
   param name
   local l0
   local s
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pdf_neos.c:2222  {
+  // pdf_neos.c:2157  {
   global_get __stack_pointer
   push 16
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:2223  slot *s = slot_get(name);
+  // pdf_neos.c:2158  slot *s = slot_get(name);
   block
     get name
     call slot_get
     tee s
     load 72
     eqz
-    // pdf_neos.c:2225  if (!s->shown || host_data_read_at(name, "~view", 0, b, 1) <= 0) doc_view(s);
+    // pdf_neos.c:2160  if (!s->shown || host_data_read_at(name, "~view", 0, b, 1) <= 0) doc_view(s);
     eqz
     if
       get name
@@ -6415,7 +6410,7 @@ export func pdf_view
     get s
     call doc_view
   end
-  // pdf_neos.c:2226  }
+  // pdf_neos.c:2161  }
   get l0
   push 16
   add
@@ -6423,7 +6418,7 @@ export func pdf_view
 end
 
 // C: slot * slot_get(const char * mod)
-//    pdf_neos.c lines 2200-2215
+//    pdf_neos.c lines 2135-2150
 func slot_get -> i32
   param mod_
   local old_s_i
@@ -6432,7 +6427,7 @@ func slot_get -> i32
   local l3
   local l4
   local l5
-  // pdf_neos.c:2200  {
+  // pdf_neos.c:2135  {
   push 0
   set old_s_i
   push 1
@@ -6450,7 +6445,7 @@ func slot_get -> i32
       tee old_s_i
       load8
       eqz
-      // pdf_neos.c:2204  if (slots[i].mod[0] && !strcmp(slots[i].mod, mod)) { s = &slots[i]; break; }
+      // pdf_neos.c:2139  if (slots[i].mod[0] && !strcmp(slots[i].mod, mod)) { s = &slots[i]; break; }
       eqz
       if
         get old_s_i
@@ -6470,14 +6465,14 @@ func slot_get -> i32
       lt
       select
       set old
-      // pdf_neos.c:2205  if (slots[i].used < old->used) old = &slots[i];
+      // pdf_neos.c:2140  if (slots[i].used < old->used) old = &slots[i];
       push 1
       set old_s_i
       get i
       push 1
       and
       set l3
-      // pdf_neos.c:2203  for (i = 0; i < SLOTS; i++) {
+      // pdf_neos.c:2138  for (i = 0; i < SLOTS; i++) {
       push 0
       set i
       get l3
@@ -6499,7 +6494,7 @@ func slot_get -> i32
         tee l5
         eqz
         branch 1
-        // pdf_neos.c:2208  for (i = 0; i < SLOTS; i++) if (!slots[i].mod[0]) { old = &slots[i]; break; }
+        // pdf_neos.c:2143  for (i = 0; i < SLOTS; i++) if (!slots[i].mod[0]) { old = &slots[i]; break; }
         get i
         push 1
         and
@@ -6522,10 +6517,10 @@ func slot_get -> i32
     push 88
     call memset
     set l4
-    // pdf_neos.c:2210  memset(s, 0, sizeof *s);
+    // pdf_neos.c:2145  memset(s, 0, sizeof *s);
     push 0
     set i
-    // pdf_neos.c:2211  for (i = 0; mod[i] && i < 63; i++) s->mod[i] = mod[i];
+    // pdf_neos.c:2146  for (i = 0; mod[i] && i < 63; i++) s->mod[i] = mod[i];
     get mod_
     load8
     tee l3
@@ -6566,14 +6561,14 @@ func slot_get -> i32
         branch 0
       end
     end
-    // pdf_neos.c:2212  s->mod[i] = 0;
+    // pdf_neos.c:2147  s->mod[i] = 0;
     get l4
     get i
     add
     push 0
     store8
   end
-  // pdf_neos.c:2214  s->used = ++stamp;
+  // pdf_neos.c:2149  s->used = ++stamp;
   get old_s_i
   push 0
   load 13620
@@ -6584,12 +6579,12 @@ func slot_get -> i32
   push 0
   get old
   store 13620
-  // pdf_neos.c:2215  return s;
+  // pdf_neos.c:2150  return s;
   get old_s_i
 end
 
 // C: void doc_view(slot * s)
-//    pdf_neos.c lines 2158-2197
+//    pdf_neos.c lines 2093-2132
 func doc_view
   param s
   local l0
@@ -6599,32 +6594,32 @@ func doc_view
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:2158  {
+  // pdf_neos.c:2093  {
   global_get __stack_pointer
   push 16
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   push 0
   push 0
   store8 13628
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   push 0
   push 0
   store 13624
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   push 0
   push 0
   store8 13632
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   push 0
   push 8428
   push 8432
   push 200000
   call host_cas10_get
   store 13636
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   push 0
   push 8428
   push 8441
@@ -6637,65 +6632,65 @@ func doc_view
   gt
   select
   store 13640
-  // pdf_neos.c:2164  vraw("", 0);
+  // pdf_neos.c:2099  vraw("", 0);
   push 8451
   push 0
   call vraw
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   push 0
   push 0
   load 13616
   push 1
   add
   store 13616
-  // pdf_neos.c:2166  hv_make();
+  // pdf_neos.c:2101  hv_make();
   call hv_make
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   push 0
   push 500  push 1000    // 4294967296500 (64-bit)
   set __yhi  set __ylo  tee __a  get __ylo  store 14836  get __a  get __yhi  store 14840    // a 64-bit store: low word, high word
-  // pdf_neos.c:2167  deffont.missing = 500; deffont.dw = 1000;
+  // pdf_neos.c:2102  deffont.missing = 500; deffont.dw = 1000;
   push 13644
   push 0
   call enc_set
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   push 0
   get s
   store 14860
-  // pdf_neos.c:2170  s->status = doc_read();
+  // pdf_neos.c:2105  s->status = doc_read();
   get s
   call doc_read
   tee t
   store 64
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   get s
   push 0
   store 80
-  // pdf_neos.c:2169  D.mod = s->mod;
+  // pdf_neos.c:2104  D.mod = s->mod;
   get s
   push 0
   load 19000
   store 76
-  // pdf_neos.c:2171  s->pages = tpages; s->shownpages = 0;
+  // pdf_neos.c:2106  s->pages = tpages; s->shownpages = 0;
   block
     get t
     push -1
     gt
-    // pdf_neos.c:2172  if (s->status < 0) {
+    // pdf_neos.c:2107  if (s->status < 0) {
     eqz
     if
-      // pdf_neos.c:2173  vput(why(s->status), -1);
+      // pdf_neos.c:2108  vput(why(s->status), -1);
       get t
       call why
       push -1
       call vput
-      // pdf_neos.c:2174  vput("\n", 1);
+      // pdf_neos.c:2109  vput("\n", 1);
       push 8452
       push 1
       call vput
       jump 1
     end
-    // pdf_neos.c:2176  amark m = amark_get();
+    // pdf_neos.c:2111  amark m = amark_get();
     get l0
     push 8
     add
@@ -6707,7 +6702,7 @@ func doc_view
     call dgetr
     tee t
     eqz
-    // pdf_neos.c:2178  if (t && t->t == T_STR && t->n) title_write(t);
+    // pdf_neos.c:2113  if (t && t->t == T_STR && t->n) title_write(t);
     eqz
     if
       get t
@@ -6722,18 +6717,18 @@ func doc_view
       get t
       call title_write
     end
-    // pdf_neos.c:2179  arelease(m);
+    // pdf_neos.c:2114  arelease(m);
     get l0
     get l0
     tee __a  load 8  get __a  load 12    // a 64-bit load: low word, high word
     set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
     get l0
     call arelease
-    // pdf_neos.c:2180  vnum(tpages);
+    // pdf_neos.c:2115  vnum(tpages);
     push 0
     load 19000
     call vnum
-    // pdf_neos.c:2181  vput(tpages == 1 ? " page" : " pages", -1);
+    // pdf_neos.c:2116  vput(tpages == 1 ? " page" : " pages", -1);
     push 8460
     push 8466
     push 0
@@ -6743,13 +6738,13 @@ func doc_view
     select
     push -1
     call vput
-    // pdf_neos.c:2180  vnum(tpages);
+    // pdf_neos.c:2115  vnum(tpages);
     push 0
     load 19008
     push 0
     load 19000
     ge
-    // pdf_neos.c:2182  if (npages < tpages) { vput(" (the first ", -1); vnum(npages); vput(" shown: footer max...
+    // pdf_neos.c:2117  if (npages < tpages) { vput(" (the first ", -1); vnum(npages); vput(" shown: footer max...
     eqz
     if
       push 8473
@@ -6762,14 +6757,14 @@ func doc_view
       push -1
       call vput
     end
-    // pdf_neos.c:2183  vput("\n", 1);
+    // pdf_neos.c:2118  vput("\n", 1);
     push 8452
     push 1
     call vput
     push 0
     load8 13632
     set l2
-    // pdf_neos.c:2184  for (p = 0; p < npages && !vfull && !oom; p++) {
+    // pdf_neos.c:2119  for (p = 0; p < npages && !vfull && !oom; p++) {
     push 0
     load8 13628
     set l3
@@ -6793,7 +6788,7 @@ func doc_view
         push 8512
         push -1
         call vput
-        // pdf_neos.c:2185  vput("\nPage ", -1); vnum(p + 1); vput("\n", 1);
+        // pdf_neos.c:2120  vput("\nPage ", -1); vnum(p + 1); vput("\n", 1);
         get t
         call vnum
         push 8452
@@ -6803,14 +6798,14 @@ func doc_view
         push -1
         add
         call page_text
-        // pdf_neos.c:2187  s->shownpages = p + 1;
+        // pdf_neos.c:2122  s->shownpages = p + 1;
         get s
         get t
         store 80
         push 0
         load8 13632
         set l2
-        // pdf_neos.c:2184  for (p = 0; p < npages && !vfull && !oom; p++) {
+        // pdf_neos.c:2119  for (p = 0; p < npages && !vfull && !oom; p++) {
         push 0
         load8 13628
         set l3
@@ -6838,7 +6833,7 @@ func doc_view
     push 1
     and
     tee t
-    // pdf_neos.c:2189  if (vfull) vraw("\n... (the rest not shown)\n", -1);
+    // pdf_neos.c:2124  if (vfull) vraw("\n... (the rest not shown)\n", -1);
     eqz
     if
       get l2
@@ -6854,13 +6849,13 @@ func doc_view
     push -1
     call vraw
   end
-  // pdf_neos.c:2192  s->bytes = vn;
+  // pdf_neos.c:2127  s->bytes = vn;
   get s
   push 0
   load 13624
   tee t
   store 84
-  // pdf_neos.c:2193  host_data_write(s->mod, "~view", vt ? vt : "", vn);
+  // pdf_neos.c:2128  host_data_write(s->mod, "~view", vt ? vt : "", vn);
   get s
   push 8422
   push 0
@@ -6872,25 +6867,25 @@ func doc_view
   get t
   call host_data_write
   drop
-  // pdf_neos.c:2193  host_data_write(s->mod, "~view", vt ? vt : "", vn);
+  // pdf_neos.c:2128  host_data_write(s->mod, "~view", vt ? vt : "", vn);
   get s
   push 1
   store 72
-  // pdf_neos.c:2195  doc_free();
+  // pdf_neos.c:2130  doc_free();
   call doc_free
-  // pdf_neos.c:2192  s->bytes = vn;
+  // pdf_neos.c:2127  s->bytes = vn;
   push 0
   load 19012
   call free
-  // pdf_neos.c:2192  s->bytes = vn;
+  // pdf_neos.c:2127  s->bytes = vn;
   push 0
   push 0
   store 19016
-  // pdf_neos.c:2192  s->bytes = vn;
+  // pdf_neos.c:2127  s->bytes = vn;
   push 0
   push 0
   store 19012
-  // pdf_neos.c:2197  }
+  // pdf_neos.c:2132  }
   get l0
   push 16
   add
@@ -6898,7 +6893,7 @@ func doc_view
 end
 
 // C: void vraw(const char * s, int n)
-//    pdf_neos.c lines 1694-1707
+//    pdf_neos.c lines 1629-1642
 func vraw
   param s
   param n
@@ -6906,18 +6901,18 @@ func vraw
   local l1
   local c
   local c_u
-  // pdf_neos.c:1694  {
+  // pdf_neos.c:1629  {
   get n
   push -1
   gt
-  // pdf_neos.c:1695  if (n < 0) n = (int)strlen(s);
+  // pdf_neos.c:1630  if (n < 0) n = (int)strlen(s);
   eqz
   if
     get s
     call strlen
     set n
   end
-  // pdf_neos.c:1696  if (vn + n + 1 > vcap) {
+  // pdf_neos.c:1631  if (vn + n + 1 > vcap) {
   block
     block
       push 0
@@ -6935,7 +6930,7 @@ func vraw
         push 0
         load 19012
         set c_u
-        // pdf_neos.c:1704  memcpy(vt + vn, s, n);
+        // pdf_neos.c:1639  memcpy(vt + vn, s, n);
         jump 1
       end
       get c
@@ -6945,20 +6940,20 @@ func vraw
       get c
       select
       set c_u
-      // pdf_neos.c:1697  int c = vcap ? vcap * 2 : 8192;
+      // pdf_neos.c:1632  int c = vcap ? vcap * 2 : 8192;
       loop
         get c_u
         tee c
         push 1
         shl
         set c_u
-        // pdf_neos.c:1699  while (c < vn + n + 1) c *= 2;
+        // pdf_neos.c:1634  while (c < vn + n + 1) c *= 2;
         get c
         get l1
         le
         branch 0
       end
-      // pdf_neos.c:1700  u = realloc(vt, c);
+      // pdf_neos.c:1635  u = realloc(vt, c);
       push 0
       load 19012
       get c
@@ -6966,16 +6961,16 @@ func vraw
       tee c_u
       eqz
       branch 1
-      // pdf_neos.c:1701  if (!u) { oom = 1; return; }
+      // pdf_neos.c:1636  if (!u) { oom = 1; return; }
       push 0
       get c
       store 19016
-      // pdf_neos.c:1702  vt = u; vcap = c;
+      // pdf_neos.c:1637  vt = u; vcap = c;
       push 0
       get c_u
       store 19012
     end
-    // pdf_neos.c:1704  memcpy(vt + vn, s, n);
+    // pdf_neos.c:1639  memcpy(vt + vn, s, n);
     get c_u
     get l0
     add
@@ -6983,17 +6978,17 @@ func vraw
     get n
     call memcpy
     drop
-    // pdf_neos.c:1705  vn += n;
+    // pdf_neos.c:1640  vn += n;
     push 0
     get l1
     store 13624
-    // pdf_neos.c:1706  vt[vn] = 0;
+    // pdf_neos.c:1641  vt[vn] = 0;
     get c_u
     get l1
     add
     push 0
     store8
-    // pdf_neos.c:1707  }
+    // pdf_neos.c:1642  }
     return
   end
   push 0
@@ -7067,7 +7062,7 @@ func hv_make
 end
 
 // C: void enc_set(font * f, pv * e)
-//    pdf_neos.c lines 1552-1572
+//    pdf_neos.c lines 1487-1507
 func enc_set
   param f
   param e_d
@@ -7079,12 +7074,12 @@ func enc_set
   local x
   local l6
   local __case
-  // pdf_neos.c:1552  {
+  // pdf_neos.c:1487  {
   push 0
   set l0
   push 0
   set l1
-  // pdf_neos.c:1555  pv *base = e && e->t == T_DICT ? dgetr(e, "BaseEncoding") : e;
+  // pdf_neos.c:1490  pv *base = e && e->t == T_DICT ? dgetr(e, "BaseEncoding") : e;
   get e_d
   eqz
   eqz
@@ -7103,14 +7098,14 @@ func enc_set
   end
   push 8880
   set i
-  // pdf_neos.c:1556  if (name_is(base, "WinAnsiEncoding")) hi = enc_win;
+  // pdf_neos.c:1491  if (name_is(base, "WinAnsiEncoding")) hi = enc_win;
   get l1
   push 8861
   call name_is
   tee l3
   eqz
   if
-    // pdf_neos.c:1557  else if (name_is(base, "MacRomanEncoding")) hi = enc_mac;
+    // pdf_neos.c:1492  else if (name_is(base, "MacRomanEncoding")) hi = enc_mac;
     push 9168
     push 8592
     get l1
@@ -7127,7 +7122,7 @@ func enc_set
   push 148
   add
   set code
-  // pdf_neos.c:1558  for (c = 0; c < 256; c++) f->enc[c] = c >= 32 && c < 127 ? c : c >= 128 ? hi[c - 128] : 0;
+  // pdf_neos.c:1493  for (c = 0; c < 256; c++) f->enc[c] = c >= 32 && c < 127 ? c : c >= 128 ? hi[c - 128] : 0;
   get i
   push -256
   add
@@ -7175,7 +7170,7 @@ func enc_set
     ne
     branch 0
   end
-  // pdf_neos.c:1559  if (hi == enc_std) { f->enc[0x27] = 0x2019; f->enc[0x60] = 0x2018; }
+  // pdf_neos.c:1494  if (hi == enc_std) { f->enc[0x27] = 0x2019; f->enc[0x60] = 0x2018; }
   get l0
   eqz
   eqz
@@ -7191,7 +7186,7 @@ func enc_set
     push 8217
     store
   end
-  // pdf_neos.c:1560  if (hi == enc_win) /* WinAnsi: its unused codes from 0x7F are bullets */
+  // pdf_neos.c:1495  if (hi == enc_win) /* WinAnsi: its unused codes from 0x7F are bullets */
   get l3
   eqz
   eqz
@@ -7200,7 +7195,7 @@ func enc_set
     push 656
     add
     set code
-    // pdf_neos.c:1561  for (c = 0x7F; c < 0xA0; c++) if (!f->enc[c]) f->enc[c] = 0x2022;
+    // pdf_neos.c:1496  for (c = 0x7F; c < 0xA0; c++) if (!f->enc[c]) f->enc[c] = 0x2022;
     push 0
     set l1
     loop
@@ -7224,7 +7219,7 @@ func enc_set
       branch 0
     end
   end
-  // pdf_neos.c:1562  if (e && e->t == T_DICT) {
+  // pdf_neos.c:1497  if (e && e->t == T_DICT) {
   get e_d
   eqz
   eqz
@@ -7234,20 +7229,20 @@ func enc_set
     push 6
     ne
     branch 0
-    // pdf_neos.c:1563  pv *d = dgetr(e, "Differences");
+    // pdf_neos.c:1498  pv *d = dgetr(e, "Differences");
     get e_d
     push 9424
     call dgetr
     tee e_d
     eqz
     branch 0
-    // pdf_neos.c:1565  if (d && d->t == T_ARR)
+    // pdf_neos.c:1500  if (d && d->t == T_ARR)
     get e_d
     load8
     push 5
     ne
     branch 0
-    // pdf_neos.c:1566  for (i = 0; i < d->n; i++) {
+    // pdf_neos.c:1501  for (i = 0; i < d->n; i++) {
     get e_d
     load 12
     tee l6
@@ -7261,7 +7256,7 @@ func enc_set
     set code
     push 0
     set i
-    // pdf_neos.c:1567  pv *x = d->a[i];
+    // pdf_neos.c:1502  pv *x = d->a[i];
     loop
       block
         block
@@ -7294,7 +7289,7 @@ func enc_set
             end
             jump 2
           end
-          // pdf_neos.c:1568  if (x->t == T_NUM) code = x->i;
+          // pdf_neos.c:1503  if (x->t == T_NUM) code = x->i;
           get x
           load 4
           set code
@@ -7303,7 +7298,7 @@ func enc_set
         get code
         push 255
         gt_u
-        // pdf_neos.c:1569  else if (x->t == T_NAME) { if (code >= 0 && code < 256) f->enc[code] = name_uni((const ...
+        // pdf_neos.c:1504  else if (x->t == T_NAME) { if (code >= 0 && code < 256) f->enc[code] = name_uni((const ...
         eqz
         if
           get f
@@ -7317,7 +7312,7 @@ func enc_set
           load 16
           call name_uni
           store
-          // pdf_neos.c:1566  for (i = 0; i < d->n; i++) {
+          // pdf_neos.c:1501  for (i = 0; i < d->n; i++) {
           get e_d
           load 12
           set l6
@@ -7327,12 +7322,12 @@ func enc_set
         add
         set code
       end
-      // pdf_neos.c:1569  else if (x->t == T_NAME) { if (code >= 0 && code < 256) f->enc[code] = name_uni((const ...
+      // pdf_neos.c:1504  else if (x->t == T_NAME) { if (code >= 0 && code < 256) f->enc[code] = name_uni((const ...
       get l1
       push 4
       add
       set l1
-      // pdf_neos.c:1566  for (i = 0; i < d->n; i++) {
+      // pdf_neos.c:1501  for (i = 0; i < d->n; i++) {
       get i
       push 1
       add
@@ -7345,24 +7340,24 @@ func enc_set
 end
 
 // C: int doc_read(void)
-//    pdf_neos.c lines 2061-2095
+//    pdf_neos.c lines 1996-2030
 func doc_read -> i32
   local l0
   local r
   local l2
   local n
-  // pdf_neos.c:2061  {
+  // pdf_neos.c:1996  {
   global_get __stack_pointer
   push 1024
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:2064  r = rd_map();
+  // pdf_neos.c:1999  r = rd_map();
   call rd_map
   tee r
   push 0
   lt
-  // pdf_neos.c:2065  if (r < 0) return r;
+  // pdf_neos.c:2000  if (r < 0) return r;
   eqz
   if
     push -6
@@ -7375,7 +7370,7 @@ func doc_read -> i32
     call host_cas10_get
     gt
     branch 0
-    // pdf_neos.c:2066  if (D.total > host_cas10_get("pdf", "max_bytes", 16000000)) return -6;
+    // pdf_neos.c:2001  if (D.total > host_cas10_get("pdf", "max_bytes", 16000000)) return -6;
     push -7
     set r
     push 0
@@ -7393,14 +7388,14 @@ func doc_read -> i32
     get n
     ne
     branch 0
-    // pdf_neos.c:2068  if (rd_read(0, h, n) != n) return -7;
+    // pdf_neos.c:2003  if (rd_read(0, h, n) != n) return -7;
     push -3
     set r
     get l2
     push 5
     lt
     branch 0
-    // pdf_neos.c:2069  for (i = 0; i + 5 <= n; i++) if (!memcmp(h + i, "%PDF-", 5)) { ok = 1; break; }
+    // pdf_neos.c:2004  for (i = 0; i + 5 <= n; i++) if (!memcmp(h + i, "%PDF-", 5)) { ok = 1; break; }
     get n
     push -4
     add
@@ -7428,7 +7423,7 @@ func doc_read -> i32
         jump 0
       end
     end
-    // pdf_neos.c:2071  root_ref = info_ref = -1; locked = 0; scanned = 0;
+    // pdf_neos.c:2006  root_ref = info_ref = -1; locked = 0; scanned = 0;
     push 0
     push -1
     store 19280
@@ -7441,7 +7436,7 @@ func doc_read -> i32
     push 0
     push 0
     store8 19288
-    // pdf_neos.c:2072  if (read_xrefs() != 0 || root_ref < 0 || !root_ok()) {
+    // pdf_neos.c:2007  if (read_xrefs() != 0 || root_ref < 0 || !root_ok()) {
     block
       call read_xrefs
       eqz
@@ -7459,36 +7454,36 @@ func doc_read -> i32
       push 0
       load8 19284
       branch 1
-      // pdf_neos.c:2074  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2009  free(xr); xr = 0; nxr = 0;
       push 0
       load 19292
       call free
       push 0
       push -1
       store 19004
-      // pdf_neos.c:2074  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2009  free(xr); xr = 0; nxr = 0;
       push 0
       push -1
       store 19280
-      // pdf_neos.c:2074  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2009  free(xr); xr = 0; nxr = 0;
       push 0
       push 0
       store 19296
       push 0
       push 0
       store 19292
-      // pdf_neos.c:2076  scan_objs();
+      // pdf_neos.c:2011  scan_objs();
       call scan_objs
-      // pdf_neos.c:2074  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2009  free(xr); xr = 0; nxr = 0;
       push 0
       push 1
       store8 19288
-      // pdf_neos.c:2074  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2009  free(xr); xr = 0; nxr = 0;
       push 0
       load 19280
       push 0
       lt
-      // pdf_neos.c:2078  if (root_ref < 0 || !root_ok()) { root_ref = -1; find_catalog(); }
+      // pdf_neos.c:2013  if (root_ref < 0 || !root_ok()) { root_ref = -1; find_catalog(); }
       eqz
       if
         call root_ok
@@ -7501,7 +7496,7 @@ func doc_read -> i32
     end
     push -5
     set r
-    // pdf_neos.c:2080  if (locked) return -5;
+    // pdf_neos.c:2015  if (locked) return -5;
     push 0
     load8 19284
     branch 0
@@ -7510,20 +7505,20 @@ func doc_read -> i32
     push 0
     load8 13632
     branch 0
-    // pdf_neos.c:2081  if (oom) return -8;
+    // pdf_neos.c:2016  if (oom) return -8;
     push -7
     set r
-    // pdf_neos.c:2082  if (root_ref < 0) return -7;
+    // pdf_neos.c:2017  if (root_ref < 0) return -7;
     push 0
     load 19280
     push 0
     lt
     branch 0
-    // pdf_neos.c:2083  walk_pages();
+    // pdf_neos.c:2018  walk_pages();
     call walk_pages
     push 0
     load 19008
-    // pdf_neos.c:2084  if (!npages && !scanned) {
+    // pdf_neos.c:2019  if (!npages && !scanned) {
     eqz
     if
       push 0
@@ -7531,37 +7526,37 @@ func doc_read -> i32
       push 1
       and
       branch 0
-      // pdf_neos.c:2085  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2020  free(xr); xr = 0; nxr = 0;
       push 0
       load 19292
       call free
       push 0
       push -1
       store 19004
-      // pdf_neos.c:2085  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2020  free(xr); xr = 0; nxr = 0;
       push 0
       push -1
       store 19280
-      // pdf_neos.c:2085  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2020  free(xr); xr = 0; nxr = 0;
       push 0
       push 0
       store 19296
       push 0
       push 0
       store 19292
-      // pdf_neos.c:2087  scan_objs();
+      // pdf_neos.c:2022  scan_objs();
       call scan_objs
-      // pdf_neos.c:2085  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2020  free(xr); xr = 0; nxr = 0;
       push 0
       push 1
       store8 19288
-      // pdf_neos.c:2085  free(xr); xr = 0; nxr = 0;
+      // pdf_neos.c:2020  free(xr); xr = 0; nxr = 0;
       block
         push 0
         load 19280
         push 0
         lt
-        // pdf_neos.c:2089  if (root_ref < 0 || !root_ok()) { root_ref = -1; find_catalog(); }
+        // pdf_neos.c:2024  if (root_ref < 0 || !root_ok()) { root_ref = -1; find_catalog(); }
         eqz
         if
           call root_ok
@@ -7574,7 +7569,7 @@ func doc_read -> i32
       end
       push -5
       set r
-      // pdf_neos.c:2090  if (locked) return -5;
+      // pdf_neos.c:2025  if (locked) return -5;
       push 0
       load8 19284
       branch 1
@@ -7583,12 +7578,12 @@ func doc_read -> i32
       push 0
       lt
       branch 0
-      // pdf_neos.c:2091  if (root_ref >= 0) walk_pages();
+      // pdf_neos.c:2026  if (root_ref >= 0) walk_pages();
       call walk_pages
     end
     push -8
     set r
-    // pdf_neos.c:2093  if (oom) return -8;
+    // pdf_neos.c:2028  if (oom) return -8;
     push 0
     load8 13632
     branch 0
@@ -7599,7 +7594,7 @@ func doc_read -> i32
     select
     set r
   end
-  // pdf_neos.c:2095  }
+  // pdf_neos.c:2030  }
   get l0
   push 1024
   add
@@ -7608,17 +7603,17 @@ func doc_read -> i32
 end
 
 // C: const char * why(int s)
-//    pdf_neos.c lines 2098-2108
+//    pdf_neos.c lines 2033-2043
 func why -> i32
   param s
   local l0
-  // pdf_neos.c:2098  {
+  // pdf_neos.c:2033  {
   push 11723
   set l0
   get s
   push -8
   lt_u
-  // pdf_neos.c:2099  switch (s) {
+  // pdf_neos.c:2034  switch (s) {
   eqz
   if
     get s
@@ -7629,27 +7624,27 @@ func why -> i32
     load
     set l0
   end
-  // pdf_neos.c:2108  }
+  // pdf_neos.c:2043  }
   get l0
 end
 
 // C: void vput(const char * s, int n)
-//    pdf_neos.c lines 1710-1715
+//    pdf_neos.c lines 1645-1650
 func vput
   param s
   param n
-  // pdf_neos.c:1710  {
+  // pdf_neos.c:1645  {
   get n
   push -1
   gt
-  // pdf_neos.c:1711  if (n < 0) n = (int)strlen(s);
+  // pdf_neos.c:1646  if (n < 0) n = (int)strlen(s);
   eqz
   if
     get s
     call strlen
     set n
   end
-  // pdf_neos.c:1712  if (vfull) return;
+  // pdf_neos.c:1647  if (vfull) return;
   push 0
   load8 13628
   eqz
@@ -7661,16 +7656,16 @@ func vput
     push 0
     load 13636
     le
-    // pdf_neos.c:1713  if (vn + n > vlimit) { vfull = 1; return; }
+    // pdf_neos.c:1648  if (vn + n > vlimit) { vfull = 1; return; }
     eqz
     if
       push 0
       push 1
       store8 13628
-      // pdf_neos.c:1715  }
+      // pdf_neos.c:1650  }
       return
     end
-    // pdf_neos.c:1714  vraw(s, n);
+    // pdf_neos.c:1649  vraw(s, n);
     get s
     get n
     call vraw
@@ -7821,7 +7816,7 @@ func dgetr -> i32
 end
 
 // C: void title_write(pv * s)
-//    pdf_neos.c lines 2009-2028
+//    pdf_neos.c lines 1944-1963
 func title_write
   param s
   local l0
@@ -7829,29 +7824,29 @@ func title_write
   local i_n_c
   local i
   local l4
-  // pdf_neos.c:2009  {
+  // pdf_neos.c:1944  {
   global_get __stack_pointer
   push 48
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:2010  int i, cps[8], n, k, start = vn;
+  // pdf_neos.c:1945  int i, cps[8], n, k, start = vn;
   push 0
   push 0
   store8 19492
-  // pdf_neos.c:2010  int i, cps[8], n, k, start = vn;
+  // pdf_neos.c:1945  int i, cps[8], n, k, start = vn;
   push 0
   push 0
   store 19496
-  // pdf_neos.c:2010  int i, cps[8], n, k, start = vn;
+  // pdf_neos.c:1945  int i, cps[8], n, k, start = vn;
   push 0
   push 0
   store 19500
-  // pdf_neos.c:2010  int i, cps[8], n, k, start = vn;
+  // pdf_neos.c:1945  int i, cps[8], n, k, start = vn;
   push 0
   load 13624
   set start
-  // pdf_neos.c:2013  if (s->n >= 2 && s->s[0] == 0xFE && s->s[1] == 0xFF) {
+  // pdf_neos.c:1948  if (s->n >= 2 && s->s[0] == 0xFE && s->s[1] == 0xFF) {
   block
     block
       get s
@@ -7877,10 +7872,10 @@ func title_write
         push 4
         lt_u
         branch 2
-        // pdf_neos.c:2014  for (i = 2; i + 1 < s->n; i += 2) {
+        // pdf_neos.c:1949  for (i = 2; i + 1 < s->n; i += 2) {
         push 2
         set i
-        // pdf_neos.c:2015  n = utf16(s->s + i, s->n - i >= 4 ? 4 : 2, cps);
+        // pdf_neos.c:1950  n = utf16(s->s + i, s->n - i >= 4 ? 4 : 2, cps);
         loop
           get s
           load 16
@@ -7907,7 +7902,7 @@ func title_write
           add
           call fold
           call vtext
-          // pdf_neos.c:2017  vtext(fold(cps[0], b));
+          // pdf_neos.c:1952  vtext(fold(cps[0], b));
           push 0
           load 13624
           get start
@@ -7915,7 +7910,7 @@ func title_write
           push 200
           gt
           branch 3
-          // pdf_neos.c:2018  if (vn - start > 200) break;
+          // pdf_neos.c:1953  if (vn - start > 200) break;
           get i
           push 2
           add
@@ -7933,7 +7928,7 @@ func title_write
           push 2
           add
           set i
-          // pdf_neos.c:2014  for (i = 2; i + 1 < s->n; i += 2) {
+          // pdf_neos.c:1949  for (i = 2; i + 1 < s->n; i += 2) {
           get i_n_c
           push 3
           add
@@ -7950,10 +7945,10 @@ func title_write
       ne
       branch 1
     end
-    // pdf_neos.c:2021  for (i = 0; i < s->n && vn - start < 200; i++) {
+    // pdf_neos.c:1956  for (i = 0; i < s->n && vn - start < 200; i++) {
     push 1
     set i
-    // pdf_neos.c:2022  int c = s->s[i];
+    // pdf_neos.c:1957  int c = s->s[i];
     loop
       get s
       load 16
@@ -7973,7 +7968,7 @@ func title_write
       get l4
       push -98
       gt
-      // pdf_neos.c:2023  if (c >= 0x80 && c <= 0x9E) c = pdfdoc[c - 0x80];
+      // pdf_neos.c:1958  if (c >= 0x80 && c <= 0x9E) c = pdfdoc[c - 0x80];
       eqz
       if
         get i_n_c
@@ -7984,14 +7979,14 @@ func title_write
         load16
         set i_n_c
       end
-      // pdf_neos.c:2024  vtext(fold(c, b));
+      // pdf_neos.c:1959  vtext(fold(c, b));
       get i_n_c
       get l0
       push 14
       add
       call fold
       call vtext
-      // pdf_neos.c:2021  for (i = 0; i < s->n && vn - start < 200; i++) {
+      // pdf_neos.c:1956  for (i = 0; i < s->n && vn - start < 200; i++) {
       get i
       get s
       load 12
@@ -8010,7 +8005,7 @@ func title_write
       branch 0
     end
   end
-  // pdf_neos.c:2027  if (line_has) vput("\n", 1);
+  // pdf_neos.c:1962  if (line_has) vput("\n", 1);
   push 0
   load8 19492
   eqz
@@ -8020,7 +8015,7 @@ func title_write
     push 1
     call vput
   end
-  // pdf_neos.c:2028  }
+  // pdf_neos.c:1963  }
   get l0
   push 48
   add
@@ -8098,14 +8093,14 @@ func arelease
 end
 
 // C: void vnum(int v)
-//    pdf_neos.c lines 1718-1725
+//    pdf_neos.c lines 1653-1660
 func vnum
   param v
   local l0
   local l1
   local v_2
   local l3
-  // pdf_neos.c:1718  {
+  // pdf_neos.c:1653  {
   global_get __stack_pointer
   push 16
   sub
@@ -8117,7 +8112,7 @@ func vnum
   tee l1
   push 0
   store8
-  // pdf_neos.c:1721  b[i] = 0;
+  // pdf_neos.c:1656  b[i] = 0;
   get v
   push 0
   get v
@@ -8125,7 +8120,7 @@ func vnum
   gt
   select
   set v
-  // pdf_neos.c:1722  if (v < 0) v = 0;
+  // pdf_neos.c:1657  if (v < 0) v = 0;
   loop
     get l1
     push -1
@@ -8142,7 +8137,7 @@ func vnum
     push 48
     or
     store8
-    // pdf_neos.c:1723  do { b[--i] = (char)('0' + v % 10); v /= 10; } while (v);
+    // pdf_neos.c:1658  do { b[--i] = (char)('0' + v % 10); v /= 10; } while (v);
     get v
     push 9
     gt_u
@@ -8155,7 +8150,7 @@ func vnum
   get l1
   push -1
   call vput
-  // pdf_neos.c:1725  }
+  // pdf_neos.c:1660  }
   get l0
   push 16
   add
@@ -8163,7 +8158,7 @@ func vnum
 end
 
 // C: void page_text(int p)
-//    pdf_neos.c lines 2111-2155
+//    pdf_neos.c lines 2046-2090
 func page_text
   param p_pd
   local l0
@@ -8189,18 +8184,18 @@ func page_text
   local __ylo
   local __yhi
   local __case
-  // pdf_neos.c:2111  {
+  // pdf_neos.c:2046  {
   global_get __stack_pointer
   push 48
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:2112  amark m = amark_get();
+  // pdf_neos.c:2047  amark m = amark_get();
   get l0
   push 40
   add
   call amark_get
-  // pdf_neos.c:2113  pv *pd = load(pages[p].num), *res, *c;
+  // pdf_neos.c:2048  pv *pd = load(pages[p].num), *res, *c;
   push 0
   set alln
   push 0
@@ -8213,20 +8208,20 @@ func page_text
   load
   call load_
   set p_pd
-  // pdf_neos.c:2114  int max = host_cas10_get("pdf", "max_stream", 4000000), bad = 0, i;
+  // pdf_neos.c:2049  int max = host_cas10_get("pdf", "max_stream", 4000000), bad = 0, i;
   push 8428
   push 11509
   push 4000000
   call host_cas10_get
   set max
-  // pdf_neos.c:2113  pv *pd = load(pages[p].num), *res, *c;
+  // pdf_neos.c:2048  pv *pd = load(pages[p].num), *res, *c;
   push 0
   push 0
   store 19508
-  // pdf_neos.c:2117  ntfonts = 0;
+  // pdf_neos.c:2052  ntfonts = 0;
   get p_pd
   set i_s_d
-  // pdf_neos.c:2113  pv *pd = load(pages[p].num), *res, *c;
+  // pdf_neos.c:2048  pv *pd = load(pages[p].num), *res, *c;
   push 0
   load 19484
   get l2
@@ -8237,7 +8232,7 @@ func page_text
   get l2
   load
   eq
-  // pdf_neos.c:2118  res = pages[p].res == pages[p].num ? dgetr(pd, "Resources") : dgetr(load(pages[p].res),...
+  // pdf_neos.c:2053  res = pages[p].res == pages[p].num ? dgetr(pd, "Resources") : dgetr(load(pages[p].res),...
   eqz
   if
     get bad
@@ -8248,19 +8243,19 @@ func page_text
   push 11520
   call dgetr
   set res
-  // pdf_neos.c:2119  c = dgetr(pd, "Contents");
+  // pdf_neos.c:2054  c = dgetr(pd, "Contents");
   block
     get p_pd
     push 11540
     call dgetr
     tee c
     eqz
-    // pdf_neos.c:2120  if (c) {
+    // pdf_neos.c:2055  if (c) {
     eqz
     if
       push 1
       set l8
-      // pdf_neos.c:2121  int cnt = c->t == T_ARR ? c->n : 1;
+      // pdf_neos.c:2056  int cnt = c->t == T_ARR ? c->n : 1;
       get c
       load8
       push 5
@@ -8271,7 +8266,7 @@ func page_text
         load 12
         set l8
       end
-      // pdf_neos.c:2122  for (i = 0; i < cnt && !oom; i++) {
+      // pdf_neos.c:2057  for (i = 0; i < cnt && !oom; i++) {
       push 0
       set alln
       get l8
@@ -8297,7 +8292,7 @@ func page_text
       set l9
       push 0
       set alln
-      // pdf_neos.c:2123  pv *s = c->t == T_ARR ? resolve(c->a[i]) : c;
+      // pdf_neos.c:2058  pv *s = c->t == T_ARR ? resolve(c->a[i]) : c;
       block
         loop
           block
@@ -8311,7 +8306,7 @@ func page_text
                 get l0
                 push 0
                 store 12
-                // pdf_neos.c:2124  int len = 0, why2 = 0;
+                // pdf_neos.c:2059  int len = 0, why2 = 0;
                 get l0
                 push 0
                 store 36
@@ -8319,7 +8314,7 @@ func page_text
                 set i_s_d
                 jump 1
               end
-              // pdf_neos.c:2123  pv *s = c->t == T_ARR ? resolve(c->a[i]) : c;
+              // pdf_neos.c:2058  pv *s = c->t == T_ARR ? resolve(c->a[i]) : c;
               get c
               load 20
               get l2
@@ -8330,11 +8325,11 @@ func page_text
               get l0
               push 0
               store 12
-              // pdf_neos.c:2124  int len = 0, why2 = 0;
+              // pdf_neos.c:2059  int len = 0, why2 = 0;
               get l0
               push 0
               store 36
-              // pdf_neos.c:2126  if (!s || !s->stream) continue;
+              // pdf_neos.c:2061  if (!s || !s->stream) continue;
               get i_s_d
               eqz
               branch 1
@@ -8343,7 +8338,7 @@ func page_text
             load8 1
             eqz
             branch 0
-            // pdf_neos.c:2127  d = stream_data(s, &len, max - alln > 0 ? max - alln : 1, &why2);
+            // pdf_neos.c:2062  d = stream_data(s, &len, max - alln > 0 ? max - alln : 1, &why2);
             get i_s_d
             get l0
             push 12
@@ -8362,7 +8357,7 @@ func page_text
             add
             call stream_data
             set i_s_d
-            // pdf_neos.c:2128  if (why2 && !bad) bad = why2;
+            // pdf_neos.c:2063  if (why2 && !bad) bad = why2;
             get bad
             get l0
             load 36
@@ -8373,11 +8368,11 @@ func page_text
             get u
             select
             set bad
-            // pdf_neos.c:2129  if (!d) continue;
+            // pdf_neos.c:2064  if (!d) continue;
             get i_s_d
             eqz
             branch 0
-            // pdf_neos.c:2130  u = realloc(all, alln + len + 2);
+            // pdf_neos.c:2065  u = realloc(all, alln + len + 2);
             get l9
             get alln
             get l0
@@ -8389,7 +8384,7 @@ func page_text
             add
             call realloc
             tee u
-            // pdf_neos.c:2131  if (!u) { free(d); oom = 1; break; }
+            // pdf_neos.c:2066  if (!u) { free(d); oom = 1; break; }
             eqz
             if
               get i_s_d
@@ -8399,7 +8394,7 @@ func page_text
               store8 13632
               jump 5
             end
-            // pdf_neos.c:2133  memcpy(all + alln, d, len);
+            // pdf_neos.c:2068  memcpy(all + alln, d, len);
             get u
             get alln
             add
@@ -8407,13 +8402,13 @@ func page_text
             get l11
             call memcpy
             drop
-            // pdf_neos.c:2135  all[alln++] = 10;
+            // pdf_neos.c:2070  all[alln++] = 10;
             get u
             get l12
             add
             push 10
             store8
-            // pdf_neos.c:2136  free(d);
+            // pdf_neos.c:2071  free(d);
             get i_s_d
             call free
             get l12
@@ -8423,11 +8418,11 @@ func page_text
             get max
             ge
             branch 2
-            // pdf_neos.c:2137  if (alln >= max) { bad = -6; break; }
+            // pdf_neos.c:2072  if (alln >= max) { bad = -6; break; }
             get u
             set l9
           end
-          // pdf_neos.c:2122  for (i = 0; i < cnt && !oom; i++) {
+          // pdf_neos.c:2057  for (i = 0; i < cnt && !oom; i++) {
           get p_pd
           get l8
           ge
@@ -8460,7 +8455,7 @@ func page_text
     push 0
     set bad
   end
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   get l0
   push 12
   add
@@ -8505,7 +8500,7 @@ func page_text
   push 0
   push 1000
   store 19604
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   get l15_lo  get l15_hi
   set __yhi  set __ylo  tee __a  get __ylo  store 19536  get __a  get __yhi  store 19540    // a 64-bit store: low word, high word
@@ -8521,43 +8516,43 @@ func page_text
   push 0
   push 0
   store 19588
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   push 0
   store 19592
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   push 0
   store 19596
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   push 0
   store 19600
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   push 0
   store 19608
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   push 0
   store8 19612
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   push 0
   store8 19492
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   push 0
   store8 19504
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   push 0
   store 19496
-  // pdf_neos.c:2140  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
+  // pdf_neos.c:2075  ctm = m_id(); tm = tlm = m_id(); gsp = 0;
   push 0
   push 0
   store 19500
-  // pdf_neos.c:2143  if (all) run(all, alln, res, 0);
+  // pdf_neos.c:2078  if (all) run(all, alln, res, 0);
   get l9
   eqz
   eqz
@@ -8568,20 +8563,20 @@ func page_text
     push 0
     call run
   end
-  // pdf_neos.c:2144  free(all);
+  // pdf_neos.c:2079  free(all);
   get l9
   call free
   push 0
   load8 19492
   eqz
-  // pdf_neos.c:2145  if (line_has) vput("\n", 1);
+  // pdf_neos.c:2080  if (line_has) vput("\n", 1);
   eqz
   if
     push 8452
     push 1
     call vput
   end
-  // pdf_neos.c:2146  line_has = 0;
+  // pdf_neos.c:2081  line_has = 0;
   push 0
   push 0
   store8 19492
@@ -8623,7 +8618,7 @@ func page_text
             end
             jump 2
           end
-          // pdf_neos.c:2147  if (bad == -10) vput("(not shown yet: LZW)\n", -1);
+          // pdf_neos.c:2082  if (bad == -10) vput("(not shown yet: LZW)\n", -1);
           push 12138
           set p_pd
           jump 2
@@ -8640,10 +8635,10 @@ func page_text
       push -8
       eq
       branch 0
-      // pdf_neos.c:2150  else if (bad == -7 || bad == -8) vput("(a part of this page could not be read)\n", -1);
+      // pdf_neos.c:2085  else if (bad == -7 || bad == -8) vput("(a part of this page could not be read)\n", -1);
       push 12264
       set p_pd
-      // pdf_neos.c:2151  else if (!page_has) vput("(no text on this page)\n", -1);
+      // pdf_neos.c:2086  else if (!page_has) vput("(no text on this page)\n", -1);
       push 0
       load8 19504
       branch 1
@@ -8652,7 +8647,7 @@ func page_text
     push -1
     call vput
   end
-  // pdf_neos.c:2152  for (i = 0; i < ntfonts; i++) font_free(tfonts[i]);
+  // pdf_neos.c:2087  for (i = 0; i < ntfonts; i++) font_free(tfonts[i]);
   push 0
   load 19508
   push 1
@@ -8684,14 +8679,14 @@ func page_text
   push 0
   push 0
   store 19508
-  // pdf_neos.c:2154  arelease(m);
+  // pdf_neos.c:2089  arelease(m);
   get l0
   get l0
   tee __a  load 40  get __a  load 44    // a 64-bit load: low word, high word
   set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
   get l0
   call arelease
-  // pdf_neos.c:2155  }
+  // pdf_neos.c:2090  }
   get l0
   push 48
   add
@@ -8699,7 +8694,7 @@ func page_text
 end
 
 // C: void doc_free(void)
-//    pdf_neos.c lines 2034-2049
+//    pdf_neos.c lines 1969-1984
 func doc_free
   local l0
   local n
@@ -8707,7 +8702,7 @@ func doc_free
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:2034  {
+  // pdf_neos.c:1969  {
   global_get __stack_pointer
   push 16
   sub
@@ -8720,7 +8715,7 @@ func doc_free
     push 19344
     add
     call ostm_drop
-    // pdf_neos.c:2036  for (i = 0; i < 4; i++) ostm_drop(&ocache[i]);
+    // pdf_neos.c:1971  for (i = 0; i < 4; i++) ostm_drop(&ocache[i]);
     get n
     push 32
     add
@@ -8729,7 +8724,7 @@ func doc_free
     ne
     branch 0
   end
-  // pdf_neos.c:2037  for (i = 0; i < nfonts; i++) font_free(fonts[i]);
+  // pdf_neos.c:1972  for (i = 0; i < nfonts; i++) font_free(fonts[i]);
   push 0
   load 20656
   push 1
@@ -8762,7 +8757,7 @@ func doc_free
   load 19508
   push 1
   lt
-  // pdf_neos.c:2038  for (i = 0; i < ntfonts; i++) font_free(tfonts[i]);
+  // pdf_neos.c:1973  for (i = 0; i < ntfonts; i++) font_free(tfonts[i]);
   eqz
   if
     push 19616
@@ -8787,67 +8782,67 @@ func doc_free
       branch 0
     end
   end
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0
   store 20656
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0
   store 19508
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   load 19292
   call free
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0
   store 19296
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0
   store 19292
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   load 19484
   call free
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0
   store 19480
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0
   store 19484
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0
   store 19008
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   load 14868
   call free
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   load 14872
   call free
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   load 14876
   call free
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0  push 0    // 0 (64-bit)
   set __yhi  set __ylo  tee __a  get __ylo  store 14872  get __a  get __yhi  store 14876    // a 64-bit store: low word, high word
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0  push 0    // 0 (64-bit)
   set __yhi  set __ylo  tee __a  get __ylo  store 14864  get __a  get __yhi  store 14868    // a 64-bit store: low word, high word
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   push 0
   store 14880
-  // pdf_neos.c:2044  arelease(amark_get());
+  // pdf_neos.c:1979  arelease(amark_get());
   get l0
   push 8
   add
@@ -8858,7 +8853,7 @@ func doc_free
   set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
   get l0
   call arelease
-  // pdf_neos.c:2045  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
+  // pdf_neos.c:1980  while (ar) { ablk *n = ar->next; free(ar); ar = n; }
   push 0
   load 19320
   tee i
@@ -8883,7 +8878,7 @@ func doc_free
   push 0
   load 19304
   call free
-  // pdf_neos.c:2046  free(wb); wb = 0; wcap = 0;
+  // pdf_neos.c:1981  free(wb); wb = 0; wcap = 0;
   push 0
   push 0
   store 19300
@@ -8893,7 +8888,7 @@ func doc_free
   push 0
   load 19312
   call free
-  // pdf_neos.c:2047  free(tb); tb = 0; tbcap = tbn = 0;
+  // pdf_neos.c:1982  free(tb); tb = 0; tbcap = tbn = 0;
   push 0
   push 0
   store 19308
@@ -8906,7 +8901,7 @@ func doc_free
   push 0
   load 19340
   call free
-  // pdf_neos.c:2048  free(ob); ob = 0; obcap = obn = 0;
+  // pdf_neos.c:1983  free(ob); ob = 0; obcap = obn = 0;
   push 0
   push 0
   store 19332
@@ -8916,7 +8911,7 @@ func doc_free
   push 0
   push 0
   store 19336
-  // pdf_neos.c:2049  }
+  // pdf_neos.c:1984  }
   get l0
   push 16
   add
@@ -8924,28 +8919,26 @@ func doc_free
 end
 
 // C: int key(const char * name, int k)
-//    pdf_neos.c lines 2231-2233
+//    pdf_neos.c lines 2166-2168
 export func pdf_key -> i32
   param name
   param k
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pdf_neos.c:2231  {
+  // pdf_neos.c:2166  {
   push 0
 end
 
 // C: int cell(const char * name, int item, int line)
-//    pdf_neos.c lines 2238-2240
+//    pdf_neos.c lines 2173-2175
 export func pdf_cell -> i32
   param name
   param item
   param line
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pdf_neos.c:2238  {
+  // pdf_neos.c:2173  {
   push 0
 end
 
 // C: int stat(int i)
-//    pdf_neos.c lines 2246-2257
+//    pdf_neos.c lines 2181-2192
 export func pdf_stat -> i32
   param i
   local l0
@@ -8953,8 +8946,7 @@ export func pdf_stat -> i32
   local l2
   local l3
   local __case
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pdf_neos.c:2246  {
+  // pdf_neos.c:2181  {
   push 0
   set l0
   push 1
@@ -8971,7 +8963,7 @@ export func pdf_stat -> i32
     tee l0
     load8
     eqz
-    // pdf_neos.c:2249  for (k = 0; k < SLOTS; k++) if (slots[k].mod[0] && (!s || slots[k].used > s->used)) s =...
+    // pdf_neos.c:2184  for (k = 0; k < SLOTS; k++) if (slots[k].mod[0] && (!s || slots[k].used > s->used)) s =...
     eqz
     if
       get l2
@@ -9007,16 +8999,16 @@ export func pdf_stat -> i32
     get i
     push 4
     eq
-    // pdf_neos.c:2250  if (i == 4) return scans;
+    // pdf_neos.c:2185  if (i == 4) return scans;
     eqz
     if
       push 0
       set l0
-      // pdf_neos.c:2251  if (!s) return 0;
+      // pdf_neos.c:2186  if (!s) return 0;
       get l2
       eqz
       branch 1
-      // pdf_neos.c:2252  if (i == 0) return s->status;
+      // pdf_neos.c:2187  if (i == 0) return s->status;
       block
         block
           block
@@ -9060,14 +9052,14 @@ export func pdf_stat -> i32
           push 76
           add
           set l0
-          // pdf_neos.c:2253  if (i == 1) return s->pages;
+          // pdf_neos.c:2188  if (i == 1) return s->pages;
           jump 2
         end
         get l2
         push 80
         add
         set l0
-        // pdf_neos.c:2254  if (i == 2) return s->shownpages;
+        // pdf_neos.c:2189  if (i == 2) return s->shownpages;
         jump 1
       end
       get l2
@@ -9075,20 +9067,19 @@ export func pdf_stat -> i32
       add
       set l0
     end
-    // pdf_neos.c:2255  if (i == 3) return s->bytes;
+    // pdf_neos.c:2190  if (i == 3) return s->bytes;
     get l0
     load
     set l0
   end
-  // pdf_neos.c:2257  }
+  // pdf_neos.c:2192  }
   get l0
 end
 
 // C: void forget(void)
-//    pdf_neos.c lines 2262-2263
+//    pdf_neos.c lines 2197-2198
 export func pdf_forget
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pdf_neos.c:2262  memset(slots, 0, sizeof slots);
+  // pdf_neos.c:2197  memset(slots, 0, sizeof slots);
   push 13440
   push 0
   push 176
@@ -9125,7 +9116,7 @@ func name_is -> i32
 end
 
 // C: int name_uni(const char * nm)
-//    pdf_neos.c lines 1240-1253
+//    pdf_neos.c lines 1175-1188
 func name_uni -> i32
   param nm_v
   local l0
@@ -9133,13 +9124,13 @@ func name_uni -> i32
   local l2
   local n
   local __case
-  // pdf_neos.c:1240  {
+  // pdf_neos.c:1175  {
   global_get __stack_pointer
   push 48
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:1243  while (nm[n] && nm[n] != '.' && n < 47) { b[n] = nm[n]; n++; } /* "a.sc" is "a" */
+  // pdf_neos.c:1178  while (nm[n] && nm[n] != '.' && n < 47) { b[n] = nm[n]; n++; } /* "a.sc" is "a" */
   block
     get nm_v
     load8
@@ -9190,7 +9181,7 @@ func name_uni -> i32
           tee l1
           branch 0
         end
-        // pdf_neos.c:1244  b[n] = 0;
+        // pdf_neos.c:1179  b[n] = 0;
         get l0
         get n
         add
@@ -9205,7 +9196,7 @@ func name_uni -> i32
       get n
       push 0
       store8
-      // pdf_neos.c:1245  if (!n) return 0;
+      // pdf_neos.c:1180  if (!n) return 0;
       get nm_v
       eqz
       branch 1
@@ -9214,7 +9205,7 @@ func name_uni -> i32
     set n
     push -792
     set l1
-    // pdf_neos.c:1246  for (i = 0; gnames[i].n; i++) if (!strcmp(gnames[i].n, b)) return gnames[i].u;
+    // pdf_neos.c:1181  for (i = 0; gnames[i].n; i++) if (!strcmp(gnames[i].n, b)) return gnames[i].u;
     loop
       get n
       get l0
@@ -9272,7 +9263,7 @@ func name_uni -> i32
                 end
                 jump 2
               end
-              // pdf_neos.c:1247  if (n == 1 && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z'))) return b[0];
+              // pdf_neos.c:1182  if (n == 1 && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z'))) return b[0];
               get l0
               load8
               tee nm_v
@@ -9290,7 +9281,7 @@ func name_uni -> i32
               set l1
               jump 5
             end
-            // pdf_neos.c:1248  if (n == 7 && !memcmp(b, "uni", 3)) return hexnum(b + 3, 4) > 0 ? hexnum(b + 3, 4) : 0;
+            // pdf_neos.c:1183  if (n == 7 && !memcmp(b, "uni", 3)) return hexnum(b + 3, 4) > 0 ? hexnum(b + 3, 4) : 0;
             get l0
             push 10240
             push 3
@@ -9318,7 +9309,7 @@ func name_uni -> i32
           add
           push 2
           gt_u
-          // pdf_neos.c:1249  if (n >= 5 && n <= 7 && b[0] == 'u') { int v = hexnum(b + 1, n - 1); return v > 0 ? v :...
+          // pdf_neos.c:1184  if (n >= 5 && n <= 7 && b[0] == 'u') { int v = hexnum(b + 1, n - 1); return v > 0 ? v :...
           eqz
           if
             get l2
@@ -9334,7 +9325,7 @@ func name_uni -> i32
           push 1
           eq
           branch 3
-          // pdf_neos.c:1250  if (n > 1 && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z')))
+          // pdf_neos.c:1185  if (n > 1 && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z')))
           jump 2
         end
         get l0
@@ -9344,7 +9335,7 @@ func name_uni -> i32
         ne
         branch 1
       end
-      // pdf_neos.c:1249  if (n >= 5 && n <= 7 && b[0] == 'u') { int v = hexnum(b + 1, n - 1); return v > 0 ? v :...
+      // pdf_neos.c:1184  if (n >= 5 && n <= 7 && b[0] == 'u') { int v = hexnum(b + 1, n - 1); return v > 0 ? v :...
       get l0
       push 1
       or
@@ -9373,7 +9364,7 @@ func name_uni -> i32
     push 25
     gt_u
     branch 0
-    // pdf_neos.c:1250  if (n > 1 && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z')))
+    // pdf_neos.c:1185  if (n > 1 && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z')))
     get l0
     push 1
     or
@@ -9390,7 +9381,7 @@ func name_uni -> i32
         call strcmp
         eqz
         branch 1
-        // pdf_neos.c:1251  for (i = 0; accents[i]; i++) if (!strcmp(b + 1, accents[i])) return b[0];
+        // pdf_neos.c:1186  for (i = 0; accents[i]; i++) if (!strcmp(b + 1, accents[i])) return b[0];
         get nm_v
         push 4
         add
@@ -9407,7 +9398,7 @@ func name_uni -> i32
     shr
     set l1
   end
-  // pdf_neos.c:1253  }
+  // pdf_neos.c:1188  }
   get l0
   push 48
   add
@@ -9887,7 +9878,7 @@ func read_xrefs -> i32
 end
 
 // C: int root_ok(void)
-//    pdf_neos.c lines 2052-2057
+//    pdf_neos.c lines 1987-1992
 func root_ok -> i32
   local l0
   local l1
@@ -9895,18 +9886,18 @@ func root_ok -> i32
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:2052  {
+  // pdf_neos.c:1987  {
   global_get __stack_pointer
   push 16
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:2053  amark m = amark_get();
+  // pdf_neos.c:1988  amark m = amark_get();
   get l0
   push 8
   add
   call amark_get
-  // pdf_neos.c:2054  pv *r = load(root_ref);
+  // pdf_neos.c:1989  pv *r = load(root_ref);
   push 0
   set l1
   push 0
@@ -9914,7 +9905,7 @@ func root_ok -> i32
   call load_
   tee r
   eqz
-  // pdf_neos.c:2055  int ok = r && r->t == T_DICT && dget(r, "Pages");
+  // pdf_neos.c:1990  int ok = r && r->t == T_DICT && dget(r, "Pages");
   eqz
   if
     get r
@@ -9929,14 +9920,14 @@ func root_ok -> i32
     ne
     set l1
   end
-  // pdf_neos.c:2056  arelease(m);
+  // pdf_neos.c:1991  arelease(m);
   get l0
   get l0
   tee __a  load 8  get __a  load 12    // a 64-bit load: low word, high word
   set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
   get l0
   call arelease
-  // pdf_neos.c:2057  return ok;
+  // pdf_neos.c:1992  return ok;
   get l0
   push 16
   add
@@ -10775,25 +10766,25 @@ func find_catalog
 end
 
 // C: void walk_pages(void)
-//    pdf_neos.c lines 1993-2000
+//    pdf_neos.c lines 1928-1935
 func walk_pages
   local l0
   local root_p
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:1993  {
+  // pdf_neos.c:1928  {
   global_get __stack_pointer
   push 16
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:1994  amark m = amark_get();
+  // pdf_neos.c:1929  amark m = amark_get();
   get l0
   push 8
   add
   call amark_get
-  // pdf_neos.c:1995  pv *root = load(root_ref), *p;
+  // pdf_neos.c:1930  pv *root = load(root_ref), *p;
   push 0
   load 19280
   call load_
@@ -10801,21 +10792,21 @@ func walk_pages
   push 0
   push 0
   store 19000
-  // pdf_neos.c:1995  pv *root = load(root_ref), *p;
+  // pdf_neos.c:1930  pv *root = load(root_ref), *p;
   push 0
   push 0
   store 19476
-  // pdf_neos.c:1995  pv *root = load(root_ref), *p;
+  // pdf_neos.c:1930  pv *root = load(root_ref), *p;
   push 0
   push 0
   store 19008
-  // pdf_neos.c:1997  p = dget(root, "Pages");
+  // pdf_neos.c:1932  p = dget(root, "Pages");
   get root_p
   push 11480
   call dget
   tee root_p
   eqz
-  // pdf_neos.c:1998  if (p && p->t == T_REF) walk(p->i, -1, 0);
+  // pdf_neos.c:1933  if (p && p->t == T_REF) walk(p->i, -1, 0);
   eqz
   if
     get root_p
@@ -10829,14 +10820,14 @@ func walk_pages
     push 0
     call walk
   end
-  // pdf_neos.c:1999  arelease(m);
+  // pdf_neos.c:1934  arelease(m);
   get l0
   get l0
   tee __a  load 8  get __a  load 12    // a 64-bit load: low word, high word
   set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
   get l0
   call arelease
-  // pdf_neos.c:2000  }
+  // pdf_neos.c:1935  }
   get l0
   push 16
   add
@@ -11504,7 +11495,7 @@ func resolve -> i32
 end
 
 // C: int utf16(const unsigned char * s, int n, int * cps)
-//    pdf_neos.c lines 1360-1373
+//    pdf_neos.c lines 1295-1308
 func utf16 -> i32
   param s
   param n
@@ -11515,11 +11506,11 @@ func utf16 -> i32
   local l3
   local l4
   local l5
-  // pdf_neos.c:1360  {
+  // pdf_neos.c:1295  {
   get n
   push 1
   eq
-  // pdf_neos.c:1362  if (n == 1) { cps[0] = s[0]; return 1; }
+  // pdf_neos.c:1297  if (n == 1) { cps[0] = s[0]; return 1; }
   eqz
   if
     push 0
@@ -11527,7 +11518,7 @@ func utf16 -> i32
     get n
     push 2
     lt
-    // pdf_neos.c:1363  while (i + 1 < n && k < 8) {
+    // pdf_neos.c:1298  while (i + 1 < n && k < 8) {
     eqz
     if
       push 0
@@ -11536,7 +11527,7 @@ func utf16 -> i32
       set i
       push 0
       set l3
-      // pdf_neos.c:1364  int u = s[i] << 8 | s[i + 1];
+      // pdf_neos.c:1299  int u = s[i] << 8 | s[i + 1];
       loop
         get s
         get l3
@@ -11555,14 +11546,14 @@ func utf16 -> i32
         push 2
         add
         set i
-        // pdf_neos.c:1365  i += 2;
+        // pdf_neos.c:1300  i += 2;
         block
           get l4
           push 252
           and
           push 216
           eq
-          // pdf_neos.c:1366  if (u >= 0xD800 && u < 0xDC00 && i + 1 < n) {
+          // pdf_neos.c:1301  if (u >= 0xD800 && u < 0xDC00 && i + 1 < n) {
           eqz
           if
             get i
@@ -11581,7 +11572,7 @@ func utf16 -> i32
             set l3
             jump 1
           end
-          // pdf_neos.c:1367  int l = s[i] << 8 | s[i + 1];
+          // pdf_neos.c:1302  int l = s[i] << 8 | s[i + 1];
           get s
           get i
           add
@@ -11591,7 +11582,7 @@ func utf16 -> i32
           and
           push 220
           eq
-          // pdf_neos.c:1368  if (l >= 0xDC00 && l < 0xE000) { u = 0x10000 + ((u - 0xD800) << 10) + (l - 0xDC00); i +...
+          // pdf_neos.c:1303  if (l >= 0xDC00 && l < 0xE000) { u = 0x10000 + ((u - 0xD800) << 10) + (l - 0xDC00); i +...
           eqz
           if
             get i
@@ -11613,13 +11604,13 @@ func utf16 -> i32
           push -56613888
           add
           set k_u
-          // pdf_neos.c:1368  if (l >= 0xDC00 && l < 0xE000) { u = 0x10000 + ((u - 0xD800) << 10) + (l - 0xDC00); i +...
+          // pdf_neos.c:1303  if (l >= 0xDC00 && l < 0xE000) { u = 0x10000 + ((u - 0xD800) << 10) + (l - 0xDC00); i +...
           get l3
           push 4
           add
           set l3
         end
-        // pdf_neos.c:1370  cps[k++] = u;
+        // pdf_neos.c:1305  cps[k++] = u;
         get cps
         get k_u
         store
@@ -11634,7 +11625,7 @@ func utf16 -> i32
         get n
         ge
         branch 1
-        // pdf_neos.c:1363  while (i + 1 < n && k < 8) {
+        // pdf_neos.c:1298  while (i + 1 < n && k < 8) {
         get cps
         push 4
         add
@@ -11649,11 +11640,11 @@ func utf16 -> i32
         branch 0
       end
     end
-    // pdf_neos.c:1373  }
+    // pdf_neos.c:1308  }
     get k_u
     return
   end
-  // pdf_neos.c:1362  if (n == 1) { cps[0] = s[0]; return 1; }
+  // pdf_neos.c:1297  if (n == 1) { cps[0] = s[0]; return 1; }
   get cps
   get s
   load8
@@ -11662,7 +11653,7 @@ func utf16 -> i32
 end
 
 // C: const char * fold(int cp, char * b)
-//    pdf_neos.c lines 1140-1197
+//    fold_ascii.h lines 12-69
 func fold -> i32
   param cp
   param b
@@ -11672,17 +11663,17 @@ func fold -> i32
   local __go11
   local __case
   local __go12
-  // pdf_neos.c:1140  {
+  // fold_ascii.h:12  {
   get b
   push 0
   store8 1
-  // pdf_neos.c:1141  b[1] = 0;
+  // fold_ascii.h:13  b[1] = 0;
   get cp
   push -32
   add
   push 94
   gt_u
-  // pdf_neos.c:1142  if (cp >= 32 && cp < 127) { b[0] = (char)(cp == '[' ? '(' : cp == ']' ? ')' : cp); retu...
+  // fold_ascii.h:14  if (cp >= 32 && cp < 127) { b[0] = (char)(cp == '[' ? '(' : cp == ']' ? ')' : cp); retu...
   eqz
   if
     get b
@@ -11701,7 +11692,7 @@ func fold -> i32
     get b
     return
   end
-  // pdf_neos.c:1197  }
+  // fold_ascii.h:69  }
   push 11806
   set l0
   // a switch laid flat (6 nested blocks in the WebAssembly): `__go10` says which case code runs next
@@ -11716,7 +11707,7 @@ func fold -> i32
       set __go10
       jump 1
     end
-    // pdf_neos.c:1143  if (cp == 9 || cp == 10 || cp == 13) return " ";
+    // fold_ascii.h:15  if (cp == 9 || cp == 10 || cp == 13) return " ";
     push 1
     get cp
     shl
@@ -11737,7 +11728,7 @@ func fold -> i32
     and
     push 192
     ne
-    // pdf_neos.c:1144  if (cp >= 0xC0 && cp <= 0xFF) {
+    // fold_ascii.h:16  if (cp >= 0xC0 && cp <= 0xFF) {
     eqz
     if
       // a switch laid flat (6 nested blocks in the WebAssembly): `__go11` says which case code runs next
@@ -11808,7 +11799,7 @@ func fold -> i32
       push 6
       ge
       if    // go 6: the code after the 6. block of the chain
-        // pdf_neos.c:1145  if (cp == 0xC6) return "AE";
+        // fold_ascii.h:17  if (cp == 0xC6) return "AE";
         push 11808
         return
       end
@@ -11816,7 +11807,7 @@ func fold -> i32
       push 5
       ge
       if    // go 5: the code after the 5. block of the chain
-        // pdf_neos.c:1197  }
+        // fold_ascii.h:69  }
         push 11811
         return
       end
@@ -11849,25 +11840,25 @@ func fold -> i32
           jump 3
         end
       end
-      // pdf_neos.c:1145  if (cp == 0xC6) return "AE";
+      // fold_ascii.h:17  if (cp == 0xC6) return "AE";
       get b
       get cp
       push 11632
       add
       load8
       store8
-      // pdf_neos.c:1150  b[0] = lat1[cp - 0xC0]; return b;
+      // fold_ascii.h:22  b[0] = lat1[cp - 0xC0]; return b;
       get b
       return
     end
-    // pdf_neos.c:1197  }
+    // fold_ascii.h:69  }
     get cp
     push -256
     add
     tee l1
     push 49
     gt_u
-    // pdf_neos.c:1152  if (cp >= 0x100 && cp <= 0x131) { b[0] = latA[cp - 0x100]; return b; }
+    // fold_ascii.h:24  if (cp >= 0x100 && cp <= 0x131) { b[0] = latA[cp - 0x100]; return b; }
     eqz
     if
       get b
@@ -11879,14 +11870,14 @@ func fold -> i32
       get b
       return
     end
-    // pdf_neos.c:1197  }
+    // fold_ascii.h:69  }
     get cp
     push -308
     add
     tee l1
     push 29
     gt_u
-    // pdf_neos.c:1153  if (cp >= 0x134 && cp <= 0x151) { b[0] = latB[cp - 0x134]; return b; }
+    // fold_ascii.h:25  if (cp >= 0x134 && cp <= 0x151) { b[0] = latB[cp - 0x134]; return b; }
     eqz
     if
       get b
@@ -11898,14 +11889,14 @@ func fold -> i32
       get b
       return
     end
-    // pdf_neos.c:1197  }
+    // fold_ascii.h:69  }
     get cp
     push -340
     add
     tee l1
     push 43
     gt_u
-    // pdf_neos.c:1154  if (cp >= 0x154 && cp <= 0x17F) { b[0] = latC[cp - 0x154]; return b; }
+    // fold_ascii.h:26  if (cp >= 0x154 && cp <= 0x17F) { b[0] = latC[cp - 0x154]; return b; }
     eqz
     if
       get b
@@ -11917,7 +11908,7 @@ func fold -> i32
       get b
       return
     end
-    // pdf_neos.c:1197  }
+    // fold_ascii.h:69  }
     get cp
     push -8192
     add
@@ -11928,7 +11919,7 @@ func fold -> i32
       set __go10
       jump 1
     end
-    // pdf_neos.c:1155  if (cp >= 0x2000 && cp <= 0x200A) return " ";
+    // fold_ascii.h:27  if (cp >= 0x2000 && cp <= 0x200A) return " ";
     push 12045
     set l0
     get cp
@@ -11941,7 +11932,7 @@ func fold -> i32
       set __go10
       jump 1
     end
-    // pdf_neos.c:1156  if (cp >= 0x2010 && cp <= 0x2015) return "-";
+    // fold_ascii.h:28  if (cp >= 0x2010 && cp <= 0x2015) return "-";
     push 12047
     set l0
     block
@@ -11975,7 +11966,7 @@ func fold -> i32
         end
         jump 0
       end
-      // pdf_neos.c:1157  if (cp >= 0x2018 && cp <= 0x201B) return "'";
+      // fold_ascii.h:29  if (cp >= 0x2018 && cp <= 0x201B) return "'";
       // a switch laid flat (31 nested blocks in the WebAssembly): `__go12` says which case code runs next
       push 31
       set __go12
@@ -11988,7 +11979,7 @@ func fold -> i32
           set __go12
           jump 1
         end
-        // pdf_neos.c:1159  switch (cp) {
+        // fold_ascii.h:31  switch (cp) {
         get cp
         push 709
         gt
@@ -12379,11 +12370,11 @@ func fold -> i32
         push 31
         ge
         if    // go 31: the code after the 31. block of the chain
-          // pdf_neos.c:1197  }
+          // fold_ascii.h:69  }
           get cp
           push 9674
           gt
-          // pdf_neos.c:1159  switch (cp) {
+          // fold_ascii.h:31  switch (cp) {
           eqz
           if
             get cp
@@ -12582,7 +12573,7 @@ func fold -> i32
         push 29
         ge
         if    // go 29: the code after the 29. block of the chain
-          // pdf_neos.c:1197  }
+          // fold_ascii.h:69  }
           push 10801
           return
         end
@@ -12727,7 +12718,7 @@ func fold -> i32
             set __go10
             jump 4
           end
-          // pdf_neos.c:1159  switch (cp) {
+          // fold_ascii.h:31  switch (cp) {
           push 12095
           return
         end
@@ -12735,7 +12726,7 @@ func fold -> i32
         push 12
         ge
         if    // go 12: the code after the 12. block of the chain
-          // pdf_neos.c:1197  }
+          // fold_ascii.h:69  }
           push 12098
           return
         end
@@ -12828,7 +12819,7 @@ func fold -> i32
         set __go10
         jump 2
       end
-      // pdf_neos.c:1159  switch (cp) {
+      // fold_ascii.h:31  switch (cp) {
       push 1
       set __go10
       jump 1
@@ -12840,7 +12831,7 @@ func fold -> i32
   push 5
   ge
   if    // go 5: the code after the 5. block of the chain
-    // pdf_neos.c:1197  }
+    // fold_ascii.h:69  }
     get l0
     return
   end
@@ -12868,28 +12859,28 @@ func fold -> i32
   push 2
   ge
   if    // go 2: the code after the 2. block of the chain
-    // pdf_neos.c:1159  switch (cp) {
+    // fold_ascii.h:31  switch (cp) {
     push 11806
     return
   end
-  // pdf_neos.c:1197  }
+  // fold_ascii.h:69  }
   push 8451
 end
 
 // C: void vtext(const char * s)
-//    pdf_neos.c lines 1729-1749
+//    pdf_neos.c lines 1664-1684
 func vtext
   param s
   local l0
   local l1
   local l2
-  // pdf_neos.c:1729  {
+  // pdf_neos.c:1664  {
   global_get __stack_pointer
   push 16
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:1730  for (; *s; s++) {
+  // pdf_neos.c:1665  for (; *s; s++) {
   get s
   load8
   tee l1
@@ -12903,7 +12894,7 @@ func vtext
     loop
       get l2
       set s
-      // pdf_neos.c:1731  char c = *s;
+      // pdf_neos.c:1666  char c = *s;
       get l0
       get l1
       store8 15
@@ -12913,14 +12904,14 @@ func vtext
         and
         push 32
         ne
-        // pdf_neos.c:1732  if (c == ' ') {
+        // pdf_neos.c:1667  if (c == ' ') {
         eqz
         if
           push 0
           load8 19492
           eqz
           branch 1
-          // pdf_neos.c:1733  if (line_has && vn && vt[vn - 1] != ' ') need_sp = 1;
+          // pdf_neos.c:1668  if (line_has && vn && vt[vn - 1] != ' ') need_sp = 1;
           push 0
           load 13624
           tee l1
@@ -12946,25 +12937,25 @@ func vtext
             push 0
             load 19500
             eqz
-            // pdf_neos.c:1736  if (need_nl) {
+            // pdf_neos.c:1671  if (need_nl) {
             eqz
             if
               push 0
               load8 19492
               eqz
-              // pdf_neos.c:1737  if (line_has) {
+              // pdf_neos.c:1672  if (line_has) {
               eqz
               if
                 push 8452
                 push 1
                 call vput
-                // pdf_neos.c:1738  vput("\n", 1);
+                // pdf_neos.c:1673  vput("\n", 1);
                 push 0
                 load 19500
                 push 2
                 lt
                 branch 0
-                // pdf_neos.c:1739  if (need_nl > 1) vput("\n", 1);
+                // pdf_neos.c:1674  if (need_nl > 1) vput("\n", 1);
                 push 8452
                 push 1
                 call vput
@@ -12972,7 +12963,7 @@ func vtext
               push 0
               push 0
               store 19500
-              // pdf_neos.c:1741  line_has = 0; need_nl = 0; need_sp = 0;
+              // pdf_neos.c:1676  line_has = 0; need_nl = 0; need_sp = 0;
               push 0
               push 0
               store8 19492
@@ -12982,12 +12973,12 @@ func vtext
             load 19496
             eqz
             branch 1
-            // pdf_neos.c:1742  } else if (need_sp) {
+            // pdf_neos.c:1677  } else if (need_sp) {
             push 0
             load8 19492
             eqz
             branch 0
-            // pdf_neos.c:1743  if (line_has) vput(" ", 1);
+            // pdf_neos.c:1678  if (line_has) vput(" ", 1);
             push 11806
             push 1
             call vput
@@ -12996,7 +12987,7 @@ func vtext
           push 0
           store 19496
         end
-        // pdf_neos.c:1746  vput(&c, 1);
+        // pdf_neos.c:1681  vput(&c, 1);
         get l0
         push 15
         add
@@ -13005,7 +12996,7 @@ func vtext
         push 0
         push 1
         store8 19504
-        // pdf_neos.c:1747  line_has = 1; page_has = 1;
+        // pdf_neos.c:1682  line_has = 1; page_has = 1;
         push 0
         push 1
         store8 19492
@@ -13014,14 +13005,14 @@ func vtext
       push 1
       add
       set l2
-      // pdf_neos.c:1730  for (; *s; s++) {
+      // pdf_neos.c:1665  for (; *s; s++) {
       get s
       load8
       tee l1
       branch 0
     end
   end
-  // pdf_neos.c:1749  }
+  // pdf_neos.c:1684  }
   get l0
   push 16
   add
@@ -13776,13 +13767,13 @@ func stream_data -> i32
 end
 
 // C: mtx m_id(void)
-//    pdf_neos.c lines 1757
+//    pdf_neos.c lines 1692
 func m_id
   param p0
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:1757  static mtx m_id(void) { mtx m; m.a = m.d = 1000; m.b = m.c = m.e = m.f = 0; return m; }
+  // pdf_neos.c:1692  static mtx m_id(void) { mtx m; m.a = m.d = 1000; m.b = m.c = m.e = m.f = 0; return m; }
   get p0
   push 0
   store 20
@@ -13798,7 +13789,7 @@ func m_id
 end
 
 // C: void run(const unsigned char * d, int n, pv * res, int depth)
-//    pdf_neos.c lines 1938-1955
+//    pdf_neos.c lines 1873-1890
 func run
   param d_v
   param n_nops
@@ -13809,13 +13800,13 @@ func run
   local __ylo
   local __yhi
   local __case
-  // pdf_neos.c:1938  {
+  // pdf_neos.c:1873  {
   global_get __stack_pointer
   push 320
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:1942  amark m = amark_get();
+  // pdf_neos.c:1877  amark m = amark_get();
   get l0
   push 24
   add
@@ -13823,7 +13814,7 @@ func run
   get l0
   push 0  push 0    // 0 (64-bit)
   set __yhi  set __ylo  tee __a  get __ylo  store 312  get __a  get __yhi  store 316    // a 64-bit store: low word, high word
-  // pdf_neos.c:1943  L.p = L.s = d; L.e = d + n; L.need = 0; L.refs = 0;
+  // pdf_neos.c:1878  L.p = L.s = d; L.e = d + n; L.need = 0; L.refs = 0;
   get l0
   get d_v
   get n_nops
@@ -13835,7 +13826,7 @@ func run
   get l0
   get d_v
   store 308
-  // pdf_neos.c:1944  while (!vfull && !oom) {
+  // pdf_neos.c:1879  while (!vfull && !oom) {
   push 0
   load8 13628
   eqz
@@ -13847,7 +13838,7 @@ func run
     branch 0
     push 0
     set n_nops
-    // pdf_neos.c:1945  pv *v = parse_value(&L, 0);
+    // pdf_neos.c:1880  pv *v = parse_value(&L, 0);
     loop
       get l0
       push 300
@@ -13857,7 +13848,7 @@ func run
       tee d_v
       eqz
       branch 1
-      // pdf_neos.c:1947  if (v->t == T_CLOSE_A || v->t == T_CLOSE_D) continue;
+      // pdf_neos.c:1882  if (v->t == T_CLOSE_A || v->t == T_CLOSE_D) continue;
       block
         block
           block
@@ -13885,7 +13876,7 @@ func run
           push 63
           gt
           branch 1
-          // pdf_neos.c:1948  if (v->t != T_KW) { if (nops < 64) ops[nops++] = v; continue; }
+          // pdf_neos.c:1883  if (v->t != T_KW) { if (nops < 64) ops[nops++] = v; continue; }
           get l0
           push 32
           add
@@ -13901,7 +13892,7 @@ func run
           set n_nops
           jump 1
         end
-        // pdf_neos.c:1949  if (!strcmp((const char *)v->s, "BI")) skip_image(&L);
+        // pdf_neos.c:1884  if (!strcmp((const char *)v->s, "BI")) skip_image(&L);
         block
           get d_v
           load 16
@@ -13916,7 +13907,7 @@ func run
             call skip_image
             jump 1
           end
-          // pdf_neos.c:1950  else do_op((const char *)v->s, ops, nops, res, depth);
+          // pdf_neos.c:1885  else do_op((const char *)v->s, ops, nops, res, depth);
           get d_v
           get l0
           push 32
@@ -13926,7 +13917,7 @@ func run
           get depth
           call do_op
         end
-        // pdf_neos.c:1952  arelease(m);
+        // pdf_neos.c:1887  arelease(m);
         get l0
         get l0
         tee __a  load 24  get __a  load 28    // a 64-bit load: low word, high word
@@ -13941,7 +13932,7 @@ func run
       push 0
       load8 13628
       branch 1
-      // pdf_neos.c:1944  while (!vfull && !oom) {
+      // pdf_neos.c:1879  while (!vfull && !oom) {
       push 0
       load8 13632
       push 1
@@ -13950,7 +13941,7 @@ func run
       branch 0
     end
   end
-  // pdf_neos.c:1954  arelease(m);
+  // pdf_neos.c:1889  arelease(m);
   get l0
   get l0
   tee __a  load 24  get __a  load 28    // a 64-bit load: low word, high word
@@ -13959,7 +13950,7 @@ func run
   push 8
   add
   call arelease
-  // pdf_neos.c:1955  }
+  // pdf_neos.c:1890  }
   get l0
   push 320
   add
@@ -13967,15 +13958,15 @@ func run
 end
 
 // C: void font_free(font * f)
-//    pdf_neos.c lines 1336-1340
+//    pdf_neos.c lines 1271-1275
 func font_free
   param f
-  // pdf_neos.c:1336  if (!f) return;
+  // pdf_neos.c:1271  if (!f) return;
   get f
   eqz
   eqz
   if
-    // pdf_neos.c:1337  free(f->m); free(f->r); free(f->rhi); free(f->pool); free(f->w);
+    // pdf_neos.c:1272  free(f->m); free(f->r); free(f->rhi); free(f->pool); free(f->w);
     get f
     load 108
     call free
@@ -13991,7 +13982,7 @@ func font_free
     get f
     load 1180
     call free
-    // pdf_neos.c:1338  free(f->wlo); free(f->whi); free(f->wv);
+    // pdf_neos.c:1273  free(f->wlo); free(f->whi); free(f->wv);
     get f
     load 1204
     call free
@@ -14001,7 +13992,7 @@ func font_free
     get f
     load 1212
     call free
-    // pdf_neos.c:1339  free(f);
+    // pdf_neos.c:1274  free(f);
     get f
     call free
   end
@@ -14048,26 +14039,26 @@ func ostm_drop
 end
 
 // C: int hexnum(const char * s, int n)
-//    pdf_neos.c lines 1233-1237
+//    pdf_neos.c lines 1168-1172
 func hexnum -> i32
   param s
   param n
   local v
   local h
-  // pdf_neos.c:1233  {
+  // pdf_neos.c:1168  {
   get n
   push 1
   ge
-  // pdf_neos.c:1235  for (i = 0; i < n; i++) { int h = hexv((unsigned char)s[i]); if (h < 0) return -1; v = ...
+  // pdf_neos.c:1170  for (i = 0; i < n; i++) { int h = hexv((unsigned char)s[i]); if (h < 0) return -1; v = ...
   eqz
   if
     push 0
     return
   end
-  // pdf_neos.c:1237  }
+  // pdf_neos.c:1172  }
   push 0
   set v
-  // pdf_neos.c:1235  for (i = 0; i < n; i++) { int h = hexv((unsigned char)s[i]); if (h < 0) return -1; v = ...
+  // pdf_neos.c:1170  for (i = 0; i < n; i++) { int h = hexv((unsigned char)s[i]); if (h < 0) return -1; v = ...
   loop
     get s
     load8
@@ -14080,12 +14071,12 @@ func hexnum -> i32
       push -1
       return
     end
-    // pdf_neos.c:1237  }
+    // pdf_neos.c:1172  }
     get s
     push 1
     add
     set s
-    // pdf_neos.c:1235  for (i = 0; i < n; i++) { int h = hexv((unsigned char)s[i]); if (h < 0) return -1; v = ...
+    // pdf_neos.c:1170  for (i = 0; i < n; i++) { int h = hexv((unsigned char)s[i]); if (h < 0) return -1; v = ...
     get h
     get v
     push 4
@@ -14098,7 +14089,7 @@ func hexnum -> i32
     tee n
     branch 0
   end
-  // pdf_neos.c:1237  }
+  // pdf_neos.c:1172  }
   get v
 end
 
@@ -17562,7 +17553,7 @@ func ostm_get -> i32
 end
 
 // C: void walk(int num, int res, int depth)
-//    pdf_neos.c lines 1963-1990
+//    pdf_neos.c lines 1898-1925
 func walk
   param num_i
   param res_kids_u
@@ -17575,7 +17566,7 @@ func walk
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:1963  {
+  // pdf_neos.c:1898  {
   global_get __stack_pointer
   push 16
   sub
@@ -17584,7 +17575,7 @@ func walk
   get depth
   push 32
   gt
-  // pdf_neos.c:1966  if (depth > 32 || nodes++ > 200000 || oom) return;
+  // pdf_neos.c:1901  if (depth > 32 || nodes++ > 200000 || oom) return;
   eqz
   if
     push 0
@@ -17603,17 +17594,17 @@ func walk
     push 1
     and
     branch 0
-    // pdf_neos.c:1967  m = amark_get();
+    // pdf_neos.c:1902  m = amark_get();
     get m
     push 8
     add
     call amark_get
-    // pdf_neos.c:1968  n = load(num);
+    // pdf_neos.c:1903  n = load(num);
     get num_i
     call load_
     tee n_c
     eqz
-    // pdf_neos.c:1969  if (!n || n->t != T_DICT) { arelease(m); return; }
+    // pdf_neos.c:1904  if (!n || n->t != T_DICT) { arelease(m); return; }
     eqz
     if
       get n_c
@@ -17621,7 +17612,7 @@ func walk
       push 6
       ne
       branch 0
-      // pdf_neos.c:1970  if (dget(n, "Resources")) res = num;
+      // pdf_neos.c:1905  if (dget(n, "Resources")) res = num;
       get num_i
       get res_kids_u
       get n_c
@@ -17629,17 +17620,17 @@ func walk
       call dget
       select
       set res
-      // pdf_neos.c:1971  kids = dgetr(n, "Kids");
+      // pdf_neos.c:1906  kids = dgetr(n, "Kids");
       get n_c
       push 11530
       call dgetr
       set res_kids_u
-      // pdf_neos.c:1972  type = dgetr(n, "Type");
+      // pdf_neos.c:1907  type = dgetr(n, "Type");
       get n_c
       push 11280
       call dgetr
       set type
-      // pdf_neos.c:1973  if (kids && kids->t == T_ARR && !name_is(type, "Page")) {
+      // pdf_neos.c:1908  if (kids && kids->t == T_ARR && !name_is(type, "Page")) {
       get res_kids_u
       eqz
       eqz
@@ -17653,7 +17644,7 @@ func walk
         push 11535
         call name_is
         branch 0
-        // pdf_neos.c:1975  for (i = 0; i < kids->n; i++) if (kids->a[i]->t == T_REF) walk(kids->a[i]->i, res, dept...
+        // pdf_neos.c:1910  for (i = 0; i < kids->n; i++) if (kids->a[i]->t == T_REF) walk(kids->a[i]->i, res, dept...
         get res_kids_u
         load 12
         tee n_c
@@ -17703,7 +17694,7 @@ func walk
           jump 2
         end
       end
-      // pdf_neos.c:1976  } else if (name_is(type, "Page") || (!type && dget(n, "Contents"))) {
+      // pdf_neos.c:1911  } else if (name_is(type, "Page") || (!type && dget(n, "Contents"))) {
       get type
       push 11535
       call name_is
@@ -17717,7 +17708,7 @@ func walk
         eqz
         branch 1
       end
-      // pdf_neos.c:1977  tpages++;
+      // pdf_neos.c:1912  tpages++;
       push 0
       push 0
       load 19000
@@ -17731,16 +17722,16 @@ func walk
       load 13640
       ge
       branch 0
-      // pdf_neos.c:1978  if (npages < maxpages) {
+      // pdf_neos.c:1913  if (npages < maxpages) {
       push 0
       load 19484
       set res_kids_u
-      // pdf_neos.c:1985  pages[npages].num = num; pages[npages].res = res;
+      // pdf_neos.c:1920  pages[npages].num = num; pages[npages].res = res;
       get depth
       push 0
       load 19480
       ne
-      // pdf_neos.c:1979  if (npages == cpages) {
+      // pdf_neos.c:1914  if (npages == cpages) {
       eqz
       if
         get res_kids_u
@@ -17755,7 +17746,7 @@ func walk
         shl
         call realloc
         tee res_kids_u
-        // pdf_neos.c:1982  if (!u) { oom = 1; arelease(m); return; }
+        // pdf_neos.c:1917  if (!u) { oom = 1; arelease(m); return; }
         eqz
         if
           push 0
@@ -17763,7 +17754,7 @@ func walk
           store8 13632
           jump 2
         end
-        // pdf_neos.c:1983  pages = u; cpages = c;
+        // pdf_neos.c:1918  pages = u; cpages = c;
         push 0
         get n_c
         store 19480
@@ -17779,11 +17770,11 @@ func walk
       tee res_kids_u
       get res
       store 4
-      // pdf_neos.c:1985  pages[npages].num = num; pages[npages].res = res;
+      // pdf_neos.c:1920  pages[npages].num = num; pages[npages].res = res;
       get res_kids_u
       get num_i
       store
-      // pdf_neos.c:1986  npages++;
+      // pdf_neos.c:1921  npages++;
       push 0
       get depth
       push 1
@@ -17797,7 +17788,7 @@ func walk
     get m
     call arelease
   end
-  // pdf_neos.c:1990  }
+  // pdf_neos.c:1925  }
   get m
   push 16
   add
@@ -20095,7 +20086,7 @@ func iabs -> i32
 end
 
 // C: void skip_image(lx * L)
-//    pdf_neos.c lines 1863-1877
+//    pdf_neos.c lines 1798-1812
 func skip_image
   param L
   local l0
@@ -20108,13 +20099,13 @@ func skip_image
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:1863  {
+  // pdf_neos.c:1798  {
   global_get __stack_pointer
   push 16
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:1864  amark m = amark_get();
+  // pdf_neos.c:1799  amark m = amark_get();
   get l0
   push 8
   add
@@ -20129,7 +20120,7 @@ func skip_image
       tee v
       eqz
       branch 1
-      // pdf_neos.c:1868  if (!v || is_kw(v, "ID") || k++ > 200) break;
+      // pdf_neos.c:1803  if (!v || is_kw(v, "ID") || k++ > 200) break;
       get v
       push 12291
       call is_kw
@@ -20146,14 +20137,14 @@ func skip_image
       branch 0
     end
   end
-  // pdf_neos.c:1870  arelease(m);
+  // pdf_neos.c:1805  arelease(m);
   get l0
   get l0
   tee __a  load 8  get __a  load 12    // a 64-bit load: low word, high word
   set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
   get l0
   call arelease
-  // pdf_neos.c:1871  if (L->p < L->e) L->p++;
+  // pdf_neos.c:1806  if (L->p < L->e) L->p++;
   get L
   load
   tee v
@@ -20176,7 +20167,7 @@ func skip_image
   tee l4
   get l3
   ge_u
-  // pdf_neos.c:1872  while (L->p + 1 < L->e) {
+  // pdf_neos.c:1807  while (L->p + 1 < L->e) {
   eqz
   if
     get v
@@ -20193,7 +20184,7 @@ func skip_image
       push -1
       add
       set l4
-      // pdf_neos.c:1873  if (L->p[0] == 'E' && L->p[1] == 'I' && isws(L->p[-1]) && (L->p + 2 >= L->e || isws(L->...
+      // pdf_neos.c:1808  if (L->p[0] == 'E' && L->p[1] == 'I' && isws(L->p[-1]) && (L->p + 2 >= L->e || isws(L->...
       get l1
       push -2
       add
@@ -20234,7 +20225,7 @@ func skip_image
         set l3
         jump 2
       end
-      // pdf_neos.c:1874  L->p++;
+      // pdf_neos.c:1809  L->p++;
       get L
       get l4
       store
@@ -20242,7 +20233,7 @@ func skip_image
       push 1
       add
       set l5
-      // pdf_neos.c:1872  while (L->p + 1 < L->e) {
+      // pdf_neos.c:1807  while (L->p + 1 < L->e) {
       get v
       push 1
       add
@@ -20256,7 +20247,7 @@ func skip_image
   get L
   get l3
   store
-  // pdf_neos.c:1877  }
+  // pdf_neos.c:1812  }
   get l0
   push 16
   add
@@ -20264,7 +20255,7 @@ func skip_image
 end
 
 // C: void do_op(const char * op, pv ** o, int n, pv * res, int depth)
-//    pdf_neos.c lines 1880-1935
+//    pdf_neos.c lines 1815-1870
 func do_op
   param op
   param o_i
@@ -20282,13 +20273,13 @@ func do_op
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:1880  {
+  // pdf_neos.c:1815  {
   global_get __stack_pointer
   push 96
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:1883  if (!strcmp(op, "Tj")) { if (n) show(o[n - 1]); }
+  // pdf_neos.c:1818  if (!strcmp(op, "Tj")) { if (n) show(o[n - 1]); }
   block
     get op
     push 12294
@@ -20309,13 +20300,13 @@ func do_op
       call show
       jump 1
     end
-    // pdf_neos.c:1884  else if (!strcmp(op, "TJ")) {
+    // pdf_neos.c:1819  else if (!strcmp(op, "TJ")) {
     get op
     push 12297
     call strcmp
     eqz
     if
-      // pdf_neos.c:1885  pv *a = n ? o[n - 1] : 0;
+      // pdf_neos.c:1820  pv *a = n ? o[n - 1] : 0;
       get n_a
       eqz
       branch 1
@@ -20330,13 +20321,13 @@ func do_op
       tee n_a
       eqz
       branch 1
-      // pdf_neos.c:1887  if (!a || a->t != T_ARR) return;
+      // pdf_neos.c:1822  if (!a || a->t != T_ARR) return;
       get n_a
       load8
       push 5
       ne
       branch 1
-      // pdf_neos.c:1888  for (i = 0; i < a->n; i++) {
+      // pdf_neos.c:1823  for (i = 0; i < a->n; i++) {
       get n_a
       load 12
       push 1
@@ -20346,7 +20337,7 @@ func do_op
       set op
       push 0
       set o_i
-      // pdf_neos.c:1889  pv *x = a->a[i];
+      // pdf_neos.c:1824  pv *x = a->a[i];
       loop
         block
           block
@@ -20376,12 +20367,12 @@ func do_op
               end
               jump 2
             end
-            // pdf_neos.c:1890  if (x->t == T_STR) show(x);
+            // pdf_neos.c:1825  if (x->t == T_STR) show(x);
             get res_x
             call show
             jump 1
           end
-          // pdf_neos.c:1892  if (x->f < -200000) need_sp = line_has;
+          // pdf_neos.c:1827  if (x->f < -200000) need_sp = line_has;
           get res_x
           load 8
           tee res_x
@@ -20406,11 +20397,11 @@ func do_op
           load 19604
           call mulfix
           call moved
-          // pdf_neos.c:1893  moved(mulfix(-mulfix(x->f / 1000, fs), th));
+          // pdf_neos.c:1828  moved(mulfix(-mulfix(x->f / 1000, fs), th));
           push 0
           call dev_x
           store 19872
-          // pdf_neos.c:1894  lastx = dev_x(); lasty = dev_y();
+          // pdf_neos.c:1829  lastx = dev_x(); lasty = dev_y();
           push 0
           call dev_y
           store 19876
@@ -20419,7 +20410,7 @@ func do_op
         push 4
         add
         set op
-        // pdf_neos.c:1888  for (i = 0; i < a->n; i++) {
+        // pdf_neos.c:1823  for (i = 0; i < a->n; i++) {
         get o_i
         push 1
         add
@@ -20431,7 +20422,7 @@ func do_op
         jump 2
       end
     end
-    // pdf_neos.c:1898  else if (!strcmp(op, "Td") || !strcmp(op, "TD")) {
+    // pdf_neos.c:1833  else if (!strcmp(op, "Td") || !strcmp(op, "TD")) {
     block
       get op
       push 12300
@@ -20448,7 +20439,7 @@ func do_op
       push 1
       lt
       branch 1
-      // pdf_neos.c:1899  if (!NUM(0) || !NUM(1)) return;
+      // pdf_neos.c:1834  if (!NUM(0) || !NUM(1)) return;
       get n_a
       push 1
       eq
@@ -20481,7 +20472,7 @@ func do_op
       get o_i
       load 8
       set o_i
-      // pdf_neos.c:1900  if (op[1] == 'D') tl = -V(0);
+      // pdf_neos.c:1835  if (op[1] == 'D') tl = -V(0);
       get op
       load8 1
       push 68
@@ -20494,14 +20485,14 @@ func do_op
         sub
         store 19592
       end
-      // pdf_neos.c:1901  td(V(1), V(0));
+      // pdf_neos.c:1836  td(V(1), V(0));
       get n_a
       load 8
       get o_i
       call td
       jump 1
     end
-    // pdf_neos.c:1903  else if (!strcmp(op, "T*")) td(0, -tl);
+    // pdf_neos.c:1838  else if (!strcmp(op, "T*")) td(0, -tl);
     get op
     push 12306
     call strcmp
@@ -20515,7 +20506,7 @@ func do_op
       call td
       jump 1
     end
-    // pdf_neos.c:1904  else if (!strcmp(op, "'")) { td(0, -tl); if (n) show(o[n - 1]); }
+    // pdf_neos.c:1839  else if (!strcmp(op, "'")) { td(0, -tl); if (n) show(o[n - 1]); }
     get op
     push 12047
     call strcmp
@@ -20541,7 +20532,7 @@ func do_op
       call show
       jump 1
     end
-    // pdf_neos.c:1905  else if (!strcmp(op, "\"")) {
+    // pdf_neos.c:1840  else if (!strcmp(op, "\"")) {
     get op
     push 12049
     call strcmp
@@ -20551,7 +20542,7 @@ func do_op
       push 3
       lt
       branch 1
-      // pdf_neos.c:1907  tw = nf(o[n - 3]); tc = nf(o[n - 2]);
+      // pdf_neos.c:1842  tw = nf(o[n - 3]); tc = nf(o[n - 2]);
       push 0
       get o_i
       get n_a
@@ -20577,16 +20568,16 @@ func do_op
       load 19592
       sub
       call td
-      // pdf_neos.c:1908  td(0, -tl);
+      // pdf_neos.c:1843  td(0, -tl);
       get op
       push -4
       add
       load
       call show
-      // pdf_neos.c:1909  show(o[n - 1]);
+      // pdf_neos.c:1844  show(o[n - 1]);
       jump 1
     end
-    // pdf_neos.c:1911  else if (!strcmp(op, "Tf")) {
+    // pdf_neos.c:1846  else if (!strcmp(op, "Tf")) {
     get op
     push 12309
     call strcmp
@@ -20596,7 +20587,7 @@ func do_op
       push 2
       lt
       branch 1
-      // pdf_neos.c:1912  if (n >= 2 && o[n - 2]->t == T_NAME) { cf = font_for(res, o[n - 2]); fs = nf(o[n - 1]); }
+      // pdf_neos.c:1847  if (n >= 2 && o[n - 2]->t == T_NAME) { cf = font_for(res, o[n - 2]); fs = nf(o[n - 1]); }
       get o_i
       get n_a
       push 2
@@ -20625,7 +20616,7 @@ func do_op
       store 19588
       jump 1
     end
-    // pdf_neos.c:1914  else if (!strcmp(op, "Tm")) {
+    // pdf_neos.c:1849  else if (!strcmp(op, "Tm")) {
     get op
     push 12312
     call strcmp
@@ -20635,7 +20626,7 @@ func do_op
       push 6
       lt
       branch 1
-      // pdf_neos.c:1915  if (n < 6) return;
+      // pdf_neos.c:1850  if (n < 6) return;
       push 0
       get o_i
       get n_a
@@ -20648,7 +20639,7 @@ func do_op
       load
       load 8
       store 19536
-      // pdf_neos.c:1916  tm.a = V(5); tm.b = V(4); tm.c = V(3); tm.d = V(2); tm.e = V(1); tm.f = V(0);
+      // pdf_neos.c:1851  tm.a = V(5); tm.b = V(4); tm.c = V(3); tm.d = V(2); tm.e = V(1); tm.f = V(0);
       push 0
       get op
       push -20
@@ -20688,7 +20679,7 @@ func do_op
       push 0
       tee __a  load 19544  get __a  load 19548    // a 64-bit load: low word, high word
       set __yhi  set __ylo  tee __a  get __ylo  store 19568  get __a  get __yhi  store 19572    // a 64-bit store: low word, high word
-      // pdf_neos.c:1917  tlm = tm;
+      // pdf_neos.c:1852  tlm = tm;
       push 0
       push 0
       tee __a  load 19536  get __a  load 19540    // a 64-bit load: low word, high word
@@ -20699,7 +20690,7 @@ func do_op
       set __yhi  set __ylo  tee __a  get __ylo  store 19576  get __a  get __yhi  store 19580    // a 64-bit store: low word, high word
       jump 1
     end
-    // pdf_neos.c:1919  else if (!strcmp(op, "BT")) { tm = tlm = m_id(); }
+    // pdf_neos.c:1854  else if (!strcmp(op, "BT")) { tm = tlm = m_id(); }
     get op
     push 12315
     call strcmp
@@ -20739,7 +20730,7 @@ func do_op
       set __yhi  set __ylo  tee __a  get __ylo  store 19552  get __a  get __yhi  store 19556    // a 64-bit store: low word, high word
       jump 1
     end
-    // pdf_neos.c:1920  else if (!strcmp(op, "TL")) { if (NUM(0)) tl = V(0); }
+    // pdf_neos.c:1855  else if (!strcmp(op, "TL")) { if (NUM(0)) tl = V(0); }
     get op
     push 12318
     call strcmp
@@ -20768,7 +20759,7 @@ func do_op
       store 19592
       jump 1
     end
-    // pdf_neos.c:1921  else if (!strcmp(op, "Tc")) { if (NUM(0)) tc = V(0); }
+    // pdf_neos.c:1856  else if (!strcmp(op, "Tc")) { if (NUM(0)) tc = V(0); }
     get op
     push 12321
     call strcmp
@@ -20797,7 +20788,7 @@ func do_op
       store 19600
       jump 1
     end
-    // pdf_neos.c:1922  else if (!strcmp(op, "Tw")) { if (NUM(0)) tw = V(0); }
+    // pdf_neos.c:1857  else if (!strcmp(op, "Tw")) { if (NUM(0)) tw = V(0); }
     get op
     push 12324
     call strcmp
@@ -20826,7 +20817,7 @@ func do_op
       store 19596
       jump 1
     end
-    // pdf_neos.c:1923  else if (!strcmp(op, "Tz")) { if (NUM(0)) th = V(0) / 100; }
+    // pdf_neos.c:1858  else if (!strcmp(op, "Tz")) { if (NUM(0)) th = V(0) / 100; }
     get op
     push 12327
     call strcmp
@@ -20857,7 +20848,7 @@ func do_op
       store 19604
       jump 1
     end
-    // pdf_neos.c:1924  else if (!strcmp(op, "q")) { if (gsp < 32) gst[gsp++] = ctm; }
+    // pdf_neos.c:1859  else if (!strcmp(op, "q")) { if (gsp < 32) gst[gsp++] = ctm; }
     get op
     push 12330
     call strcmp
@@ -20897,7 +20888,7 @@ func do_op
       set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
       jump 1
     end
-    // pdf_neos.c:1925  else if (!strcmp(op, "Q")) { if (gsp > 0) ctm = gst[--gsp]; }
+    // pdf_neos.c:1860  else if (!strcmp(op, "Q")) { if (gsp > 0) ctm = gst[--gsp]; }
     get op
     push 12332
     call strcmp
@@ -20938,7 +20929,7 @@ func do_op
       set __yhi  set __ylo  tee __a  get __ylo  store 19528  get __a  get __yhi  store 19532    // a 64-bit store: low word, high word
       jump 1
     end
-    // pdf_neos.c:1926  else if (!strcmp(op, "cm")) {
+    // pdf_neos.c:1861  else if (!strcmp(op, "cm")) {
     get op
     push 12334
     call strcmp
@@ -20948,7 +20939,7 @@ func do_op
       push 6
       lt
       branch 1
-      // pdf_neos.c:1929  m.a = V(5); m.b = V(4); m.c = V(3); m.d = V(2); m.e = V(1); m.f = V(0);
+      // pdf_neos.c:1864  m.a = V(5); m.b = V(4); m.c = V(3); m.d = V(2); m.e = V(1); m.f = V(0);
       get l0
       push 72
       add
@@ -21003,7 +20994,7 @@ func do_op
       load
       load 8
       set op
-      // pdf_neos.c:1930  ctm = m_mul(m, ctm);
+      // pdf_neos.c:1865  ctm = m_mul(m, ctm);
       get l0
       push 24
       add
@@ -21012,7 +21003,7 @@ func do_op
       get res_x
       tee __a  load  get __a  load 4    // a 64-bit load: low word, high word
       set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
-      // pdf_neos.c:1929  m.a = V(5); m.b = V(4); m.c = V(3); m.d = V(2); m.e = V(1); m.f = V(0);
+      // pdf_neos.c:1864  m.a = V(5); m.b = V(4); m.c = V(3); m.d = V(2); m.e = V(1); m.f = V(0);
       get l0
       get op
       store 72
@@ -21022,7 +21013,7 @@ func do_op
       get l0
       get o_i
       store 92
-      // pdf_neos.c:1930  ctm = m_mul(m, ctm);
+      // pdf_neos.c:1865  ctm = m_mul(m, ctm);
       get l0
       push 24
       add
@@ -21081,7 +21072,7 @@ func do_op
       set __yhi  set __ylo  tee __a  get __ylo  store 19512  get __a  get __yhi  store 19516    // a 64-bit store: low word, high word
       jump 1
     end
-    // pdf_neos.c:1932  else if (!strcmp(op, "Do")) { if (n) do_form(res, o[n - 1], depth); }
+    // pdf_neos.c:1867  else if (!strcmp(op, "Do")) { if (n) do_form(res, o[n - 1], depth); }
     get op
     push 12337
     call strcmp
@@ -21103,7 +21094,7 @@ func do_op
     get depth
     call do_form
   end
-  // pdf_neos.c:1935  }
+  // pdf_neos.c:1870  }
   get l0
   push 96
   add
@@ -21111,7 +21102,7 @@ func do_op
 end
 
 // C: void show(pv * str)
-//    pdf_neos.c lines 1805-1821
+//    pdf_neos.c lines 1740-1756
 func show
   param str_
   local l0
@@ -21120,13 +21111,13 @@ func show
   local f
   local i
   local code
-  // pdf_neos.c:1805  {
+  // pdf_neos.c:1740  {
   global_get __stack_pointer
   push 64
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:1808  if (!str || str->t != T_STR) return;
+  // pdf_neos.c:1743  if (!str || str->t != T_STR) return;
   get str_
   eqz
   eqz
@@ -21139,9 +21130,9 @@ func show
     push 0
     load 19608
     set n
-    // pdf_neos.c:1809  place();
+    // pdf_neos.c:1744  place();
     call place
-    // pdf_neos.c:1810  while (i < str->n) {
+    // pdf_neos.c:1745  while (i < str->n) {
     get str_
     load 12
     tee adv
@@ -21156,7 +21147,7 @@ func show
       set f
       push 0
       set i
-      // pdf_neos.c:1811  int used = 1, code = next_code(f, str->s + i, str->n - i, &used), cps[8], n, k, adv;
+      // pdf_neos.c:1746  int used = 1, code = next_code(f, str->s + i, str->n - i, &used), cps[8], n, k, adv;
       loop
         get str_
         load 16
@@ -21184,7 +21175,7 @@ func show
         tee n
         push 1
         lt
-        // pdf_neos.c:1814  for (k = 0; k < n; k++) vtext(fold(cps[k], b));
+        // pdf_neos.c:1749  for (k = 0; k < n; k++) vtext(fold(cps[k], b));
         eqz
         if
           get l0
@@ -21210,7 +21201,7 @@ func show
             branch 0
           end
         end
-        // pdf_neos.c:1815  adv = addsat(mulfix(code_width(f, code), fs), tc);
+        // pdf_neos.c:1750  adv = addsat(mulfix(code_width(f, code), fs), tc);
         get f
         get code
         call code_width
@@ -21221,7 +21212,7 @@ func show
         load 19600
         call addsat
         set adv
-        // pdf_neos.c:1816  if (used == 1 && code == 32) adv = addsat(adv, tw);
+        // pdf_neos.c:1751  if (used == 1 && code == 32) adv = addsat(adv, tw);
         get l0
         load 60
         set n
@@ -21245,7 +21236,7 @@ func show
         load 19604
         call mulfix
         call moved
-        // pdf_neos.c:1818  i += used;
+        // pdf_neos.c:1753  i += used;
         get n
         get i
         add
@@ -21257,7 +21248,7 @@ func show
         branch 0
       end
     end
-    // pdf_neos.c:1820  lastx = dev_x(); lasty = dev_y(); have_last = 1;
+    // pdf_neos.c:1755  lastx = dev_x(); lasty = dev_y(); have_last = 1;
     push 0
     call dev_x
     store 19872
@@ -21270,7 +21261,7 @@ func show
     get adv
     store 19876
   end
-  // pdf_neos.c:1821  }
+  // pdf_neos.c:1756  }
   get l0
   push 64
   add
@@ -21408,10 +21399,10 @@ func mulfix -> i32
 end
 
 // C: void moved(int adv)
-//    pdf_neos.c lines 1799-1802
+//    pdf_neos.c lines 1734-1737
 func moved
   param adv
-  // pdf_neos.c:1799  {
+  // pdf_neos.c:1734  {
   push 0
   push 0
   load 19552
@@ -21421,7 +21412,7 @@ func moved
   call mulfix
   call addsat
   store 19552
-  // pdf_neos.c:1800  tm.e = addsat(tm.e, mulfix(adv, tm.a));
+  // pdf_neos.c:1735  tm.e = addsat(tm.e, mulfix(adv, tm.a));
   push 0
   push 0
   load 19556
@@ -21434,9 +21425,9 @@ func moved
 end
 
 // C: int dev_x(void)
-//    pdf_neos.c lines 1771
+//    pdf_neos.c lines 1706
 func dev_x -> i32
-  // pdf_neos.c:1771  static int dev_x(void) { return addsat(addsat(mulfix(tm.e, ctm.a), mulfix(tm.f, ctm.c))...
+  // pdf_neos.c:1706  static int dev_x(void) { return addsat(addsat(mulfix(tm.e, ctm.a), mulfix(tm.f, ctm.c))...
   push 0
   load 19552
   push 0
@@ -21454,9 +21445,9 @@ func dev_x -> i32
 end
 
 // C: int dev_y(void)
-//    pdf_neos.c lines 1772
+//    pdf_neos.c lines 1707
 func dev_y -> i32
-  // pdf_neos.c:1772  static int dev_y(void) { return addsat(addsat(mulfix(tm.e, ctm.b), mulfix(tm.f, ctm.d))...
+  // pdf_neos.c:1707  static int dev_y(void) { return addsat(addsat(mulfix(tm.e, ctm.b), mulfix(tm.f, ctm.d))...
   push 0
   load 19552
   push 0
@@ -21474,14 +21465,14 @@ func dev_y -> i32
 end
 
 // C: void td(int tx, int ty)
-//    pdf_neos.c lines 1824-1828
+//    pdf_neos.c lines 1759-1763
 func td
   param tx
   param ty
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:1824  {
+  // pdf_neos.c:1759  {
   push 0
   get tx
   push 0
@@ -21496,7 +21487,7 @@ func td
   load 19576
   call addsat
   store 19576
-  // pdf_neos.c:1825  tlm.e = addsat(addsat(mulfix(tx, tlm.a), mulfix(ty, tlm.c)), tlm.e);
+  // pdf_neos.c:1760  tlm.e = addsat(addsat(mulfix(tx, tlm.a), mulfix(ty, tlm.c)), tlm.e);
   push 0
   get tx
   push 0
@@ -21511,12 +21502,12 @@ func td
   load 19580
   call addsat
   store 19580
-  // pdf_neos.c:1826  tlm.f = addsat(addsat(mulfix(tx, tlm.b), mulfix(ty, tlm.d)), tlm.f);
+  // pdf_neos.c:1761  tlm.f = addsat(addsat(mulfix(tx, tlm.b), mulfix(ty, tlm.d)), tlm.f);
   push 0
   push 0
   tee __a  load 19560  get __a  load 19564    // a 64-bit load: low word, high word
   set __yhi  set __ylo  tee __a  get __ylo  store 19536  get __a  get __yhi  store 19540    // a 64-bit store: low word, high word
-  // pdf_neos.c:1827  tm = tlm;
+  // pdf_neos.c:1762  tm = tlm;
   push 0
   push 0
   tee __a  load 19568  get __a  load 19572    // a 64-bit load: low word, high word
@@ -21528,11 +21519,11 @@ func td
 end
 
 // C: int nf(pv * v)
-//    pdf_neos.c lines 1830
+//    pdf_neos.c lines 1765
 func nf -> i32
   param v
   local l0
-  // pdf_neos.c:1830  static int nf(pv *v) { return v && v->t == T_NUM ? v->f : 0; }
+  // pdf_neos.c:1765  static int nf(pv *v) { return v && v->t == T_NUM ? v->f : 0; }
   push 0
   set l0
   get v
@@ -21552,7 +21543,7 @@ func nf -> i32
 end
 
 // C: font * font_for(pv * res, pv * name)
-//    pdf_neos.c lines 1662-1686
+//    pdf_neos.c lines 1597-1621
 func font_for -> i32
   param res_fdict
   param name_f
@@ -21563,7 +21554,7 @@ func font_for -> i32
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:1662  {
+  // pdf_neos.c:1597  {
   global_get __stack_pointer
   push 16
   sub
@@ -21571,12 +21562,12 @@ func font_for -> i32
   global_set __stack_pointer
   push 0
   set l1
-  // pdf_neos.c:1663  pv *fdict = dgetr(res, "Font"), *e;
+  // pdf_neos.c:1598  pv *fdict = dgetr(res, "Font"), *e;
   get res_fdict
   push 12340
   call dgetr
   set res_fdict
-  // pdf_neos.c:1665  if (!name || name->t != T_NAME) return 0;
+  // pdf_neos.c:1600  if (!name || name->t != T_NAME) return 0;
   get name_f
   eqz
   eqz
@@ -21586,7 +21577,7 @@ func font_for -> i32
     push 4
     ne
     branch 0
-    // pdf_neos.c:1666  e = dget(fdict, (const char *)name->s);
+    // pdf_neos.c:1601  e = dget(fdict, (const char *)name->s);
     get res_fdict
     get name_f
     load 16
@@ -21594,7 +21585,7 @@ func font_for -> i32
     tee e
     eqz
     branch 0
-    // pdf_neos.c:1668  if (e->t == T_REF) {
+    // pdf_neos.c:1603  if (e->t == T_REF) {
     get e
     load8
     tee name_f
@@ -21607,7 +21598,7 @@ func font_for -> i32
       tee res_fdict
       push 1
       lt
-      // pdf_neos.c:1671  for (i = 0; i < nfonts; i++) if (fonts[i]->num == e->i) return fonts[i];
+      // pdf_neos.c:1606  for (i = 0; i < nfonts; i++) if (fonts[i]->num == e->i) return fonts[i];
       eqz
       if
         get e
@@ -21634,26 +21625,26 @@ func font_for -> i32
           branch 0
         end
       end
-      // pdf_neos.c:1672  m = amark_get();
+      // pdf_neos.c:1607  m = amark_get();
       get l0
       push 8
       add
       call amark_get
-      // pdf_neos.c:1673  f = font_make(resolve(e), e->i);
+      // pdf_neos.c:1608  f = font_make(resolve(e), e->i);
       get e
       call resolve
       get e
       load 4
       call font_make
       set name_f
-      // pdf_neos.c:1674  arelease(m);
+      // pdf_neos.c:1609  arelease(m);
       get l0
       get l0
       tee __a  load 8  get __a  load 12    // a 64-bit load: low word, high word
       set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
       get l0
       call arelease
-      // pdf_neos.c:1675  if (f && nfonts < 512) fonts[nfonts++] = f;
+      // pdf_neos.c:1610  if (f && nfonts < 512) fonts[nfonts++] = f;
       get name_f
       eqz
       eqz
@@ -21682,7 +21673,7 @@ func font_for -> i32
       end
       push 0
       set l1
-      // pdf_neos.c:1676  else if (f && ntfonts < 64) tfonts[ntfonts++] = f;
+      // pdf_neos.c:1611  else if (f && ntfonts < 64) tfonts[ntfonts++] = f;
       get name_f
       eqz
       eqz
@@ -21709,7 +21700,7 @@ func font_for -> i32
         set l1
         jump 2
       end
-      // pdf_neos.c:1677  else { font_free(f); f = 0; }
+      // pdf_neos.c:1612  else { font_free(f); f = 0; }
       get name_f
       call font_free
       jump 1
@@ -21720,7 +21711,7 @@ func font_for -> i32
     push 6
     ne
     branch 0
-    // pdf_neos.c:1680  if (e->t == T_DICT && ntfonts < 64) {
+    // pdf_neos.c:1615  if (e->t == T_DICT && ntfonts < 64) {
     push 0
     load 19508
     push 63
@@ -21732,7 +21723,7 @@ func font_for -> i32
     tee name_f
     eqz
     branch 0
-    // pdf_neos.c:1682  if (f) tfonts[ntfonts++] = f;
+    // pdf_neos.c:1617  if (f) tfonts[ntfonts++] = f;
     push 0
     push 0
     load 19508
@@ -21750,7 +21741,7 @@ func font_for -> i32
     get name_f
     set l1
   end
-  // pdf_neos.c:1686  }
+  // pdf_neos.c:1621  }
   get l0
   push 16
   add
@@ -21759,7 +21750,7 @@ func font_for -> i32
 end
 
 // C: mtx m_mul(mtx m, mtx n)
-//    pdf_neos.c lines 1762-1768
+//    pdf_neos.c lines 1697-1703
 func m_mul
   param m
   param n
@@ -21770,7 +21761,7 @@ func m_mul
   local l3
   local l4
   local l5
-  // pdf_neos.c:1762  r.a = addsat(mulfix(m.a, n.a), mulfix(m.b, n.c));
+  // pdf_neos.c:1697  r.a = addsat(mulfix(m.a, n.a), mulfix(m.b, n.c));
   get m
   get n
   load
@@ -21788,7 +21779,7 @@ func m_mul
   call mulfix
   call addsat
   store
-  // pdf_neos.c:1763  r.b = addsat(mulfix(m.a, n.b), mulfix(m.b, n.d));
+  // pdf_neos.c:1698  r.b = addsat(mulfix(m.a, n.b), mulfix(m.b, n.d));
   get m
   get l0
   get p2
@@ -21802,7 +21793,7 @@ func m_mul
   call mulfix
   call addsat
   store 4
-  // pdf_neos.c:1764  r.c = addsat(mulfix(m.c, n.a), mulfix(m.d, n.c));
+  // pdf_neos.c:1699  r.c = addsat(mulfix(m.c, n.a), mulfix(m.d, n.c));
   get m
   get n
   load 8
@@ -21816,7 +21807,7 @@ func m_mul
   call mulfix
   call addsat
   store 8
-  // pdf_neos.c:1765  r.d = addsat(mulfix(m.c, n.b), mulfix(m.d, n.d));
+  // pdf_neos.c:1700  r.d = addsat(mulfix(m.c, n.b), mulfix(m.d, n.d));
   get m
   get l2
   get l4
@@ -21826,7 +21817,7 @@ func m_mul
   call mulfix
   call addsat
   store 12
-  // pdf_neos.c:1766  r.e = addsat(addsat(mulfix(m.e, n.a), mulfix(m.f, n.c)), n.e);
+  // pdf_neos.c:1701  r.e = addsat(addsat(mulfix(m.e, n.a), mulfix(m.f, n.c)), n.e);
   get m
   get n
   load 16
@@ -21843,7 +21834,7 @@ func m_mul
   load 16
   call addsat
   store 16
-  // pdf_neos.c:1767  r.f = addsat(addsat(mulfix(m.e, n.b), mulfix(m.f, n.d)), n.f);
+  // pdf_neos.c:1702  r.f = addsat(addsat(mulfix(m.e, n.b), mulfix(m.f, n.d)), n.f);
   get m
   get l2
   get l4
@@ -21859,7 +21850,7 @@ func m_mul
 end
 
 // C: void do_form(pv * res, pv * name, int depth)
-//    pdf_neos.c lines 1835-1859
+//    pdf_neos.c lines 1770-1794
 func do_form
   param res
   param name_r_x
@@ -21875,30 +21866,30 @@ func do_form
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:1835  {
+  // pdf_neos.c:1770  {
   global_get __stack_pointer
   push 176
   sub
   tee why
   global_set __stack_pointer
-  // pdf_neos.c:1836  pv *xo = dgetr(res, "XObject"), *r, *x, *mt, *fres;
+  // pdf_neos.c:1771  pv *xo = dgetr(res, "XObject"), *r, *x, *mt, *fres;
   get res
   push 13321
   call dgetr
   set xo_data
-  // pdf_neos.c:1839  mtx sctm = ctm, stm = tm, stlm = tlm;
+  // pdf_neos.c:1774  mtx sctm = ctm, stm = tm, stlm = tlm;
   get why
   push 0
   store 172
-  // pdf_neos.c:1839  mtx sctm = ctm, stm = tm, stlm = tlm;
+  // pdf_neos.c:1774  mtx sctm = ctm, stm = tm, stlm = tlm;
   push 0
   load 19584
   set sgsp
-  // pdf_neos.c:1839  mtx sctm = ctm, stm = tm, stlm = tlm;
+  // pdf_neos.c:1774  mtx sctm = ctm, stm = tm, stlm = tlm;
   push 0
   load 19588
   set sfs
-  // pdf_neos.c:1839  mtx sctm = ctm, stm = tm, stlm = tlm;
+  // pdf_neos.c:1774  mtx sctm = ctm, stm = tm, stlm = tlm;
   get why
   push 144
   add
@@ -21959,7 +21950,7 @@ func do_form
   push 0
   tee __a  load 19560  get __a  load 19564    // a 64-bit load: low word, high word
   set __yhi  set __ylo  tee __a  get __ylo  store 96  get __a  get __yhi  store 100    // a 64-bit store: low word, high word
-  // pdf_neos.c:1841  if (!name || name->t != T_NAME || depth >= 3) return;
+  // pdf_neos.c:1776  if (!name || name->t != T_NAME || depth >= 3) return;
   get name_r_x
   eqz
   eqz
@@ -21978,7 +21969,7 @@ func do_form
     push 0
     load 19608
     set scf
-    // pdf_neos.c:1842  r = dget(xo, (const char *)name->s);
+    // pdf_neos.c:1777  r = dget(xo, (const char *)name->s);
     get xo_data
     get name_r_x
     load 16
@@ -21986,20 +21977,20 @@ func do_form
     tee name_r_x
     eqz
     branch 0
-    // pdf_neos.c:1843  if (!r || r->t != T_REF) return;
+    // pdf_neos.c:1778  if (!r || r->t != T_REF) return;
     get name_r_x
     load8
     push 7
     ne
     branch 0
-    // pdf_neos.c:1844  x = load(r->i);
+    // pdf_neos.c:1779  x = load(r->i);
     get name_r_x
     load 4
     call load_
     tee name_r_x
     eqz
     branch 0
-    // pdf_neos.c:1845  if (!x || !x->stream || !name_is(dgetr(x, "Subtype"), "Form")) return;
+    // pdf_neos.c:1780  if (!x || !x->stream || !name_is(dgetr(x, "Subtype"), "Form")) return;
     get name_r_x
     load8 1
     eqz
@@ -22011,7 +22002,7 @@ func do_form
     call name_is
     eqz
     branch 0
-    // pdf_neos.c:1846  data = stream_data(x, &len, host_cas10_get("pdf", "max_stream", 4000000), &why);
+    // pdf_neos.c:1781  data = stream_data(x, &len, host_cas10_get("pdf", "max_stream", 4000000), &why);
     get name_r_x
     get why
     push 172
@@ -22027,13 +22018,13 @@ func do_form
     tee xo_data
     eqz
     branch 0
-    // pdf_neos.c:1848  mt = dgetr(x, "Matrix");
+    // pdf_neos.c:1783  mt = dgetr(x, "Matrix");
     get name_r_x
     push 13334
     call dgetr
     tee mt
     eqz
-    // pdf_neos.c:1849  if (mt && mt->t == T_ARR && mt->n == 6) {
+    // pdf_neos.c:1784  if (mt && mt->t == T_ARR && mt->n == 6) {
     eqz
     if
       get mt
@@ -22046,7 +22037,7 @@ func do_form
       push 6
       ne
       branch 0
-      // pdf_neos.c:1851  m.a = nf(resolve(mt->a[0])); m.b = nf(resolve(mt->a[1])); m.c = nf(resolve(mt->a[2]));
+      // pdf_neos.c:1786  m.a = nf(resolve(mt->a[0])); m.b = nf(resolve(mt->a[1])); m.c = nf(resolve(mt->a[2]));
       get why
       get mt
       load 20
@@ -22073,7 +22064,7 @@ func do_form
       call resolve
       call nf
       store
-      // pdf_neos.c:1852  m.d = nf(resolve(mt->a[3])); m.e = nf(resolve(mt->a[4])); m.f = nf(resolve(mt->a[5]));
+      // pdf_neos.c:1787  m.d = nf(resolve(mt->a[3])); m.e = nf(resolve(mt->a[4])); m.f = nf(resolve(mt->a[5]));
       get why
       get mt
       load 20
@@ -22099,7 +22090,7 @@ func do_form
       call resolve
       call nf
       set mt
-      // pdf_neos.c:1853  ctm = m_mul(m, ctm);
+      // pdf_neos.c:1788  ctm = m_mul(m, ctm);
       get why
       push 24
       add
@@ -22120,11 +22111,11 @@ func do_form
       push 0
       tee __a  load 19528  get __a  load 19532    // a 64-bit load: low word, high word
       set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
-      // pdf_neos.c:1852  m.d = nf(resolve(mt->a[3])); m.e = nf(resolve(mt->a[4])); m.f = nf(resolve(mt->a[5]));
+      // pdf_neos.c:1787  m.d = nf(resolve(mt->a[3])); m.e = nf(resolve(mt->a[4])); m.f = nf(resolve(mt->a[5]));
       get why
       get mt
       store 92
-      // pdf_neos.c:1853  ctm = m_mul(m, ctm);
+      // pdf_neos.c:1788  ctm = m_mul(m, ctm);
       get why
       push 24
       add
@@ -22170,12 +22161,12 @@ func do_form
       tee __a  load 48  get __a  load 52    // a 64-bit load: low word, high word
       set __yhi  set __ylo  tee __a  get __ylo  store 19512  get __a  get __yhi  store 19516    // a 64-bit store: low word, high word
     end
-    // pdf_neos.c:1855  fres = dgetr(x, "Resources");
+    // pdf_neos.c:1790  fres = dgetr(x, "Resources");
     get name_r_x
     push 11520
     call dgetr
     set name_r_x
-    // pdf_neos.c:1856  run(data, len, fres ? fres : res, depth + 1);
+    // pdf_neos.c:1791  run(data, len, fres ? fres : res, depth + 1);
     get xo_data
     get why
     load 172
@@ -22187,10 +22178,10 @@ func do_form
     push 1
     add
     call run
-    // pdf_neos.c:1857  free(data);
+    // pdf_neos.c:1792  free(data);
     get xo_data
     call free
-    // pdf_neos.c:1858  ctm = sctm; tm = stm; tlm = stlm; gsp = sgsp; cf = scf; fs = sfs;
+    // pdf_neos.c:1793  ctm = sctm; tm = stm; tlm = stlm; gsp = sgsp; cf = scf; fs = sfs;
     push 0
     get why
     push 144
@@ -22261,7 +22252,7 @@ func do_form
     get sfs
     store 19588
   end
-  // pdf_neos.c:1859  }
+  // pdf_neos.c:1794  }
   get why
   push 176
   add
@@ -22269,23 +22260,23 @@ func do_form
 end
 
 // C: void place(void)
-//    pdf_neos.c lines 1787-1796
+//    pdf_neos.c lines 1722-1731
 func place
   local x_dx
   local h
   local dy
-  // pdf_neos.c:1787  int x = dev_x(), y = dev_y(), h = dev_h();
+  // pdf_neos.c:1722  int x = dev_x(), y = dev_y(), h = dev_h();
   call dev_x
   set x_dx
   call dev_h
   set h
-  // pdf_neos.c:1788  if (have_last) {
+  // pdf_neos.c:1723  if (have_last) {
   push 0
   load8 19612
   eqz
   eqz
   if
-    // pdf_neos.c:1787  int x = dev_x(), y = dev_y(), h = dev_h();
+    // pdf_neos.c:1722  int x = dev_x(), y = dev_y(), h = dev_h();
     call dev_y
     push 0
     load 19876
@@ -22296,7 +22287,7 @@ func place
     push 2
     div
     le
-    // pdf_neos.c:1790  if (dy > h / 2) need_nl = dy > h / 5 * 9 ? 2 : 1;
+    // pdf_neos.c:1725  if (dy > h / 2) need_nl = dy > h / 5 * 9 ? 2 : 1;
     eqz
     if
       push 0
@@ -22311,10 +22302,10 @@ func place
       gt
       select
       store 19500
-      // pdf_neos.c:1796  }
+      // pdf_neos.c:1731  }
       return
     end
-    // pdf_neos.c:1792  int dx = x - lastx;
+    // pdf_neos.c:1727  int dx = x - lastx;
     get x_dx
     push 0
     load 19872
@@ -22326,7 +22317,7 @@ func place
     push 15
     mul
     gt
-    // pdf_neos.c:1793  if (dx > h / 100 * 15 || dx < -h) need_sp = 1;
+    // pdf_neos.c:1728  if (dx > h / 100 * 15 || dx < -h) need_sp = 1;
     eqz
     if
       get x_dx
@@ -22343,7 +22334,7 @@ func place
 end
 
 // C: int next_code(font * f, const unsigned char * s, int n, int * used)
-//    pdf_neos.c lines 1500-1513
+//    pdf_neos.c lines 1435-1448
 func next_code -> i32
   param f
   param s
@@ -22356,7 +22347,7 @@ func next_code -> i32
   local nb
   local v
   local l6
-  // pdf_neos.c:1500  if (f->ncs)
+  // pdf_neos.c:1435  if (f->ncs)
   block
     get f
     load 8
@@ -22380,7 +22371,7 @@ func next_code -> i32
       push 1
       add
       set l2
-      // pdf_neos.c:1501  for (nb = 1; nb <= 4 && nb <= n; nb++) {
+      // pdf_neos.c:1436  for (nb = 1; nb <= 4 && nb <= n; nb++) {
       get f
       push 76
       add
@@ -22406,7 +22397,7 @@ func next_code -> i32
           load8
           or
           set v
-          // pdf_neos.c:1503  for (k = 0; k < nb; k++) v = (int)(((unsigned)v << 8 | s[k]) & 0x7FFFFFFF);
+          // pdf_neos.c:1438  for (k = 0; k < nb; k++) v = (int)(((unsigned)v << 8 | s[k]) & 0x7FFFFFFF);
           get nb
           get nb_k
           push 1
@@ -22422,7 +22413,7 @@ func next_code -> i32
         get l0
         push 1
         lt
-        // pdf_neos.c:1504  for (k = 0; k < f->ncs; k++)
+        // pdf_neos.c:1439  for (k = 0; k < f->ncs; k++)
         eqz
         if
           loop
@@ -22432,7 +22423,7 @@ func next_code -> i32
             load
             get nb
             ne
-            // pdf_neos.c:1505  if (f->csn[k] == nb && v >= f->cslo[k] && v <= f->cshi[k]) { *used = nb; return v; }
+            // pdf_neos.c:1440  if (f->csn[k] == nb && v >= f->cslo[k] && v <= f->cshi[k]) { *used = nb; return v; }
             eqz
             if
               get v
@@ -22452,7 +22443,7 @@ func next_code -> i32
             push 4
             add
             set nb_k
-            // pdf_neos.c:1504  for (k = 0; k < f->ncs; k++)
+            // pdf_neos.c:1439  for (k = 0; k < f->ncs; k++)
             get l6
             push -1
             add
@@ -22464,7 +22455,7 @@ func next_code -> i32
         push 1
         add
         set nb_k
-        // pdf_neos.c:1501  for (nb = 1; nb <= 4 && nb <= n; nb++) {
+        // pdf_neos.c:1436  for (nb = 1; nb <= 4 && nb <= n; nb++) {
         get nb
         get l2
         ne
@@ -22483,11 +22474,11 @@ func next_code -> i32
     lt
     select
     set nb
-    // pdf_neos.c:1508  if (nb > n) nb = n;
+    // pdf_neos.c:1443  if (nb > n) nb = n;
     get n
     push 1
     ge
-    // pdf_neos.c:1510  for (k = 0; k < nb; k++) v = (int)(((unsigned)v << 8 | s[k]) & 0x7FFFFFFF);
+    // pdf_neos.c:1445  for (k = 0; k < nb; k++) v = (int)(((unsigned)v << 8 | s[k]) & 0x7FFFFFFF);
     eqz
     if
       get used
@@ -22496,7 +22487,7 @@ func next_code -> i32
       push 0
       return
     end
-    // pdf_neos.c:1513  }
+    // pdf_neos.c:1448  }
     get nb
     push 1
     get nb
@@ -22504,7 +22495,7 @@ func next_code -> i32
     gt
     select
     set nb_k
-    // pdf_neos.c:1510  for (k = 0; k < nb; k++) v = (int)(((unsigned)v << 8 | s[k]) & 0x7FFFFFFF);
+    // pdf_neos.c:1445  for (k = 0; k < nb; k++) v = (int)(((unsigned)v << 8 | s[k]) & 0x7FFFFFFF);
     push 0
     set v
     loop
@@ -22531,12 +22522,12 @@ func next_code -> i32
   get used
   get nb
   store
-  // pdf_neos.c:1513  }
+  // pdf_neos.c:1448  }
   get v
 end
 
 // C: int code_uni(font * f, int code, int * cps)
-//    pdf_neos.c lines 1475-1494
+//    pdf_neos.c lines 1410-1429
 func code_uni -> i32
   param f
   param code_n
@@ -22546,26 +22537,26 @@ func code_uni -> i32
   local lo_n
   local k
   local l4
-  // pdf_neos.c:1475  int lo = 0, hi = f->nm - 1, i;
+  // pdf_neos.c:1410  int lo = 0, hi = f->nm - 1, i;
   get f
   load 112
   tee hi
   push 1
   lt
-  // pdf_neos.c:1476  while (lo <= hi) {
+  // pdf_neos.c:1411  while (lo <= hi) {
   eqz
   if
     get hi
     push -1
     add
     set hi
-    // pdf_neos.c:1475  int lo = 0, hi = f->nm - 1, i;
+    // pdf_neos.c:1410  int lo = 0, hi = f->nm - 1, i;
     get f
     load 108
     set l1
     push 0
     set lo_n
-    // pdf_neos.c:1477  int k = (lo + hi) / 2;
+    // pdf_neos.c:1412  int k = (lo + hi) / 2;
     block
       loop
         get l1
@@ -22583,7 +22574,7 @@ func code_uni -> i32
         get code_n
         eq
         branch 1
-        // pdf_neos.c:1478  if (f->m[k].code == code) {
+        // pdf_neos.c:1413  if (f->m[k].code == code) {
         get k
         push 1
         add
@@ -22603,11 +22594,11 @@ func code_uni -> i32
         tee hi
         gt
         branch 2
-        // pdf_neos.c:1476  while (lo <= hi) {
+        // pdf_neos.c:1411  while (lo <= hi) {
         jump 0
       end
     end
-    // pdf_neos.c:1480  memcpy(cps, f->pool + f->m[k].at, n * sizeof(int));
+    // pdf_neos.c:1415  memcpy(cps, f->pool + f->m[k].at, n * sizeof(int));
     get cps
     get f
     load 136
@@ -22634,7 +22625,7 @@ func code_uni -> i32
     shl
     call memcpy
     drop
-    // pdf_neos.c:1494  }
+    // pdf_neos.c:1429  }
     get code_n
     return
   end
@@ -22643,7 +22634,7 @@ func code_uni -> i32
   tee k
   push 1
   lt
-  // pdf_neos.c:1485  for (i = 0; i < f->nr; i++)
+  // pdf_neos.c:1420  for (i = 0; i < f->nr; i++)
   eqz
   if
     get f
@@ -22653,7 +22644,7 @@ func code_uni -> i32
     set lo_n
     push 0
     set hi
-    // pdf_neos.c:1486  if (code >= f->r[i].code && code <= f->rhi[i]) {
+    // pdf_neos.c:1421  if (code >= f->r[i].code && code <= f->rhi[i]) {
     loop
       get l4
       get hi
@@ -22672,7 +22663,7 @@ func code_uni -> i32
         get code_n
         lt
         branch 0
-        // pdf_neos.c:1488  memcpy(cps, f->pool + f->r[i].at, n * sizeof(int));
+        // pdf_neos.c:1423  memcpy(cps, f->pool + f->r[i].at, n * sizeof(int));
         get cps
         get f
         load 136
@@ -22714,7 +22705,7 @@ func code_uni -> i32
         load
         add
         store
-        // pdf_neos.c:1494  }
+        // pdf_neos.c:1429  }
         get lo_n
         return
       end
@@ -22722,7 +22713,7 @@ func code_uni -> i32
       push 4
       add
       set lo_n
-      // pdf_neos.c:1485  for (i = 0; i < f->nr; i++)
+      // pdf_neos.c:1420  for (i = 0; i < f->nr; i++)
       get hi
       push 12
       add
@@ -22739,7 +22730,7 @@ func code_uni -> i32
   get code_n
   push 255
   gt_u
-  // pdf_neos.c:1492  if (!f->cid && code >= 0 && code < 256 && f->enc[code]) { cps[0] = f->enc[code]; return...
+  // pdf_neos.c:1427  if (!f->cid && code >= 0 && code < 256 && f->enc[code]) { cps[0] = f->enc[code]; return...
   eqz
   if
     get f
@@ -22762,12 +22753,12 @@ func code_uni -> i32
     push 1
     set hi
   end
-  // pdf_neos.c:1494  }
+  // pdf_neos.c:1429  }
   get hi
 end
 
 // C: int code_width(font * f, int code)
-//    pdf_neos.c lines 1517-1531
+//    pdf_neos.c lines 1452-1466
 func code_width -> i32
   param f
   param code
@@ -22776,33 +22767,33 @@ func code_width -> i32
   local l2
   local k
   local l4
-  // pdf_neos.c:1517  if (f->cid) {
+  // pdf_neos.c:1452  if (f->cid) {
   block
     get f
     load 4
     eqz
     eqz
     if
-      // pdf_neos.c:1518  int lo = 0, hi = f->nwr - 1;
+      // pdf_neos.c:1453  int lo = 0, hi = f->nwr - 1;
       get f
       load 1200
       tee hi
       push 1
       lt
-      // pdf_neos.c:1519  while (lo <= hi) {
+      // pdf_neos.c:1454  while (lo <= hi) {
       eqz
       if
         get hi
         push -1
         add
         set hi
-        // pdf_neos.c:1518  int lo = 0, hi = f->nwr - 1;
+        // pdf_neos.c:1453  int lo = 0, hi = f->nwr - 1;
         get f
         load 1204
         set l1
         push 0
         set l2
-        // pdf_neos.c:1520  int k = (lo + hi) / 2;
+        // pdf_neos.c:1455  int k = (lo + hi) / 2;
         loop
           block
             get l1
@@ -22819,7 +22810,7 @@ func code_width -> i32
             load
             get code
             le
-            // pdf_neos.c:1521  if (code < f->wlo[k]) hi = k - 1;
+            // pdf_neos.c:1456  if (code < f->wlo[k]) hi = k - 1;
             eqz
             if
               get k
@@ -22828,7 +22819,7 @@ func code_width -> i32
               set hi
               jump 1
             end
-            // pdf_neos.c:1522  else if (code > f->whi[k]) lo = k + 1;
+            // pdf_neos.c:1457  else if (code > f->whi[k]) lo = k + 1;
             get f
             load 1208
             get l4
@@ -22842,19 +22833,19 @@ func code_width -> i32
             add
             set l2
           end
-          // pdf_neos.c:1519  while (lo <= hi) {
+          // pdf_neos.c:1454  while (lo <= hi) {
           get l2
           get hi
           le
           branch 0
         end
       end
-      // pdf_neos.c:1525  return f->dw;
+      // pdf_neos.c:1460  return f->dw;
       get f
       load 1196
       return
     end
-    // pdf_neos.c:1527  if (f->w && code >= f->fc && code < f->fc + f->nw) return f->w[code - f->fc];
+    // pdf_neos.c:1462  if (f->w && code >= f->fc && code < f->fc + f->nw) return f->w[code - f->fc];
     get f
     load 1180
     tee hi
@@ -22884,7 +22875,7 @@ func code_width -> i32
       load
       return
     end
-    // pdf_neos.c:1528  if (f->fixedw) return f->fixedw;
+    // pdf_neos.c:1463  if (f->fixedw) return f->fixedw;
     get f
     load 1188
     tee hi
@@ -22895,7 +22886,7 @@ func code_width -> i32
       add
       push 94
       gt_u
-      // pdf_neos.c:1529  if (f->stdw && code >= 32 && code <= 126) return f->stdw[code - 32];
+      // pdf_neos.c:1464  if (f->stdw && code >= 32 && code <= 126) return f->stdw[code - 32];
       eqz
       if
         get f
@@ -22913,12 +22904,12 @@ func code_width -> i32
         load16
         return
       end
-      // pdf_neos.c:1530  return f->missing;
+      // pdf_neos.c:1465  return f->missing;
       get f
       load 1192
       set hi
     end
-    // pdf_neos.c:1531  }
+    // pdf_neos.c:1466  }
     get hi
     push 1
     if    // (always: a return the checker can follow)
@@ -22927,7 +22918,7 @@ func code_width -> i32
     // (never runs: keeps the checker's count of the stack)
     drop
   end
-  // pdf_neos.c:1523  else return f->wv[k];
+  // pdf_neos.c:1458  else return f->wv[k];
   get f
   load 1212
   get k
@@ -22983,7 +22974,7 @@ func addsat -> i32
 end
 
 // C: font * font_make(pv * fd, int num)
-//    pdf_neos.c lines 1577-1652
+//    pdf_neos.c lines 1512-1587
 func font_make -> i32
   param fd
   param num_base_tu
@@ -23009,7 +23000,7 @@ func font_make -> i32
   local __a
   local __ylo
   local __yhi
-  // pdf_neos.c:1577  {
+  // pdf_neos.c:1512  {
   global_get __stack_pointer
   push 16
   sub
@@ -23020,7 +23011,7 @@ func font_make -> i32
     push 1216
     call calloc
     tee f
-    // pdf_neos.c:1581  if (!f) { oom = 1; return 0; }
+    // pdf_neos.c:1516  if (!f) { oom = 1; return 0; }
     eqz
     if
       push 0
@@ -23031,24 +23022,24 @@ func font_make -> i32
     get f
     push 500  push 1000    // 4294967296500 (64-bit)
     set __yhi  set __ylo  tee __a  get __ylo  store 1192  get __a  get __yhi  store 1196    // a 64-bit store: low word, high word
-    // pdf_neos.c:1582  f->num = num; f->missing = 500; f->dw = 1000;
+    // pdf_neos.c:1517  f->num = num; f->missing = 500; f->dw = 1000;
     get f
     get num_base_tu
     store
     push 8451
     set num_base_tu
-    // pdf_neos.c:1583  st = dgetr(fd, "Subtype");
+    // pdf_neos.c:1518  st = dgetr(fd, "Subtype");
     get fd
     push 12345
     call dgetr
     set st_df_k
-    // pdf_neos.c:1584  bf = dgetr(fd, "BaseFont");
+    // pdf_neos.c:1519  bf = dgetr(fd, "BaseFont");
     get fd
     push 12353
     call dgetr
     tee bf_b_j
     eqz
-    // pdf_neos.c:1585  if (bf && bf->t == T_NAME) {
+    // pdf_neos.c:1520  if (bf && bf->t == T_NAME) {
     eqz
     if
       get bf_b_j
@@ -23056,7 +23047,7 @@ func font_make -> i32
       push 4
       ne
       branch 0
-      // pdf_neos.c:1586  base = (const char *)bf->s;
+      // pdf_neos.c:1521  base = (const char *)bf->s;
       get bf_b_j
       load 16
       tee num_base_tu
@@ -23064,7 +23055,7 @@ func font_make -> i32
       push 8
       lt_u
       branch 0
-      // pdf_neos.c:1587  if (strlen(base) > 7 && base[6] == '+') base += 7;
+      // pdf_neos.c:1522  if (strlen(base) > 7 && base[6] == '+') base += 7;
       get num_base_tu
       push 7
       push 0
@@ -23076,7 +23067,7 @@ func font_make -> i32
       add
       set num_base_tu
     end
-    // pdf_neos.c:1589  if (name_is(st, "Type0")) {
+    // pdf_neos.c:1524  if (name_is(st, "Type0")) {
     block
       get st_df_k
       push 12362
@@ -23084,7 +23075,7 @@ func font_make -> i32
       eqz
       eqz
       if
-        // pdf_neos.c:1590  pv *df = dgetr(fd, "DescendantFonts"), *d0, *w;
+        // pdf_neos.c:1525  pv *df = dgetr(fd, "DescendantFonts"), *d0, *w;
         get fd
         push 12368
         call dgetr
@@ -23092,13 +23083,13 @@ func font_make -> i32
         get f
         push 1
         store 4
-        // pdf_neos.c:1592  f->cid = 1;
+        // pdf_neos.c:1527  f->cid = 1;
         push 0
         set num_base_tu
         get l0
         push 0
         store 12
-        // pdf_neos.c:1593  d0 = df && df->t == T_ARR && df->n ? resolve(df->a[0]) : 0;
+        // pdf_neos.c:1528  d0 = df && df->t == T_ARR && df->n ? resolve(df->a[0]) : 0;
         get st_df_k
         eqz
         eqz
@@ -23118,7 +23109,7 @@ func font_make -> i32
           call resolve
           set num_base_tu
         end
-        // pdf_neos.c:1594  f->dw = num_of(dgetr(d0, "DW"), 1000);
+        // pdf_neos.c:1529  f->dw = num_of(dgetr(d0, "DW"), 1000);
         get f
         get num_base_tu
         push 12384
@@ -23126,20 +23117,20 @@ func font_make -> i32
         push 1000
         call num_of
         store 1196
-        // pdf_neos.c:1595  w = dgetr(d0, "W");
+        // pdf_neos.c:1530  w = dgetr(d0, "W");
         get num_base_tu
         push 11290
         call dgetr
         tee w
         eqz
         branch 1
-        // pdf_neos.c:1596  if (w && w->t == T_ARR) {
+        // pdf_neos.c:1531  if (w && w->t == T_ARR) {
         get w
         load8
         push 5
         ne
         branch 1
-        // pdf_neos.c:1598  while (i + 1 < w->n) {
+        // pdf_neos.c:1533  while (i + 1 < w->n) {
         get w
         load 12
         push 2
@@ -23149,7 +23140,7 @@ func font_make -> i32
         set i_gap_i2
         push 1
         set num_base_tu
-        // pdf_neos.c:1599  pv *a = resolve(w->a[i]), *b = resolve(w->a[i + 1]);
+        // pdf_neos.c:1534  pv *a = resolve(w->a[i]), *b = resolve(w->a[i + 1]);
         block
           loop
             get w
@@ -23170,7 +23161,7 @@ func font_make -> i32
             load
             call resolve
             set bf_b_j
-            // pdf_neos.c:1600  if (!a || a->t != T_NUM) break;
+            // pdf_neos.c:1535  if (!a || a->t != T_NUM) break;
             get a_x
             eqz
             branch 1
@@ -23182,7 +23173,7 @@ func font_make -> i32
             get bf_b_j
             eqz
             branch 1
-            // pdf_neos.c:1601  if (b && b->t == T_ARR) {
+            // pdf_neos.c:1536  if (b && b->t == T_ARR) {
             block
               get bf_b_j
               load8
@@ -23193,7 +23184,7 @@ func font_make -> i32
               if
                 push 2
                 set l7
-                // pdf_neos.c:1603  for (k = 0; k < b->n; k++) wr_add(f, a->i + k, a->i + k, num_of(resolve(b->a[k]), f->dw...
+                // pdf_neos.c:1538  for (k = 0; k < b->n; k++) wr_add(f, a->i + k, a->i + k, num_of(resolve(b->a[k]), f->dw...
                 get bf_b_j
                 load 12
                 push 1
@@ -23239,7 +23230,7 @@ func font_make -> i32
                   jump 2
                 end
               end
-              // pdf_neos.c:1601  if (b && b->t == T_ARR) {
+              // pdf_neos.c:1536  if (b && b->t == T_ARR) {
               get i_gap_i2
               push 2
               add
@@ -23248,12 +23239,12 @@ func font_make -> i32
               load 12
               ge
               branch 2
-              // pdf_neos.c:1605  } else if (i + 2 < w->n && b && b->t == T_NUM) {
+              // pdf_neos.c:1540  } else if (i + 2 < w->n && b && b->t == T_NUM) {
               get num_base_tu
               push 2
               ne
               branch 2
-              // pdf_neos.c:1606  wr_add(f, a->i, b->i, num_of(resolve(w->a[i + 2]), f->dw), &cap);
+              // pdf_neos.c:1541  wr_add(f, a->i, b->i, num_of(resolve(w->a[i + 2]), f->dw), &cap);
               get f
               get a_x
               load 4
@@ -23290,7 +23281,7 @@ func font_make -> i32
             branch 0
           end
         end
-        // pdf_neos.c:1612  for (gap = f->nwr / 2; gap > 0; gap /= 2)
+        // pdf_neos.c:1547  for (gap = f->nwr / 2; gap > 0; gap /= 2)
         get f
         load 1200
         tee gap
@@ -23306,7 +23297,7 @@ func font_make -> i32
           tee i_gap_i2
           get gap
           ge
-          // pdf_neos.c:1613  for (i2 = gap; i2 < f->nwr; i2++) {
+          // pdf_neos.c:1548  for (i2 = gap; i2 < f->nwr; i2++) {
           eqz
           if
             get i_gap_i2
@@ -23336,7 +23327,7 @@ func font_make -> i32
               add
               load
               set v
-              // pdf_neos.c:1614  int lo = f->wlo[i2], hi = f->whi[i2], v = f->wv[i2];
+              // pdf_neos.c:1549  int lo = f->wlo[i2], hi = f->whi[i2], v = f->wv[i2];
               get l12
               get num_base_tu
               add
@@ -23349,7 +23340,7 @@ func font_make -> i32
               set lo
               get i2
               set bf_b_j
-              // pdf_neos.c:1615  for (j = i2; j >= gap && f->wlo[j - gap] > lo; j -= gap) {
+              // pdf_neos.c:1550  for (j = i2; j >= gap && f->wlo[j - gap] > lo; j -= gap) {
               get i2
               get i_gap_i2
               lt_u
@@ -23370,7 +23361,7 @@ func font_make -> i32
                   get lo
                   le
                   branch 1
-                  // pdf_neos.c:1616  f->wlo[j] = f->wlo[j - gap]; f->whi[j] = f->whi[j - gap]; f->wv[j] = f->wv[j - gap];
+                  // pdf_neos.c:1551  f->wlo[j] = f->wlo[j - gap]; f->whi[j] = f->whi[j - gap]; f->wv[j] = f->wv[j - gap];
                   get i
                   get st_df_k
                   add
@@ -23392,7 +23383,7 @@ func font_make -> i32
                   add
                   load
                   store
-                  // pdf_neos.c:1615  for (j = i2; j >= gap && f->wlo[j - gap] > lo; j -= gap) {
+                  // pdf_neos.c:1550  for (j = i2; j >= gap && f->wlo[j - gap] > lo; j -= gap) {
                   get num_base_tu
                   get l7
                   sub
@@ -23418,7 +23409,7 @@ func font_make -> i32
               add
               get lo
               store
-              // pdf_neos.c:1618  f->wlo[j] = lo; f->whi[j] = hi; f->wv[j] = v;
+              // pdf_neos.c:1553  f->wlo[j] = lo; f->whi[j] = hi; f->wv[j] = v;
               get l12
               get num_base_tu
               add
@@ -23433,7 +23424,7 @@ func font_make -> i32
               push 4
               add
               set i
-              // pdf_neos.c:1613  for (i2 = gap; i2 < f->nwr; i2++) {
+              // pdf_neos.c:1548  for (i2 = gap; i2 < f->nwr; i2++) {
               get a_x
               push 4
               add
@@ -23455,7 +23446,7 @@ func font_make -> i32
           push 3
           gt_u
           set num_base_tu
-          // pdf_neos.c:1612  for (gap = f->nwr / 2; gap > 0; gap /= 2)
+          // pdf_neos.c:1547  for (gap = f->nwr / 2; gap > 0; gap /= 2)
           get i_gap_i2
           set l10
           get num_base_tu
@@ -23463,7 +23454,7 @@ func font_make -> i32
           jump 2
         end
       end
-      // pdf_neos.c:1623  pv *w = dgetr(fd, "Widths"), *desc = dgetr(fd, "FontDescriptor");
+      // pdf_neos.c:1558  pv *w = dgetr(fd, "Widths"), *desc = dgetr(fd, "FontDescriptor");
       get fd
       push 12387
       call dgetr
@@ -23472,13 +23463,13 @@ func font_make -> i32
       push 12394
       call dgetr
       set bf_b_j
-      // pdf_neos.c:1624  e = dgetr(fd, "Encoding");
+      // pdf_neos.c:1559  e = dgetr(fd, "Encoding");
       get f
       get fd
       push 12409
       call dgetr
       call enc_set
-      // pdf_neos.c:1626  f->missing = num_of(dgetr(desc, "MissingWidth"), 0);
+      // pdf_neos.c:1561  f->missing = num_of(dgetr(desc, "MissingWidth"), 0);
       get f
       get bf_b_j
       push 12418
@@ -23490,7 +23481,7 @@ func font_make -> i32
       get bf_b_j
       select
       store 1192
-      // pdf_neos.c:1628  if (w && w->t == T_ARR && w->n) {
+      // pdf_neos.c:1563  if (w && w->t == T_ARR && w->n) {
       get st_df_k
       eqz
       eqz
@@ -23504,7 +23495,7 @@ func font_make -> i32
         load 12
         eqz
         branch 0
-        // pdf_neos.c:1630  f->fc = num_of(dgetr(fd, "FirstChar"), 0);
+        // pdf_neos.c:1565  f->fc = num_of(dgetr(fd, "FirstChar"), 0);
         get f
         get fd
         push 12431
@@ -23512,7 +23503,7 @@ func font_make -> i32
         push 0
         call num_of
         store 1172
-        // pdf_neos.c:1631  f->w = malloc(w->n * sizeof(int));
+        // pdf_neos.c:1566  f->w = malloc(w->n * sizeof(int));
         get f
         get st_df_k
         load 12
@@ -23522,11 +23513,11 @@ func font_make -> i32
         call malloc
         tee w
         store 1180
-        // pdf_neos.c:1632  if (f->w) {
+        // pdf_neos.c:1567  if (f->w) {
         get w
         eqz
         branch 1
-        // pdf_neos.c:1633  f->nw = w->n;
+        // pdf_neos.c:1568  f->nw = w->n;
         get f
         get num_base_tu
         store 1176
@@ -23534,7 +23525,7 @@ func font_make -> i32
         push 1
         lt
         branch 1
-        // pdf_neos.c:1634  for (i = 0; i < w->n; i++) {
+        // pdf_neos.c:1569  for (i = 0; i < w->n; i++) {
         push 0
         set num_base_tu
         push 0
@@ -23542,7 +23533,7 @@ func font_make -> i32
         loop
           push 0
           set bf_b_j
-          // pdf_neos.c:1635  pv *x = resolve(w->a[i]);
+          // pdf_neos.c:1570  pv *x = resolve(w->a[i]);
           get st_df_k
           load 20
           get num_base_tu
@@ -23551,7 +23542,7 @@ func font_make -> i32
           call resolve
           tee a_x
           eqz
-          // pdf_neos.c:1636  f->w[i] = x && x->t == T_NUM ? x->f / 1000 : 0;
+          // pdf_neos.c:1571  f->w[i] = x && x->t == T_NUM ? x->f / 1000 : 0;
           eqz
           if
             push 0
@@ -23576,7 +23567,7 @@ func font_make -> i32
           push 4
           add
           set num_base_tu
-          // pdf_neos.c:1634  for (i = 0; i < w->n; i++) {
+          // pdf_neos.c:1569  for (i = 0; i < w->n; i++) {
           get i
           push 1
           add
@@ -23588,7 +23579,7 @@ func font_make -> i32
           jump 2
         end
       end
-      // pdf_neos.c:1639  } else if (has(base, "Courier")) f->fixedw = 600;
+      // pdf_neos.c:1574  } else if (has(base, "Courier")) f->fixedw = 600;
       get num_base_tu
       push 12441
       call has
@@ -23600,7 +23591,7 @@ func font_make -> i32
         store 1188
         jump 1
       end
-      // pdf_neos.c:1640  else if (has(base, "Helvetica") || has(base, "Arial"))
+      // pdf_neos.c:1575  else if (has(base, "Helvetica") || has(base, "Arial"))
       block
         get num_base_tu
         push 12449
@@ -23615,7 +23606,7 @@ func font_make -> i32
         end
         push 12480
         set st_df_k
-        // pdf_neos.c:1641  f->stdw = has(base, "Bold") || has(base, "Black") ? w_helvb : w_helv;
+        // pdf_neos.c:1576  f->stdw = has(base, "Bold") || has(base, "Black") ? w_helvb : w_helv;
         get num_base_tu
         push 12465
         call has
@@ -23634,13 +23625,13 @@ func font_make -> i32
         store 1184
         jump 1
       end
-      // pdf_neos.c:1642  else if (has(base, "Times"))
+      // pdf_neos.c:1577  else if (has(base, "Times"))
       get num_base_tu
       push 12862
       call has
       eqz
       branch 0
-      // pdf_neos.c:1643  f->stdw = has(base, "Bold") ? w_timesb : w_times;
+      // pdf_neos.c:1578  f->stdw = has(base, "Bold") ? w_timesb : w_times;
       get f
       push 12880
       push 13072
@@ -23650,14 +23641,14 @@ func font_make -> i32
       select
       store 1184
     end
-    // pdf_neos.c:1645  tu = dgetr(fd, "ToUnicode");
+    // pdf_neos.c:1580  tu = dgetr(fd, "ToUnicode");
     get fd
     push 13262
     call dgetr
     tee num_base_tu
     eqz
     branch 0
-    // pdf_neos.c:1646  if (tu && tu->stream) {
+    // pdf_neos.c:1581  if (tu && tu->stream) {
     get num_base_tu
     load8 1
     eqz
@@ -23665,7 +23656,7 @@ func font_make -> i32
     get l0
     push 0
     store 8
-    // pdf_neos.c:1648  unsigned char *d = stream_data(tu, &len, 4000000, &why);
+    // pdf_neos.c:1583  unsigned char *d = stream_data(tu, &len, 4000000, &why);
     get num_base_tu
     get l0
     push 8
@@ -23678,7 +23669,7 @@ func font_make -> i32
     tee num_base_tu
     eqz
     branch 0
-    // pdf_neos.c:1649  if (d) { cmap_parse(f, d, len); free(d); }
+    // pdf_neos.c:1584  if (d) { cmap_parse(f, d, len); free(d); }
     get f
     get num_base_tu
     get l0
@@ -23687,7 +23678,7 @@ func font_make -> i32
     get num_base_tu
     call free
   end
-  // pdf_neos.c:1652  }
+  // pdf_neos.c:1587  }
   get l0
   push 16
   add
@@ -23696,12 +23687,12 @@ func font_make -> i32
 end
 
 // C: int dev_h(void)
-//    pdf_neos.c lines 1777-1780
+//    pdf_neos.c lines 1712-1715
 func dev_h -> i32
   local vy_h
   local l1
   local vx
-  // pdf_neos.c:1779  int h = mulfix(iabs(fs), addsat(iabs(vx), iabs(vy)));
+  // pdf_neos.c:1714  int h = mulfix(iabs(fs), addsat(iabs(vx), iabs(vy)));
   push 0
   load 19544
   tee vy_h
@@ -23716,7 +23707,7 @@ func dev_h -> i32
   call mulfix
   call addsat
   set vx
-  // pdf_neos.c:1779  int h = mulfix(iabs(fs), addsat(iabs(vx), iabs(vy)));
+  // pdf_neos.c:1714  int h = mulfix(iabs(fs), addsat(iabs(vx), iabs(vy)));
   get vy_h
   push 0
   load 19516
@@ -23727,7 +23718,7 @@ func dev_h -> i32
   call mulfix
   call addsat
   set vy_h
-  // pdf_neos.c:1779  int h = mulfix(iabs(fs), addsat(iabs(vx), iabs(vy)));
+  // pdf_neos.c:1714  int h = mulfix(iabs(fs), addsat(iabs(vx), iabs(vy)));
   push 0
   load 19588
   call iabs
@@ -23746,7 +23737,7 @@ func dev_h -> i32
 end
 
 // C: void wr_add(font * f, int lo, int hi, int w, int * cap)
-//    pdf_neos.c lines 1535-1549
+//    pdf_neos.c lines 1470-1484
 func wr_add
   param f
   param lo
@@ -23758,7 +23749,7 @@ func wr_add
   local c
   local a
   local b
-  // pdf_neos.c:1535  if (f->nwr >= 100000) return;
+  // pdf_neos.c:1470  if (f->nwr >= 100000) return;
   block
     get f
     load 1200
@@ -23767,7 +23758,7 @@ func wr_add
     gt
     eqz
     if
-      // pdf_neos.c:1536  if (f->nwr == *cap) {
+      // pdf_neos.c:1471  if (f->nwr == *cap) {
       block
         get l0
         get cap
@@ -23775,13 +23766,13 @@ func wr_add
         eq
         eqz
         if
-          // pdf_neos.c:1547  f->wlo[f->nwr] = lo; f->whi[f->nwr] = hi; f->wv[f->nwr] = w;
+          // pdf_neos.c:1482  f->wlo[f->nwr] = lo; f->whi[f->nwr] = hi; f->wv[f->nwr] = w;
           get f
           load 1212
           set d
           jump 1
         end
-        // pdf_neos.c:1538  int *a = realloc(f->wlo, c * sizeof(int)), *b, *d;
+        // pdf_neos.c:1473  int *a = realloc(f->wlo, c * sizeof(int)), *b, *d;
         get f
         load 1204
         get l0
@@ -23797,28 +23788,28 @@ func wr_add
         call realloc
         tee a
         eqz
-        // pdf_neos.c:1539  if (a) f->wlo = a;
+        // pdf_neos.c:1474  if (a) f->wlo = a;
         eqz
         if
           get f
           get a
           store 1204
         end
-        // pdf_neos.c:1540  b = realloc(f->whi, c * sizeof(int));
+        // pdf_neos.c:1475  b = realloc(f->whi, c * sizeof(int));
         get f
         load 1208
         get l0
         call realloc
         tee b
         eqz
-        // pdf_neos.c:1541  if (b) f->whi = b;
+        // pdf_neos.c:1476  if (b) f->whi = b;
         eqz
         if
           get f
           get b
           store 1208
         end
-        // pdf_neos.c:1542  d = realloc(f->wv, c * sizeof(int));
+        // pdf_neos.c:1477  d = realloc(f->wv, c * sizeof(int));
         get f
         load 1212
         get l0
@@ -23826,22 +23817,22 @@ func wr_add
         tee d
         eqz
         branch 2
-        // pdf_neos.c:1543  if (d) f->wv = d;
+        // pdf_neos.c:1478  if (d) f->wv = d;
         get f
         get d
         store 1212
-        // pdf_neos.c:1544  if (!a || !b || !d) { oom = 1; return; }
+        // pdf_neos.c:1479  if (!a || !b || !d) { oom = 1; return; }
         get a
         eqz
         branch 2
         get b
         eqz
         branch 2
-        // pdf_neos.c:1545  *cap = c;
+        // pdf_neos.c:1480  *cap = c;
         get cap
         get c
         store
-        // pdf_neos.c:1547  f->wlo[f->nwr] = lo; f->whi[f->nwr] = hi; f->wv[f->nwr] = w;
+        // pdf_neos.c:1482  f->wlo[f->nwr] = lo; f->whi[f->nwr] = hi; f->wv[f->nwr] = w;
         get f
         load 1200
         set l0
@@ -23871,7 +23862,7 @@ func wr_add
       add
       get w
       store
-      // pdf_neos.c:1548  f->nwr++;
+      // pdf_neos.c:1483  f->nwr++;
       get f
       get f
       load 1200
@@ -23879,21 +23870,21 @@ func wr_add
       add
       store 1200
     end
-    // pdf_neos.c:1549  }
+    // pdf_neos.c:1484  }
     return
   end
-  // pdf_neos.c:1544  if (!a || !b || !d) { oom = 1; return; }
+  // pdf_neos.c:1479  if (!a || !b || !d) { oom = 1; return; }
   push 0
   push 1
   store8 13632
 end
 
 // C: int has(const char * s, const char * w)
-//    pdf_neos.c lines 1574
+//    pdf_neos.c lines 1509
 func has -> i32
   param s
   param w
-  // pdf_neos.c:1574  static int has(const char *s, const char *w) { return s && strstr(s, w) != 0; }
+  // pdf_neos.c:1509  static int has(const char *s, const char *w) { return s && strstr(s, w) != 0; }
   get s
   eqz
   if
@@ -23908,7 +23899,7 @@ func has -> i32
 end
 
 // C: void cmap_parse(font * f, const unsigned char * d, int n)
-//    pdf_neos.c lines 1418-1470
+//    pdf_neos.c lines 1353-1405
 func cmap_parse
   param f
   param d_k_v
@@ -23928,13 +23919,13 @@ func cmap_parse
   local __ylo
   local __yhi
   local __case
-  // pdf_neos.c:1418  {
+  // pdf_neos.c:1353  {
   global_get __stack_pointer
   push 96
   sub
   tee l0
   global_set __stack_pointer
-  // pdf_neos.c:1422  amark m = amark_get();
+  // pdf_neos.c:1357  amark m = amark_get();
   get l0
   push 24
   add
@@ -23942,7 +23933,7 @@ func cmap_parse
   get l0
   push 0  push 0    // 0 (64-bit)
   set __yhi  set __ylo  tee __a  get __ylo  store 88  get __a  get __yhi  store 92    // a 64-bit store: low word, high word
-  // pdf_neos.c:1423  L.p = L.s = d; L.e = d + n; L.need = 0; L.refs = 0;
+  // pdf_neos.c:1358  L.p = L.s = d; L.e = d + n; L.need = 0; L.refs = 0;
   get l0
   get d_k_v
   get n_nq
@@ -23954,7 +23945,7 @@ func cmap_parse
   get l0
   get d_k_v
   store 84
-  // pdf_neos.c:1425  pv *v = parse_value(&L, 0);
+  // pdf_neos.c:1360  pv *v = parse_value(&L, 0);
   get l0
   push 76
   add
@@ -23962,7 +23953,7 @@ func cmap_parse
   call parse_value
   tee d_k_v
   eqz
-  // pdf_neos.c:1426  if (!v || oom) break;
+  // pdf_neos.c:1361  if (!v || oom) break;
   eqz
   if
     push 0
@@ -23974,7 +23965,7 @@ func cmap_parse
     set n_nq
     push 0
     set l1
-    // pdf_neos.c:1427  if (v->t == T_KW) {
+    // pdf_neos.c:1362  if (v->t == T_KW) {
     loop
       block
         block
@@ -23985,13 +23976,13 @@ func cmap_parse
           ne
           eqz
           if
-            // pdf_neos.c:1428  const char *w = (const char *)v->s;
+            // pdf_neos.c:1363  const char *w = (const char *)v->s;
             get d_k_v
             load 16
             tee d_k_v
             push 13272
             call strcmp
-            // pdf_neos.c:1429  if (!strcmp(w, "begincodespacerange")) mode = 1;
+            // pdf_neos.c:1364  if (!strcmp(w, "begincodespacerange")) mode = 1;
             eqz
             if
               push 1
@@ -24001,7 +23992,7 @@ func cmap_parse
             get d_k_v
             push 13292
             call strcmp
-            // pdf_neos.c:1430  else if (!strcmp(w, "beginbfchar")) mode = 2;
+            // pdf_neos.c:1365  else if (!strcmp(w, "beginbfchar")) mode = 2;
             eqz
             if
               push 2
@@ -24011,7 +24002,7 @@ func cmap_parse
             get d_k_v
             push 13304
             call strcmp
-            // pdf_neos.c:1431  else if (!strcmp(w, "beginbfrange")) mode = 3;
+            // pdf_neos.c:1366  else if (!strcmp(w, "beginbfrange")) mode = 3;
             eqz
             if
               push 3
@@ -24026,10 +24017,10 @@ func cmap_parse
             call strncmp
             select
             set l1
-            // pdf_neos.c:1432  else if (!strncmp(w, "end", 3)) mode = 0;
+            // pdf_neos.c:1367  else if (!strncmp(w, "end", 3)) mode = 0;
             jump 1
           end
-          // pdf_neos.c:1437  if (!mode || v->t == T_CLOSE_A || v->t == T_CLOSE_D) { if (!nq) arelease(m); continue; }
+          // pdf_neos.c:1372  if (!mode || v->t == T_CLOSE_A || v->t == T_CLOSE_D) { if (!nq) arelease(m); continue; }
           block
             get l1
             eqz
@@ -24049,7 +24040,7 @@ func cmap_parse
             branch 1
             jump 2
           end
-          // pdf_neos.c:1438  q[nq++] = v;
+          // pdf_neos.c:1373  q[nq++] = v;
           get l0
           push 64
           add
@@ -24071,7 +24062,7 @@ func cmap_parse
           select
           lt
           branch 1
-          // pdf_neos.c:1439  if (nq < (mode == 3 ? 3 : 2)) continue;
+          // pdf_neos.c:1374  if (nq < (mode == 3 ? 3 : 2)) continue;
           get l0
           load 64
           tee n_nq
@@ -24099,14 +24090,14 @@ func cmap_parse
                 end
                 jump 2
               end
-              // pdf_neos.c:1441  if (mode == 1) {
+              // pdf_neos.c:1376  if (mode == 1) {
               get d_k_v
               push 255
               and
               push 3
               ne
               branch 2
-              // pdf_neos.c:1442  if (q[0]->t == T_STR && q[1]->t == T_STR && q[0]->n >= 1 && q[0]->n <= 4 && f->ncs < 8) {
+              // pdf_neos.c:1377  if (q[0]->t == T_STR && q[1]->t == T_STR && q[0]->n >= 1 && q[0]->n <= 4 && f->ncs < 8) {
               get l0
               load 68
               tee d_k_v
@@ -24137,7 +24128,7 @@ func cmap_parse
               add
               get j
               store
-              // pdf_neos.c:1443  f->csn[f->ncs] = q[0]->n; f->cslo[f->ncs] = be_code(q[0]); f->cshi[f->ncs] = be_code(q[...
+              // pdf_neos.c:1378  f->csn[f->ncs] = q[0]->n; f->cslo[f->ncs] = be_code(q[0]); f->cshi[f->ncs] = be_code(q[...
               get f
               get f
               load 8
@@ -24160,7 +24151,7 @@ func cmap_parse
               get d_k_v
               call be_code
               store
-              // pdf_neos.c:1444  f->ncs++;
+              // pdf_neos.c:1379  f->ncs++;
               get f
               get f
               load 8
@@ -24175,7 +24166,7 @@ func cmap_parse
             push 3
             ne
             branch 1
-            // pdf_neos.c:1447  if (q[0]->t == T_STR && q[0]->n >= 1 && q[0]->n <= 4) {
+            // pdf_neos.c:1382  if (q[0]->t == T_STR && q[0]->n >= 1 && q[0]->n <= 4) {
             get n_nq
             load 12
             push -1
@@ -24183,7 +24174,7 @@ func cmap_parse
             push 3
             gt_u
             branch 1
-            // pdf_neos.c:1448  if (q[1]->t == T_STR) map_one(f, be_code(q[0]), cps, utf16(q[1]->s, q[1]->n, cps));
+            // pdf_neos.c:1383  if (q[1]->t == T_STR) map_one(f, be_code(q[0]), cps, utf16(q[1]->s, q[1]->n, cps));
             block
               block
                 get l0
@@ -24225,7 +24216,7 @@ func cmap_parse
               call map_one
               jump 2
             end
-            // pdf_neos.c:1449  else if (q[1]->t == T_NAME && (cps[0] = name_uni((const char *)q[1]->s))) map_one(f, be...
+            // pdf_neos.c:1384  else if (q[1]->t == T_NAME && (cps[0] = name_uni((const char *)q[1]->s))) map_one(f, be...
             get l0
             get d_k_v
             load 16
@@ -24251,7 +24242,7 @@ func cmap_parse
           push 3
           ne
           branch 0
-          // pdf_neos.c:1451  } else if (q[0]->t == T_STR && q[1]->t == T_STR && q[0]->n >= 1 && q[0]->n <= 4) {
+          // pdf_neos.c:1386  } else if (q[0]->t == T_STR && q[1]->t == T_STR && q[0]->n >= 1 && q[0]->n <= 4) {
           get l0
           load 68
           tee d_k_v
@@ -24266,14 +24257,14 @@ func cmap_parse
           push 3
           gt_u
           branch 0
-          // pdf_neos.c:1452  int lo = be_code(q[0]), hi = be_code(q[1]);
+          // pdf_neos.c:1387  int lo = be_code(q[0]), hi = be_code(q[1]);
           get n_nq
           call be_code
           set lo_i
           get d_k_v
           call be_code
           set hi
-          // pdf_neos.c:1453  if (q[2]->t == T_STR) map_range(f, lo, hi, cps, utf16(q[2]->s, q[2]->n, cps));
+          // pdf_neos.c:1388  if (q[2]->t == T_STR) map_range(f, lo, hi, cps, utf16(q[2]->s, q[2]->n, cps));
           block
             block
               get l0
@@ -24304,7 +24295,7 @@ func cmap_parse
               end
               jump 2
             end
-            // pdf_neos.c:1455  for (k = 0; k < q[2]->n && lo + k <= hi; k++)
+            // pdf_neos.c:1390  for (k = 0; k < q[2]->n && lo + k <= hi; k++)
             get j
             load 12
             tee l6
@@ -24323,7 +24314,7 @@ func cmap_parse
               get hi
               gt
               branch 2
-              // pdf_neos.c:1456  if (q[2]->a[k]->t == T_STR) map_one(f, lo + k, cps, utf16(q[2]->a[k]->s, q[2]->a[k]->n,...
+              // pdf_neos.c:1391  if (q[2]->a[k]->t == T_STR) map_one(f, lo + k, cps, utf16(q[2]->a[k]->s, q[2]->a[k]->n,...
               get j
               load 20
               get n_nq
@@ -24349,7 +24340,7 @@ func cmap_parse
                 add
                 call utf16
                 call map_one
-                // pdf_neos.c:1455  for (k = 0; k < q[2]->n && lo + k <= hi; k++)
+                // pdf_neos.c:1390  for (k = 0; k < q[2]->n && lo + k <= hi; k++)
                 get j
                 load 12
                 set l6
@@ -24368,7 +24359,7 @@ func cmap_parse
               jump 2
             end
           end
-          // pdf_neos.c:1453  if (q[2]->t == T_STR) map_range(f, lo, hi, cps, utf16(q[2]->s, q[2]->n, cps));
+          // pdf_neos.c:1388  if (q[2]->t == T_STR) map_range(f, lo, hi, cps, utf16(q[2]->s, q[2]->n, cps));
           get f
           get lo_i
           get hi
@@ -24396,7 +24387,7 @@ func cmap_parse
         push 0
         set n_nq
       end
-      // pdf_neos.c:1425  pv *v = parse_value(&L, 0);
+      // pdf_neos.c:1360  pv *v = parse_value(&L, 0);
       get l0
       push 76
       add
@@ -24405,7 +24396,7 @@ func cmap_parse
       tee d_k_v
       eqz
       branch 1
-      // pdf_neos.c:1426  if (!v || oom) break;
+      // pdf_neos.c:1361  if (!v || oom) break;
       push 0
       load8 13632
       push 1
@@ -24414,7 +24405,7 @@ func cmap_parse
       branch 0
     end
   end
-  // pdf_neos.c:1460  arelease(m);
+  // pdf_neos.c:1395  arelease(m);
   get l0
   get l0
   tee __a  load 24  get __a  load 28    // a 64-bit load: low word, high word
@@ -24423,7 +24414,7 @@ func cmap_parse
   push 8
   add
   call arelease
-  // pdf_neos.c:1463  for (gap = f->nm / 2; gap > 0; gap /= 2)
+  // pdf_neos.c:1398  for (gap = f->nm / 2; gap > 0; gap /= 2)
   get f
   load 112
   tee d_k_v
@@ -24440,7 +24431,7 @@ func cmap_parse
       tee gap_i
       get d_k_v
       ge
-      // pdf_neos.c:1464  for (i = gap; i < f->nm; i++) {
+      // pdf_neos.c:1399  for (i = gap; i < f->nm; i++) {
       eqz
       if
         get gap_i
@@ -24451,7 +24442,7 @@ func cmap_parse
         set hi
         get gap_i
         set lo_i
-        // pdf_neos.c:1465  mapent t = f->m[i];
+        // pdf_neos.c:1400  mapent t = f->m[i];
         loop
           get f
           load 108
@@ -24468,7 +24459,7 @@ func cmap_parse
           set l7
           get lo_i
           set j
-          // pdf_neos.c:1466  for (j = i; j >= gap && f->m[j - gap].code > t.code; j -= gap) f->m[j] = f->m[j - gap];
+          // pdf_neos.c:1401  for (j = i; j >= gap && f->m[j - gap].code > t.code; j -= gap) f->m[j] = f->m[j - gap];
           get lo_i
           get gap_i
           lt_u
@@ -24518,7 +24509,7 @@ func cmap_parse
               ge
               branch 0
             end
-            // pdf_neos.c:1467  f->m[j] = t;
+            // pdf_neos.c:1402  f->m[j] = t;
             get f
             load 108
             set l1
@@ -24538,7 +24529,7 @@ func cmap_parse
           push 12
           add
           set hi
-          // pdf_neos.c:1464  for (i = gap; i < f->nm; i++) {
+          // pdf_neos.c:1399  for (i = gap; i < f->nm; i++) {
           get lo_i
           push 1
           add
@@ -24554,14 +24545,14 @@ func cmap_parse
       push 3
       gt_u
       set n_nq
-      // pdf_neos.c:1463  for (gap = f->nm / 2; gap > 0; gap /= 2)
+      // pdf_neos.c:1398  for (gap = f->nm / 2; gap > 0; gap /= 2)
       get gap_i
       set l8
       get n_nq
       branch 0
     end
   end
-  // pdf_neos.c:1470  }
+  // pdf_neos.c:1405  }
   get l0
   push 96
   add
@@ -24569,24 +24560,24 @@ func cmap_parse
 end
 
 // C: int be_code(pv * s)
-//    pdf_neos.c lines 1376-1379
+//    pdf_neos.c lines 1311-1314
 func be_code -> i32
   param s
   local v
   local l1
-  // pdf_neos.c:1376  {
+  // pdf_neos.c:1311  {
   get s
   load 12
   tee v
   push 1
   ge
-  // pdf_neos.c:1378  for (i = 0; i < s->n && i < 4; i++) v = (int)(((unsigned)v << 8 | s->s[i]) & 0x7FFFFFFF);
+  // pdf_neos.c:1313  for (i = 0; i < s->n && i < 4; i++) v = (int)(((unsigned)v << 8 | s->s[i]) & 0x7FFFFFFF);
   eqz
   if
     push 0
     return
   end
-  // pdf_neos.c:1379  return v;
+  // pdf_neos.c:1314  return v;
   get v
   push -1
   add
@@ -24599,7 +24590,7 @@ func be_code -> i32
   push 1
   add
   set l1
-  // pdf_neos.c:1378  for (i = 0; i < s->n && i < 4; i++) v = (int)(((unsigned)v << 8 | s->s[i]) & 0x7FFFFFFF);
+  // pdf_neos.c:1313  for (i = 0; i < s->n && i < 4; i++) v = (int)(((unsigned)v << 8 | s->s[i]) & 0x7FFFFFFF);
   get s
   load 16
   set s
@@ -24625,12 +24616,12 @@ func be_code -> i32
     tee l1
     branch 0
   end
-  // pdf_neos.c:1379  return v;
+  // pdf_neos.c:1314  return v;
   get v
 end
 
 // C: void map_one(font * f, int code, const int * cps, int n)
-//    pdf_neos.c lines 1383-1396
+//    pdf_neos.c lines 1318-1331
 func map_one
   param f
   param code
@@ -24638,11 +24629,11 @@ func map_one
   param n
   local c
   local u
-  // pdf_neos.c:1383  {
+  // pdf_neos.c:1318  {
   get n
   push 1
   lt
-  // pdf_neos.c:1385  if (n <= 0 || f->nm >= 200000) return;
+  // pdf_neos.c:1320  if (n <= 0 || f->nm >= 200000) return;
   eqz
   if
     get f
@@ -24651,14 +24642,14 @@ func map_one
     push 199999
     gt
     branch 0
-    // pdf_neos.c:1386  if (f->nm == f->cm) {
+    // pdf_neos.c:1321  if (f->nm == f->cm) {
     get c
     get f
     load 116
     ne
     eqz
     if
-      // pdf_neos.c:1388  mapent *u = realloc(f->m, c * sizeof(mapent));
+      // pdf_neos.c:1323  mapent *u = realloc(f->m, c * sizeof(mapent));
       get f
       load 108
       get c
@@ -24672,16 +24663,16 @@ func map_one
       mul
       call realloc
       tee u
-      // pdf_neos.c:1389  if (!u) { oom = 1; return; }
+      // pdf_neos.c:1324  if (!u) { oom = 1; return; }
       eqz
       if
         push 0
         push 1
         store8 13632
-        // pdf_neos.c:1396  }
+        // pdf_neos.c:1331  }
         return
       end
-      // pdf_neos.c:1390  f->m = u; f->cm = c;
+      // pdf_neos.c:1325  f->m = u; f->cm = c;
       get f
       get c
       store 116
@@ -24689,7 +24680,7 @@ func map_one
       get u
       store 108
     end
-    // pdf_neos.c:1392  at = pool_add(f, cps, n);
+    // pdf_neos.c:1327  at = pool_add(f, cps, n);
     get f
     get cps_at
     get n
@@ -24698,7 +24689,7 @@ func map_one
     push 0
     lt
     branch 0
-    // pdf_neos.c:1394  f->m[f->nm].code = code; f->m[f->nm].at = at; f->m[f->nm].n = n;
+    // pdf_neos.c:1329  f->m[f->nm].code = code; f->m[f->nm].at = at; f->m[f->nm].n = n;
     get f
     get f
     load 112
@@ -24706,7 +24697,7 @@ func map_one
     push 1
     add
     store 112
-    // pdf_neos.c:1394  f->m[f->nm].code = code; f->m[f->nm].at = at; f->m[f->nm].n = n;
+    // pdf_neos.c:1329  f->m[f->nm].code = code; f->m[f->nm].at = at; f->m[f->nm].n = n;
     get f
     load 108
     get c
@@ -24726,7 +24717,7 @@ func map_one
 end
 
 // C: void map_range(font * f, int lo, int hi, const int * cps, int n)
-//    pdf_neos.c lines 1399-1415
+//    pdf_neos.c lines 1334-1350
 func map_range
   param f
   param lo
@@ -24736,11 +24727,11 @@ func map_range
   local at_u
   local c
   local h
-  // pdf_neos.c:1399  {
+  // pdf_neos.c:1334  {
   get hi
   get lo
   lt
-  // pdf_neos.c:1401  if (n <= 0 || hi < lo || f->nr >= 20000) return;
+  // pdf_neos.c:1336  if (n <= 0 || hi < lo || f->nr >= 20000) return;
   eqz
   if
     get n
@@ -24753,14 +24744,14 @@ func map_range
     push 19999
     gt
     branch 0
-    // pdf_neos.c:1402  if (f->nr == f->cr) {
+    // pdf_neos.c:1337  if (f->nr == f->cr) {
     get at_u
     get f
     load 128
     ne
     eqz
     if
-      // pdf_neos.c:1404  mapent *u = realloc(f->r, c * sizeof(mapent));
+      // pdf_neos.c:1339  mapent *u = realloc(f->r, c * sizeof(mapent));
       get f
       load 120
       get at_u
@@ -24774,7 +24765,7 @@ func map_range
       mul
       call realloc
       set at_u
-      // pdf_neos.c:1405  int *h = realloc(f->rhi, c * sizeof(int));
+      // pdf_neos.c:1340  int *h = realloc(f->rhi, c * sizeof(int));
       get f
       load 132
       get c
@@ -24782,13 +24773,13 @@ func map_range
       shl
       call realloc
       set h
-      // pdf_neos.c:1406  if (u) f->r = u;
+      // pdf_neos.c:1341  if (u) f->r = u;
       block
         block
           get at_u
           eqz
           if
-            // pdf_neos.c:1407  if (h) f->rhi = h;
+            // pdf_neos.c:1342  if (h) f->rhi = h;
             get h
             eqz
             branch 1
@@ -24797,31 +24788,31 @@ func map_range
             store 132
             jump 1
           end
-          // pdf_neos.c:1406  if (u) f->r = u;
+          // pdf_neos.c:1341  if (u) f->r = u;
           get f
           get at_u
           store 120
-          // pdf_neos.c:1407  if (h) f->rhi = h;
+          // pdf_neos.c:1342  if (h) f->rhi = h;
           get h
           branch 1
         end
-        // pdf_neos.c:1408  if (!u || !h) { oom = 1; return; }
+        // pdf_neos.c:1343  if (!u || !h) { oom = 1; return; }
         push 0
         push 1
         store8 13632
-        // pdf_neos.c:1415  }
+        // pdf_neos.c:1350  }
         return
       end
-      // pdf_neos.c:1409  f->cr = c;
+      // pdf_neos.c:1344  f->cr = c;
       get f
       get c
       store 128
-      // pdf_neos.c:1407  if (h) f->rhi = h;
+      // pdf_neos.c:1342  if (h) f->rhi = h;
       get f
       get h
       store 132
     end
-    // pdf_neos.c:1411  at = pool_add(f, cps, n);
+    // pdf_neos.c:1346  at = pool_add(f, cps, n);
     get f
     get cps
     get n
@@ -24830,7 +24821,7 @@ func map_range
     push 0
     lt
     branch 0
-    // pdf_neos.c:1413  f->r[f->nr].code = lo; f->r[f->nr].at = at; f->r[f->nr].n = n; f->rhi[f->nr] = hi;
+    // pdf_neos.c:1348  f->r[f->nr].code = lo; f->r[f->nr].at = at; f->r[f->nr].n = n; f->rhi[f->nr] = hi;
     get f
     load 120
     get f
@@ -24856,7 +24847,7 @@ func map_range
     add
     get hi
     store
-    // pdf_neos.c:1414  f->nr++;
+    // pdf_neos.c:1349  f->nr++;
     get f
     get f
     load 124
@@ -24867,7 +24858,7 @@ func map_range
 end
 
 // C: int pool_add(font * f, const int * cps, int n)
-//    pdf_neos.c lines 1344-1356
+//    pdf_neos.c lines 1279-1291
 func pool_add -> i32
   param f
   param cps
@@ -24876,7 +24867,7 @@ func pool_add -> i32
   local l1
   local c
   local c_u
-  // pdf_neos.c:1344  int at = f->np;
+  // pdf_neos.c:1279  int at = f->np;
   block
     get f
     load 140
@@ -24888,10 +24879,10 @@ func pool_add -> i32
     load 144
     tee c
     gt
-    // pdf_neos.c:1345  if (f->np + n > f->cp) {
+    // pdf_neos.c:1280  if (f->np + n > f->cp) {
     eqz
     if
-      // pdf_neos.c:1353  memcpy(f->pool + f->np, cps, n * sizeof(int));
+      // pdf_neos.c:1288  memcpy(f->pool + f->np, cps, n * sizeof(int));
       get f
       load 136
       set c_u
@@ -24906,20 +24897,20 @@ func pool_add -> i32
     get c
     select
     set c_u
-    // pdf_neos.c:1346  int c = f->cp ? f->cp * 2 : 256;
+    // pdf_neos.c:1281  int c = f->cp ? f->cp * 2 : 256;
     loop
       get c_u
       tee c
       push 1
       shl
       set c_u
-      // pdf_neos.c:1348  while (c < f->np + n) c *= 2;
+      // pdf_neos.c:1283  while (c < f->np + n) c *= 2;
       get c
       get l1
       lt
       branch 0
     end
-    // pdf_neos.c:1349  u = realloc(f->pool, c * sizeof(int));
+    // pdf_neos.c:1284  u = realloc(f->pool, c * sizeof(int));
     get f
     load 136
     get c
@@ -24927,7 +24918,7 @@ func pool_add -> i32
     shl
     call realloc
     tee c_u
-    // pdf_neos.c:1350  if (!u) { oom = 1; return -1; }
+    // pdf_neos.c:1285  if (!u) { oom = 1; return -1; }
     eqz
     if
       push 0
@@ -24936,14 +24927,14 @@ func pool_add -> i32
       push -1
       return
     end
-    // pdf_neos.c:1351  f->pool = u; f->cp = c;
+    // pdf_neos.c:1286  f->pool = u; f->cp = c;
     get f
     get c
     store 144
     get f
     get c_u
     store 136
-    // pdf_neos.c:1353  memcpy(f->pool + f->np, cps, n * sizeof(int));
+    // pdf_neos.c:1288  memcpy(f->pool + f->np, cps, n * sizeof(int));
     get f
     load 140
     set c
@@ -24959,14 +24950,14 @@ func pool_add -> i32
   shl
   call memcpy
   drop
-  // pdf_neos.c:1354  f->np += n;
+  // pdf_neos.c:1289  f->np += n;
   get f
   get f
   load 140
   get n
   add
   store 140
-  // pdf_neos.c:1356  }
+  // pdf_neos.c:1291  }
   get at
 end
 
@@ -25996,13 +25987,14 @@ func __errno_location -> i32
 end
 
 // C: void * sbrk(intptr_t n)
-//    sbrk.c lines 22-47
+//    sbrk.c lines 27-57
 func sbrk -> i32
   param n
   local old_at
   local l1
   local l2
-  // sbrk.c:22  if (!cur) {
+  local top
+  // sbrk.c:27  if (!cur) {
   push 0
   load 23008
   tee old_at
@@ -26011,7 +26003,7 @@ func sbrk -> i32
     push 0
     push 65536
     store 23012
-    // sbrk.c:23  cur = __heap_base;
+    // sbrk.c:28  cur = __heap_base;
     push 23024
     set old_at
     push 0
@@ -26021,22 +26013,52 @@ func sbrk -> i32
   get n
   push -1
   gt
-  // sbrk.c:26  if (n < 0) {
+  // sbrk.c:31  if (n < 0) {
   eqz
   if
-    // sbrk.c:27  errno = ENOMEM;
+    // sbrk.c:32  errno = ENOMEM;
     call __errno_location
     push 12
     store
     push -1
     return
   end
-  // sbrk.c:30  if ((uintptr_t)n > (uintptr_t)(end - cur)) {
-  block
+  // sbrk.c:35  if ((uintptr_t)n > (uintptr_t)(end - cur) && end > __heap_end) {
+  push 0
+  load 23012
+  tee l1
+  get old_at
+  sub
+  set l2
+  get l1
+  push 65536
+  le_u
+  eqz
+  if
+    get l2
+    get n
+    ge_u
+    branch 0
+    // sbrk.c:37  unsigned char *top = (unsigned char *)(__builtin_wasm_memory_size(0) * 65536);
+    get l1
+    mem_size
+    push 16
+    shl
+    tee top
+    ge_u
+    branch 0
+    // sbrk.c:38  if (top > end) end = top;
     push 0
-    load 23012
+    get top
+    store 23012
+    // sbrk.c:40  if ((uintptr_t)n > (uintptr_t)(end - cur)) {
+    get top
     get old_at
     sub
+    set l2
+  end
+  block
+    get l2
     get n
     ge_u
     eqz
@@ -26044,7 +26066,7 @@ func sbrk -> i32
       get n
       push 65535
       add
-      tee l1
+      tee l2
       push 16
       shr_u
       mem_grow
@@ -26052,36 +26074,38 @@ func sbrk -> i32
       push 0
       lt
       branch 1
-      // sbrk.c:41  if (at != end) cur = at;
+      // sbrk.c:44  if (old < 0) {
       push 0
       load 23012
-      set l2
+      set l1
+      // sbrk.c:51  if (at != end) cur = at;
       push 0
       get old_at
       push 16
       shl
       tee old_at
-      get l1
+      get l2
       push -65536
       and
       add
       store 23012
-      // sbrk.c:41  if (at != end) cur = at;
+      // sbrk.c:52  end = at + pages * 65536;
       push 0
       load 23008
       get old_at
-      get l2
+      get l1
       get old_at
       eq
       select
       set old_at
     end
+    // sbrk.c:55  cur += n;
     push 0
     get old_at
     get n
     add
     store 23008
-    // sbrk.c:47  }
+    // sbrk.c:57  }
     get old_at
     push 1
     if    // (always: a return the checker can follow)
@@ -26090,7 +26114,7 @@ func sbrk -> i32
     // (never runs: keeps the checker's count of the stack)
     drop
   end
-  // sbrk.c:35  errno = ENOMEM;
+  // sbrk.c:45  errno = ENOMEM;
   call __errno_location
   push 12
   store
@@ -28699,94 +28723,8 @@ func __nb_trap_call_through_null_function_pointer
   push 1 push 0 div drop
 end
 
-// The module's init calls this for each data block: the block's text is
-// read 4 KB at a time (host_data_read_at) into the spare page and turned
-// into bytes at dst: hex: pairs of hex digits (anything else is passed
-// over); text: each character is its byte, a backslash and two hex
-// digits one byte, line ends are not bytes.
-func __nb_data
-  param blk
-  param dst
-  param n
-  param hex
-  local off
-  local got
-  local i
-  local c
-  local d
-  local v
-  local k
-  block
-    loop
-      get n push 0 le branch 1
-      push __nb_self get blk get off push 65552 push 4096 call host_data_read_at set got
-      get got push 0 le branch 1
-      get off get got add set off
-      push 0 set i
-      block
-        loop
-          get i get got ge branch 1
-          get n push 0 le branch 1
-          push 65552 get i add load8 set c
-          get i push 1 add set i
-          get c call __nb_hexval set d
-          get hex get k or
-          if
-            get d push 0 ge
-            if
-              get v push 4 shl get d or set v
-              get k push 1 add set k
-              get k get hex push 2 mul get hex eqz push 3 mul add eq
-              if
-                get dst get v store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-                push 0 set k
-                push 0 set v
-              end
-            end
-          else
-            get c push 92 eq
-            if
-              push 1 set k
-              push 0 set v
-            else
-              get c push 10 ne
-              if
-                get dst get c store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-              end
-            end
-          end
-          jump 0
-        end
-      end
-      get got push 4096 lt branch 1
-      jump 0
-    end
-  end
-end
-
-// a hex digit's value, -1 for anything else
-func __nb_hexval -> i32
-  param c
-  get c push 48 ge get c push 57 le and
-  if
-    get c push 48 sub
-    return
-  end
-  get c push 97 ge get c push 102 le and
-  if
-    get c push 87 sub
-    return
-  end
-  get c push 65 ge get c push 70 le and
-  if
-    get c push 55 sub
-    return
-  end
-  push -1
+func __nb_trap_the_loader_did_not_place_the_data
+  push 1 push 0 div drop
 end
 
 // tinfl: 685 bytes at 8192, 26 C symbols together, hex (the shell keeps 12 blocks a module):
@@ -29396,7 +29334,7 @@ end
 //| 00000000 00000000
 // end w_time
 
-// The C this module was translated from, 8 files (block source), each starting
+// The C this module was translated from, 9 files (block source), each starting
 // with a line `==== FILE (the program's C) ====` (c2nb.sh --check takes them
 // out again by those lines):
 // data source
@@ -30532,72 +30470,7 @@ end
 //|         }
 //| }
 //|
-//| /* ── letters folded to ASCII (the 8x16 font's) ── */
-//| static const char lat1[] = "AAAAAA?CEEEEIIIIDNOOOOOxOUUUUY??aaaaaa?ceeeeiiiidnooooo/ouuuuy?y";   /* U+00C0 .. U+00FF */
-//| static const char latA[] = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIi";                /* U+0100 .. U+0131 */
-//| static const char latB[] = "JjKkkLlLlLlLlLlNnNnNnnNnOoOoOo";                                     /* U+0134 .. U+0151 */
-//| static const char latC[] = "RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";                       /* U+0154 .. U+017F */
-//|
-//| /* code point cp as ASCII: "" if it has none; b holds one letter */
-//| static const char *fold(int cp, char *b)
-//| {
-//|     b[1] = 0;
-//|     if (cp >= 32 && cp < 127) { b[0] = (char)(cp == '[' ? '(' : cp == ']' ? ')' : cp); return b; }
-//|     if (cp == 9 || cp == 10 || cp == 13) return " ";
-//|     if (cp >= 0xC0 && cp <= 0xFF) {
-//|         if (cp == 0xC6) return "AE";
-//|         if (cp == 0xDE) return "Th";
-//|         if (cp == 0xDF) return "ss";
-//|         if (cp == 0xE6) return "ae";
-//|         if (cp == 0xFE) return "th";
-//|         b[0] = lat1[cp - 0xC0]; return b;
-//|     }
-//|     if (cp >= 0x100 && cp <= 0x131) { b[0] = latA[cp - 0x100]; return b; }
-//|     if (cp >= 0x134 && cp <= 0x151) { b[0] = latB[cp - 0x134]; return b; }
-//|     if (cp >= 0x154 && cp <= 0x17F) { b[0] = latC[cp - 0x154]; return b; }
-//|     if (cp >= 0x2000 && cp <= 0x200A) return " ";
-//|     if (cp >= 0x2010 && cp <= 0x2015) return "-";
-//|     if (cp >= 0x2018 && cp <= 0x201B) return "'";
-//|     if (cp >= 0x201C && cp <= 0x201F) return "\"";
-//|     switch (cp) {
-//|     case 0x132: return "IJ";
-//|     case 0x133: return "ij";
-//|     case 0x152: return "OE";
-//|     case 0x153: return "oe";
-//|     case 0x192: return "f";
-//|     case 0xA0: case 0x2028: case 0x2029: case 0x202F: case 0x205F: case 0x3000: return " ";
-//|     case 0xA1: return "!";
-//|     case 0xA9: return "(C)";
-//|     case 0xAB: return "<<";
-//|     case 0xAE: return "(R)";
-//|     case 0xB4: case 0x2032: return "'";
-//|     case 0x2033: return "\"";
-//|     case 0xB7: case 0x2022: case 0x2023: case 0x2043: case 0x2219: case 0x25CF: case 0x25E6:
-//|     case 0x25AA: case 0x25A0: case 0x25CB: case 0x2212: return "-";
-//|     case 0xBB: return ">>";
-//|     case 0xBF: return "?";
-//|     case 0x2C6: return "^";
-//|     case 0x2DC: return "~";
-//|     case 0x2026: return "...";
-//|     case 0x2039: return "<";
-//|     case 0x203A: return ">";
-//|     case 0x2044: return "/";
-//|     case 0x20AC: return "EUR";
-//|     case 0x2122: return "TM";
-//|     case 0x2190: return "<-";
-//|     case 0x2192: return "->";
-//|     case 0x2260: return "!=";
-//|     case 0x2264: return "<=";
-//|     case 0x2265: return ">=";
-//|     case 0xFB00: return "ff";
-//|     case 0xFB01: return "fi";
-//|     case 0xFB02: return "fl";
-//|     case 0xFB03: return "ffi";
-//|     case 0xFB04: return "ffl";
-//|     case 0xFB05: case 0xFB06: return "st";
-//|     }
-//|     return "";
-//| }
+//| #include "fold_ascii.h"      /* letters folded to ASCII (the 8x16 font's) */
 //|
 //| /* ── glyph names (a /Differences array) to code points ── */
 //| typedef struct gname { const char *n; int u; } gname;
@@ -32443,6 +32316,76 @@ end
 //| #endif /* __cplusplus */
 //|
 //| #endif /* MINIZ_NO_INFLATE_APIS */
+//| ==== fold_ascii.h (the program's C) ====
+//| /* fold_ascii.h: a letter of any alphabet as the 8x16 font can show it, one
+//|  * place for the translated modules that show text from outside (pdf.nb,
+//|  * gguf.nb). */
+//| /* ── letters folded to ASCII (the 8x16 font's) ── */
+//| static const char lat1[] = "AAAAAA?CEEEEIIIIDNOOOOOxOUUUUY??aaaaaa?ceeeeiiiidnooooo/ouuuuy?y";   /* U+00C0 .. U+00FF */
+//| static const char latA[] = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIi";                /* U+0100 .. U+0131 */
+//| static const char latB[] = "JjKkkLlLlLlLlLlNnNnNnnNnOoOoOo";                                     /* U+0134 .. U+0151 */
+//| static const char latC[] = "RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";                       /* U+0154 .. U+017F */
+//|
+//| /* code point cp as ASCII: "" if it has none; b holds one letter */
+//| static const char *fold(int cp, char *b)
+//| {
+//|     b[1] = 0;
+//|     if (cp >= 32 && cp < 127) { b[0] = (char)(cp == '[' ? '(' : cp == ']' ? ')' : cp); return b; }
+//|     if (cp == 9 || cp == 10 || cp == 13) return " ";
+//|     if (cp >= 0xC0 && cp <= 0xFF) {
+//|         if (cp == 0xC6) return "AE";
+//|         if (cp == 0xDE) return "Th";
+//|         if (cp == 0xDF) return "ss";
+//|         if (cp == 0xE6) return "ae";
+//|         if (cp == 0xFE) return "th";
+//|         b[0] = lat1[cp - 0xC0]; return b;
+//|     }
+//|     if (cp >= 0x100 && cp <= 0x131) { b[0] = latA[cp - 0x100]; return b; }
+//|     if (cp >= 0x134 && cp <= 0x151) { b[0] = latB[cp - 0x134]; return b; }
+//|     if (cp >= 0x154 && cp <= 0x17F) { b[0] = latC[cp - 0x154]; return b; }
+//|     if (cp >= 0x2000 && cp <= 0x200A) return " ";
+//|     if (cp >= 0x2010 && cp <= 0x2015) return "-";
+//|     if (cp >= 0x2018 && cp <= 0x201B) return "'";
+//|     if (cp >= 0x201C && cp <= 0x201F) return "\"";
+//|     switch (cp) {
+//|     case 0x132: return "IJ";
+//|     case 0x133: return "ij";
+//|     case 0x152: return "OE";
+//|     case 0x153: return "oe";
+//|     case 0x192: return "f";
+//|     case 0xA0: case 0x2028: case 0x2029: case 0x202F: case 0x205F: case 0x3000: return " ";
+//|     case 0xA1: return "!";
+//|     case 0xA9: return "(C)";
+//|     case 0xAB: return "<<";
+//|     case 0xAE: return "(R)";
+//|     case 0xB4: case 0x2032: return "'";
+//|     case 0x2033: return "\"";
+//|     case 0xB7: case 0x2022: case 0x2023: case 0x2043: case 0x2219: case 0x25CF: case 0x25E6:
+//|     case 0x25AA: case 0x25A0: case 0x25CB: case 0x2212: return "-";
+//|     case 0xBB: return ">>";
+//|     case 0xBF: return "?";
+//|     case 0x2C6: return "^";
+//|     case 0x2DC: return "~";
+//|     case 0x2026: return "...";
+//|     case 0x2039: return "<";
+//|     case 0x203A: return ">";
+//|     case 0x2044: return "/";
+//|     case 0x20AC: return "EUR";
+//|     case 0x2122: return "TM";
+//|     case 0x2190: return "<-";
+//|     case 0x2192: return "->";
+//|     case 0x2260: return "!=";
+//|     case 0x2264: return "<=";
+//|     case 0x2265: return ">=";
+//|     case 0xFB00: return "ff";
+//|     case 0xFB01: return "fi";
+//|     case 0xFB02: return "fl";
+//|     case 0xFB03: return "ffi";
+//|     case 0xFB04: return "ffl";
+//|     case 0xFB05: case 0xFB06: return "st";
+//|     }
+//|     return "";
+//| }
 //| ==== miniz.h (the program's C) ====
 //| /* miniz.c 3.1.2 - public domain deflate/inflate, zlib-subset, ZIP reading/writing/appending, PNG writing
 //|    See "unlicense" statement at the end of this file.
@@ -34888,7 +34831,12 @@ end
 //|  * heap is two regions: __heap_base .. __heap_end first, then the grown
 //|  * pages, which follow one another. What is left of the first region when
 //|  * the first grow comes stays unused (malloc's free list keeps what it had
-//|  * already taken from it). */
+//|  * already taken from it).
+//|  *
+//|  * Pages grown earlier that the break no longer counts are taken again
+//|  * before more are asked for: a program may put all its memory, `cur` and
+//|  * `end` with it, back as it once was (js_neos.c keeps a fresh
+//|  * interpreter as bytes); the pages grown since are still there. */
 //| #include <stdint.h>
 //| #include <errno.h>
 //|
@@ -34905,6 +34853,11 @@ end
 //| 	if (n < 0) {
 //| 		errno = ENOMEM;
 //| 		return (void *)-1;
+//| 	}
+//| 	if ((uintptr_t)n > (uintptr_t)(end - cur) && end > __heap_end) {
+//| 		/* in the grown pages: is the memory longer than `end` says? */
+//| 		unsigned char *top = (unsigned char *)(__builtin_wasm_memory_size(0) * 65536);
+//| 		if (top > end) end = top;
 //| 	}
 //| 	if ((uintptr_t)n > (uintptr_t)(end - cur)) {
 //| 		/* more pages; they start where the memory ended (the old size) */
@@ -35580,7 +35533,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

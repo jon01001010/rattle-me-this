@@ -10,13 +10,18 @@
 // public:
 // host:
 //
-// STUB: this part of the system is not built yet. The file has no code.
-// Its window is the text below, and the `stub` line in its footer is
-// what the To Do list shows. To finish it, give the module its real
-// content and remove the `stub` line; it then leaves the list.
+// DONE: built elsewhere (the note at its top). The file has no code.
+// Its window is the text below.
 
 // data info
 //| Domain lifetimes
+//| DONE (2026-12-24): kernel/gate_core.h rule L. 1 a number is made
+//| from the run's two secrets and a count in steps that can each be
+//| undone, so no two counts give the same one; 2 a domain whose last
+//| module left (unloaded, trusted, moved) is taken out of every share
+//| list; 3 the system's number as it was; 4 tests/test_domains.c (3000
+//| domains come and go), tests/cbmc/gate_left.c. The plan as it was:
+//|
 //| Reworked 2026-11-27 (was: change the system number every so
 //| often). Still to decide.
 //|
@@ -102,7 +107,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -115,4 +119,3 @@
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// stub: Domain lifetimes: fresh numbers, never reused, wiped when they leave

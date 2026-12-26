@@ -134,6 +134,7 @@ string SELF "sound"
 string B_TUNE "tune"
 string K_START "start"
 string K_VOL "volume"
+string K_WAVE "wave"
 string F_MMIO "host_mmio_read"
 string K_PLAY "play"
 string K_MAXMS "max_ms"
@@ -380,10 +381,13 @@ export func sound_play_tune -> i32
   local at
   local e
   local f
+  local wave
   push F_MMIO  call host_providers  push 1  lt
   if
     push 0  return
   end
+  // the tune's wave: this footer's wave (0 sine 1 square 2 saw 3 triangle)
+  push SELF  push K_WAVE  push 0  push 0  call host_cas10_num  push 3  and  set wave
   push SELF  push B_TUNE  push RAW  push RAW_MAX  call host_data_read  set n
   get n  push 1  lt
   if
@@ -409,7 +413,7 @@ export func sound_play_tune -> i32
       if
         get at  call num  set f
         get at  push 1  call skip  push 0  call skip  call num  set n
-        get f  get n  push 0  call note
+        get f  get n  get wave  call note
       end
       get e  load8  eqz  branch 1
       get e  push 1  add  set at
@@ -560,7 +564,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

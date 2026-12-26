@@ -296,7 +296,8 @@
 //|   service does with its OWN lengths before and after these calls
 //|   (hs_data_*, hs_card_*, hs_block_*, hs_dma_move, the firmware
 //|   mailbox, host_draw's records and copy_row, host_kreg,
-//|   host_dispatch, host_log, net/neos_net.c): item 3b below; the
+//|   host_dispatch, host_log, net/neos_net.c): the next entry and
+//|   item 3c below; the
 //|   native code's own loads and stores (not a host service's way).
 //|   Checked by planting bugs in a scratch copy, each seen to fail:
 //|   read: the count not cut to the space (H2), the address check
@@ -314,19 +315,271 @@
 //|   (C3), the source's range check out (C1), the backward copy's
 //|   place one off (C2).
 //|
+//| - the host services' own lengths, first part (2026-12-23; NEXT 3b).
+//|   Read first: every host function a module can call on the exo
+//|   kernel, each argument that is a length, count, offset or index,
+//|   and where it is checked (shell_host.c's data, card, block, dma,
+//|   mmio, firmware, log and text calls; host_draw.c; host_kreg.c;
+//|   host_dispatch.c; host_log.c; host_time.c; the kernel's stat
+//|   calls; fs/fat_call.c and drivers/usb/usb_call.c, where the
+//|   kernel's C believes a MODULE's answer). FIVE FAULTS PUT RIGHT:
+//|   (1) fat_call.c fat_read_at took storage.nb's answer as the
+//|   bytes read even when it was more than asked: *got could pass n,
+//|   and the callers index with it (host_card_read copies got bytes
+//|   out of a 4 KB buffer into the asking module; the card's readers
+//|   write buf[got]). Now more than asked is no answer.
+//|   (2) fat_call.c's listing read past its page for a line of one
+//|   character at the page's end (the name was taken to start two
+//|   bytes on). Short and empty lines are passed over; a page cannot
+//|   say more lines than bytes; a listing ends past LIST_MOST lines.
+//|   (3) host_draw.c copy_row worked out x + n in 32 bits (x is the
+//|   module's number): a sum C does not define. Now 64 bits.
+//|   (4) host_draw.c's area loop left a pointer one row past the
+//|   canvas after its last row (never used, but not C): a row's start
+//|   is worked out from its y now. rec_add holds the queue's blob
+//|   under 1 GB, so its sum and its doubling cannot wrap.
+//|   (5) usb_call.c pi_usb_describe handed back usb.nb's 48 bytes as
+//|   a text without making it end.
+//|   (1), (2), (5) need storage.nb or usb.nb (the system's own) to
+//|   answer wrongly: no fenced module reaches them. tests/
+//|   test_fatcall.c (make check) fails 4 checks on the old fat_call.c.
+//|   Harnesses (each includes the file as it is; a size is a constant
+//|   the harness may set):
+//|   draw_records.c (host_draw.c, one host_draw_records call, any
+//|   words): D1 every pixel written is the canvas's, D2 the record
+//|   buffer never passed, D3 a picture row's own buffer and the
+//|   blob's bytes never passed, D4 the drawn box stays inside the
+//|   canvas, D5 no sum C does not define, no pointer outside its
+//|   block. A canvas of 5 x 3, one record, 4 source pixels a row,
+//|   a blob of 0 .. 24 bytes. 18 s, 1 GB.
+//|   draw_queue.c, _ops, _blob (the queue of drawing calls): Q1 one
+//|   call queued with any op and numbers keeps the queue's state
+//|   (counts, each call's 0 .. 6 numbers, the blob under its room and
+//|   1 GB), the room asked is the op's own size at most, the copy
+//|   stays inside the blob; Q2 host_drawq_ops hands out only queued
+//|   calls, cut to max and to its own buffer; Q3 host_drawq_blob only
+//|   the blob's bytes; Q4 no sum wraps. 4 s, 1 s, 1 s.
+//|   dispatch.c (host_dispatch.c: host_call, host_post,
+//|   host_providers): P1 the name stays in its room and ends, P2 a
+//|   count outside 0 .. 16 is taken as 0 and the kernel is handed
+//|   only arguments that were read, P3 a text argument stays in its
+//|   256 bytes and ends, no more texts than arguments, P4 the step
+//|   that puts texts into the callee writes only arguments that are
+//|   there, P5 the kept answer is indexed by the core alone. Held
+//|   small: 3 arguments, a text of 4, a name of 6, 2 table places.
+//|   4 s.
+//|   fatcall.c, _read, _list, _files, _why, _mount (fs/fat_call.c
+//|   behind ANY module): A1 only the caller's buffer is handed to
+//|   the module, a piece at a time, A2 got never more than asked, A3
+//|   a read ends, A4 a file read whole fits its room, A5 the listing
+//|   page never read or written outside itself whatever comes back,
+//|   A6 a listed name ends inside its 16 bytes and the list is never
+//|   indexed past its room, A8 fat_why's words end inside out, A9 the
+//|   volume's number indexes its table only when 0 .. 3. A piece of
+//|   6 bytes (4 for a listing), buffers to 20, a listing of one page.
+//|   1 s each, the two listings 20 and 24 s (1.1 GB).
+//|   Checked by planting bugs in a scratch copy, each seen to fail:
+//|   draw_records 13 (the off-canvas test, the row limit out and one
+//|   short, each clip one off, the old 32-bit sums, the record buffer
+//|   4 bytes long, the blob's address unchecked); draw_queue 12 (the
+//|   1 GB hold out, the rectangle count and the picture width not
+//|   limited, the list grown one late, a copy and a read one byte
+//|   long, the cut to its buffer and to max out, a negative start let
+//|   in, one call past the list, the blob's max and start unchecked);
+//|   dispatch 8 (the count not limited, a text one byte long and not
+//|   ended, the name's 0 one past, a text bit past the count, the
+//|   step writing an argument that is not there, one argument too
+//|   many posted, the core's index one off); fatcall 11 (each of the
+//|   fixes taken out again, a piece not cut to what is left, the
+//|   room check of a whole read out, the page's own 0 out, the page
+//|   said one byte longer, the list grown one late and read one
+//|   past, fat_why's 0 out, both volume checks one off).
+//|   A LESSON: CBMC's own memcpy with a length it does not know
+//|   copies nothing it can follow; copy_row was never reached until a
+//|   byte loop stood for it. Plant an assert(0) to see a path is
+//|   reached before trusting a pass.
+//|   NOT covered: shell_host.c's own checks (hs_data_read_at,
+//|   hs_card_read, hs_block_read / _write, hs_dma_open / _move and a
+//|   dma register's value, hs_fw_prop, hs_mod_text, hs_log_text,
+//|   hw_nums): read, every one has its check, but they sit in the
+//|   big file with the shell's types and no harness includes them
+//|   yet (3c below). host_kreg.c and the kernel's stat calls: read
+//|   only. draw_shapes.c (the old kernel and draw.nb's C): its
+//|   coordinate sums can overflow by the letter. The cut of a listed
+//|   name to 15 letters and a listing of two pages: not reached at
+//|   these sizes. Seen, left: the dma LENGTH register is not held
+//|   against the area (a trusted driver; the Pi 3 has no IOMMU);
+//|   fat_read_at answers 0 with *got 0 when a later piece fails;
+//|   host_mem's (size + 63) & ~63 can overflow near 2^31 (the
+//|   request then fails).
+//|
+//| - the shell's own host services (2026-12-23; NEXT 3c). Moved as
+//|   they were into four headers the shell includes where they stood
+//|   (the image the same byte for byte): datasvc_core.h (host_data_*),
+//|   cardsvc_core.h (host_log_text, host_card_list, _read, _append,
+//|   _delete, host_block_*), hw_core.h (host_mmio_*, host_dma_*,
+//|   host_fw_prop), lazy_core.h (a large block read out of its file).
+//|   Those services: no fault. TWO PUT RIGHT in what they lean on:
+//|   (1) where a large block lies in its file is a note, a line
+//|   "//@lazy" of five numbers the loader writes for itself; a module
+//|   file made elsewhere, a fenced one too, could hold such a line and
+//|   any numbers were believed: a length below 0, a sum past an int, a
+//|   division by 0 (the watch stops at one). Now lazy_note_ok believes
+//|   a note only if it is true to itself. (2) a large block whose last
+//|   line is longer than the others was left in the file and read back
+//|   wrong past that length; such a one is kept in memory now.
+//|   tests/test_lazy.c (make check) fails 18 checks on the old code.
+//|   Harnesses: lazy.c, _note, _mem: L1 a believed note's length fits
+//|   an int (any five numbers), L2 only the room given is written, L3
+//|   only the note's own part of the file is asked for, L5 no sum
+//|   wraps (lines of 0 to 15 letters, 1 to 15 of them). hw.c, _wait,
+//|   _write, _dma, _fw, _list: W1 a register only inside the peripherals and
+//|   the footer's mmio, W2 a dma_regs register gets only an address of
+//|   the module's area, W3 the area, W4 moves stay inside it, W5 the
+//|   mailbox, W6 at most 40 numbers kept, W7 a wait ends. datasvc.c,
+//|   _write: V1 to V4. cardsvc.c, _block, _files: K1 only the system
+//|   reaches card, sectors and log, K2 K3 the buffers, K4 K5 a write
+//|   only when every byte came, K6 never a loaded module's file.
+//|   svc.h is what they share. 38 planted bugs, each seen to fail
+//|   (one more changes nothing: another test in the line covers it).
+//|   Two of them passed at first and showed two rules the harness said
+//|   but did not check: plant a bug for every rule. CBMC found a hole
+//|   in lazy_note_ok itself (one line, any width).
+//|   NOT covered: a dma LENGTH register against the area (a trusted
+//|   driver; no IOMMU); hs_mod_text and the services of footers;
+//|   host_kreg.c (read only).
+//|
+//| - the card's files on a damaged card (2026-12-23; NEXT 4): fs/fat.c,
+//|   which storage.nb is made from (the exo kernel) and kernel8.img has.
+//|   READ FIRST, AND FAULTS FOUND, all put right in fat.c: a file whose
+//|   chain loops, runs into a free cluster or into its own folder was
+//|   written over: the write said it went well and the file was gone, or
+//|   the folder, or clusters in use were freed; now chain_whole is asked
+//|   before a chain is written over, cut, freed or added to, and a file
+//|   written whole gets a new chain, the damaged one left alone. A FAT32
+//|   root that is nowhere, numbers that wrap, more clusters than the FAT
+//|   has room for: not mounted, or cut to what is there (a write could
+//|   go outside the volume). A folder whose last cluster is marked free
+//|   was zeroed when it grew. An append to a 4 GB ring did not end.
+//|   ON A GOOD CARD: a file made shorter or empty had its clusters freed
+//|   before its entry said so (a power cut left an entry naming free
+//|   clusters); a full card kept what a failed new file had taken.
+//|   tests/test_fatbad.c (make check): 13 damages x 8 calls, a write
+//|   stopped after any number of sectors, thousands of random damages.
+//|   Harnesses: fat_mount_at, fat_mount, fat_info, fat_why (sectors of
+//|   512), fatw_*.c (a small volume, sectors of 64; fatw.h has the
+//|   rules W1 to W4): whatever the card holds, every byte touched is the
+//|   code's own or the caller's, every write goes to a FAT, the root or
+//|   a cluster of the volume, every call ends. Each function is proved
+//|   apart and the calls use its PROMISE (a stand-in: tools/prove1.sh,
+//|   `// swap:`). 48 planted bugs, each caught.
+//|   NOT covered: two files that share clusters (that takes a look at
+//|   the whole card: fsck); offsets past what the harness hands over.
+//|
+//| - a module saved around its large blocks (2026-12-23; NEXT 5):
+//|   save_lean and card_copy, moved as they were into shell/save_core.h.
+//|   ONE REAL FAULT: when a block had to move, the new file was built in
+//|   SAVE.TMP and then copied over the module's own: a power cut or a
+//|   full card in that copy lost the module. Now it takes the old one's
+//|   place (fat_replace, new in fat.c: one sector says so; fatw_replace.c),
+//|   and a block that is not in the file is refused. The update's merge of
+//|   a large module (merge_big) emptied the card's file first: the same
+//|   way now. save.c: S1 to S4 (every write in place lies in the file and
+//|   not on a large block; else a whole new file of the right length
+//|   takes its place; a failure changes nothing). tests/test_save.c: the
+//|   real fat.c, the card stopped after any number of sectors, or full.
+//|   11 planted bugs: 10 caught, one needs 4 blocks of 1 GB (the sum past
+//|   32 bits; the harness has 2). NOT covered: the plain save of a small
+//|   module (fat_write over its own file: a power cut midway can mix old
+//|   and new there).
+//|
+//| - what a module may ask of the kernel's lists (2026-12-23; NEXT 5):
+//|   host/host_kreg.c as it is, another core at work beside it. ONE REAL
+//|   FAULT, four cores only: host_kmod_name and host_kfn_name read a
+//|   name after the kernel's lock was let go: a module unloaded on
+//|   another core meanwhile, and freed memory was read (find_signature in
+//|   the shell too). Now the lock is held from the listing to the copy.
+//|   kreg.c: R1 to R5. 15 planted bugs: 13 caught, 2 are checks the code
+//|   makes twice.
+//|
+//| - a module shown as text: its header, footer and file (2026-12-23;
+//|   NEXT 5): host_cas9_get, host_cas10_*, host_mod_text / _lines /
+//|   _line moved into shell/footsvc_core.h. FAULTS PUT RIGHT, both
+//|   kernels: (1) a block of many very short lines was given too little
+//|   room: such a module (over 160 KB, or with a large block) was never
+//|   saved, and any with 200 or so could not be read whole (trash, export,
+//|   rollback, the source view). file_room is the one place that says
+//|   the room now. (2) a line break in a footer value or key, or a
+//|   block's name of two words, was written as it was: the module's
+//|   file no longer loaded, or the footer was cut. Refused now (c10_ok).
+//|   (3) no memory while a footer key was added left a place with no
+//|   key. (4) four cores: the buffer of host_mod_text could be taken by
+//|   another core while a large block was read from the card.
+//|   foot.c, _text, _line, _head, _cas9, _num, _set: T1 to T6;
+//|   foot_file.c, foot_file0.c: W1 to W3; foot_put.c: P1 to P3 (any
+//|   allocation may fail). 31 planted bugs: 26 caught, 5 change nothing
+//|   (4 are checks made twice, 1 loses a buffer: not a rule here). Two
+//|   more rules came of it: the line kept is the line asked for, the
+//|   room of a block for its own lines.
+//|
+//| - a module's file READ, whatever it holds, one from outside too
+//|   (2026-12-23: cas10_parse, block_at, code_length, data_load,
+//|   source_module_name in shell/modfile_core.h; shell/export_scan.h).
+//|   FAULTS PUT RIGHT, all of them a loss at the module's first save:
+//|   (1) code after a data block, or after the footer, was cut off.
+//|   (2) what is not kept (a value of 80 letters or more, a 13th block,
+//|   what there was no memory for) was gone from the file: now such a
+//|   file is never written over, and the log says why. (3) a 0 byte in
+//|   a file: what came after it was gone; not loaded now. (4) a blank
+//|   line ended the footer; a key `cas10` began another. (5) a module
+//|   could be named `*`, which stands for every module.
+//|   file_block.c (B1, B2), file_code.c (C1 to C3: no line of code is
+//|   ever cut off), file_foot.c (F1, F2), file_data.c (D1, D2),
+//|   file_name.c (N1, N2), file_scan.c (S1, S2); fileread.h is shared.
+//|   tests/test_update.c: 200000 files of lines in any order, saved and
+//|   read again; test_exportscan.c: 300000 against the parser. Planted
+//|   bugs, 33: 28 caught here, 2 by test_update.c, 3 change nothing. One showed a harness that never reached
+//|   its code (a stand-in under the wrong name).
+//|
+//| - a module's file read a piece at a time (2026-12-23; NEXT 7):
+//|   card_read_lean and idx_scan_file, now in shell/readin_core.h, each
+//|   cut in two: the loop over the pieces, and what one line does.
+//|   FAULTS PUT RIGHT: (1) a card that stopped answering in the middle
+//|   gave a part of the file as the file: what was missing would be gone
+//|   at the module's next save. (2) the load table's reader kept a data
+//|   block that stands after the footer, its lines cut at 4096: saved
+//|   so. (3) a line "//@lazy ", the reader's own note of a block left in
+//|   the file, written into a file by somebody: other bytes shown as
+//|   the block's; such a file is not loaded now, and says why. (4) code
+//|   past 4096 characters a line, a name past 150: cut in the table; now
+//|   the file is read whole. (5) INDEX.TXT is written whole under
+//|   another name first; one read in part is not used.
+//|   tests/test_readin.c: files of lines in any order, pieces of any
+//|   length, against the file read whole; every module here.
+//|   tests/cbmc/readin_lean.c, readin_scan.c (the loops: every line
+//|   handed on whole, in order, none left out; an answer only for a
+//|   whole file), readin_line.c, readin_scanl.c (one line, any state),
+//|   readin_room.c. 38 planted bugs, all caught (32 by the proofs, 6 by
+//|   the test).
+//|
+//| - the load table read back (2026-12-24; NEXT 8): idx_read, idx_find
+//|   and the mark, now in shell/index_core.h. A FAULT PUT RIGHT: an
+//|   entry was believed when its file had the size it said, so a file
+//|   replaced from a computer by another just as long was run by the old
+//|   entry's functions. An entry now also says when the file was written
+//|   (fat_listed_stamp, the folder's own words) and is believed only if
+//|   both are so. Also: a table that could not be written leaves none, and
+//|   not the old one unmarked; a module that goes marks its entry.
+//|   tests/cbmc/index.c, index_find.c (a table of any 14 bytes, up to
+//|   two files: every entry believed is a file as it is; what is found
+//|   ends before the next entry); tests/test_index.c (whole tables, any
+//|   bytes). 20 planted bugs, 18 caught, 2 change nothing.
+//|
 //| NEXT, one at a time (each: move the logic where a harness can include
 //| it, write its rules, run, fix, add to make prove):
-//| 3b the host services' own lengths, a file at a time (the shared
-//|   ways into a caller's memory are done, above): host_draw's
-//|   records first (copy_row is safe only because raster_run checks
-//|   the row length), then host_data_*, host_card_*, host_block_*,
-//|   host_dma_*, the firmware mailbox, host_kreg, host_dispatch.
-//| 4 FAT parsing of what is on the card (fs/fat.c, the whole one that
-//|   storage.nb is made of: it also writes): a damaged or hostile card
-//|   never makes it read or write outside its buffers. The boot
-//|   reader's harnesses are the pattern (the card as any bytes, SEC
-//|   small).
-//| 5 the in-place save (save_lean in shell_host.c): offsets and lengths.
+//| 9 the header's reader and the footer's number lists were found done
+//|   (foot_head.c, hw_list.c); left of the shell's own text readers:
+//|   next_word, ten lines, read and right.
 //| Then: the exokernel's pieces as they come (the call gate as SVC, page
 //| tables per domain), the start of the full proof (the rules written
 //| here are the statements it would prove).
@@ -391,7 +644,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -404,4 +656,4 @@
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// stub: make prove before each zip (CBMC); next: host services' own lengths
+// stub: make prove before each zip (CBMC); text readers done; next: NEXT's end

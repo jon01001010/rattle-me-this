@@ -8,7 +8,7 @@
 // memory: 1
 // init:
 // unload: no
-// public: scroller_open scroller_area scroller_content scroller_show scroller_show_row scroller_by scroller_to scroller_page scroller_home scroller_end scroller_x scroller_y scroller_view_w scroller_view_h scroller_max_y scroller_max_x scroller_draw scroller_hit scroller_grab scroller_drag scroller_drop scroller_touch scroller_pan scroller_part scroller_at
+// public: scroller_open scroller_area scroller_content scroller_show scroller_show_row scroller_by scroller_to scroller_page scroller_home scroller_end scroller_x scroller_y scroller_view_w scroller_view_h scroller_max_y scroller_max_x scroller_draw scroller_hit scroller_grab scroller_drag scroller_drop scroller_touch scroller_pan scroller_part scroller_at scroller_refit
 // host:
 // extern i32 button_touch()
 // extern void host_draw_fill(i32, i32, i32)
@@ -138,6 +138,10 @@ const SL_FAX 124
 const SL_FAY 128
 const SL_FOX 132
 const SL_FOY 136
+// the footer's scroll_x, scroll_y and follow_end (with cursor) as last read or written
+const SL_FSX 140
+const SL_FSY 144
+const SL_FFE 148
 // a window's second part (a panel) is slot s + PART
 const PART 16
 
@@ -322,6 +326,7 @@ func save
   if
     get p  push P_SY  get p  push SL_OY  call fld  call host_cas10_set
   end
+  get p  call seen
 end
 
 // scroll to (x, y); 1 if the offset changed. A window that may follow
@@ -359,7 +364,6 @@ export func scroller_open
   param flags
   local p
   local i
-  local f
   get s  push 0  lt  get s  push MAX_SLOTS  ge  or
   if
     return
@@ -387,10 +391,25 @@ export func scroller_open
   end end
   get p  push SL_USED  push 1  call put
   get p  push SL_PEND  push 1  call put
-  // following the end: asked for in the footer (1 yes, 0 no), or, when
-  // it says `auto` (no number), a typing view
+  get p  get flags  call follow_set
+  get flags  push 1  and
+  if
+    get p  push SL_OX  get p  push P_SX  push 0  push 0  call host_cas10_num  call put
+    get p  push SL_OY  get p  push P_SY  push 0  push 0  call host_cas10_num  call put
+  end
+  get p  call seen
+end
+
+// following the end: asked for in the footer (1 yes, 0 no), or, when
+// it says `auto` (no number), a typing view. flags 2: the caller lets the
+// window follow at all (kept as 8, for a footer changed later)
+func follow_set
+  param p
+  param flags
+  local f
   get flags  push 2  and
   if
+    get flags  push 8  or  set flags
     get p  push P_FOLLOW  push 0  push -1  call host_cas10_num  set f
     get f  push 0  ge
     if
@@ -415,11 +434,57 @@ export func scroller_open
   end
   get p  push SL_FLAGS  get flags  call put
   get p  push SL_FOLLOW  get f  call put
-  get flags  push 1  and
-  if
-    get p  push SL_OX  get p  push P_SX  push 0  push 0  call host_cas10_num  call put
-    get p  push SL_OY  get p  push P_SY  push 0  push 0  call host_cas10_num  call put
-  end
+end
+
+// what the footer says now, kept: a later difference is somebody else's
+// change, not this module's own save
+func seen
+  param p
+  get p  push SL_FSX  get p  push P_SX  push 0  push 0  call host_cas10_num  call put
+  get p  push SL_FSY  get p  push P_SY  push 0  push 0  call host_cas10_num  call put
+  get p  push SL_FFE  get p  call fkeys  call put
+end
+
+// follow_end and cursor (what follow_set goes by) in one number
+func fkeys -> i32
+  param p
+  get p  push P_FOLLOW  push 0  push -1  call host_cas10_num  push 8  mul
+  get p  push P_CURSOR  push 0  push 0  call host_cas10_num  add
+end
+
+// Some footer changed (the desktop says so, never polled): a window whose
+// scroll_x, scroll_y or follow_end was set by somebody else (its
+// parameter page, settings, the agent) goes there at once.
+export func scroller_refit
+  local s
+  local p
+  local x
+  local y
+  block loop
+    get s  push PART  ge  branch 1
+    push SLOTS  get s  push SLOT_SZ  mul  add  set p
+    get p  push SL_USED  call fld  get p  push SL_FLAGS  call fld  push 1  and  and
+    if
+      get p  call fkeys  get p  push SL_FFE  call fld  ne
+      if
+        get p  get p  push SL_FLAGS  call fld  push 8  and  push 4  div  get p  push SL_FLAGS  call fld  push -3  and  or  call follow_set
+      end
+      get p  push P_SX  push 0  push 0  call host_cas10_num  set x
+      get p  push P_SY  push 0  push 0  call host_cas10_num  set y
+      get x  get p  push SL_FSX  call fld  ne
+      if
+        get p  push SL_OX  get x  call put
+      end
+      get y  get p  push SL_FSY  call fld  ne
+      if
+        get p  push SL_OY  get y  call put
+        get p  push SL_FOLLOW  push 0  call put
+      end
+      get p  call seen
+    end
+    get s  push 1  add  set s
+    jump 0
+  end end
 end
 
 // the content area, before each paint
@@ -1157,7 +1222,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

@@ -8,8 +8,18 @@
 // memory: 2
 // init: libm__nb_init
 // public: libm_exp libm_expf libm_scalbn libm_acos libm_acosf libm_acosh libm_log1p libm_log libm_asin libm_asinf libm_asinh libm_atan libm_atan2 libm_atan2f libm_atanf libm_atanh libm_cbrt libm_cbrtf libm_cos libm_cosf libm_cosh libm_expm1 libm_coshf libm_expm1f libm_erf libm_erfc libm_exp2 libm_exp2f libm_fdim libm_hypot libm_hypotf libm_ilogb libm_log10 libm_log10f libm_log1pf libm_log2 libm_log2f libm_logb libm_logf libm_nextafter libm_pow libm_powf libm_remainder libm_remquo libm_sin libm_sinf libm_sinh libm_sinhf libm_tan libm_tanf libm_tanh libm_tanhf libm_tgamma libm__hi
+// place: init_j 8192 16 hex
+// place: ipio2 8208 2760 hex
+// place: PIo2 10976 584 hex
+// place: exp_da 11560 2160 hex
+// place: log2_d 13720 2192 hex
+// place: log2f 15912 288 hex
+// place: log_da 16200 4240 hex
+// place: logf_d 20440 288 hex
+// place: pow_lo 20728 4168 hex
+// place: powf_l 24896 296 hex
+// place: fact 25200 408 hex
 // host:
-// extern i32 host_data_read_at(i32, i32, i32, i32, i32)
 // extern i32 f64_add(i32, i32, i32, i32)
 // extern i32 f64_div(i32, i32, i32, i32)
 // extern i32 f64_floor(i32, i32)
@@ -25,7 +35,8 @@
 // Each function keeps its C name and starts with its C signature and
 // the lines it came from; a comment gives the C line a statement came
 // from. The C's data are the data blocks at the end, one per C symbol,
-// copied into memory at the same addresses by libm__nb_init.
+// put in place by the loader before the first call (the `place` lines
+// above: block, address, bytes, how it is written; nb/nb_place.h).
 //   from:       (the C library pieces only)
 //   clang:      clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -nostdlib -mno-bulk-memory -nostdinc -isystem libc/include -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -Wl,--no-merge-data-segments -Wl,--stack-first -Wl,-z,stack-size=8192
 //   C library:  89 files (block libc), from tools/pipeline/libc: musl 1.2.5 (MIT,
@@ -33,8 +44,8 @@
 //               file), NEos's glue (libc/src/neos); headers from libc/include,
 //               not carried; built with: clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -mno-bulk-memory -std=c99 -fno-strict-aliasing -D_XOPEN_SOURCE=700 -nostdinc -Ilibc/arch/neos -Ilibc/src/include -Ilibc/src/internal -isystem libc/include -w
 //   clang is:   Ubuntu clang version 18.1.3 (1ubuntu1)
-//   translator: tools/pipeline/wasm2nb_neos.js 9 (tools/pipeline/c2nb.sh)
-//   translated: 2026-12-22
+//   translator: tools/pipeline/wasm2nb_neos.js 11 (tools/pipeline/c2nb.sh)
+//   translated: 2026-12-24
 //   again:      sh tools/pipeline/c2nb.sh --check THIS.nb (the source must give this text)
 //
 // Memory (as clang laid it out; NB memory is the same addresses):
@@ -42,8 +53,7 @@
 //   8192 .. 25608  the C's data (the blocks below, and zeroed data)
 //   25616 .. 65536  free for a heap (__heap_base .. __heap_end)
 //   65536 .. 131072  the page NEos adds (memory: is clang's pages + 1): a scratch
-//       word at 65536, the loader's buffer at 65552 (4 KB, used only by the init),
-//       the `string` constants and the bridge (callers' strings) in its top 24 KB.
+//       word at 65536, the `string` constants and the bridge (callers' strings) in its top 24 KB.
 //   A heap ends at __heap_end; memory.grow adds pages above the added one.
 //
 // 64-bit numbers (C's long long, int64_t; tools/pipeline/NEOS-STATUS.md part 3):
@@ -89,42 +99,26 @@
 //   - its pieces this C uses are translated into this module (block libc),
 //     private: string.h, ctype.h, stdlib.h, stdio.h, malloc, frexp ... as used;
 //
-// Each exported function (but one this C calls itself) starts by setting
-// the C stack pointer to its top (8192): every call out of this module goes to the kernel's services or
-// the pipeline's libraries, none of which call back, so no call into it is
-// running then; a call that trapped (NEos's 256-deep calls, the budget)
-// leaves nothing on the C stack for the next one.
-
-string __nb_self "libm"
-string __nb_b_init_j "init_j"
-string __nb_b_ipio2 "ipio2"
-string __nb_b_PIo2 "PIo2"
-string __nb_b_exp_da "exp_da"
-string __nb_b_log2_d "log2_d"
-string __nb_b_log2f "log2f"
-string __nb_b_log_da "log_da"
-string __nb_b_logf_d "logf_d"
-string __nb_b_pow_lo "pow_lo"
-string __nb_b_powf_l "powf_l"
-string __nb_b_fact "fact"
+// A call that trapped (NEos's 256-deep calls, the budget) leaves its frames
+// on the C stack: the shell calls libm__nb_after_trap once no call
+// into this module is under way, which gives them back.
 
 global __stack_pointer i32 8192
 global __hi 0    // the high half of the last 64-bit result
 
-// The module's start: the C's data into memory, then C's constructors.
+// The module's start: C's constructors. The C's data is in memory already
+// (the place lines in the header): a loader that does not know them is stopped here.
 export func libm__nb_init
-  push __nb_b_init_j push 8192 push 16 push 1 call __nb_data
-  push __nb_b_ipio2 push 8208 push 2760 push 1 call __nb_data
-  push __nb_b_PIo2 push 10976 push 584 push 1 call __nb_data
-  push __nb_b_exp_da push 11560 push 2160 push 1 call __nb_data
-  push __nb_b_log2_d push 13720 push 2192 push 1 call __nb_data
-  push __nb_b_log2f push 15912 push 288 push 1 call __nb_data
-  push __nb_b_log_da push 16200 push 4240 push 1 call __nb_data
-  push __nb_b_logf_d push 20440 push 288 push 1 call __nb_data
-  push __nb_b_pow_lo push 20728 push 4168 push 1 call __nb_data
-  push __nb_b_powf_l push 24896 push 296 push 1 call __nb_data
-  push __nb_b_fact push 25200 push 408 push 1 call __nb_data
+  push 8192 load push 3 ne
+  if
+    call __nb_trap_the_loader_did_not_place_the_data
+  end
   call __wasm_call_ctors
+end
+
+// After a call that trapped: the C stack at its top again (the shell calls this).
+export func libm__nb_after_trap
+  push 8192  global_set __stack_pointer
 end
 
 // The high half of the last 64-bit result, for callers in other modules
@@ -3235,7 +3229,6 @@ export func libm_acos -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // acos.c:65  GET_HIGH_WORD(hx, x);
   get x_z_df_lo  get x_z_df_hi
   // (the double's 64 bits taken as a 64-bit number: nothing to do)
@@ -3437,7 +3430,6 @@ export func libm_acosf -> f32
   local ix
   local z_s f32
   local s f32
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // acosf.c:35  {
   get x_z_df
   call __nb_fbits
@@ -3602,7 +3594,6 @@ export func libm_acosh -> i32
   local __sb
   local __sc
   local __sd
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // acosh.c:12  unsigned e = u.i >> 52 & 0x7ff;
   get x_u_lo  get x_u_hi
   // (the double's 64 bits taken as a 64-bit number: nothing to do)
@@ -3690,7 +3681,6 @@ export func libm_asin -> i32
   local __yhi
   local __xhi
   local __c
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // asin.c:72  GET_HIGH_WORD(hx, x);
   get x_s_c_lo  get x_s_c_hi
   // (the double's 64 bits taken as a 64-bit number: nothing to do)
@@ -3904,7 +3894,6 @@ export func libm_asinf -> f32
   local ix
   local s_lo
   local s_hi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // asinf.c:42  ix = hx & 0x7fffffff;
   get x
   fabs
@@ -4043,7 +4032,6 @@ export func libm_asinh -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // asinh.c:11  u.i &= (uint64_t)-1/2;
   get x_u_lo  get x_u_hi
   push 2147483647  and    // fabs: the sign bit cleared (double)
@@ -4464,7 +4452,6 @@ export func libm_atan2 -> i32
   local __sd
   local __case
   local __a
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // atan2.c:51  if (isnan(x) || isnan(y))
   block
     get x_lo  get x_hi
@@ -4780,7 +4767,6 @@ export func libm_atan2f -> f32
   local l3
   local l4 f32
   local __case
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // atan2f.c:27  if (isnan(x) || isnan(y))
   block
     get x
@@ -5304,7 +5290,6 @@ export func libm_atanh -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // atanh.c:12  u.i &= (uint64_t)-1/2;
   get x_u_lo  get x_u_hi
   push 2147483647  and    // fabs: the sign bit cleared (double)
@@ -5416,7 +5401,6 @@ export func libm_cbrt -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cbrt.c:37  uint32_t hx = u.i>>32 & 0x7fffffff;
   get x_u_r_lo  get x_u_r_hi
   // (the double's 64 bits taken as a 64-bit number: nothing to do)
@@ -5556,7 +5540,6 @@ export func libm_cbrtf -> f32
   local T_r_hi
   local r_lo
   local r_hi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cbrtf.c:28  {
   get x_u
   call __nb_fbits
@@ -5677,7 +5660,6 @@ export func libm_cos -> i32
   local __sd
   local __a
   local __case
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cos.c:46  {
   global_get __stack_pointer
   push 16
@@ -5844,7 +5826,6 @@ export func libm_cosf -> f32
   local __xhi
   local __a
   local __case
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cosf.c:27  {
   global_get __stack_pointer
   push 16
@@ -6094,7 +6075,6 @@ export func libm_cosh -> i32
   local __sb
   local __sc
   local __sd
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cosh.c:14  u.i &= (uint64_t)-1/2;
   get x_u_t_lo  get x_u_t_hi
   push 2147483647  and    // fabs: the sign bit cleared (double)
@@ -6190,7 +6170,6 @@ end
 export func libm_coshf -> f32
   param x_u_t f32
   local w
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // coshf.c:10  u.i &= 0x7fffffff;
   get x_u_t
   fabs
@@ -6289,7 +6268,6 @@ export func libm_erf -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // erf.c:219  GET_HIGH_WORD(ix, x);
   get x_lo  get x_hi
   // (the double's 64 bits taken as a 64-bit number: nothing to do)
@@ -6709,7 +6687,6 @@ export func libm_erfc -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // erf.c:250  GET_HIGH_WORD(ix, x);
   get x_lo  get x_hi
   // (the double's 64 bits taken as a 64-bit number: nothing to do)
@@ -7269,7 +7246,6 @@ export func libm_exp2 -> i32
   local __sc
   local __sd
   local __a
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // exp2.c:76  abstop = top12(x) & 0x7ff;
   block
     get x_r_tmp_lo  get x_r_tmp_hi
@@ -7641,7 +7617,6 @@ export func libm_exp2f -> f32
   local __sb
   local __sc
   local __sd
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // exp2f.c:40  abstop = top12(x) & 0x7ff;
   block
     get x
@@ -8787,7 +8762,6 @@ export func libm_fdim -> i32
   local __sc
   local __sd
   local __c
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // fdim.c:5  if (isnan(x))
   get x_lo  get x_hi
   call __DOUBLE_BITS_4  global_get __hi    // a 64-bit result: low, then high
@@ -8864,7 +8838,6 @@ export func libm_hypot -> i32
   local __yhi
   local __xhi
   local __a
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // hypot.c:23  {
   global_get __stack_pointer
   push 32
@@ -9087,7 +9060,6 @@ export func libm_hypotf -> f32
   local x_ux f32
   local l4_lo
   local l4_hi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // hypotf.c:9  ux.i &= -1U>>1;
   get x
   fabs
@@ -9693,7 +9665,6 @@ export func libm_log10 -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // log10.c:43  hx = u.i>>32;
   block
     block
@@ -9932,7 +9903,6 @@ export func libm_log10f -> f32
   local hfsq f32
   local u_hi f32
   local s_z_w f32
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // log10f.c:37  ix = u.i;
   block
     block
@@ -10375,7 +10345,6 @@ export func libm_log1pf -> f32
   local k
   local s_z_w f32
   local hfsq f32
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // log1pf.c:31  ix = u.i;
   block
     block
@@ -10617,7 +10586,6 @@ export func libm_log2 -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // log2.c:36  top = top16(x);
   get x_r_lo  get x_r_hi
   call top16_2
@@ -10952,7 +10920,6 @@ export func libm_log2f -> f32
   local r2_lo
   local r2_hi
   local __a
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // log2f.c:32  ix = asuint(x);
   get x
   call __nb_fbits
@@ -11097,7 +11064,6 @@ export func libm_logb -> i32
   local __sb
   local __sc
   local __sd
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // logb.c:12  if (!isfinite(x))
   get x_lo  get x_hi
   call __DOUBLE_BITS_5  global_get __hi    // a 64-bit result: low, then high
@@ -11159,7 +11125,6 @@ export func libm_logf -> f32
   local r2_lo
   local r2_hi
   local __a
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // logf.c:33  ix = asuint(x);
   get x
   call __nb_fbits
@@ -11315,7 +11280,6 @@ export func libm_nextafter -> i32
   local __sb
   local __sc
   local __sd
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // nextafter.c:9  if (isnan(x) || isnan(y))
   block
     get x_ux_lo  get x_ux_hi
@@ -12495,7 +12459,6 @@ export func libm_powf -> f32
   local __sb
   local __sc
   local __sd
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // powf.c:131  iy = asuint(y);
   get y
   call __nb_fbits
@@ -12967,7 +12930,6 @@ export func libm_remainder -> i32
   param y_lo
   param y_hi
   local l0
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // remainder.c:4  {
   global_get __stack_pointer
   push 16
@@ -13563,7 +13525,6 @@ export func libm_sin -> i32
   local __xhi
   local __a
   local __case
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // sin.c:46  {
   global_get __stack_pointer
   push 16
@@ -13738,7 +13699,6 @@ export func libm_sinf -> f32
   local __xhi
   local __a
   local __case
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // sinf.c:27  {
   global_get __stack_pointer
   push 16
@@ -14000,7 +13960,6 @@ export func libm_sinh -> i32
   local __sb
   local __sc
   local __sd
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // sinh.c:8  {
   push 0  push 1071644672    // 0.5 (double)
   get x_u_lo  get x_u_hi
@@ -14085,7 +14044,6 @@ export func libm_sinhf -> f32
   local h f32
   local u_absx_t f32
   local w
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // sinhf.c:4  {
   pushf 0.5
   get x_u
@@ -14173,7 +14131,6 @@ export func libm_tan -> i32
   local __yhi
   local __xhi
   local __a
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // tan.c:45  {
   global_get __stack_pointer
   push 16
@@ -14291,7 +14248,6 @@ export func libm_tanf -> f32
   local __yhi
   local __xhi
   local __a
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // tanf.c:27  {
   global_get __stack_pointer
   push 16
@@ -14489,7 +14445,6 @@ export func libm_tanh -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // tanh.c:16  u.i &= (uint64_t)-1/2;
   block
     get x_u_sign_lo  get x_u_sign_hi
@@ -14610,7 +14565,6 @@ export func libm_tanhf -> f32
   param sign f32
   local x_u_t f32
   local w
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // tanhf.c:12  u.i &= 0x7fffffff;
   block
     get sign
@@ -14748,7 +14702,6 @@ export func libm_tgamma -> i32
   local __ylo
   local __yhi
   local __xhi
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // tgamma.c:113  uint32_t ix = u.i>>32 & 0x7fffffff;
   get x_u_z_lo  get x_u_z_hi
   // (the double's 64 bits taken as a 64-bit number: nothing to do)
@@ -15203,94 +15156,8 @@ func sinpi -> i32
   global_set __hi    // the high half of the result
 end
 
-// The module's init calls this for each data block: the block's text is
-// read 4 KB at a time (host_data_read_at) into the spare page and turned
-// into bytes at dst: hex: pairs of hex digits (anything else is passed
-// over); text: each character is its byte, a backslash and two hex
-// digits one byte, line ends are not bytes.
-func __nb_data
-  param blk
-  param dst
-  param n
-  param hex
-  local off
-  local got
-  local i
-  local c
-  local d
-  local v
-  local k
-  block
-    loop
-      get n push 0 le branch 1
-      push __nb_self get blk get off push 65552 push 4096 call host_data_read_at set got
-      get got push 0 le branch 1
-      get off get got add set off
-      push 0 set i
-      block
-        loop
-          get i get got ge branch 1
-          get n push 0 le branch 1
-          push 65552 get i add load8 set c
-          get i push 1 add set i
-          get c call __nb_hexval set d
-          get hex get k or
-          if
-            get d push 0 ge
-            if
-              get v push 4 shl get d or set v
-              get k push 1 add set k
-              get k get hex push 2 mul get hex eqz push 3 mul add eq
-              if
-                get dst get v store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-                push 0 set k
-                push 0 set v
-              end
-            end
-          else
-            get c push 92 eq
-            if
-              push 1 set k
-              push 0 set v
-            else
-              get c push 10 ne
-              if
-                get dst get c store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-              end
-            end
-          end
-          jump 0
-        end
-      end
-      get got push 4096 lt branch 1
-      jump 0
-    end
-  end
-end
-
-// a hex digit's value, -1 for anything else
-func __nb_hexval -> i32
-  param c
-  get c push 48 ge get c push 57 le and
-  if
-    get c push 48 sub
-    return
-  end
-  get c push 97 ge get c push 102 le and
-  if
-    get c push 87 sub
-    return
-  end
-  get c push 65 ge get c push 70 le and
-  if
-    get c push 55 sub
-    return
-  end
-  push -1
+func __nb_trap_the_loader_did_not_place_the_data
+  push 1 push 0 div drop
 end
 
 // the bits of an f32 as an i32 (f32 -> i32 reinterpret), through the scratch word
@@ -23094,7 +22961,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

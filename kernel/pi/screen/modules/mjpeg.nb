@@ -9,12 +9,24 @@
 // init: mjpeg__nb_init
 // budget: 2000000000
 // public: mjpeg_paint mjpeg_content_w mjpeg_key mjpeg_forget mjpeg_stat
+// place: str 8192 1 text
+// place: str_1 8193 24 text
+// place: str_2 8217 30 text
+// place: str_3 8247 6 text
+// place: str_4 8253 6 text
+// place: str_5 8259 5 text
+// place: str_6 8264 4 text
+// place: str_7 8268 13 text
+// place: str_8 8281 9 text
+// place: str_9 8290 5 text
 // host:
 // extern void host_draw_fill(i32, i32, i32)
 // extern void host_draw_str(i32, i32, i32)
 // extern i32 host_time_ms()
 // extern i32 jpeg_paint_at(str, i32, i32, i32, i32, i32)
 // extern i32 host_data_read_at(i32, i32, i32, i32, i32)
+// extern i32 host_providers(i32)
+// extern i32 desktop_tick(str, i32)
 // extern i32 host_cas10_get(i32, i32, i32)
 // extern void host_cas10_put(i32, i32, i32)
 // extern i32 jpeg_content_w()
@@ -25,49 +37,43 @@
 // Each function keeps its C name and starts with its C signature and
 // the lines it came from; a comment gives the C line a statement came
 // from. The C's data are the data blocks at the end, one per C symbol,
-// copied into memory at the same addresses by mjpeg__nb_init.
+// put in place by the loader before the first call (the `place` lines
+// above: block, address, bytes, how it is written; nb/nb_place.h).
 //   from:       mjpeg_neos.c
 //   clang:      clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -nostdlib -mno-bulk-memory -nostdinc -isystem libc/include -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -Wl,--no-merge-data-segments -Wl,--stack-first -Wl,-z,stack-size=8192 mjpeg_neos.c
 //   public:     mjpeg_neos.c (only the functions of this file are exported; the rest stay inside)
 //   clang is:   Ubuntu clang version 18.1.3 (1ubuntu1)
-//   translator: tools/pipeline/wasm2nb_neos.js 9 (tools/pipeline/c2nb.sh)
-//   translated: 2026-12-22
+//   translator: tools/pipeline/wasm2nb_neos.js 11 (tools/pipeline/c2nb.sh)
+//   translated: 2026-12-24
 //   again:      sh tools/pipeline/c2nb.sh --check THIS.nb (the source must give this text)
 //
 // Memory (as clang laid it out; NB memory is the same addresses):
 //   0 .. 8192  the C stack (grows down from 8192; below 0 NB traps)
-//   8192 .. 16756  the C's data (the blocks below, and zeroed data)
-//   16768 .. 65536  free for a heap (__heap_base .. __heap_end)
+//   8192 .. 16772  the C's data (the blocks below, and zeroed data)
+//   16784 .. 65536  free for a heap (__heap_base .. __heap_end)
 //   65536 .. 131072  the page NEos adds (memory: is clang's pages + 1): a scratch
-//       word at 65536, the loader's buffer at 65552 (4 KB, used only by the init),
-//       the `string` constants and the bridge (callers' strings) in its top 24 KB.
+//       word at 65536, the `string` constants and the bridge (callers' strings) in its top 24 KB.
 //   A heap ends at __heap_end; memory.grow adds pages above the added one.
-
-string __nb_self "mjpeg"
-string __nb_b_str "str"
-string __nb_b_str_1 "str_1"
-string __nb_b_str_2 "str_2"
-string __nb_b_str_3 "str_3"
-string __nb_b_str_4 "str_4"
-string __nb_b_str_5 "str_5"
-string __nb_b_str_6 "str_6"
-string __nb_b_str_7 "str_7"
-string __nb_b_str_8 "str_8"
+//
+// A call that trapped (NEos's 256-deep calls, the budget) leaves its frames
+// on the C stack: the shell calls mjpeg__nb_after_trap once no call
+// into this module is under way, which gives them back.
 
 global __stack_pointer i32 8192
 
-// The module's start: the C's data into memory, then C's constructors.
+// The module's start: C's constructors. The C's data is in memory already
+// (the place lines in the header): a loader that does not know them is stopped here.
 export func mjpeg__nb_init
-  push __nb_b_str push 8192 push 1 push 0 call __nb_data
-  push __nb_b_str_1 push 8193 push 24 push 0 call __nb_data
-  push __nb_b_str_2 push 8217 push 30 push 0 call __nb_data
-  push __nb_b_str_3 push 8247 push 6 push 0 call __nb_data
-  push __nb_b_str_4 push 8253 push 6 push 0 call __nb_data
-  push __nb_b_str_5 push 8259 push 5 push 0 call __nb_data
-  push __nb_b_str_6 push 8264 push 4 push 0 call __nb_data
-  push __nb_b_str_7 push 8268 push 9 push 0 call __nb_data
-  push __nb_b_str_8 push 8277 push 5 push 0 call __nb_data
+  push 8196 load push 1701079414 ne
+  if
+    call __nb_trap_the_loader_did_not_place_the_data
+  end
   call __wasm_call_ctors
+end
+
+// After a call that trapped: the C stack at its top again (the shell calls this).
+export func mjpeg__nb_after_trap
+  push 8192  global_set __stack_pointer
 end
 
 // (clang's own: __wasm_call_ctors)
@@ -75,7 +81,7 @@ func __wasm_call_ctors
 end
 
 // C: int paint(const char * name, int x, int y, int w, int h)
-//    mjpeg_neos.c lines 297-316
+//    mjpeg_neos.c lines 312-328
 export func mjpeg_paint -> i32
   param name_p
   param x
@@ -85,7 +91,7 @@ export func mjpeg_paint -> i32
   local now
   local l1
   local l2
-  // mjpeg_neos.c:297  player *p = want(name ? name : "");
+  // mjpeg_neos.c:312  player *p = want(name ? name : "");
   get name_p
   push 8192
   get name_p
@@ -95,14 +101,14 @@ export func mjpeg_paint -> i32
   load 68
   push 1
   eq
-  // mjpeg_neos.c:299  if (p->status != 1) {
+  // mjpeg_neos.c:314  if (p->status != 1) {
   eqz
   if
     push 220
     push 120
     push 110
     call host_draw_fill
-    // mjpeg_neos.c:300  host_draw_fill(220, 120, 110);
+    // mjpeg_neos.c:315  host_draw_fill(220, 120, 110);
     get x
     push 8
     add
@@ -117,22 +123,19 @@ export func mjpeg_paint -> i32
     eq
     select
     call host_draw_str
-    // mjpeg_neos.c:301  host_draw_str(x + 8, y + 8, p->status == -1 ? "no video in this module"
+    // mjpeg_neos.c:316  host_draw_str(x + 8, y + 8, p->status == -1 ? "no video in this module"
     push 32
     return
   end
-  // mjpeg_neos.c:305  if (!p->told) {
+  // mjpeg_neos.c:320  if (p->told != 1) p->told = say_interval(p, p->paused ? 0 : p->delay);
   get name_p
   load 112
+  push 1
+  eq
   eqz
   if
-    get name_p
-    push 1
-    store 112
-    // mjpeg_neos.c:306  p->told = 1;
     push 0
     set now
-    // mjpeg_neos.c:307  say_interval(p, p->paused ? 0 : p->delay);
     get name_p
     load 108
     eqz
@@ -142,13 +145,15 @@ export func mjpeg_paint -> i32
       set now
     end
     get name_p
+    get name_p
     get now
     call say_interval
+    store 112
   end
-  // mjpeg_neos.c:309  now = host_time_ms();
+  // mjpeg_neos.c:321  now = host_time_ms();
   call host_time_ms
   set now
-  // mjpeg_neos.c:310  if (!p->paused && now - p->due >= 0) {
+  // mjpeg_neos.c:322  if (!p->paused && now - p->due >= 0) {
   get name_p
   load 108
   eqz
@@ -158,10 +163,10 @@ export func mjpeg_paint -> i32
     load 104
     lt
     branch 0
-    // mjpeg_neos.c:311  step(p);
+    // mjpeg_neos.c:323  step(p);
     get name_p
     call step
-    // mjpeg_neos.c:312  p->due += p->delay;
+    // mjpeg_neos.c:324  p->due += p->delay;
     get name_p
     get name_p
     load 104
@@ -171,7 +176,7 @@ export func mjpeg_paint -> i32
     add
     tee l2
     store 104
-    // mjpeg_neos.c:313  if (now - p->due >= 0) p->due = now + p->delay; /* late: from now */
+    // mjpeg_neos.c:325  if (now - p->due >= 0) p->due = now + p->delay; /* late: from now */
     get now
     get l2
     lt
@@ -182,7 +187,7 @@ export func mjpeg_paint -> i32
     add
     store 104
   end
-  // mjpeg_neos.c:315  return jpeg_paint_at(p->name, p->cur, x, y, w, h);
+  // mjpeg_neos.c:327  return jpeg_paint_at(p->name, p->cur, x, y, w, h);
   get name_p
   get name_p
   load 80
@@ -194,7 +199,7 @@ export func mjpeg_paint -> i32
 end
 
 // C: player * want(const char * name)
-//    mjpeg_neos.c lines 245-276
+//    mjpeg_neos.c lines 260-291
 func want -> i32
   param name
   local l0
@@ -204,7 +209,7 @@ func want -> i32
   local p
   local l5
   local l6
-  // mjpeg_neos.c:245  {
+  // mjpeg_neos.c:260  {
   global_get __stack_pointer
   push 16
   sub
@@ -221,16 +226,16 @@ func want -> i32
         push 4232
         mul
         tee i
-        push 8352
+        push 8368
         add
         tee l3
         load
         eqz
-        // mjpeg_neos.c:250  if (slots[i].used && same(slots[i].name, name)) { p = &slots[i]; break; }
+        // mjpeg_neos.c:265  if (slots[i].used && same(slots[i].name, name)) { p = &slots[i]; break; }
         eqz
         if
           get i
-          push 8288
+          push 8304
           add
           tee p
           get name
@@ -243,7 +248,7 @@ func want -> i32
         push 1
         and
         set p
-        // mjpeg_neos.c:249  for (i = 0; i < SLOTS; i++)
+        // mjpeg_neos.c:264  for (i = 0; i < SLOTS; i++)
         push 0
         set l2
         get p
@@ -251,17 +256,17 @@ func want -> i32
       end
       push 0
       set i
-      push 12520
-      push 8288
+      push 12536
+      push 8304
       push 0
-      load 12584
+      load 12600
       push 0
-      load 8352
+      load 8368
       lt
       tee l3
       select
       set p
-      // mjpeg_neos.c:257  for (i = 0; i < 63 && name[i]; i++) p->name[i] = name[i];
+      // mjpeg_neos.c:272  for (i = 0; i < 63 && name[i]; i++) p->name[i] = name[i];
       block
         loop
           get name
@@ -291,25 +296,25 @@ func want -> i32
           branch 0
         end
       end
-      // mjpeg_neos.c:258  p->name[i] = 0;
+      // mjpeg_neos.c:273  p->name[i] = 0;
       get p
       get l2
       add
       push 0
       store8
-      // mjpeg_neos.c:259  p->used = ++stamp;
+      // mjpeg_neos.c:274  p->used = ++stamp;
       push 0
       push 0
-      load 16752
+      load 16768
       push 1
       add
       tee i
-      store 16752
+      store 16768
       push 4296
       push 64
       get l3
       select
-      push 8288
+      push 8304
       add
       get i
       store
@@ -317,78 +322,78 @@ func want -> i32
       push 112
       get l3
       select
-      push 8288
+      push 8304
       add
       push 0
       store
-      // mjpeg_neos.c:260  p->frame = p->frames = p->paused = p->told = 0;
+      // mjpeg_neos.c:275  p->frame = p->frames = p->paused = p->told = 0;
       push 4340
       push 108
       get l3
       select
-      push 8288
+      push 8304
       add
       push 0
       store
-      // mjpeg_neos.c:260  p->frame = p->frames = p->paused = p->told = 0;
+      // mjpeg_neos.c:275  p->frame = p->frames = p->paused = p->told = 0;
       push 4320
       push 88
       get l3
       select
-      push 8288
+      push 8304
       add
       push 0
       store
-      // mjpeg_neos.c:260  p->frame = p->frames = p->paused = p->told = 0;
+      // mjpeg_neos.c:275  p->frame = p->frames = p->paused = p->told = 0;
       push 4316
       push 84
       get l3
       select
-      push 8288
+      push 8304
       add
       push 0
       store
-      // mjpeg_neos.c:260  p->frame = p->frames = p->paused = p->told = 0;
+      // mjpeg_neos.c:275  p->frame = p->frames = p->paused = p->told = 0;
       push 4328
       push 96
       get l3
       select
       tee i
-      push 8288
+      push 8304
       add
       push 0
       store
-      // mjpeg_neos.c:261  p->first = p->cur = p->scan = p->first_next = 0;
+      // mjpeg_neos.c:276  p->first = p->cur = p->scan = p->first_next = 0;
       push 4324
       push 92
       get l3
       select
       tee l2
-      push 8288
+      push 8304
       add
       push 0
       store
-      // mjpeg_neos.c:261  p->first = p->cur = p->scan = p->first_next = 0;
+      // mjpeg_neos.c:276  p->first = p->cur = p->scan = p->first_next = 0;
       push 4312
       push 80
       get l3
       select
       tee name
-      push 8288
+      push 8304
       add
       push 0
       store
-      // mjpeg_neos.c:261  p->first = p->cur = p->scan = p->first_next = 0;
+      // mjpeg_neos.c:276  p->first = p->cur = p->scan = p->first_next = 0;
       push 4308
       push 76
       get l3
       select
       tee l5
-      push 8288
+      push 8304
       add
       push 0
       store
-      // mjpeg_neos.c:262  if (host_data_read_at(p->name, "image", 0, probe, 4) < 0) {
+      // mjpeg_neos.c:277  if (host_data_read_at(p->name, "image", 0, probe, 4) < 0) {
       get p
       push 8247
       push 0
@@ -399,18 +404,18 @@ func want -> i32
       call host_data_read_at
       push -1
       gt
-      // mjpeg_neos.c:262  if (host_data_read_at(p->name, "image", 0, probe, 4) < 0) {
+      // mjpeg_neos.c:277  if (host_data_read_at(p->name, "image", 0, probe, 4) < 0) {
       eqz
       if
         push 4300
         push 68
         get l3
         select
-        push 8288
+        push 8304
         add
         push -1
         store
-        // mjpeg_neos.c:263  p->status = -1;
+        // mjpeg_neos.c:278  p->status = -1;
         jump 2
       end
       push 4332
@@ -418,97 +423,97 @@ func want -> i32
       get l3
       select
       tee l6
-      push 8288
+      push 8304
       add
       get p
       call how_long
       store
-      // mjpeg_neos.c:266  p->delay = how_long(p);
+      // mjpeg_neos.c:281  p->delay = how_long(p);
       get p
       push 0
       get l0
       push 12
       add
       call find
-      // mjpeg_neos.c:267  if (!find(p, 0, &s)) {
+      // mjpeg_neos.c:282  if (!find(p, 0, &s)) {
       eqz
       if
         push 4300
         push 68
         get l3
         select
-        push 8288
+        push 8304
         add
         push -3
         store
-        // mjpeg_neos.c:268  p->status = -3;
+        // mjpeg_neos.c:283  p->status = -3;
         jump 2
       end
-      // mjpeg_neos.c:271  p->first = p->cur = s;
+      // mjpeg_neos.c:286  p->first = p->cur = s;
       get name
-      push 8288
+      push 8304
       add
       get l0
       load 12
       tee name
       store
       get l5
-      push 8288
+      push 8304
       add
       get name
       store
       get l2
-      push 8288
+      push 8304
       add
       get p
       call here
       tee l2
       store
-      // mjpeg_neos.c:271  p->first = p->cur = s;
+      // mjpeg_neos.c:286  p->first = p->cur = s;
       get i
-      push 8288
+      push 8304
       add
       get l2
       store
-      // mjpeg_neos.c:272  p->scan = p->first_next = here(p);
+      // mjpeg_neos.c:287  p->scan = p->first_next = here(p);
       push 4300
       push 68
       get l3
       select
-      push 8288
+      push 8304
       add
       push 1
       store
-      // mjpeg_neos.c:273  p->status = 1;
+      // mjpeg_neos.c:288  p->status = 1;
       push 4336
       push 104
       get l3
       select
-      push 8288
+      push 8304
       add
       call host_time_ms
       get l6
-      push 8288
+      push 8304
       add
       load
       add
       store
-      // mjpeg_neos.c:274  p->due = host_time_ms() + p->delay;
+      // mjpeg_neos.c:289  p->due = host_time_ms() + p->delay;
       jump 1
     end
-    // mjpeg_neos.c:252  p->used = ++stamp;
+    // mjpeg_neos.c:267  p->used = ++stamp;
     get l3
     push 0
-    load 16752
+    load 16768
     push 1
     add
     tee i
     store
     push 0
     get i
-    store 16752
+    store 16768
   end
-  // mjpeg_neos.c:276  }
+  // mjpeg_neos.c:291  }
   get l0
   push 16
   add
@@ -516,43 +521,89 @@ func want -> i32
   get p
 end
 
-// C: void say_interval(player * p, int v)
-//    mjpeg_neos.c lines 229-236
-func say_interval
+// C: int say_interval(player * p, int v)
+//    mjpeg_neos.c lines 239-251
+func say_interval -> i32
   param p
   param v
   local l0
   local l1
   local l2
   local l3
-  // mjpeg_neos.c:229  {
+  local __case
+  // mjpeg_neos.c:239  {
   global_get __stack_pointer
   push 16
   sub
   tee l0
   global_set __stack_pointer
-  // mjpeg_neos.c:232  if (host_cas10_get(p->name, "interval", -1) == v) return;
-  get p
-  push 8268
-  push -1
-  call host_cas10_get
-  get v
-  eq
-  eqz
-  if
-    push 0
+  // mjpeg_neos.c:242  if (p->told == 2 || (p->told == 0 && host_providers("desktop_tick") > 0)) {
+  block
+    block
+      block
+        block
+          get p
+          load 112
+          set __case
+          // switch over `__case`: 3 cases, 4 targets
+          get __case
+          push 2
+          lt_u
+          if    // cases below 2
+            get __case
+            push 1
+            lt_u
+            if    // cases below 1
+              jump 2
+            end
+            jump 3
+          end
+          get __case
+          push 3
+          lt_u
+          if    // cases below 3
+            jump 2
+          end
+          jump 2
+        end
+        push 8268
+        call host_providers
+        push 1
+        lt
+        branch 1
+      end
+      // mjpeg_neos.c:243  desktop_tick(p->name, v);
+      get p
+      get v
+      call desktop_tick
+      drop
+      push 2
+      set l1
+      jump 1
+    end
+    push 1
     set l1
-    push 1000
+    // mjpeg_neos.c:246  if (host_cas10_get(p->name, "interval", -1) == v) return 1;
+    get p
+    push 8281
+    push -1
+    call host_cas10_get
+    get v
+    eq
+    branch 0
+    push 0
     set l2
-    // mjpeg_neos.c:233  for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
+    push 1000
+    set l1
+    // mjpeg_neos.c:247  for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
     loop
       block
-        get l2
+        get l1
         get v
         le
         eqz
         if
-          get l2
+          get l1
           push 1
           ne
           branch 1
@@ -560,67 +611,70 @@ func say_interval
         get l0
         push 4
         add
-        get l1
+        get l2
         add
         get v
-        get l2
+        get l1
         div
         push 10
         mod
         push 48
         add
         store8
-        get l1
+        get l2
         push 1
         add
-        set l1
+        set l2
       end
-      get l2
+      get l1
       push 9
       gt_u
       set l3
-      get l2
+      get l1
       push 10
       div_u
-      set l2
+      set l1
       get l3
       branch 0
     end
-    // mjpeg_neos.c:234  t[n] = 0;
+    // mjpeg_neos.c:248  t[n] = 0;
     get l0
     push 4
     add
-    get l1
+    get l2
     add
     push 0
     store8
-    // mjpeg_neos.c:235  host_cas10_put(p->name, "interval", t);
+    // mjpeg_neos.c:249  host_cas10_put(p->name, "interval", t);
     get p
-    push 8268
+    push 8281
     get l0
     push 4
     add
     call host_cas10_put
+    push 1
+    set l1
   end
-  // mjpeg_neos.c:236  }
+  // mjpeg_neos.c:251  }
   get l0
   push 16
   add
   global_set __stack_pointer
+  get l1
 end
 
 // C: void step(player * p)
-//    mjpeg_neos.c lines 280-293
+//    mjpeg_neos.c lines 295-308
 func step
   param p
   local l0
-  // mjpeg_neos.c:280  {
+  // mjpeg_neos.c:295  {
   global_get __stack_pointer
   push 16
   sub
   tee l0
   global_set __stack_pointer
-  // mjpeg_neos.c:282  if (find(p, p->scan, &s)) {
+  // mjpeg_neos.c:297  if (find(p, p->scan, &s)) {
   block
     get p
     get p
@@ -632,17 +686,17 @@ func step
     eqz
     eqz
     if
-      // mjpeg_neos.c:283  p->cur = s;
+      // mjpeg_neos.c:298  p->cur = s;
       get p
       get l0
       load 12
       store 80
-      // mjpeg_neos.c:284  p->scan = here(p);
+      // mjpeg_neos.c:299  p->scan = here(p);
       get p
       get p
       call here
       store 92
-      // mjpeg_neos.c:285  p->frame++;
+      // mjpeg_neos.c:300  p->frame++;
       get p
       get p
       load 84
@@ -651,7 +705,7 @@ func step
       store 84
       jump 1
     end
-    // mjpeg_neos.c:288  if (!p->frames) p->frames = p->frame + 1;
+    // mjpeg_neos.c:303  if (!p->frames) p->frames = p->frame + 1;
     get p
     load 88
     eqz
@@ -663,9 +717,9 @@ func step
       add
       store 88
     end
-    // mjpeg_neos.c:289  if (!host_cas10_get(SELF, "loop", 1)) return;
+    // mjpeg_neos.c:304  if (!host_cas10_get(SELF, "loop", 1)) return;
     push 8253
-    push 8277
+    push 8290
     push 1
     call host_cas10_get
     eqz
@@ -673,18 +727,18 @@ func step
     get p
     push 0
     store 84
-    // mjpeg_neos.c:290  p->cur = p->first;
+    // mjpeg_neos.c:305  p->cur = p->first;
     get p
     get p
     load 76
     store 80
-    // mjpeg_neos.c:291  p->scan = p->first_next;
+    // mjpeg_neos.c:306  p->scan = p->first_next;
     get p
     get p
     load 96
     store 92
   end
-  // mjpeg_neos.c:293  }
+  // mjpeg_neos.c:308  }
   get l0
   push 16
   add
@@ -692,16 +746,16 @@ func step
 end
 
 // C: int same(const char * a, const char * b)
-//    mjpeg_neos.c lines 239-241
+//    mjpeg_neos.c lines 254-256
 func same -> i32
   param a
   param b
   local l0
   local l1
-  // mjpeg_neos.c:239  {
+  // mjpeg_neos.c:254  {
   push 0
   set l0
-  // mjpeg_neos.c:240  while (*a && *a == *b) { a++; b++; }
+  // mjpeg_neos.c:255  while (*a && *a == *b) { a++; b++; }
   get a
   load8
   tee l1
@@ -749,7 +803,7 @@ func same -> i32
 end
 
 // C: int how_long(player * p)
-//    mjpeg_neos.c lines 196-225
+//    mjpeg_neos.c lines 199-228
 func how_long -> i32
   param p
   local l0
@@ -759,7 +813,7 @@ func how_long -> i32
   local l4
   local b
   local w_us
-  // mjpeg_neos.c:196  {
+  // mjpeg_neos.c:199  {
   global_get __stack_pointer
   push 32
   sub
@@ -768,7 +822,7 @@ func how_long -> i32
   get p
   push 0
   store 72
-  // mjpeg_neos.c:200  t = host_cas10_get(SELF, "tick", 0);
+  // mjpeg_neos.c:203  t = host_cas10_get(SELF, "tick", 0);
   push 8253
   push 8259
   push 0
@@ -777,7 +831,7 @@ func how_long -> i32
   get p
   push 0
   call seek
-  // mjpeg_neos.c:201  seek(p, 0);
+  // mjpeg_neos.c:204  seek(p, 0);
   push 4096
   set l2
   push 0
@@ -797,14 +851,14 @@ func how_long -> i32
       push 0
       lt
       branch 1
-      // mjpeg_neos.c:204  if (b < 0) break;
+      // mjpeg_neos.c:207  if (b < 0) break;
       block
         get w_us
         push 255
         and
         push 105
         ne
-        // mjpeg_neos.c:206  if (w[0] == 'a' && w[1] == 'v' && w[2] == 'i' && w[3] == 'h') {
+        // mjpeg_neos.c:209  if (w[0] == 'a' && w[1] == 'v' && w[2] == 'i' && w[3] == 'h') {
         eqz
         if
           get l4
@@ -836,14 +890,14 @@ func how_long -> i32
         tee l2
         eqz
         branch 2
-        // mjpeg_neos.c:202  for (i = 0; i < 4096; i++) {
+        // mjpeg_neos.c:205  for (i = 0; i < 4096; i++) {
         jump 1
       end
     end
-    // mjpeg_neos.c:206  if (w[0] == 'a' && w[1] == 'v' && w[2] == 'i' && w[3] == 'h') {
+    // mjpeg_neos.c:209  if (w[0] == 'a' && w[1] == 'v' && w[2] == 'i' && w[3] == 'h') {
     push 0
     set w_us
-    // mjpeg_neos.c:208  for (k = 0; k < 8; k++) v[k] = rd(p, 0);
+    // mjpeg_neos.c:211  for (k = 0; k < 8; k++) v[k] = rd(p, 0);
     loop
       get l0
       get w_us
@@ -860,14 +914,14 @@ func how_long -> i32
       ne
       branch 0
     end
-    // mjpeg_neos.c:209  if (v[7] < 0) break;
+    // mjpeg_neos.c:212  if (v[7] < 0) break;
     get l0
     load 28
     tee w_us
     push 0
     lt
     branch 0
-    // mjpeg_neos.c:210  us = v[4] | v[5] << 8 | v[6] << 16 | v[7] << 24;
+    // mjpeg_neos.c:213  us = v[4] | v[5] << 8 | v[6] << 16 | v[7] << 24;
     get l0
     load 16
     get w_us
@@ -888,16 +942,16 @@ func how_long -> i32
     push 1
     lt
     branch 0
-    // mjpeg_neos.c:211  if (us > 0) {
+    // mjpeg_neos.c:214  if (us > 0) {
     get p
     push 1
     store 72
-    // mjpeg_neos.c:212  p->avi = 1;
+    // mjpeg_neos.c:215  p->avi = 1;
     get t
     push 0
     gt
     branch 0
-    // mjpeg_neos.c:213  if (t <= 0) t = (us + 500) / 1000;
+    // mjpeg_neos.c:216  if (t <= 0) t = (us + 500) / 1000;
     get w_us
     push 500
     add
@@ -908,7 +962,7 @@ func how_long -> i32
   get t
   push 0
   gt
-  // mjpeg_neos.c:218  if (t <= 0) {
+  // mjpeg_neos.c:221  if (t <= 0) {
   eqz
   if
     push 1000
@@ -925,7 +979,7 @@ func how_long -> i32
     div_u
     set t
   end
-  // mjpeg_neos.c:225  return t;
+  // mjpeg_neos.c:228  return t;
   get l0
   push 32
   add
@@ -945,7 +999,7 @@ func how_long -> i32
 end
 
 // C: int find(player * p, int from, int * start)
-//    mjpeg_neos.c lines 124-192
+//    mjpeg_neos.c lines 127-195
 func find -> i32
   param p
   param from_b_m
@@ -956,7 +1010,7 @@ func find -> i32
   local prev_at
   local len
   local __case
-  // mjpeg_neos.c:124  {
+  // mjpeg_neos.c:127  {
   global_get __stack_pointer
   push 16
   sub
@@ -967,11 +1021,11 @@ func find -> i32
   get l0
   push 0
   store 12
-  // mjpeg_neos.c:126  seek(p, from);
+  // mjpeg_neos.c:129  seek(p, from);
   get p
   get from_b_m
   call seek
-  // mjpeg_neos.c:128  b = rd(p, &at);
+  // mjpeg_neos.c:131  b = rd(p, &at);
   get p
   get l0
   push 12
@@ -980,17 +1034,17 @@ func find -> i32
   tee b_m
   push 0
   lt
-  // mjpeg_neos.c:129  if (b < 0) return 0;
+  // mjpeg_neos.c:132  if (b < 0) return 0;
   eqz
   if
-    // mjpeg_neos.c:132  prev_at = at;
+    // mjpeg_neos.c:135  prev_at = at;
     loop
       get l0
       load 12
       set prev_at
       push 0
       set l1
-      // mjpeg_neos.c:128  b = rd(p, &at);
+      // mjpeg_neos.c:131  b = rd(p, &at);
       get p
       get l0
       push 12
@@ -1000,12 +1054,12 @@ func find -> i32
       push 0
       lt
       branch 1
-      // mjpeg_neos.c:129  if (b < 0) return 0;
+      // mjpeg_neos.c:132  if (b < 0) return 0;
       get b_m
       push 255
       ne
       set l1
-      // mjpeg_neos.c:130  if (prev == 0xFF && b == 0xD8) break;
+      // mjpeg_neos.c:133  if (prev == 0xFF && b == 0xD8) break;
       get from_b_m
       set b_m
       get l1
@@ -1027,13 +1081,13 @@ func find -> i32
         get from_b_m
         push -1
         gt
-        // mjpeg_neos.c:137  if (m < 0) {
+        // mjpeg_neos.c:140  if (m < 0) {
         eqz
         if
           loop
             push 0
             set l1
-            // mjpeg_neos.c:138  b = rd(p, &at);
+            // mjpeg_neos.c:141  b = rd(p, &at);
             get p
             get l0
             push 12
@@ -1043,13 +1097,13 @@ func find -> i32
             push 0
             lt
             branch 4
-            // mjpeg_neos.c:139  if (b < 0) return 0; /* cut short: no whole picture */
+            // mjpeg_neos.c:142  if (b < 0) return 0; /* cut short: no whole picture */
             get from_b_m
             push 255
             ne
             branch 0
           end
-          // mjpeg_neos.c:141  prev_at = at;
+          // mjpeg_neos.c:144  prev_at = at;
           get l0
           load 12
           set prev_at
@@ -1062,7 +1116,7 @@ func find -> i32
             eq
             branch 0
           end
-          // mjpeg_neos.c:142  do m = rd(p, 0); while (m == 0xFF);
+          // mjpeg_neos.c:145  do m = rd(p, 0); while (m == 0xFF);
           push 0
           set l1
           get from_b_m
@@ -1070,7 +1124,7 @@ func find -> i32
           lt
           branch 3
         end
-        // mjpeg_neos.c:143  if (m < 0) return 0;
+        // mjpeg_neos.c:146  if (m < 0) return 0;
         get from_b_m
         set b_m
         push 1
@@ -1081,7 +1135,7 @@ func find -> i32
         push 1
         eq
         branch 0
-        // mjpeg_neos.c:145  if (m == 0xD9) return 1;
+        // mjpeg_neos.c:148  if (m == 0xD9) return 1;
         block
           get b_m
           push -216
@@ -1110,24 +1164,24 @@ func find -> i32
         push 208
         eq
         branch 0
-        // mjpeg_neos.c:151  if (m == 0x01 || (m >= 0xD0 && m <= 0xD7)) {
+        // mjpeg_neos.c:154  if (m == 0x01 || (m >= 0xD0 && m <= 0xD7)) {
         push 0
         set l1
         get p
         push 0
         call rd
         set from_b_m
-        // mjpeg_neos.c:155  b = rd(p, 0);
+        // mjpeg_neos.c:158  b = rd(p, 0);
         get p
         push 0
         call rd
         set len
-        // mjpeg_neos.c:156  len = rd(p, 0);
+        // mjpeg_neos.c:159  len = rd(p, 0);
         get from_b_m
         push 0
         lt
         branch 2
-        // mjpeg_neos.c:157  if (b < 0 || len < 0) return 0;
+        // mjpeg_neos.c:160  if (b < 0 || len < 0) return 0;
         get len
         push 0
         lt
@@ -1140,13 +1194,13 @@ func find -> i32
         tee from_b_m
         push 2
         lt
-        // mjpeg_neos.c:159  if (len < 2) { /* damaged: look for the next start */
+        // mjpeg_neos.c:162  if (len < 2) { /* damaged: look for the next start */
         eqz
         if
           get from_b_m
           push 2
           eq
-          // mjpeg_neos.c:172  for (i = 2; i < len; i++) if (rd(p, 0) < 0) return 0;
+          // mjpeg_neos.c:175  for (i = 2; i < len; i++) if (rd(p, 0) < 0) return 0;
           eqz
           if
             get from_b_m
@@ -1175,10 +1229,10 @@ func find -> i32
           push 218
           ne
           branch 1
-          // mjpeg_neos.c:173  if (m != 0xDA) {
+          // mjpeg_neos.c:176  if (m != 0xDA) {
           push 0
           set l1
-          // mjpeg_neos.c:181  b = rd(p, &at);
+          // mjpeg_neos.c:184  b = rd(p, &at);
           get p
           get l0
           push 12
@@ -1188,15 +1242,15 @@ func find -> i32
           push 0
           lt
           branch 3
-          // mjpeg_neos.c:182  if (b < 0) return 0;
+          // mjpeg_neos.c:185  if (b < 0) return 0;
           loop
             get from_b_m
             push 255
             ne
-            // mjpeg_neos.c:183  if (b != 0xFF) continue;
+            // mjpeg_neos.c:186  if (b != 0xFF) continue;
             eqz
             if
-              // mjpeg_neos.c:184  prev_at = at;
+              // mjpeg_neos.c:187  prev_at = at;
               get l0
               load 12
               set prev_at
@@ -1209,14 +1263,14 @@ func find -> i32
                 eq
                 branch 0
               end
-              // mjpeg_neos.c:185  do b = rd(p, 0); while (b == 0xFF);
+              // mjpeg_neos.c:188  do b = rd(p, 0); while (b == 0xFF);
               push 0
               set l1
               get from_b_m
               push 0
               lt
               branch 5
-              // mjpeg_neos.c:187  if (b == 0 || (b >= 0xD0 && b <= 0xD7)) continue;
+              // mjpeg_neos.c:190  if (b == 0 || (b >= 0xD0 && b <= 0xD7)) continue;
               get from_b_m
               eqz
               branch 0
@@ -1229,7 +1283,7 @@ func find -> i32
             end
             push 0
             set l1
-            // mjpeg_neos.c:181  b = rd(p, &at);
+            // mjpeg_neos.c:184  b = rd(p, &at);
             get p
             get l0
             push 12
@@ -1239,14 +1293,14 @@ func find -> i32
             push 0
             ge
             branch 0
-            // mjpeg_neos.c:182  if (b < 0) return 0;
+            // mjpeg_neos.c:185  if (b < 0) return 0;
             jump 4
           end
         end
       end
       push 0
       set l1
-      // mjpeg_neos.c:163  b = rd(p, &at);
+      // mjpeg_neos.c:166  b = rd(p, &at);
       get p
       get l0
       push 12
@@ -1256,14 +1310,14 @@ func find -> i32
       push 0
       lt
       branch 1
-      // mjpeg_neos.c:167  prev_at = at;
+      // mjpeg_neos.c:170  prev_at = at;
       loop
         get l0
         load 12
         set prev_at
         push 0
         set l1
-        // mjpeg_neos.c:163  b = rd(p, &at);
+        // mjpeg_neos.c:166  b = rd(p, &at);
         get p
         get l0
         push 12
@@ -1273,12 +1327,12 @@ func find -> i32
         push 0
         lt
         branch 2
-        // mjpeg_neos.c:164  if (b < 0) return 0;
+        // mjpeg_neos.c:167  if (b < 0) return 0;
         get b_m
         push 255
         ne
         set l1
-        // mjpeg_neos.c:165  if (prev == 0xFF && b == 0xD8) break;
+        // mjpeg_neos.c:168  if (prev == 0xFF && b == 0xD8) break;
         get from_b_m
         set b_m
         get l1
@@ -1293,7 +1347,7 @@ func find -> i32
       end
     end
   end
-  // mjpeg_neos.c:192  }
+  // mjpeg_neos.c:195  }
   get l0
   push 16
   add
@@ -1302,10 +1356,10 @@ func find -> i32
 end
 
 // C: int here(player * p)
-//    mjpeg_neos.c lines 119
+//    mjpeg_neos.c lines 122
 func here -> i32
   param p
-  // mjpeg_neos.c:119  static int here(player *p) { return p->toff + p->tpos; }
+  // mjpeg_neos.c:122  static int here(player *p) { return p->toff + p->tpos; }
   get p
   load 124
   get p
@@ -1314,28 +1368,28 @@ func here -> i32
 end
 
 // C: int content_w(void)
-//    mjpeg_neos.c lines 318
+//    mjpeg_neos.c lines 330
 export func mjpeg_content_w -> i32
-  // mjpeg_neos.c:318  int content_w(void) { return jpeg_content_w(); }
+  // mjpeg_neos.c:330  int content_w(void) { return jpeg_content_w(); }
   call jpeg_content_w
 end
 
 // C: int key(const char * name, int k)
-//    mjpeg_neos.c lines 322-331
+//    mjpeg_neos.c lines 334-343
 export func mjpeg_key -> i32
   param name
   param k_p
   local l0
-  // mjpeg_neos.c:322  {
+  // mjpeg_neos.c:334  {
   push 0
   set l0
   get k_p
   push 32
   ne
-  // mjpeg_neos.c:324  if (k != ' ') return 0;
+  // mjpeg_neos.c:336  if (k != ' ') return 0;
   eqz
   if
-    // mjpeg_neos.c:325  p = want(name ? name : "");
+    // mjpeg_neos.c:337  p = want(name ? name : "");
     get name
     push 8192
     get name
@@ -1346,13 +1400,13 @@ export func mjpeg_key -> i32
     push 1
     ne
     branch 0
-    // mjpeg_neos.c:327  p->paused = !p->paused;
+    // mjpeg_neos.c:339  p->paused = !p->paused;
     get k_p
     get k_p
     load 108
     eqz
     store 108
-    // mjpeg_neos.c:328  p->due = host_time_ms() + p->delay;
+    // mjpeg_neos.c:340  p->due = host_time_ms() + p->delay;
     get k_p
     call host_time_ms
     get k_p
@@ -1361,35 +1415,37 @@ export func mjpeg_key -> i32
     add
     store 104
     get k_p
+    get k_p
     push 0
     get l0
     get k_p
     load 108
     select
     call say_interval
-    // mjpeg_neos.c:329  say_interval(p, p->paused ? 0 : p->delay);
+    store 112
+    // mjpeg_neos.c:341  p->told = say_interval(p, p->paused ? 0 : p->delay);
     push 1
     set l0
   end
-  // mjpeg_neos.c:331  }
+  // mjpeg_neos.c:343  }
   get l0
 end
 
 // C: void forget(void)
-//    mjpeg_neos.c lines 334-337
+//    mjpeg_neos.c lines 346-349
 export func mjpeg_forget
-  // mjpeg_neos.c:334  {
+  // mjpeg_neos.c:346  {
   push 0
   push 0
-  store 12584
-  // mjpeg_neos.c:336  for (i = 0; i < SLOTS; i++) slots[i].used = 0;
+  store 12600
+  // mjpeg_neos.c:348  for (i = 0; i < SLOTS; i++) slots[i].used = 0;
   push 0
   push 0
-  store 8352
+  store 8368
 end
 
 // C: int stat(int i)
-//    mjpeg_neos.c lines 340-357
+//    mjpeg_neos.c lines 352-369
 export func mjpeg_stat -> i32
   param i
   local l0
@@ -1397,7 +1453,7 @@ export func mjpeg_stat -> i32
   local l2
   local l3
   local __case
-  // mjpeg_neos.c:340  {
+  // mjpeg_neos.c:352  {
   push 0
   set l0
   push 1
@@ -1409,12 +1465,12 @@ export func mjpeg_stat -> i32
     push 4232
     mul
     tee l0
-    push 8352
+    push 8368
     add
     load
     tee l3
     eqz
-    // mjpeg_neos.c:344  if (slots[k].used && (!p || slots[k].used > p->used)) p = &slots[k];
+    // mjpeg_neos.c:356  if (slots[k].used && (!p || slots[k].used > p->used)) p = &slots[k];
     eqz
     if
       get l2
@@ -1428,7 +1484,7 @@ export func mjpeg_stat -> i32
         branch 1
       end
       get l0
-      push 8288
+      push 8304
       add
       set l2
     end
@@ -1438,7 +1494,7 @@ export func mjpeg_stat -> i32
     push 1
     and
     set l3
-    // mjpeg_neos.c:343  for (k = 0; k < SLOTS; k++)
+    // mjpeg_neos.c:355  for (k = 0; k < SLOTS; k++)
     push 0
     set l1
     get l3
@@ -1446,12 +1502,12 @@ export func mjpeg_stat -> i32
   end
   push 0
   set l0
-  // mjpeg_neos.c:345  if (!p) return 0;
+  // mjpeg_neos.c:357  if (!p) return 0;
   get l2
   eqz
   eqz
   if
-    // mjpeg_neos.c:346  switch (i) {
+    // mjpeg_neos.c:358  switch (i) {
     block
       block
         block
@@ -1513,7 +1569,7 @@ export func mjpeg_stat -> i32
                     end
                     jump 8
                   end
-                  // mjpeg_neos.c:347  case 0: return p->status;
+                  // mjpeg_neos.c:359  case 0: return p->status;
                   get l2
                   load 68
                   push 1
@@ -1523,7 +1579,7 @@ export func mjpeg_stat -> i32
                   // (never runs: keeps the checker's count of the stack)
                   drop
                 end
-                // mjpeg_neos.c:348  case 1: return p->frame;
+                // mjpeg_neos.c:360  case 1: return p->frame;
                 get l2
                 load 84
                 push 1
@@ -1533,7 +1589,7 @@ export func mjpeg_stat -> i32
                 // (never runs: keeps the checker's count of the stack)
                 drop
               end
-              // mjpeg_neos.c:349  case 2: return p->frames;
+              // mjpeg_neos.c:361  case 2: return p->frames;
               get l2
               load 88
               push 1
@@ -1543,7 +1599,7 @@ export func mjpeg_stat -> i32
               // (never runs: keeps the checker's count of the stack)
               drop
             end
-            // mjpeg_neos.c:350  case 3: return p->delay;
+            // mjpeg_neos.c:362  case 3: return p->delay;
             get l2
             load 100
             push 1
@@ -1553,7 +1609,7 @@ export func mjpeg_stat -> i32
             // (never runs: keeps the checker's count of the stack)
             drop
           end
-          // mjpeg_neos.c:351  case 4: return p->paused;
+          // mjpeg_neos.c:363  case 4: return p->paused;
           get l2
           load 108
           push 1
@@ -1563,7 +1619,7 @@ export func mjpeg_stat -> i32
           // (never runs: keeps the checker's count of the stack)
           drop
         end
-        // mjpeg_neos.c:357  }
+        // mjpeg_neos.c:369  }
         push 0
         call jpeg_stat
         push 1
@@ -1573,7 +1629,7 @@ export func mjpeg_stat -> i32
         // (never runs: keeps the checker's count of the stack)
         drop
       end
-      // mjpeg_neos.c:357  }
+      // mjpeg_neos.c:369  }
       push 6
       call jpeg_stat
       push 1
@@ -1583,39 +1639,39 @@ export func mjpeg_stat -> i32
       // (never runs: keeps the checker's count of the stack)
       drop
     end
-    // mjpeg_neos.c:354  case 7: return p->avi;
+    // mjpeg_neos.c:366  case 7: return p->avi;
     get l2
     load 72
     set l0
   end
-  // mjpeg_neos.c:357  }
+  // mjpeg_neos.c:369  }
   get l0
 end
 
 // C: void seek(player * p, int off)
-//    mjpeg_neos.c lines 82-87
+//    mjpeg_neos.c lines 85-90
 func seek
   param p
   param off
   local __a
   local __ylo
   local __yhi
-  // mjpeg_neos.c:82  {
+  // mjpeg_neos.c:85  {
   get p
   push -1
   store 128
-  // mjpeg_neos.c:86  p->half = -1;
+  // mjpeg_neos.c:89  p->half = -1;
   get p
   push 0  push 0    // 0 (64-bit)
   set __yhi  set __ylo  tee __a  get __ylo  store 120  get __a  get __yhi  store 124    // a 64-bit store: low word, high word
-  // mjpeg_neos.c:83  p->toff = off;
+  // mjpeg_neos.c:86  p->toff = off;
   get p
   get off
   store 116
 end
 
 // C: int rd(player * p, int * at)
-//    mjpeg_neos.c lines 92-117
+//    mjpeg_neos.c lines 95-120
 func rd -> i32
   param p
   param at
@@ -1625,12 +1681,12 @@ func rd -> i32
   local v
   local v_2
   local l5
-  // mjpeg_neos.c:92  {
+  // mjpeg_neos.c:95  {
   get p
   push 136
   add
   set l0
-  // mjpeg_neos.c:95  if (p->tpos >= p->tlen) {
+  // mjpeg_neos.c:98  if (p->tpos >= p->tlen) {
   get p
   load 120
   set l1
@@ -1652,7 +1708,7 @@ func rd -> i32
         get p
         push 0
         store 124
-        // mjpeg_neos.c:96  p->toff += p->tlen;
+        // mjpeg_neos.c:99  p->toff += p->tlen;
         get p
         get p
         load 116
@@ -1669,12 +1725,12 @@ func rd -> i32
         call host_data_read_at
         tee l1
         store 120
-        // mjpeg_neos.c:98  p->tlen = host_data_read_at(p->name, "image", p->toff, p->text, TEXT);
+        // mjpeg_neos.c:101  p->tlen = host_data_read_at(p->name, "image", p->toff, p->text, TEXT);
         get l1
         push 1
         lt
         branch 2
-        // mjpeg_neos.c:104  v = hexv((unsigned char)p->text[p->tpos]);
+        // mjpeg_neos.c:107  v = hexv((unsigned char)p->text[p->tpos]);
         get p
         load 124
         set v
@@ -1692,14 +1748,14 @@ func rd -> i32
       add
       tee l2
       store 124
-      // mjpeg_neos.c:104  v = hexv((unsigned char)p->text[p->tpos]);
+      // mjpeg_neos.c:107  v = hexv((unsigned char)p->text[p->tpos]);
       get v_2
       call hexv
       tee v_2
       push 0
       lt
       branch 0
-      // mjpeg_neos.c:107  if (p->half < 0) {
+      // mjpeg_neos.c:110  if (p->half < 0) {
       get p
       load 128
       tee l5
@@ -1707,11 +1763,11 @@ func rd -> i32
       gt
       eqz
       if
-        // mjpeg_neos.c:108  p->half = v;
+        // mjpeg_neos.c:111  p->half = v;
         get p
         get v_2
         store 128
-        // mjpeg_neos.c:109  p->half_at = p->toff + p->tpos - 1;
+        // mjpeg_neos.c:112  p->half_at = p->toff + p->tpos - 1;
         get p
         get p
         load 116
@@ -1721,18 +1777,18 @@ func rd -> i32
         jump 1
       end
     end
-    // mjpeg_neos.c:107  if (p->half < 0) {
+    // mjpeg_neos.c:110  if (p->half < 0) {
     get p
     push -1
     store 128
-    // mjpeg_neos.c:113  p->half = -1;
+    // mjpeg_neos.c:116  p->half = -1;
     get l5
     push 4
     shl
     get v_2
     or
     set v
-    // mjpeg_neos.c:114  if (at) *at = p->half_at;
+    // mjpeg_neos.c:117  if (at) *at = p->half_at;
     get at
     eqz
     eqz
@@ -1742,7 +1798,7 @@ func rd -> i32
       load 132
       store
     end
-    // mjpeg_neos.c:117  }
+    // mjpeg_neos.c:120  }
     get v
     push 1
     if    // (always: a return the checker can follow)
@@ -1754,23 +1810,23 @@ func rd -> i32
   get p
   push 0
   store 120
-  // mjpeg_neos.c:100  p->tlen = 0;
+  // mjpeg_neos.c:103  p->tlen = 0;
   push -1
 end
 
 // C: int hexv(int c)
-//    mjpeg_neos.c lines 74-79
+//    mjpeg_neos.c lines 77-82
 func hexv -> i32
   param c
   local l0
-  // mjpeg_neos.c:74  {
+  // mjpeg_neos.c:77  {
   get c
   push -48
   add
   tee l0
   push 10
   lt_u
-  // mjpeg_neos.c:75  if (c >= '0' && c <= '9') return c - '0';
+  // mjpeg_neos.c:78  if (c >= '0' && c <= '9') return c - '0';
   eqz
   if
     get c
@@ -1778,7 +1834,7 @@ func hexv -> i32
     add
     push 5
     gt_u
-    // mjpeg_neos.c:76  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    // mjpeg_neos.c:79  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     eqz
     if
       get c
@@ -1786,7 +1842,7 @@ func hexv -> i32
       add
       return
     end
-    // mjpeg_neos.c:79  }
+    // mjpeg_neos.c:82  }
     get c
     push -55
     add
@@ -1799,98 +1855,12 @@ func hexv -> i32
     select
     set l0
   end
-  // mjpeg_neos.c:79  }
+  // mjpeg_neos.c:82  }
   get l0
 end
 
-// The module's init calls this for each data block: the block's text is
-// read 4 KB at a time (host_data_read_at) into the spare page and turned
-// into bytes at dst: hex: pairs of hex digits (anything else is passed
-// over); text: each character is its byte, a backslash and two hex
-// digits one byte, line ends are not bytes.
-func __nb_data
-  param blk
-  param dst
-  param n
-  param hex
-  local off
-  local got
-  local i
-  local c
-  local d
-  local v
-  local k
-  block
-    loop
-      get n push 0 le branch 1
-      push __nb_self get blk get off push 65552 push 4096 call host_data_read_at set got
-      get got push 0 le branch 1
-      get off get got add set off
-      push 0 set i
-      block
-        loop
-          get i get got ge branch 1
-          get n push 0 le branch 1
-          push 65552 get i add load8 set c
-          get i push 1 add set i
-          get c call __nb_hexval set d
-          get hex get k or
-          if
-            get d push 0 ge
-            if
-              get v push 4 shl get d or set v
-              get k push 1 add set k
-              get k get hex push 2 mul get hex eqz push 3 mul add eq
-              if
-                get dst get v store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-                push 0 set k
-                push 0 set v
-              end
-            end
-          else
-            get c push 92 eq
-            if
-              push 1 set k
-              push 0 set v
-            else
-              get c push 10 ne
-              if
-                get dst get c store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-              end
-            end
-          end
-          jump 0
-        end
-      end
-      get got push 4096 lt branch 1
-      jump 0
-    end
-  end
-end
-
-// a hex digit's value, -1 for anything else
-func __nb_hexval -> i32
-  param c
-  get c push 48 ge get c push 57 le and
-  if
-    get c push 48 sub
-    return
-  end
-  get c push 97 ge get c push 102 le and
-  if
-    get c push 87 sub
-    return
-  end
-  get c push 65 ge get c push 70 le and
-  if
-    get c push 55 sub
-    return
-  end
-  push -1
+func __nb_trap_the_loader_did_not_place_the_data
+  push 1 push 0 div drop
 end
 
 // str: 1 bytes at 8192 (C: a string constant; segment .rodata..L.str), text: \xx is a byte, line ends are not
@@ -1928,15 +1898,20 @@ end
 //| fps\00
 // end str_6
 
-// str_7: 9 bytes at 8268 (C: a string constant; segment .rodata..L.str.7), text: \xx is a byte, line ends are not
+// str_7: 13 bytes at 8268 (C: a string constant; segment .rodata..L.str.7), text: \xx is a byte, line ends are not
 // data str_7
-//| interval\00
+//| desktop_tick\00
 // end str_7
 
-// str_8: 5 bytes at 8277 (C: a string constant; segment .rodata..L.str.8), text: \xx is a byte, line ends are not
+// str_8: 9 bytes at 8281 (C: a string constant; segment .rodata..L.str.8), text: \xx is a byte, line ends are not
 // data str_8
-//| loop\00
+//| interval\00
 // end str_8
+
+// str_9: 5 bytes at 8290 (C: a string constant; segment .rodata..L.str.9), text: \xx is a byte, line ends are not
+// data str_9
+//| loop\00
+// end str_9
 
 // The C this module was translated from: mjpeg_neos.c (block source)
 // data source
@@ -1964,15 +1939,16 @@ end
 //|  *
 //|  * TIME: an AVI says how long a picture lasts (its avih part: microseconds a
 //|  * frame); a plain stream does not: footer `fps` (10). Footer `tick` (ms, 0:
-//|  * as the file or fps say) sets it outright; 20-2000 ms. The module says once
-//|  * how often its window is to be painted (the video module's own footer
-//|  * `interval`, which the desktop follows, as for a moving GIF); a paint
-//|  * shows the next picture when its time has come. A picture that takes
+//|  * as the file or fps say) sets it outright; 20-2000 ms. The module says
+//|  * how often its window is to be painted, as a moving GIF does: to the
+//|  * desktop (desktop_tick, kept in its memory: nothing is saved), else in
+//|  * the video module's own footer `interval`, which the desktop follows; a
+//|  * paint shows the next picture when its time has come. A picture that takes
 //|  * longer to decode than it lasts makes the video slower, not jumpy: every
 //|  * picture is shown, none skipped.
 //|  *
 //|  * A KEY: Space stops and goes on (mjpeg_key, the desktop's call for a
-//|  * decoder's window). Stopped, the window is not painted again (interval 0):
+//|  * decoder's window). Stopped, the window is not painted again (period 0):
 //|  * the quiet machine.
 //|  *
 //|  * Two videos are kept (the least lately used gives way). jpeg.nb keeps one
@@ -1987,6 +1963,8 @@ end
 //| extern int  host_cas10_get(const char *mod, const char *key, int def);
 //| extern void host_cas10_put(const char *mod, const char *key, const char *val);
 //| extern int  host_time_ms(void);
+//| extern int  host_providers(const char *name);
+//| extern int  desktop_tick(const neos_str *name, int ms);
 //| extern void host_draw_fill(int r, int g, int b);
 //| extern void host_draw_str(int x, int y, const char *s);
 //| extern int  jpeg_paint_at(const neos_str *name, int at, int x, int y, int w, int h);
@@ -2167,14 +2145,26 @@ end
 //|     return t;
 //| }
 //|
-//| static void say_interval(player *p, int v)
+//| /* how often the window is painted again (0: not by itself). Said to the
+//|  * desktop where it gives desktop_tick (kept in its memory: nothing is
+//|  * saved; 0 there means "as the footer says", which is 0 for a video
+//|  * module): answers 2, and paint says it again each time (the same value
+//|  * costs nothing there; a place given away while the window was closed
+//|  * is taken again). A desktop without that call: the video module's
+//|  * footer `interval`, written when it differs: answers 1. */
+//| static int say_interval(player *p, int v)
 //| {
 //|     char t[12];
 //|     int n = 0, d;
-//|     if (host_cas10_get(p->name, "interval", -1) == v) return;
+//|     if (p->told == 2 || (p->told == 0 && host_providers("desktop_tick") > 0)) {
+//|         desktop_tick(p->name, v);
+//|         return 2;
+//|     }
+//|     if (host_cas10_get(p->name, "interval", -1) == v) return 1;
 //|     for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
 //|     t[n] = 0;
 //|     host_cas10_put(p->name, "interval", t);
+//|     return 1;
 //| }
 //|
 //| static int same(const char *a, const char *b)
@@ -2244,10 +2234,7 @@ end
 //|                                                    : "no JPEG picture in this video");
 //|         return 32;
 //|     }
-//|     if (!p->told) {
-//|         p->told = 1;
-//|         say_interval(p, p->paused ? 0 : p->delay);
-//|     }
+//|     if (p->told != 1) p->told = say_interval(p, p->paused ? 0 : p->delay);
 //|     now = host_time_ms();
 //|     if (!p->paused && now - p->due >= 0) {
 //|         step(p);
@@ -2268,7 +2255,7 @@ end
 //|     if (p->status != 1) return 0;
 //|     p->paused = !p->paused;
 //|     p->due = host_time_ms() + p->delay;
-//|     say_interval(p, p->paused ? 0 : p->delay);
+//|     p->told = say_interval(p, p->paused ? 0 : p->delay);
 //|     return 1;
 //| }
 //|
@@ -2330,7 +2317,7 @@ end
 // icon_map_color: 255 255 255          
 // group:                               
 // view:                                
-// data: str str_1 str_2 str_3 str_4 str_5 str_6 str_7 str_8 source
+// data: str str_1 str_2 str_3 str_4 str_5 str_6 str_7 str_8 str_9 source
 // interval: 0                          
 // align: left                          
 // cursor: 0                            
@@ -2358,7 +2345,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

@@ -90,6 +90,14 @@
 //|   handed to CBMC with the function's C (the pipeline's translated
 //|   modules carry their C), as tests/cbmc does for the kernel's gate.
 //|
+//| ALL FUNCTIONS AT ONCE? No (the person's question, 2026-12-24: "We
+//| would have to go over all functions when we do it?"). A function with
+//| no promise lines works as today and is simply not checked. The lines
+//| are added a module at a time: the few libraries of step 1 first
+//| (about 70 functions), then a module's when it is touched anyway. Of
+//| some 2,000 exported functions many are a window's own (tick, key,
+//| click), where a promise says little.
+//|
 //| WHAT IT IS NOT. Not a type system and not the loader's checker
 //| (checker.nb says a module is well formed; this says a function does
 //| what it says). Trying is not proving: held means "held for every
@@ -159,7 +167,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

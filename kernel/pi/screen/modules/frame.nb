@@ -8,7 +8,7 @@
 // memory: 2
 // init:
 // unload: no
-// public: frame_draw frame_body frame_stopped frame_mark frame_grip frame_hit frame_span
+// public: frame_draw frame_body frame_stopped frame_grip frame_hit frame_span
 // host:
 // extern i32 host_cas10_str(i32, i32, i32, i32)
 // extern i32 host_call(i32, i32, i32, i32)
@@ -1468,7 +1468,6 @@ end
 string P_BG "bg"
 string P_BGTOP "bg_top"
 string P_BGBOT "bg_bot"
-string P_MARK "mark_color"
 string P_ALERT "alert_color"
 string STR_STOPPED "This app stopped."
 string SELF "frame"
@@ -1557,24 +1556,6 @@ export func frame_stopped
   param y
   push SELF  push P_ALERT  push 236  push 130  push 130  call fill_from
   get x  push 14  add  get y  push 14  add  push STR_STOPPED  call host_draw_str
-end
-
-// frame_mark(x, y, w, h, off): a mark at the right edge showing that the
-// content is scrolled by `off` pixels. Colour: this module's mark_color.
-export func frame_mark
-  param x
-  param y
-  param w
-  param h
-  param off
-  local d
-  get off  push 8  div  set d
-  get d  get h  push 40  sub  gt
-  if
-    get h  push 40  sub  set d
-  end
-  push SELF  push P_MARK  push 86  push 140  push 255  call fill_from
-  get x  get w  add  push 4  sub  get y  push 2  add  get d  add  push 3  push 32  call host_draw_rect
 end
 
 // ── the resize grip, and what is where ───────────────────────────────
@@ -1869,7 +1850,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -1882,7 +1862,6 @@ end
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// mark_color: 86 140 255               
 // alert_color: 236 130 130             
 // bare_below: 500                      
 // slice_fit: 1                         

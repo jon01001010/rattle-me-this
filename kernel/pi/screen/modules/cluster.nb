@@ -16,6 +16,18 @@
 // content and remove the `stub` line; it then leaves the list.
 
 // data info
+//| BUILT 2026-12-24: far.nb (1 below; its header says how) and split.nb
+//| (2 and the first test's job, split_primes). As built: ONE LINK, opened
+//| by the device that can reach the other (the Pi calls the watch, whose
+//| Far window must be open), then calls go BOTH ways, so the watch can ask
+//| the Pi without the Pi listening. The pairing code is receive.nb's, the
+//| address and code send.nb's. On each device: name what may be called in
+//| far's footer `allow` (split_primes for the test).
+//| Left: tried on two real devices, the times with 1, 2, 3; the Pi and an
+//| ESP listening and calling (netstack, ip.nb's filter; esplink); a job
+//| whose pieces are text (a picture's band: split adds numbers only);
+//| meter.nb's bytes; the watch's second core.
+//|
 //| Many devices, one problem (the person, 2026-12-14: "Break a
 //| problem and have each work a piece? 20 cores"; "Todo it")
 //| Why it fits: a call names only the function and its arguments are
@@ -132,7 +144,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -145,4 +156,4 @@
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// stub: many devices on one problem (far call, split)
+// stub: Many devices: far, split built; left: two real devices, pieces of text

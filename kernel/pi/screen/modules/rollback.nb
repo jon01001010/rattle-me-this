@@ -28,6 +28,7 @@
 // extern void host_cas10_set(i32, i32, i32)
 // extern void host_cas10_put(i32, i32, i32)
 // extern i32 host_time_ms()
+// extern i32 clock_local()
 // extern i32 list_key(i32, i32, i32)
 // extern i32 list_tap(i32, i32, i32)
 // extern i32 confirm_line(out, i32)
@@ -61,18 +62,31 @@
 //
 // THE JOURNAL is this module's block `journal`, a line each, oldest
 // first: NUMBER TIME STATE MODULE KEY OLD NEW (tabs between). NUMBER
-// only goes up (footer `next`); TIME is seconds since the start; STATE
+// only goes up (footer `next`); TIME is the local time in seconds since
+// 1970 where the clock knows it, else seconds since the start; STATE
 // + done, - undone, / undone and then left (a new change after an undo
 // starts a new branch: what was undone is no longer redone, but stays
 // listed), m a point (MODULE *, KEY point, OLD its name). At most `most`
-// lines (200, 256 at most), the oldest out first.
+// lines (200, 256 at most), the oldest out first. The block's last line
+// is blanks: it fills the block up to a whole 2048 characters of the
+// file, so a new line takes the blanks' place and what stands after the
+// journal (the footer) does not move: a save writes the sectors of the
+// new line, not all from there on.
 //
-// THE STEP (footer `step`: change, minute, hour, day; a module's own
-// footer may say `rollback_step` for itself): a change to a key whose
-// newest line is done, in the same step, made since this module last
-// woke, with no point after it, is folded into that line (its old value
-// kept, the new one replaced; back where it began: the line goes). The
-// shell already folds what changes between two saves (a drag is one).
+// THE STEP (footer `step`: change, minute, hour, day, week; hour as
+// shipped; a module's own footer may say `rollback_step` for itself): a
+// change to a key whose newest line is done, in the same step, with no
+// point after it, is folded into that line (its old value kept, the new
+// one replaced; back where it began: the line goes). The shell already
+// folds what changes between two saves (a drag is one). The same step is
+// the same hour, day or week (from Monday) of the clock, over a restart
+// too; while the time is not known, the same count from the start, made
+// since this module last woke. With a step of a day or a week the point
+// at a start is made once a step.
+//
+// ON, OFF (footer `on`, 1; the person, 2026-12-23: "On off hour day
+// week"): 0: no change is journaled, nothing is kept on the card; what is
+// kept already can still be undone and redone.
 //
 // LEFT OUT: this module itself; keys named in its footer `skip` (they
 // change all the time and mean nothing to put back: open focus
@@ -86,10 +100,11 @@
 //   Changes kept: N  step: minute
 //   (what happened last)
 //   [ undo ]  [ redo ]  [ mark a point ]
+//   [> on ]  [ off ]  [> hour ]  [ day ]  [ week ]
 //   [ 12 clock x: 20 -> 200 ]          a change, newest first
 //   [ 11 undone clock y: 0 -> 40 ]
 //   [ point: before ]  [ back to it ]  asked first (confirm.nb)
-// Keys: u undo, r redo, m a point, Up/Down, Enter on a point asks to go
+// Keys: u undo, r redo, m a point, o on or off, h d w the step, Up/Down, Enter on a point asks to go
 // back to it, Esc closes.
 //
 // STEP 2: DATA BLOCKS AND A POINT AT EACH START (2026-12-22).
@@ -253,6 +268,7 @@ const R_NEW 184
 const TXT 69632
 const TXT_MAX 66000
 const OUT 135680
+const PAD 2048
 const OUT_MAX 34000
 const FN 1024
 const KBUF 1056
@@ -279,6 +295,16 @@ string D_MINUTE "minute"
 string T_HEAD "Changes kept: "
 string T_STEP "  step: "
 string T_BUTTONS "[ undo ]  [ redo ]  [ mark a point ]"
+string D_HOUR "hour"
+string D_DAY "day"
+string D_WEEK "week"
+string K_ON "on"
+string W_OFF "off"
+string T_OFF "  off: nothing new is kept"
+string F_CLOCK "clock_local"
+string T_ISON "on: changes are kept again"
+string T_ISOFF "off: nothing new is kept; what is kept can still be undone"
+string T_ISSTEP "one step now: "
 string T_UNDONE "undone "
 string T_LEFT "dropped "
 string T_ARROW " -> "
@@ -517,6 +543,7 @@ func load_j
   push TXT  set p
   block loop
     get p  load8  eqz  branch 1
+    get p  load8  push 32  eq  branch 1
     push NROW  load  push ROW_MAX  ge  branch 1
     push NROW  load  call row_at  set r
     get r  get p  call pnum  store
@@ -578,6 +605,24 @@ func save_j
     get i  push 1  add  set i
     jump 0
   end end
+  // the last line: blanks, so many that the block takes a whole number of
+  // PADs in the file (there a line has 4 characters more, its mark)
+  get i  push 0  gt
+  if
+    push PAD  get p  push TXT  sub  push 2  add  get i  push 1  add  push 4  mul  add  push PAD  rem_u  sub  set r
+    get p  get r  add  push TXT  push TXT_MAX  add  push 8  sub  lt
+    if
+      get p  push 10  store8
+      get p  push 1  add  set p
+      block loop
+        get r  eqz  branch 1
+        get p  push 32  store8
+        get p  push 1  add  set p
+        get r  push 1  sub  set r
+        jump 0
+      end end
+    end
+  end
   push SELF  push JB  push TXT  get p  push TXT  sub  call host_data_write  drop
 end
 
@@ -651,7 +696,52 @@ func stepsecs -> i32
   if
     push 86400  return
   end
+  get c  push 119  eq
+  if
+    push 604800  return
+  end
   push 60
+end
+
+// the time in seconds: the local time since 1970 where the clock knows
+// it (over 1000000000), else since the start
+func now_s -> i32
+  local t
+  push F_CLOCK  call host_providers
+  if
+    call clock_local  set t
+    get t  push 1000000000  gt
+    if
+      get t  return
+    end
+  end
+  call host_time_ms  push 1000  div
+end
+
+// 1 if line r was made in the same step of s seconds as t. Both times of
+// the clock: the same minute, hour, day or week (from Monday), whatever
+// was parked or restarted between; else both of this run, counted from
+// the start.
+func same_step -> i32
+  param r
+  param s
+  param t
+  local u
+  get r  push R_T  add  load  set u
+  get u  push 1000000000  gt  get t  push 1000000000  gt  and
+  if
+    get u  push 259200  add  get s  div  get t  push 259200  add  get s  div  eq  return
+  end
+  get u  push 1000000000  gt  get t  push 1000000000  gt  or
+  if
+    push 0  return
+  end
+  get r  load  push FIRSTN  load  ge  get u  get s  div  get t  get s  div  eq  and
+end
+
+// 1 while footer `on` is 0: nothing new is kept
+func is_off -> i32
+  push SELF  push K_ON  push 0  push 1  call host_cas10_num  eqz
 end
 
 // FN = B<number> and the ending x (.OLD, .NEW): a kept content's file
@@ -1008,7 +1098,7 @@ func new_row -> i32
   push SELF  push K_NEXT  push 0  push 1  call host_cas10_num  set n
   get r  get n  store
   push SELF  push K_NEXT  get n  push 1  add  call host_cas10_set
-  get r  push R_T  add  call host_time_ms  push 1000  div  store
+  get r  push R_T  add  call now_s  store
   push NROW  push NROW  load  push 1  add  store
   get r
 end
@@ -1128,6 +1218,26 @@ func boot_point
     if
       return
     end
+    // a step of a day or a week: one start's point a step is enough
+    push SELF  call stepsecs  set n
+    get n  push 86400  ge  call now_s  push 1000000000  gt  and
+    if
+      push NROW  load  set p
+      block loop
+        get p  push 1  lt  branch 1
+        get p  push 1  sub  set p
+        get p  call row_at  set r
+        get r  push R_ST  add  load8  push 109  eq
+        if
+          get r  get n  call now_s  call same_step
+          if
+            return
+          end
+          push 0  set p
+        end
+        jump 0
+      end end
+    end
   end
   get up
   if
@@ -1169,7 +1279,7 @@ func code_fold -> i32
   if
     push 0  return
   end
-  call host_time_ms  push 1000  div  set t
+  call now_s  set t
   push NROW  load  set i
   block loop
     get i  push 1  lt  branch 1
@@ -1182,8 +1292,7 @@ func code_fold -> i32
       get st  push 43  eq
       get st  push 120  eq  get r  push R_OLD  add  load8  push 109  eq  and  or
       get r  push R_KEY  add  push K_CODE  call seq  and
-      get r  load  push FIRSTN  load  ge  and
-      get r  push R_T  add  load  get s  div  get t  get s  div  eq  and
+      get r  get s  get t  call same_step  and
       set a
       get a  return
     end
@@ -1204,6 +1313,10 @@ export func footer_changed -> i32
   local r
   local st
   local fold
+  call is_off
+  if
+    push 0  return
+  end
   call load_j
   get m  push SELF  call seq
   if
@@ -1238,7 +1351,7 @@ export func footer_changed -> i32
   call boot_point
   call branch_off
   get m  call stepsecs  set s
-  call host_time_ms  push 1000  div  set t
+  call now_s  set t
   push -1  set fold
   // the newest line of this module and key, if no point comes after it
   get s
@@ -1252,8 +1365,7 @@ export func footer_changed -> i32
       get st  push 109  eq  branch 1
       get r  push R_MOD  add  get m  call seq  get r  push R_KEY  add  get k  call seq  and
       if
-        get st  push 43  eq  get r  load  push FIRSTN  load  ge  and
-        get r  push R_T  add  load  get s  div  get t  get s  div  eq  and
+        get st  push 43  eq  get r  get s  get t  call same_step  and
         if
           get i  set fold
         end
@@ -1297,6 +1409,10 @@ export func block_changed -> i32
   local fold
   local old
   local p
+  call is_off
+  if
+    push 0  return
+  end
   call load_j
   get m  push SELF  call seq
   if
@@ -1334,7 +1450,7 @@ export func block_changed -> i32
   push KBUF  push 35  store8
   push KBUF  push 1  add  get b  push 26  call cpyn  drop
   get m  call stepsecs  set s
-  call host_time_ms  push 1000  div  set t
+  call now_s  set t
   push -1  set fold
   get s
   if
@@ -1347,8 +1463,7 @@ export func block_changed -> i32
       get st  push 109  eq  branch 1
       get r  push R_MOD  add  get m  call seq  get r  push R_KEY  add  push KBUF  call seq  and
       if
-        get st  push 43  eq  get r  load  push FIRSTN  load  ge  and
-        get r  push R_T  add  load  get s  div  get t  get s  div  eq  and
+        get st  push 43  eq  get r  get s  get t  call same_step  and
         if
           get i  set fold
         end
@@ -1465,6 +1580,10 @@ export func module_changed -> i32
   local fold
   local old
   local p
+  call is_off
+  if
+    push 0  return
+  end
   call load_j
   get m  push SELF  call seq
   if
@@ -1494,7 +1613,7 @@ export func module_changed -> i32
     push 1  return
   end
   get m  call stepsecs  set s
-  call host_time_ms  push 1000  div  set t
+  call now_s  set t
   push -1  set fold
   get s
   if
@@ -1507,8 +1626,7 @@ export func module_changed -> i32
       get st  push 109  eq  branch 1
       get r  push R_MOD  add  get m  call seq  get r  push R_KEY  add  push K_CODE  call seq  and
       if
-        get st  push 43  eq  get r  load  push FIRSTN  load  ge  and
-        get r  push R_T  add  load  get s  div  get t  get s  div  eq  and
+        get st  push 43  eq  get r  get s  get t  call same_step  and
         if
           get i  set fold
         end
@@ -2054,6 +2172,59 @@ func putv -> i32
 end
 
 // Called before each paint: the window's lines, newest first
+// a button `[ WORD ]  ` at p, marked if it is the one that holds: after it
+func optn -> i32
+  param p
+  param w
+  param is
+  get p  push 91  store8
+  get p  push 1  add  set p
+  get is
+  if
+    get p  push 62  store8
+    get p  push 1  add  set p
+  end
+  get p  push 32  store8
+  get p  push 1  add  get w  call scpy  get p  add  push 1  add  set p
+  get p  push 32  store8
+  get p  push 1  add  push 93  store8
+  get p  push 2  add  push 32  store8
+  get p  push 3  add  push 32  store8
+  get p  push 4  add
+end
+
+// which of the row of five: 0 on, 1 off, 2 hour, 3 day, 4 week
+func set_opt
+  param n
+  local w
+  get n  push 2  lt
+  if
+    push SELF  push K_ON  get n  eqz  call host_cas10_set
+    get n
+    if
+      push MSG  push T_ISOFF  call scpy  drop
+    else
+      push MSG  push T_ISON  call scpy  drop
+    end
+    return
+  end
+  get n  push 4  gt
+  if
+    return
+  end
+  push D_HOUR  set w
+  get n  push 3  eq
+  if
+    push D_DAY  set w
+  end
+  get n  push 4  eq
+  if
+    push D_WEEK  set w
+  end
+  push SELF  push K_STEP  get w  call host_cas10_put
+  push MSG  push T_ISSTEP  call scpy  push MSG  add  get w  call scpy  drop
+end
+
 export func rollback_tick
   local p
   local d
@@ -2061,6 +2232,7 @@ export func rollback_tick
   local r
   local n
   local st
+  local off
   call load_j
   push OUT  set p
   push ASK  load
@@ -2086,17 +2258,32 @@ export func rollback_tick
   end end
   get p  push T_HEAD  call scpy  get p  add  set p
   get p  get n  call putn  set p
-  get p  push T_STEP  call scpy  get p  add  set p
+  call is_off  set off
   push LBUF  push 0  store8
   push SELF  push K_STEP  push LBUF  push 40  call host_cas10_str  push 1  lt
   if
     push LBUF  push D_MINUTE  call scpy  drop
   end
-  get p  push LBUF  call scpy  get p  add  set p
+  get off
+  if
+    get p  push T_OFF  call scpy  get p  add  set p
+  else
+    get p  push T_STEP  call scpy  get p  add  set p
+    get p  push LBUF  call scpy  get p  add  set p
+  end
   get p  push 10  store8
   get p  push 1  add  push MSG  call scpy  get p  add  push 1  add  set p
   get p  push 10  store8
   get p  push 1  add  push T_BUTTONS  call scpy  get p  add  push 1  add  set p
+  // on or off, and how long a step is (the person, 2026-12-23: "On off
+  // hour day week"): the one that holds is marked
+  get p  push 10  store8
+  get p  push 1  add  set p
+  get p  push K_ON  get off  eqz  call optn  set p
+  get p  push W_OFF  get off  call optn  set p
+  get p  push D_HOUR  push LBUF  push D_HOUR  call seq  call optn  set p
+  get p  push D_DAY  push LBUF  push D_DAY  call seq  call optn  set p
+  get p  push D_WEEK  push LBUF  push D_WEEK  call seq  call optn  set p
   block loop
     get d  push NROW  load  ge  branch 1
     get p  push OUT  sub  push OUT_MAX  push 400  sub  ge  branch 1
@@ -2199,7 +2386,8 @@ func ask_back
 end
 
 // A click: (which button, 0 first; the line). While asked, line 1 is the
-// answer row. Else line 2 is undo / redo / mark, a journal line from 3.
+// answer row. Else line 2 is undo / redo / mark, line 3 on / off / hour
+// / day / week, a journal line from 4.
 export func rollback_click
   param col
   param row
@@ -2238,7 +2426,12 @@ export func rollback_click
     end
     return
   end
-  get row  push 3  push NROW  load  call list_tap  set r
+  get row  push 3  eq
+  if
+    get col  call set_opt
+    return
+  end
+  get row  push 4  push NROW  load  call list_tap  set r
   get r  push 0  lt
   if
     return
@@ -2288,6 +2481,26 @@ export func rollback_key -> i32
   get ch  push 109  eq
   if
     push T_NONE  call rollback_mark  drop
+    push 1  return
+  end
+  get ch  push 111  eq
+  if
+    call is_off  eqz  call set_opt
+    push 1  return
+  end
+  get ch  push 104  eq
+  if
+    push 2  call set_opt
+    push 1  return
+  end
+  get ch  push 100  eq
+  if
+    push 3  call set_opt
+    push 1  return
+  end
+  get ch  push 119  eq
+  if
+    push 4  call set_opt
     push 1  return
   end
   push NROW  load  eqz
@@ -2607,7 +2820,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -2622,8 +2834,9 @@ end
 // bg_picture:                          
 // park: 1                              
 // button_rows: 2                       
-// button_fill: 1                       
-// step: minute                         
+// button_fill: 2                       
+// step: hour                           
+// on: 1                                
 // most: 200                            
 // skip: open focus scroll_y scroll_x panel_tab full_was next held applied used last
 // skip_modules: guard timesync sys_canary sys_watchdog

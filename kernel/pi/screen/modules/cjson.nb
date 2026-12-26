@@ -8,8 +8,13 @@
 // memory: 2
 // init: cjson__nb_init
 // public: cjson_valid cjson_pretty cjson_minify cjson_get cjson_count cjson_set cjson_patch cjson_diff cjson_merge cjson_result cjson_clear cjson_append cjson_version
+// place: str 8192 208 hex
+// place: str_7 8400 152 hex
+// place: table 8560 257 hex
+// place: posix 8820 268 hex
+// place: state 9088 464 hex
+// place: xdigi 9552 180 hex
 // host:
-// extern i32 host_data_read_at(i32, i32, i32, i32, i32)
 // extern void term_print(buf, i32)
 // extern i32 f64_add(i32, i32, i32, i32)
 // extern i32 f64_div(i32, i32, i32, i32)
@@ -30,7 +35,8 @@
 // Each function keeps its C name and starts with its C signature and
 // the lines it came from; a comment gives the C line a statement came
 // from. The C's data are the data blocks at the end, one per C symbol,
-// copied into memory at the same addresses by cjson__nb_init.
+// put in place by the loader before the first call (the `place` lines
+// above: block, address, bytes, how it is written; nb/nb_place.h).
 //   from:       cjson_neos.c cJSON.c cJSON.h cJSON_Utils.c cJSON_Utils.h
 //   clang:      clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -nostdlib -mno-bulk-memory -nostdinc -isystem libc/include -DENABLE_LOCALES -DCJSON_NESTING_LIMIT=100 -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -Wl,--no-merge-data-segments -Wl,--stack-first -Wl,-z,stack-size=8192 cjson_neos.c cJSON.c cJSON_Utils.c
 //   public:     cjson_neos.c (only the functions of this file are exported; the rest stay inside)
@@ -39,8 +45,8 @@
 //               file), NEos's glue (libc/src/neos); headers from libc/include,
 //               not carried; built with: clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -mno-bulk-memory -std=c99 -fno-strict-aliasing -D_XOPEN_SOURCE=700 -nostdinc -Ilibc/arch/neos -Ilibc/src/include -Ilibc/src/internal -isystem libc/include -w
 //   clang is:   Ubuntu clang version 18.1.3 (1ubuntu1)
-//   translator: tools/pipeline/wasm2nb_neos.js 9 (tools/pipeline/c2nb.sh)
-//   translated: 2026-12-22
+//   translator: tools/pipeline/wasm2nb_neos.js 11 (tools/pipeline/c2nb.sh)
+//   translated: 2026-12-24
 //   again:      sh tools/pipeline/c2nb.sh --check THIS.nb (the source must give this text)
 //
 // Memory (as clang laid it out; NB memory is the same addresses):
@@ -48,8 +54,7 @@
 //   8192 .. 11136  the C's data (the blocks below, and zeroed data)
 //   11136 .. 65536  free for a heap (__heap_base .. __heap_end)
 //   65536 .. 131072  the page NEos adds (memory: is clang's pages + 1): a scratch
-//       word at 65536, the loader's buffer at 65552 (4 KB, used only by the init),
-//       the `string` constants and the bridge (callers' strings) in its top 24 KB.
+//       word at 65536, the `string` constants and the bridge (callers' strings) in its top 24 KB.
 //   A heap ends at __heap_end; memory.grow adds pages above the added one.
 //
 // 64-bit numbers (C's long long, int64_t; tools/pipeline/NEOS-STATUS.md part 3):
@@ -99,32 +104,26 @@
 //     page NEos adds (never handed out: the bridge is there);
 //   - stdout and stderr go to the terminal a line at a time (term_print);
 //
-// Each exported function (but one this C calls itself) starts by setting
-// the C stack pointer to its top (8192): every call out of this module goes to the kernel's services or
-// the pipeline's libraries, none of which call back, so no call into it is
-// running then; a call that trapped (NEos's 256-deep calls, the budget)
-// leaves nothing on the C stack for the next one.
-
-string __nb_self "cjson"
-string __nb_b_str "str"
-string __nb_b_str_7 "str_7"
-string __nb_b_table "table"
-string __nb_b_posix "posix"
-string __nb_b_state "state"
-string __nb_b_xdigi "xdigi"
+// A call that trapped (NEos's 256-deep calls, the budget) leaves its frames
+// on the C stack: the shell calls cjson__nb_after_trap once no call
+// into this module is under way, which gives them back.
 
 global __stack_pointer i32 8192
 global __hi 0    // the high half of the last 64-bit result
 
-// The module's start: the C's data into memory, then C's constructors.
+// The module's start: C's constructors. The C's data is in memory already
+// (the place lines in the header): a loader that does not know them is stopped here.
 export func cjson__nb_init
-  push __nb_b_str push 8192 push 208 push 1 call __nb_data
-  push __nb_b_str_7 push 8400 push 152 push 1 call __nb_data
-  push __nb_b_table push 8560 push 257 push 1 call __nb_data
-  push __nb_b_posix push 8820 push 268 push 1 call __nb_data
-  push __nb_b_state push 9088 push 464 push 1 call __nb_data
-  push __nb_b_xdigi push 9552 push 180 push 1 call __nb_data
+  push 8192 load push 1768320617 ne
+  if
+    call __nb_trap_the_loader_did_not_place_the_data
+  end
   call __wasm_call_ctors
+end
+
+// After a call that trapped: the C stack at its top again (the shell calls this).
+export func cjson__nb_after_trap
+  push 8192  global_set __stack_pointer
 end
 
 // (clang's own: __wasm_call_ctors)
@@ -135,7 +134,6 @@ end
 //    cjson_neos.c lines 159-161
 export func cjson_valid -> i32
   param text_j
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:159  cJSON *j = parse_text(text);
   get text_j
   call parse_text
@@ -247,7 +245,6 @@ export func cjson_pretty -> i32
   param out_
   param max
   local s
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:166  cJSON *j = parse_text(text);
   get text_j
   call parse_text
@@ -416,7 +413,6 @@ export func cjson_minify -> i32
   param out_
   param max
   local s
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:175  cJSON *j = parse_text(text);
   get text_j
   call parse_text
@@ -449,7 +445,6 @@ export func cjson_get -> i32
   param out_
   param max
   local l0
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:183  {
   global_get __stack_pointer
   push 16
@@ -865,7 +860,6 @@ export func cjson_count -> i32
   param path_at
   local l0
   local j
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:195  {
   global_get __stack_pointer
   push 16
@@ -940,7 +934,6 @@ export func cjson_set -> i32
   local j
   local ops_at
   local l3
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:219  {
   global_get __stack_pointer
   push 288
@@ -1258,7 +1251,6 @@ export func cjson_patch -> i32
   param max
   local j
   local s
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:260  cJSON *j = parse_text(text);
   get text
   call parse_text
@@ -1325,7 +1317,6 @@ export func cjson_diff -> i32
   param max
   local l0
   local p
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:276  {
   push -1
   set l0
@@ -1388,7 +1379,6 @@ export func cjson_merge -> i32
   local l0
   local j
   local s
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:290  {
   push -1
   set l0
@@ -1457,7 +1447,6 @@ export func cjson_result -> i32
   local n
   local l2
   local l3
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:306  {
   global_get __stack_pointer
   push 16
@@ -1561,7 +1550,6 @@ end
 // C: int clear(void)
 //    cjson_neos.c lines 318-321
 export func cjson_clear -> i32
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:318  free(doc);
   push 0
   load 9740
@@ -1591,7 +1579,6 @@ export func cjson_append -> i32
   local l3
   local cap
   local cap_d
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:327  if (doc_len + n + 1 > doc_cap) {
   block
     push 0
@@ -1679,7 +1666,6 @@ end
 //    cjson_neos.c lines 342-344
 export func cjson_version -> i32
   local l0
-  push 8192  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // cjson_neos.c:342  {
   global_get __stack_pointer
   push 16
@@ -30136,94 +30122,8 @@ func __nb_trap_call_through_null_function_pointer
   push 1 push 0 div drop
 end
 
-// The module's init calls this for each data block: the block's text is
-// read 4 KB at a time (host_data_read_at) into the spare page and turned
-// into bytes at dst: hex: pairs of hex digits (anything else is passed
-// over); text: each character is its byte, a backslash and two hex
-// digits one byte, line ends are not bytes.
-func __nb_data
-  param blk
-  param dst
-  param n
-  param hex
-  local off
-  local got
-  local i
-  local c
-  local d
-  local v
-  local k
-  block
-    loop
-      get n push 0 le branch 1
-      push __nb_self get blk get off push 65552 push 4096 call host_data_read_at set got
-      get got push 0 le branch 1
-      get off get got add set off
-      push 0 set i
-      block
-        loop
-          get i get got ge branch 1
-          get n push 0 le branch 1
-          push 65552 get i add load8 set c
-          get i push 1 add set i
-          get c call __nb_hexval set d
-          get hex get k or
-          if
-            get d push 0 ge
-            if
-              get v push 4 shl get d or set v
-              get k push 1 add set k
-              get k get hex push 2 mul get hex eqz push 3 mul add eq
-              if
-                get dst get v store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-                push 0 set k
-                push 0 set v
-              end
-            end
-          else
-            get c push 92 eq
-            if
-              push 1 set k
-              push 0 set v
-            else
-              get c push 10 ne
-              if
-                get dst get c store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-              end
-            end
-          end
-          jump 0
-        end
-      end
-      get got push 4096 lt branch 1
-      jump 0
-    end
-  end
-end
-
-// a hex digit's value, -1 for anything else
-func __nb_hexval -> i32
-  param c
-  get c push 48 ge get c push 57 le and
-  if
-    get c push 48 sub
-    return
-  end
-  get c push 97 ge get c push 102 le and
-  if
-    get c push 87 sub
-    return
-  end
-  get c push 65 ge get c push 70 le and
-  if
-    get c push 55 sub
-    return
-  end
-  push -1
+func __nb_trap_the_loader_did_not_place_the_data
+  push 1 push 0 div drop
 end
 
 // compiler-rt's __multi3: the low 128 bits of a * b (C's __int128; clang
@@ -39762,7 +39662,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

@@ -129,7 +129,7 @@ check "$shots" "assert differ('32_ide_run', '33_ide_run_later', $sun)" "ide: the
 sizes() { grep "^pools:" "$log" | sed 's/, [0-9]* names, .*//' | sed -n "$1p"; }
 [ "$(sizes 1)" = "$(sizes 2)" ] && [ "$(sizes 1)" = "$(sizes 3)" ] && [ "$(sizes 1)" = "$(sizes 5)" ] || fail "ide: a program that is replaced leaves something in the tables"
 grep -q "^source: sunb: there are too many modules" "$log" || fail "ide: one module more than there is room for was not refused"
-grep -A1 "^source: sun is unloaded" "$log" | grep -q "^pools: 30 modules, 31 slots, 477302 bytes of code, 1018 functions, 291 offers, 100 native, 571 kinds, 8432 granules, 23 globals" \
+grep -A1 "^source: sun is unloaded" "$log" | grep -q "^pools: 30 modules, 31 slots, 486088 bytes of code, 1033 functions, 298 offers, 103 native, 580 kinds, 8432 granules, 25 globals" \
     || fail "ide: STOP did not give back all that the program took"
 check "$shots" "assert not differ('31_ide_typed', '36_ide_stopped', $sun)" "ide: STOP did not take the program's window away"
 grep -q "^shell: compile error: desktop is a module the system keeps (unload: no); choose another name" "$log" || fail "ide: the desktop module was not kept"

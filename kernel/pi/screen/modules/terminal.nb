@@ -50,6 +50,8 @@
 // extern i32 host_cas10_str(i32, i32, i32, i32)
 // extern void host_cas10_put(i32, i32, i32)
 // extern i32 desktop_open(str)
+// extern i32 nbchip_save(str, str)
+// extern i32 nbchip_why(out, i32)
 // extern i32 net_take(str)
 // extern i32 net_line(i32, out, i32)
 //
@@ -218,6 +220,10 @@ string N_K_MADEBY "made_by"
 string N_K_SOURCE "source"
 string N_IDE "ide"
 string N_NAMEL "// name: "
+string N_BOARDL "// board:"
+string N_CHIPF "nbchip_save"
+string N_BLK "~new"
+string N_MADEB "board program "
 string N_CAS9 "// cas9"
 string STR_AGENT "agent"
 string STR_A_KEY "key"
@@ -955,6 +961,27 @@ func new_name_line
   end end
 end
 
+// 1 if a line of the text begins with "// board:"
+func new_is_board -> i32
+  local at
+  block loop
+    get at  push NEWLEN  load  ge  branch 1
+    get at  push N_BOARDL  call nw_has
+    if
+      push 1  return
+    end
+    block loop
+      get at  push NEWLEN  load  ge  branch 1
+      push NEWB  get at  add  load8  push 10  eq  branch 1
+      get at  push 1  add  set at
+      jump 0
+    end end
+    get at  push 1  add  set at
+    jump 0
+  end end
+  push 0
+end
+
 // /end: the text made a module (new: saved; try: run, not saved)
 func new_done
   local kind
@@ -966,6 +993,27 @@ func new_done
   push NEWLEN  load  eqz
   if
     push N_NONE  call say
+    return
+  end
+  // a program for an Arduino board (a line // board: ...): nbchip makes
+  // it and keeps it as a board program; new and try alike (nothing of it
+  // runs here)
+  call new_is_board  push N_CHIPF  call host_providers  and
+  if
+    call new_name_line
+    push SELF  push N_BLK  push NEWB  push NEWLEN  load  call host_data_write  drop
+    push SELF  push N_BLK  call nbchip_save  set r
+    push SELF  push N_BLK  push NEWB  push 0  call host_data_write  drop
+    push NEWMSG  push 0  store8
+    push NEWMSG  push 250  call nbchip_why  drop
+    get r  push 0  lt
+    if
+      push N_FAIL  set at
+    else
+      push N_MADEB  set at
+    end
+    push 0  get at  call nw_cat  push NEWMSG  call nw_cat  drop
+    push NEWOUT  call say
     return
   end
   // a name another module has is refused unless the forge made it
@@ -2807,7 +2855,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

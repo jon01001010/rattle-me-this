@@ -34,9 +34,16 @@
 //|   app --kernel--> conn_http#3 --kernel--> host_tcp/tls (lwIP,
 //|   Mbed TLS) --> ip.nb --> cyw43
 //|
-//| 1 FIRST, a bug today: connection handles (net/neos_net.c) are
-//|   1..4 with no owner; any module may read, write or close any
-//|   connection. Each handle belongs to the module that opened it
+//| 1 DONE (2026-12-24): a connection is its opener's only. Each opening
+//|   gets a number of its own with a random part (net/conn_slots.h:
+//|   netstack.nb, the old kernel's C, the watch's port; http.nb the
+//|   same for its requests): a number from before, or a guessed one,
+//|   finds nothing. Before, a slot whose other end had closed went to
+//|   the next asker under the same number, its unread answer lost, and
+//|   the old holder read the new one's data. All four in use: one its
+//|   holder has not asked for in netstack's idle_s (120) is given up
+//| (Since 2026-12-18 a fenced module's code never runs at all, so 2
+//| guards only against the system's own modules.)
 //| 2 network reach as a kernel rule, not a share list: only a
 //|   module marked as a connection module may use host_tcp_* and
 //|   host_tls_*, and only its own handle. Not even the system:
@@ -136,7 +143,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -149,4 +155,4 @@
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// stub: Connections: one temporary module each (pool of 4), the only way to the network
+// stub: Connections: numbers are their opener's; left: a module each, own domain

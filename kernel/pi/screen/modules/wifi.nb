@@ -30,6 +30,7 @@
 // extern i32 host_providers(i32)
 // extern i32 host_pointer(i32)
 // extern i32 ip_start()
+// extern i32 host_post(i32, i32, i32)
 // extern i32 ip_state()
 // extern i32 ip_text(out, i32)
 // extern i32 crypto_pmk(buf, i32, buf, i32, out, i32)
@@ -154,6 +155,7 @@ string M_DOTS "..."
 string M_CONN "connected to "
 string M_ADDR ",  address "
 string F_IPSTART "ip_start"
+string F_NETPOLL "host_net_poll"
 string F_TERM "term_print"
 string M_ON "on, networks: "
 string M_ERRSTART "the chip did not start, step "
@@ -483,6 +485,7 @@ func step
   end
   push S_PH  load  push PH_JOIN  eq
   if
+    call net_wake
     push SSIDB  push PASSB  call wl_join  set r
     get r  push 1  eq
     if
@@ -1095,6 +1098,7 @@ export func wifi_join -> i32
   push SSIDB  get ssid  push 32  call scopy  drop
   push PASSB  get pass  push 63  call scopy  set r
   push S_PL  get r  store
+  call net_wake
   push SSIDB  push PASSB  call wl_join  set r
   get r  push 1  eq
   if
@@ -1110,6 +1114,22 @@ export func wifi_join -> i32
     push CONNB  push 0  store8
   end
   get r
+end
+
+// A join begins: the network module (netstack.nb) is told now, not once
+// joined. Its first call builds it, which takes seconds; posted, that
+// runs on its own core while this one joins (the same core: before the
+// join, no later than it would have been). Only for a join asked for,
+// with the chip running (else the join fails at once).
+func net_wake
+  call wl_state  push 2  lt
+  if
+    return
+  end
+  push F_NETPOLL  call host_providers  push 1  eq
+  if
+    push F_NETPOLL  push 0  push 0  call host_post  drop
+  end
 end
 
 // once connected, an address (DHCP) by itself, if the ip module is there
@@ -1183,7 +1203,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

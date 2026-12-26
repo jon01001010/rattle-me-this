@@ -5,12 +5,14 @@
 // description: window compositor, key router and launcher
 // format: nb
 // decoder: kernel
-// public: desktop_pump desktop_open_editor desktop_open desktop_close desktop_layout desktop_again desktop_job desktop_keys desktop_win desktop_win_front desktop_win_close
+// public: desktop_pump desktop_open_editor desktop_open desktop_close desktop_layout desktop_again desktop_job desktop_keys desktop_tick desktop_win desktop_win_front desktop_win_close
 // memory: 7
 // init:
 // unload: no
 // host:
 // extern i32 button_touch()
+// extern i32 button_press(i32, i32)
+// extern void button_forget(i32, i32, i32, i32)
 // extern void host_draw_alpha(i32)
 // extern void host_draw_clip(i32, i32, i32, i32)
 // extern void host_draw_limit(i32, i32, i32, i32)
@@ -82,6 +84,8 @@
 //                               shows: 0 or 1 the module's own window,
 //                               2 its parameter page; -1 none
 //   desktop_win_front(n)        that window to the front (shown)
+//   (a module's own window closed: its decoder is told, if it gives
+//   <decoder>_closed(name): pane saves then what it held in memory)
 //   desktop_win_close(n)        that window closed, as its close mark or
 //                               Ctrl-W does (never an unload: the
 //                               module's park key decides its memory)
@@ -302,24 +306,33 @@ const S_TSLOT 212
 // when its value in the footer changes (typed on a parameter page; a
 // module from before that still writes it), looked at only when some
 // footer changed (host_dirty_seq), never polled. Quiet: nothing is
-// called while every period is 0.
+// called while every period is 0. A job that answers 1 changed nothing on
+// the screen: nothing is painted for that turn (any other answer: painted).
 // a job was switched on (desktop_job): the pump comes back at once
 const S_JOBNEW 220
 // a press on the NEos badge, waiting to be a tap or a hold (badge_step):
 // held (1), and when it was pressed
 const S_BHELD 300
 const S_BT0 304
+const S_PRS 308        // 1: this press was looked at (press_look)
+const S_PRW 312        // the window a press is shown in + 3; 1 the menu; 0 none
 // a job: its module's name (47 letters), the period now (ms, 0 off),
 // when it is next due, the footer's `background` as last seen. The same
 // place keeps a module's other switch held in memory: whether it takes
 // typed text now (desktop_keys; J_KEYS 0: as its footer says, 1 no, 2 yes)
+// and how often its open window is painted again while it runs
+// (desktop_tick; J_TICK ms, 0: as its footer's `interval` says). 48
+// places (3840 bytes): jobs and typing are a dozen modules, but every
+// moving picture or page with a timer shown since the start takes one
+// until its place is wanted (job_make).
 const JOBS 414720
-const JOB_SZ 64
-const JOB_MAX 16
+const JOB_SZ 80
+const JOB_MAX 48
 const J_MS 48
 const J_DUE 52
 const J_SEEN 56
 const J_KEYS 60
+const J_TICK 64
 
 const APPS 131072
 const OLDAPPS 262144
@@ -460,6 +473,8 @@ string STR_MENU "Enter open  a-z jump  Esc cancel"
 string STR_EMPTY "Press Ctrl-L to open an application"
 string STR_RUNFN "run_focused_line"
 string K_OPEN "open"
+// a module's own footer key `open_keep` (1; 0: a pop-up): see open_kept
+string K_OPENKEEP "open_keep"
 string K_X "x"
 string K_Y "y"
 string K_W "w"
@@ -473,6 +488,7 @@ string K_DECODER "decoder"
 string V_KERNEL "kernel"
 string SFX_PAINT "_paint"
 string SFX_LAUNCH "_launch"
+string SFX_CLOSED "_closed"
 string SFX_DKEY "_key"
 string K_CATEGORY "category"
 string K_INTERVAL "interval"
@@ -501,6 +517,7 @@ string STR_SOURCE_W "source_content_w"
 string STR_SOURCE_BACK "source_back"
 string STR_WE_W "winedit_content_w"
 string STR_SCR_OPEN "scroller_open"
+string STR_SCR_REFIT "scroller_refit"
 string STR_SCR_MAXY "scroller_max_y"
 string STR_SCR_MAXX "scroller_max_x"
 string STR_SCR_AREA "scroller_area"
@@ -1212,7 +1229,7 @@ func scan_apps
         get app  push A_IGRP  add  get l  store
         get app  push A_FLAGS  add  get flags  store
         get app  push A_ICON  add  get app  call icon_wanted  store
-        get app  push A_IVAL  add  get app  push K_INTERVAL  push 0  call host_cas10_get  store
+        get app  push A_IVAL  add  get app  call ival_of  store
         get flags  push F_IVAL  and
         if
           get app  push A_IVAL  add  get app  push SFX_IVAL  call acall0  store
@@ -1261,8 +1278,31 @@ func job_find -> i32
   get r
 end
 
-// ... made if it is not there: an empty place, else the place of a job
-// that is off and whose module is gone; -1: no room (JOB_MAX)
+// 1 if the place j says nothing now: its job off, typing as the footer
+// says, and no repaint period, or one for a module with no open window
+// (it says its period again when it is shown again)
+func job_idle -> i32
+  param j
+  local a
+  get j  push J_MS  add  load  push 0  ne  get j  push J_KEYS  add  load  push 0  ne  or
+  if
+    push 0  return
+  end
+  get j  push J_TICK  add  load  eqz
+  if
+    push 1  return
+  end
+  get j  call app_find  set a
+  get a  push 0  lt
+  if
+    push 1  return
+  end
+  get a  call win_find_app  push 0  lt
+end
+
+// ... made if it is not there: an empty place, else the place of one
+// that says nothing now (job_idle) and has no job of its own to wait
+// for; -1: no room (JOB_MAX)
 func job_make -> i32
   param name
   local i
@@ -1290,7 +1330,7 @@ func job_make -> i32
     get i  push JOB_MAX  ge  branch 1
     get r  push 0  ge  branch 1
     get i  call job_at  set j
-    get j  push J_MS  add  load  eqz  get j  push J_KEYS  add  load  eqz  and
+    get j  call job_idle
     if
       push DECFN  get j  call scpy  push DECFN  add  push SFX_BG  call scpy  drop
       push DECFN  call host_providers  eqz
@@ -1317,6 +1357,7 @@ func job_make -> i32
   get j  push J_MS  add  push 0  store
   get j  push J_DUE  add  push 0  store
   get j  push J_KEYS  add  push 0  store
+  get j  push J_TICK  add  push 0  store
   // the footer's value now is the one seen: only a later change counts
   get j  push J_SEEN  add  get j  push K_BG  push 0  push 0  call host_cas10_num  store
   get r
@@ -1445,6 +1486,80 @@ export func desktop_keys -> i32
   push 0
 end
 
+// how often an open window of the module at `app` is painted again:
+// what was said in memory (desktop_tick), else its footer's `interval`
+func ival_of -> i32
+  param app
+  local j
+  local v
+  get app  call job_find  set j
+  get j  push 0  ge
+  if
+    get j  call job_at  push J_TICK  add  load  set v
+  end
+  get v  push 0  gt
+  if
+    get v  return
+  end
+  get app  push K_INTERVAL  push 0  call host_cas10_get
+end
+
+// desktop_tick(name, ms): while the module `name` has a window open it
+// is painted again every ms from now on, whatever its footer's
+// `interval` says; 0 or -1: as its footer says again. Kept in memory
+// only, as a job's switch: a picture that turns out to move, a video
+// stopped and started, a page whose script asked for a timer say so
+// here and nothing is written (the footer key was a save of the whole
+// file for a value that means nothing after a restart). The one who
+// says it says it again when the window is shown again: the place is
+// given to another once the window is closed and room is short.
+// 0, or -1: no room.
+export func desktop_tick -> i32
+  param name
+  param ms
+  local j
+  local a
+  get name  call job_find  set j
+  get ms  push 0  le
+  if
+    get j  push 0  lt
+    if
+      push 0  return
+    end
+    get j  call job_at  push J_TICK  add  load  eqz
+    if
+      push 0  return
+    end
+    get j  call job_at  push J_TICK  add  push 0  store
+  else
+    get j  push 0  ge
+    if
+      get j  call job_at  push J_TICK  add  load  get ms  eq
+      if
+        push 0  return
+      end
+    end
+    get name  call job_make  set j
+    get j  push 0  lt
+    if
+      push -1  return
+    end
+    get j  call job_at  push J_TICK  add  get ms  store
+  end
+  // its open window follows at once (one that answers <name>_interval
+  // itself keeps its own), and the pump comes back to see it
+  get name  call app_find  set a
+  get a  push 0  ge
+  if
+    get a  call app_at  call app_flags  push F_IVAL  and  eqz
+    if
+      get a  call app_at  push A_IVAL  add  get a  call app_at  call ival_of  store
+    end
+  end
+  push S_JOBNEW  push 1  store
+  push 0
+end
+
 // the background jobs due now; how long until the next one (ms), or
 // 60000 when none is on
 func bg_run -> i32
@@ -1466,12 +1581,15 @@ func bg_run -> i32
         push DECFN  get j  call scpy  push DECFN  add  push SFX_BG  call scpy  drop
         push DECFN  call host_providers  push 0  gt
         if
-          push DECFN  push ARGS  push 0  push 0  call host_call  drop
+          // it answers 1 when nothing on the screen changed: no paint
+          push DECFN  push ARGS  push 0  push 0  call host_call  push 1  ne
+          if
+            push S_DIRTY  push 1  store
+          end
           // the period now: the job may have changed it or turned itself off
           get j  push J_MS  add  load  set v
           get now  get v  push 1  call imax  add  set due
           get j  push J_DUE  add  get due  store
-          push S_DIRTY  push 1  store
         else
           // its module is gone: off
           get j  push J_MS  add  push 0  store
@@ -2017,10 +2135,22 @@ func win_primary -> i32
   get p  push W_KIND  add  load  push 2  ne
 end
 
+// 1 if the module at `app` has its window's open state kept in its
+// footer `open` (written when it opens and closes, read at the start:
+// what was open is open again). Its own footer key `open_keep: 0` says
+// its window is a pop-up that comes when it has something to ask (wrap's
+// question): never written (each was a save of its file, twice at a
+// start with a file waiting), never opened again at the start.
+func open_kept -> i32
+  param app
+  get app  push K_OPENKEEP  push 1  call host_cas10_get  push 0  ne
+end
+
 func win_close
   param wi
   local app
   local ai
+  local n
   get wi  push 0  lt
   if
     return
@@ -2029,7 +2159,18 @@ func win_close
   get ai  call app_at  set app
   get wi  call win_at  call win_primary
   if
-    get app  push K_OPEN  push 0  call host_cas10_set
+    get app  call open_kept
+    if
+      get app  push K_OPEN  push 0  call host_cas10_set
+    end
+    // its decoder may keep something until now (<decoder>_closed(name))
+    get app  call decoder_of
+    if
+      push DECFN  push DECBUF  call scpy  set n
+      push DECFN  get n  add  push SFX_CLOSED  call scpy  drop
+      push ARGS  get app  store
+      push DECFN  push ARGS  push 1  push 1  call host_call  drop
+    end
   end
   get wi  call win_at  push 0  store
   push S_FOCUS  push 1  call win_extreme  store
@@ -2049,7 +2190,8 @@ end
 // an open window's repaint period follows its module's footer `interval`
 // when footers change (as its place does: win_refit), so a module can be
 // given one while its window is open: a decoder that finds its picture
-// moves (gif.nb) says so in the picture module's footer. One that answers
+// moves (gif.nb) says so with desktop_tick (kept in memory: ival_of; an
+// older decoder wrote the picture module's footer). One that answers
 // <name>_interval itself keeps its own. Only when some footer changed.
 func ival_follow
   local i
@@ -2063,7 +2205,7 @@ func ival_follow
       get w  push W_APP  add  load  call app_at  set app
       get app  push A_FLAGS  add  load  push F_IVAL  and  eqz
       if
-        get app  push A_IVAL  add  get app  push K_INTERVAL  push 0  call host_cas10_get  store
+        get app  push A_IVAL  add  get app  call ival_of  store
       end
     end
     get i  push 1  add  set i
@@ -2119,6 +2261,8 @@ func win_refit
     get i  push 1  add  set i
     jump 0
   end end
+  // and where it is scrolled to, the scroller's part
+  push STR_SCR_REFIT  push ARGS  push 0  push 1  call host_call  drop
 end
 
 // 1 if d is more than 1 either way
@@ -2226,7 +2370,10 @@ func launch
   get x  push S_W  load  get w  sub  call imin  push 0  call imax  set x
   get y  push S_H  load  push S_BARH  load  sub  get h  sub  call imin  push 0  call imax  set y
   get appi  get kind  get x  get y  get w  get h  call win_open
-  get app  push K_OPEN  push 1  call host_cas10_set
+  get app  call open_kept
+  if
+    get app  push K_OPEN  push 1  call host_cas10_set
+  end
 end
 
 // Ctrl-O: the winedit window of an app that also draws itself
@@ -2684,6 +2831,9 @@ func win_draw
   local th
   get wi  call win_at  set p
   get p  push W_APP  add  load  call app_at  set app
+  // the buttons drawn here before are gone or drawn again (press_look)
+  get p  push W_X  add  load  get p  push W_Y  add  load
+  get p  push W_W  add  load  get p  push W_H  add  load  call button_forget
   push ARGS  get app  store
   push ARGS  push 4  add  get p  push W_X  add  load  store
   push ARGS  push 8  add  get p  push W_Y  add  load  store
@@ -3507,6 +3657,7 @@ end
 
 func paint_all
   local i
+  push 0  push 0  push S_W  load  push S_H  load  call button_forget
   call bar_layout
   call paint_wall
   push S_COMPACT  load
@@ -5554,6 +5705,82 @@ func wheel_keys
   get wi  call win_dirty
 end
 
+// ── a press is seen before its work is done ──────────────────────────
+// What a tap does may take seconds, and the screen is copied out only
+// when a pass of the desktop ends. So when the button (or finger) goes
+// down on a button, this pass only shows it: the button module lays its
+// press_color over it, and the pass ends. The press itself waits in the
+// queue, not touched, and is taken in the next pass as ever (it is then
+// still the person's own act: host_person_done). 1: shown, end the pass.
+func press_look -> i32
+  local x
+  local y
+  local wi
+  local p
+  push 2  call host_pointer  push 1  and  eqz
+  if
+    push S_PRS  push 0  store
+    push 0  return
+  end
+  push S_PRS  load
+  if
+    push 0  return
+  end
+  push S_PRS  push 1  store
+  push 0  call host_pointer  set x
+  push 1  call host_pointer  set y
+  push S_MODE  load  push 1  eq
+  if
+    // the Ctrl-L menu's rows
+    push -2  set wi
+  else
+    push S_MODE  load  push 0  ne  call home_shown  or
+    if
+      push 0  return
+    end
+    get x  get y  call win_under  set wi
+    get wi  push 0  lt
+    if
+      push 0  return
+    end
+    // nowhere but in its window: the button may be half out of sight
+    get wi  call win_at  set p
+    get p  push W_X  add  load  get p  push W_Y  add  load
+    get p  push W_W  add  load  get p  push W_H  add  load  call host_draw_limit
+  end
+  get x  get y  call button_press  set p
+  push 0  push 0  push 0  push 0  call host_draw_limit
+  get p  eqz
+  if
+    push 0  return
+  end
+  push S_PRW  get wi  push 3  add  store
+  call host_draw_present
+  push 1
+end
+
+// what the press was drawn over is painted again: once the press has
+// been handled, or a finger still down has moved (no tap)
+func press_over
+  local wi
+  push S_PRW  load  eqz
+  if
+    return
+  end
+  push S_DRAG  load  push 0  ge  push S_DKIND  load  push 4  eq  and  push S_TMOVED  load  eqz  and
+  if
+    return
+  end
+  push S_PRW  load  push 3  sub  set wi
+  push S_PRW  push 0  store
+  get wi  push 0  lt
+  if
+    push S_DIRTY  push 1  store
+    return
+  end
+  push S_WD  push S_WD  load  push 1  get wi  shl  or  store
+end
+
 func pointer_events
   local e
   local t
@@ -5605,7 +5832,8 @@ func restore
   push S_NAPPS  load  set n
   block loop
     get i  get n  ge  branch 1
-    get i  call app_at  push K_OPEN  push 0  call host_cas10_get
+    get i  call app_at  push K_OPEN  push 0  call host_cas10_get  push 0  ne
+    get i  call app_at  call open_kept  and
     if
       get i  call launch
       get i  call app_at  push K_FOCUS  push 0  call host_cas10_get
@@ -5721,7 +5949,13 @@ export func desktop_pump -> i32
 
   // a module was unloaded (or loaded) behind our back: drop its window,
   // taskbar button and icon
+  call press_look
+  if
+    call host_person_done  drop
+    push 1  return
+  end
   call pointer_events
+  call press_over
   // the person's keys and taps are handled: what runs from here on
   // (paints, ticks, background jobs, the agent's lines) is not the
   // person's own act (host_mod_trust asks the person then)
@@ -5881,7 +6115,8 @@ export func desktop_pump -> i32
     push S_DIRTY  push 1  store
     push 1  set wait
   end
-  // a job was switched on in this pass (desktop_job): it runs next
+  // a job was switched on in this pass (desktop_job), or a window's
+  // repaint period said (desktop_tick): looked at next
   push S_JOBNEW  load
   if
     push S_JOBNEW  push 0  store
@@ -5955,7 +6190,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

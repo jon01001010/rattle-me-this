@@ -190,11 +190,14 @@ int run_has_module(size_t who) {
 
 /* Turn after turn, until the function that was begun last is done or stopped; or, for machine code that has called a name, until
  * its activation `level` is the newest again and has its answer. */
+static uint8_t stopped[MODS];
+static int stopped_any;
+
 static struct ran until(uint64_t level) {
     struct ran ran = {RAN_DONE, 0, 0, 0};
     for (;;) {
         if (level != ALL && acts_n == level + 1 && !acts[level].f10) return ran;
-        uint64_t left = budget > 100000000 ? 100000000 : budget, before = left;
+        uint64_t left = budget > 100000000 ? 100000000 : budget, before = left, open = acts_n;
 #ifdef NATIVE
         whole_Turn t = nat_fresh() ? nat_go() : turn(&left);
         if (t.tag == NAT_ENDED) return nat_ended;
@@ -203,6 +206,9 @@ static struct ran until(uint64_t level) {
 #endif
         steps_taken += before - left;
         budget -= before - left;
+        /* What stopped never put back what it took of its own stack (C's, in a translated module): NAME__nb_after_trap, below. */
+        if (t.tag == 2 || t.tag == 9)
+            for (uint64_t k = acts_n; k < open && k < ACTS; k++) { stopped[acts[k].f0] = 1; stopped_any = 1; }
         turns_taken++;
         const core_option_Option_of_u32* value = NULL;
         switch (t.tag) {
@@ -327,6 +333,24 @@ struct ran run_function(enum in_name as, long f, const uint32_t* args, size_t n,
     inside++;
     struct ran ran = acts_n == 0 ? run_first((size_t)f, args, n, gives) : run_above(as, (size_t)f, args, n, gives);
     inside--;
+    /* As NEos's shell: once no call into a module that trapped is under way, the module is told, if it has a function for it. */
+    while (inside == 0 && stopped_any && !given_up) {
+        stopped_any = 0;
+        for (size_t who = 1; who < mods_n; who++) {
+            if (!stopped[who]) continue;
+            stopped[who] = 0;
+            char name[80];
+            size_t l = mods[who].name_len;
+            if (!mods[who].name || l + 16 >= sizeof name) continue;
+            memcpy(name, mods[who].name, l);
+            memcpy(name + l, "__nb_after_trap", 15);
+            long after = function_named(name_id((const uint8_t*)name, l + 15, 0));
+            if (after < 0 || functions[after].f0 != who || shapes[after].f0 != 0) continue;
+            inside++;
+            if (acts_n == 0) run_first((size_t)after, NULL, 0, NULL);
+            inside--;
+        }
+    }
     return ran;
 }
 

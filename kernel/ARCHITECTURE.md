@@ -121,7 +121,9 @@ runs what it makes (built with `-DNATIVE`). A module is compiled when one of its
 computes: a call of a name still goes through `whole::turn`, so the gate, the clamps and the bridge are the proven ones, and a
 function's end and a trap are closed by `whole` too. The code is not proven, and it runs at EL1, not behind a wall. What is checked:
 Rattle proves that the compiler stays inside its tables; the screen tests pass with it, and `gfx` draws the same picture as the
-interpreter. It ran on a Pi 3B+ the same day. A name that the kernel's own function answers is bound as in NEos: the proven loop routes the
+interpreter. It ran on a Pi 3B+ the same day. NEos's `// place:` lines (2026-12-24 there) are read by its own nb_place.h, copied as pi/screen/place.h: the data is in
+the module's memory before its first call, and a module whose data can't be placed does not run. After a trap the kernel calls the
+module's `NAME__nb_after_trap`, once nothing runs (written, never seen to run in a test). A name that the kernel's own function answers is bound as in NEos: the proven loop routes the
 first such call of a module, and later ones go straight to the function, uncounted by the caller's clamp, until a module comes or goes.
 A name that a module answers is routed by the proven loop every time. (Interpreted modules: every call, as before.) Where it leaves NEos's way is said at the top of `native/src/lib.rt`.
 

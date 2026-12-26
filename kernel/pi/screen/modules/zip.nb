@@ -9,6 +9,16 @@
 // init: zip__nb_init
 // budget: 2000000000
 // public: zip_view zip_cell zip_key zip_unpack_one zip_last zip_stat zip_forget
+// place: tinfl 8192 95 hex
+// place: tin_2 8288 144 hex
+// place: str_5 8432 101 text
+// place: str_1 8533 107 text
+// place: str_2 8640 75 text
+// place: str_3 8715 110 text
+// place: str_4 8825 108 text
+// place: str_6 8933 84 text
+// place: str_7 9017 112 text
+// place: str_8 9129 83 hex
 // host:
 // extern i32 host_data_read_at(i32, i32, i32, i32, i32)
 // extern i32 host_data_write(i32, i32, i32, i32)
@@ -24,7 +34,8 @@
 // Each function keeps its C name and starts with its C signature and
 // the lines it came from; a comment gives the C line a statement came
 // from. The C's data are the data blocks at the end, one per C symbol,
-// copied into memory at the same addresses by zip__nb_init.
+// put in place by the loader before the first call (the `place` lines
+// above: block, address, bytes, how it is written; nb/nb_place.h).
 //   from:       zip_neos.c miniz_tinfl.c miniz.h miniz_common.h miniz_tinfl.h miniz_tdef.h miniz_zip.h miniz_export.h
 //   clang:      clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -nostdlib -mno-bulk-memory -nostdinc -isystem libc/include -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -Wl,--no-merge-data-segments -Wl,--stack-first -Wl,-z,stack-size=8192 zip_neos.c
 //   public:     zip_neos.c (only the functions of this file are exported; the rest stay inside)
@@ -33,8 +44,8 @@
 //               file), NEos's glue (libc/src/neos); headers from libc/include,
 //               not carried; built with: clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -mno-bulk-memory -std=c99 -fno-strict-aliasing -D_XOPEN_SOURCE=700 -nostdinc -Ilibc/arch/neos -Ilibc/src/include -Ilibc/src/internal -isystem libc/include -w
 //   clang is:   Ubuntu clang version 18.1.3 (1ubuntu1)
-//   translator: tools/pipeline/wasm2nb_neos.js 9 (tools/pipeline/c2nb.sh)
-//   translated: 2026-12-22
+//   translator: tools/pipeline/wasm2nb_neos.js 11 (tools/pipeline/c2nb.sh)
+//   translated: 2026-12-24
 //   again:      sh tools/pipeline/c2nb.sh --check THIS.nb (the source must give this text)
 //
 // Memory (as clang laid it out; NB memory is the same addresses):
@@ -42,8 +53,7 @@
 //   8192 .. 23736  the C's data (the blocks below, and zeroed data)
 //   23744 .. 65536  free for a heap (__heap_base .. __heap_end)
 //   65536 .. 131072  the page NEos adds (memory: is clang's pages + 1): a scratch
-//       word at 65536, the loader's buffer at 65552 (4 KB, used only by the init),
-//       the `string` constants and the bridge (callers' strings) in its top 24 KB.
+//       word at 65536, the `string` constants and the bridge (callers' strings) in its top 24 KB.
 //   A heap ends at __heap_end; memory.grow adds pages above the added one.
 //
 // 64-bit numbers (C's long long, int64_t; tools/pipeline/NEOS-STATUS.md part 3):
@@ -68,34 +78,26 @@
 //   - malloc (picolibc's nano-malloc) takes memory from __heap_base to
 //     __heap_end first, then from memory.grow's pages, which lie above the
 //     page NEos adds (never handed out: the bridge is there);
-
-string __nb_self "zip"
-string __nb_b_tinfl "tinfl"
-string __nb_b_tin_2 "tin_2"
-string __nb_b_str_5 "str_5"
-string __nb_b_str_1 "str_1"
-string __nb_b_str_2 "str_2"
-string __nb_b_str_3 "str_3"
-string __nb_b_str_4 "str_4"
-string __nb_b_str_6 "str_6"
-string __nb_b_str_7 "str_7"
-string __nb_b_str_8 "str_8"
+//
+// A call that trapped (NEos's 256-deep calls, the budget) leaves its frames
+// on the C stack: the shell calls zip__nb_after_trap once no call
+// into this module is under way, which gives them back.
 
 global __stack_pointer i32 8192
 
-// The module's start: the C's data into memory, then C's constructors.
+// The module's start: C's constructors. The C's data is in memory already
+// (the place lines in the header): a loader that does not know them is stopped here.
 export func zip__nb_init
-  push __nb_b_tinfl push 8192 push 95 push 1 call __nb_data
-  push __nb_b_tin_2 push 8288 push 144 push 1 call __nb_data
-  push __nb_b_str_5 push 8432 push 101 push 0 call __nb_data
-  push __nb_b_str_1 push 8533 push 107 push 0 call __nb_data
-  push __nb_b_str_2 push 8640 push 75 push 0 call __nb_data
-  push __nb_b_str_3 push 8715 push 110 push 0 call __nb_data
-  push __nb_b_str_4 push 8825 push 108 push 0 call __nb_data
-  push __nb_b_str_6 push 8933 push 84 push 0 call __nb_data
-  push __nb_b_str_7 push 9017 push 112 push 0 call __nb_data
-  push __nb_b_str_8 push 9129 push 83 push 1 call __nb_data
+  push 8192 load push 262147 ne
+  if
+    call __nb_trap_the_loader_did_not_place_the_data
+  end
   call __wasm_call_ctors
+end
+
+// After a call that trapped: the C stack at its top again (the shell calls this).
+export func zip__nb_after_trap
+  push 8192  global_set __stack_pointer
 end
 
 // (clang's own: __wasm_call_ctors)
@@ -13102,94 +13104,8 @@ func __nb_trap_call_through_null_function_pointer
   push 1 push 0 div drop
 end
 
-// The module's init calls this for each data block: the block's text is
-// read 4 KB at a time (host_data_read_at) into the spare page and turned
-// into bytes at dst: hex: pairs of hex digits (anything else is passed
-// over); text: each character is its byte, a backslash and two hex
-// digits one byte, line ends are not bytes.
-func __nb_data
-  param blk
-  param dst
-  param n
-  param hex
-  local off
-  local got
-  local i
-  local c
-  local d
-  local v
-  local k
-  block
-    loop
-      get n push 0 le branch 1
-      push __nb_self get blk get off push 65552 push 4096 call host_data_read_at set got
-      get got push 0 le branch 1
-      get off get got add set off
-      push 0 set i
-      block
-        loop
-          get i get got ge branch 1
-          get n push 0 le branch 1
-          push 65552 get i add load8 set c
-          get i push 1 add set i
-          get c call __nb_hexval set d
-          get hex get k or
-          if
-            get d push 0 ge
-            if
-              get v push 4 shl get d or set v
-              get k push 1 add set k
-              get k get hex push 2 mul get hex eqz push 3 mul add eq
-              if
-                get dst get v store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-                push 0 set k
-                push 0 set v
-              end
-            end
-          else
-            get c push 92 eq
-            if
-              push 1 set k
-              push 0 set v
-            else
-              get c push 10 ne
-              if
-                get dst get c store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-              end
-            end
-          end
-          jump 0
-        end
-      end
-      get got push 4096 lt branch 1
-      jump 0
-    end
-  end
-end
-
-// a hex digit's value, -1 for anything else
-func __nb_hexval -> i32
-  param c
-  get c push 48 ge get c push 57 le and
-  if
-    get c push 48 sub
-    return
-  end
-  get c push 97 ge get c push 102 le and
-  if
-    get c push 87 sub
-    return
-  end
-  get c push 65 ge get c push 70 le and
-  if
-    get c push 55 sub
-    return
-  end
-  push -1
+func __nb_trap_the_loader_did_not_place_the_data
+  push 1 push 0 div drop
 end
 
 // tinfl: 95 bytes at 8192, 2 C symbols together, hex (the shell keeps 12 blocks a module):
@@ -17689,7 +17605,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

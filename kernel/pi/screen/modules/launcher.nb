@@ -445,7 +445,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 86 140 255                   
 // kw_color: 92 184 255                 

@@ -77,14 +77,14 @@
 //|           its own). Watch QEMU with keep 3600: clock, claudeapi,
 //|           screenfit, wifi, wrap, battery set aside and back, states
 //|           read back every time.
-//| TO DO (2026-12-05, the person: "Todo it"): a big module's CODE left
-//|   on the card when saving. Today save_lean skips only large data
-//|   blocks; a module whose text is large (css.nb 524 KB, translated
-//|   programs) has all of it read back into RAM and the whole file
-//|   written again when only its footer changed (open, a setting). Do:
-//|   text not changed (src_dirty 0) -> the code is a hole like a lazy
-//|   block, only the footer written in place (a few KB of RAM, a sector
-//|   or two); the watch could then save such a module at all.
+//|   DONE (2026-12-24; the person, 2026-12-05: "Todo it"): a save where
+//|           only the footer changed (open, a place, a setting) writes
+//|           only the footer, where the file has it (save_foot in
+//|           shell/save_core.h; its last 32 KB are read to find it). The
+//|           text is not read back and nothing is composed, whatever
+//|           the module's size, on every device. A changed data block or
+//|           text: the ways above. A save that failed is remembered
+//|           (app behind): the next one writes the whole module.
 //| LEFT: one module larger than RAM (its pages on the card: the bounds
 //|   check as a page lookup); all four cores (5).
 //|
@@ -155,7 +155,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -168,4 +167,4 @@
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// stub: left: save big code around it, a module bigger than RAM, 4 cores
+// stub: Card as RAM: left: a module bigger than RAM, all 4 cores

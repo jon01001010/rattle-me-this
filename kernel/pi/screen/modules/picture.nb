@@ -9,6 +9,14 @@
 // init: picture__nb_init
 // budget: 2000000000
 // public: picture_paint picture_rows picture_content_w picture_forget picture_stat
+// place: str 131072 57 text
+// place: str_4 131129 82 text
+// place: str_7 131211 40 text
+// place: stbi 131264 84 hex
+// place: stbi_2 131360 79 hex
+// place: stbi_3 131439 14 hex
+// place: stbi_4 131456 68 hex
+// place: stbi_5 131536 64 hex
 // host:
 // extern void host_draw_fill(i32, i32, i32)
 // extern void host_draw_str(i32, i32, i32)
@@ -22,7 +30,8 @@
 // Each function keeps its C name and starts with its C signature and
 // the lines it came from; a comment gives the C line a statement came
 // from. The C's data are the data blocks at the end, one per C symbol,
-// copied into memory at the same addresses by picture__nb_init.
+// put in place by the loader before the first call (the `place` lines
+// above: block, address, bytes, how it is written; nb/nb_place.h).
 //   from:       picture_neos.c picture_stb.c stb_image.h
 //   clang:      clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -nostdlib -mno-bulk-memory -nostdinc -isystem libc/include -DNDEBUG -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -Wl,--no-merge-data-segments -Wl,--stack-first -Wl,-z,stack-size=131072 picture_neos.c picture_stb.c
 //   public:     picture_neos.c (only the functions of this file are exported; the rest stay inside)
@@ -31,8 +40,8 @@
 //               file), NEos's glue (libc/src/neos); headers from libc/include,
 //               not carried; built with: clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -mno-bulk-memory -std=c99 -fno-strict-aliasing -D_XOPEN_SOURCE=700 -nostdinc -Ilibc/arch/neos -Ilibc/src/include -Ilibc/src/internal -isystem libc/include -w
 //   clang is:   Ubuntu clang version 18.1.3 (1ubuntu1)
-//   translator: tools/pipeline/wasm2nb_neos.js 9 (tools/pipeline/c2nb.sh)
-//   translated: 2026-12-22
+//   translator: tools/pipeline/wasm2nb_neos.js 11 (tools/pipeline/c2nb.sh)
+//   translated: 2026-12-24
 //   again:      sh tools/pipeline/c2nb.sh --check THIS.nb (the source must give this text)
 //
 // Memory (as clang laid it out; NB memory is the same addresses):
@@ -40,8 +49,7 @@
 //   131072 .. 136152  the C's data (the blocks below, and zeroed data)
 //   136160 .. 196608  free for a heap (__heap_base .. __heap_end)
 //   196608 .. 262144  the page NEos adds (memory: is clang's pages + 1): a scratch
-//       word at 196608, the loader's buffer at 196624 (4 KB, used only by the init),
-//       the `string` constants and the bridge (callers' strings) in its top 24 KB.
+//       word at 196608, the `string` constants and the bridge (callers' strings) in its top 24 KB.
 //   A heap ends at __heap_end; memory.grow adds pages above the added one.
 //
 // 64-bit numbers (C's long long, int64_t; tools/pipeline/NEOS-STATUS.md part 3):
@@ -67,35 +75,25 @@
 //     __heap_end first, then from memory.grow's pages, which lie above the
 //     page NEos adds (never handed out: the bridge is there);
 //
-// Each exported function (but one this C calls itself) starts by setting
-// the C stack pointer to its top (131072): every call out of this module goes to the kernel's services or
-// the pipeline's libraries, none of which call back, so no call into it is
-// running then; a call that trapped (NEos's 256-deep calls, the budget)
-// leaves nothing on the C stack for the next one.
-
-string __nb_self "picture"
-string __nb_b_str "str"
-string __nb_b_str_4 "str_4"
-string __nb_b_str_7 "str_7"
-string __nb_b_stbi "stbi"
-string __nb_b_stbi_2 "stbi_2"
-string __nb_b_stbi_3 "stbi_3"
-string __nb_b_stbi_4 "stbi_4"
-string __nb_b_stbi_5 "stbi_5"
+// A call that trapped (NEos's 256-deep calls, the budget) leaves its frames
+// on the C stack: the shell calls picture__nb_after_trap once no call
+// into this module is under way, which gives them back.
 
 global __stack_pointer i32 131072
 
-// The module's start: the C's data into memory, then C's constructors.
+// The module's start: C's constructors. The C's data is in memory already
+// (the place lines in the header): a loader that does not know them is stopped here.
 export func picture__nb_init
-  push __nb_b_str push 131072 push 57 push 0 call __nb_data
-  push __nb_b_str_4 push 131129 push 82 push 0 call __nb_data
-  push __nb_b_str_7 push 131211 push 40 push 0 call __nb_data
-  push __nb_b_stbi push 131264 push 84 push 1 call __nb_data
-  push __nb_b_stbi_2 push 131360 push 79 push 1 call __nb_data
-  push __nb_b_stbi_3 push 131439 push 14 push 1 call __nb_data
-  push __nb_b_stbi_4 push 131456 push 68 push 1 call __nb_data
-  push __nb_b_stbi_5 push 131536 push 64 push 1 call __nb_data
+  push 131072 load push 1634560256 ne
+  if
+    call __nb_trap_the_loader_did_not_place_the_data
+  end
   call __wasm_call_ctors
+end
+
+// After a call that trapped: the C stack at its top again (the shell calls this).
+export func picture__nb_after_trap
+  push 131072  global_set __stack_pointer
 end
 
 // (clang's own: __wasm_call_ctors)
@@ -111,7 +109,6 @@ export func picture_paint -> i32
   param w
   param h
   local l0
-  push 131072  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // picture_neos.c:177  int st = want(name ? name : "", "image", w, h), k;
   block
     get name_st_k
@@ -1023,7 +1020,6 @@ export func picture_rows -> i32
   param out_
   param max
   local l0
-  push 131072  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // picture_neos.c:198  {
   get y
   push -1
@@ -1128,7 +1124,6 @@ end
 // C: int content_w(void)
 //    picture_neos.c lines 210
 export func picture_content_w -> i32
-  push 131072  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // picture_neos.c:210  int content_w(void) { return shown_w; }
   push 0
   load 131600
@@ -1137,7 +1132,6 @@ end
 // C: void forget(void)
 //    picture_neos.c lines 214-216
 export func picture_forget
-  push 131072  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // picture_neos.c:214  status = 0; shown_w = 0; key_name[0] = 0;
   push 0
   push 0
@@ -1163,7 +1157,6 @@ export func picture_stat -> i32
   param i
   local l0
   local __case
-  push 131072  global_set __stack_pointer    // a call from outside: the C stack starts at its top
   // picture_neos.c:219  {
   push 0
   set l0
@@ -18146,94 +18139,8 @@ func __nb_trap_call_through_null_function_pointer
   push 1 push 0 div drop
 end
 
-// The module's init calls this for each data block: the block's text is
-// read 4 KB at a time (host_data_read_at) into the spare page and turned
-// into bytes at dst: hex: pairs of hex digits (anything else is passed
-// over); text: each character is its byte, a backslash and two hex
-// digits one byte, line ends are not bytes.
-func __nb_data
-  param blk
-  param dst
-  param n
-  param hex
-  local off
-  local got
-  local i
-  local c
-  local d
-  local v
-  local k
-  block
-    loop
-      get n push 0 le branch 1
-      push __nb_self get blk get off push 196624 push 4096 call host_data_read_at set got
-      get got push 0 le branch 1
-      get off get got add set off
-      push 0 set i
-      block
-        loop
-          get i get got ge branch 1
-          get n push 0 le branch 1
-          push 196624 get i add load8 set c
-          get i push 1 add set i
-          get c call __nb_hexval set d
-          get hex get k or
-          if
-            get d push 0 ge
-            if
-              get v push 4 shl get d or set v
-              get k push 1 add set k
-              get k get hex push 2 mul get hex eqz push 3 mul add eq
-              if
-                get dst get v store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-                push 0 set k
-                push 0 set v
-              end
-            end
-          else
-            get c push 92 eq
-            if
-              push 1 set k
-              push 0 set v
-            else
-              get c push 10 ne
-              if
-                get dst get c store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-              end
-            end
-          end
-          jump 0
-        end
-      end
-      get got push 4096 lt branch 1
-      jump 0
-    end
-  end
-end
-
-// a hex digit's value, -1 for anything else
-func __nb_hexval -> i32
-  param c
-  get c push 48 ge get c push 57 le and
-  if
-    get c push 48 sub
-    return
-  end
-  get c push 97 ge get c push 102 le and
-  if
-    get c push 87 sub
-    return
-  end
-  get c push 65 ge get c push 70 le and
-  if
-    get c push 55 sub
-    return
-  end
-  push -1
+func __nb_trap_the_loader_did_not_place_the_data
+  push 1 push 0 div drop
 end
 
 // str: 57 bytes at 131072, 4 C symbols together, text: \xx is a byte, line ends are not (the shell keeps 12 blocks a module):
@@ -27854,7 +27761,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

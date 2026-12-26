@@ -9,12 +9,23 @@
 // init: bmp__nb_init
 // budget: 2000000000
 // public: bmp_paint bmp_rows bmp_content_w bmp_forget bmp_stat
+// place: str 65536 31 text
+// place: str_3 65567 44 text
+// place: str_5 65611 38 text
+// place: str_6 65649 24 text
+// place: str_7 65673 27 text
+// place: str_8 65700 26 text
+// place: shiftsig 65728 36 hex
+// place: shifts_2 65776 36 hex
+// place: str_11 65812 27 text
 // host:
 // extern void host_draw_fill(i32, i32, i32)
 // extern void host_draw_str(i32, i32, i32)
 // extern i32 host_time_ms()
+// extern i32 desktop_tick(str, i32)
 // extern void host_draw_pixels(i32, i32, i32, i32, i32, i32)
 // extern i32 host_cas10_get(i32, i32, i32)
+// extern i32 host_providers(i32)
 // extern void host_cas10_put(i32, i32, i32)
 // extern i32 host_data_read_at(i32, i32, i32, i32, i32)
 //
@@ -23,7 +34,8 @@
 // Each function keeps its C name and starts with its C signature and
 // the lines it came from; a comment gives the C line a statement came
 // from. The C's data are the data blocks at the end, one per C symbol,
-// copied into memory at the same addresses by bmp__nb_init.
+// put in place by the loader before the first call (the `place` lines
+// above: block, address, bytes, how it is written; nb/nb_place.h).
 //   from:       bmp_neos.c pic_core.h
 //   clang:      clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -nostdlib -mno-bulk-memory -nostdinc -isystem libc/include -DNDEBUG -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -Wl,--no-merge-data-segments -Wl,--stack-first -Wl,-z,stack-size=65536 bmp_neos.c
 //   public:     pic_core.h (only the functions of this file are exported; the rest stay inside)
@@ -32,17 +44,16 @@
 //               file), NEos's glue (libc/src/neos); headers from libc/include,
 //               not carried; built with: clang --target=wasm32 -O2 -fno-inline -fno-unroll-loops -g -mno-bulk-memory -std=c99 -fno-strict-aliasing -D_XOPEN_SOURCE=700 -nostdinc -Ilibc/arch/neos -Ilibc/src/include -Ilibc/src/internal -isystem libc/include -w
 //   clang is:   Ubuntu clang version 18.1.3 (1ubuntu1)
-//   translator: tools/pipeline/wasm2nb_neos.js 9 (tools/pipeline/c2nb.sh)
-//   translated: 2026-12-22
+//   translator: tools/pipeline/wasm2nb_neos.js 11 (tools/pipeline/c2nb.sh)
+//   translated: 2026-12-24
 //   again:      sh tools/pipeline/c2nb.sh --check THIS.nb (the source must give this text)
 //
 // Memory (as clang laid it out; NB memory is the same addresses):
 //   0 .. 65536  the C stack (grows down from 65536; below 0 NB traps)
-//   65536 .. 84696  the C's data (the blocks below, and zeroed data)
-//   84704 .. 131072  free for a heap (__heap_base .. __heap_end)
+//   65536 .. 84728  the C's data (the blocks below, and zeroed data)
+//   84736 .. 131072  free for a heap (__heap_base .. __heap_end)
 //   131072 .. 196608  the page NEos adds (memory: is clang's pages + 1): a scratch
-//       word at 131072, the loader's buffer at 131088 (4 KB, used only by the init),
-//       the `string` constants and the bridge (callers' strings) in its top 24 KB.
+//       word at 131072, the `string` constants and the bridge (callers' strings) in its top 24 KB.
 //   A heap ends at __heap_end; memory.grow adds pages above the added one.
 //
 // 64-bit numbers (C's long long, int64_t; tools/pipeline/NEOS-STATUS.md part 3):
@@ -68,37 +79,25 @@
 //     __heap_end first, then from memory.grow's pages, which lie above the
 //     page NEos adds (never handed out: the bridge is there);
 //
-// Each exported function (but one this C calls itself) starts by setting
-// the C stack pointer to its top (65536): every call out of this module goes to the kernel's services or
-// the pipeline's libraries, none of which call back, so no call into it is
-// running then; a call that trapped (NEos's 256-deep calls, the budget)
-// leaves nothing on the C stack for the next one.
-
-string __nb_self "bmp"
-string __nb_b_str "str"
-string __nb_b_str_3 "str_3"
-string __nb_b_str_5 "str_5"
-string __nb_b_str_6 "str_6"
-string __nb_b_str_7 "str_7"
-string __nb_b_str_8 "str_8"
-string __nb_b_shiftsig "shiftsig"
-string __nb_b_shifts_2 "shifts_2"
-string __nb_b_str_11 "str_11"
+// A call that trapped (NEos's 256-deep calls, the budget) leaves its frames
+// on the C stack: the shell calls bmp__nb_after_trap once no call
+// into this module is under way, which gives them back.
 
 global __stack_pointer i32 65536
 
-// The module's start: the C's data into memory, then C's constructors.
+// The module's start: C's constructors. The C's data is in memory already
+// (the place lines in the header): a loader that does not know them is stopped here.
 export func bmp__nb_init
-  push __nb_b_str push 65536 push 31 push 0 call __nb_data
-  push __nb_b_str_3 push 65567 push 44 push 0 call __nb_data
-  push __nb_b_str_5 push 65611 push 38 push 0 call __nb_data
-  push __nb_b_str_6 push 65649 push 24 push 0 call __nb_data
-  push __nb_b_str_7 push 65673 push 27 push 0 call __nb_data
-  push __nb_b_str_8 push 65700 push 26 push 0 call __nb_data
-  push __nb_b_shiftsig push 65728 push 36 push 1 call __nb_data
-  push __nb_b_shifts_2 push 65776 push 36 push 1 call __nb_data
-  push __nb_b_str_11 push 65812 push 14 push 0 call __nb_data
+  push 65536 load push 1634560256 ne
+  if
+    call __nb_trap_the_loader_did_not_place_the_data
+  end
   call __wasm_call_ctors
+end
+
+// After a call that trapped: the C stack at its top again (the shell calls this).
+export func bmp__nb_after_trap
+  push 65536  global_set __stack_pointer
 end
 
 // (clang's own: __wasm_call_ctors)
@@ -106,7 +105,7 @@ func __wasm_call_ctors
 end
 
 // C: int paint(const char * name, int x, int y, int w, int h)
-//    pic_core.h lines 279-308
+//    pic_core.h lines 298-330
 export func bmp_paint -> i32
   param name_p
   param x
@@ -117,8 +116,7 @@ export func bmp_paint -> i32
   local due
   local l2
   local l3
-  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pic_core.h:279  pic *p = pic_want(name ? name : "", "image", w, h);
+  // pic_core.h:298  pic *p = pic_want(name ? name : "", "image", w, h);
   get name_p
   push 65536
   get name_p
@@ -132,14 +130,14 @@ export func bmp_paint -> i32
   tee now_k
   push 1
   eq
-  // pic_core.h:282  if (p->status != 1) {
+  // pic_core.h:301  if (p->status != 1) {
   eqz
   if
     push 220
     push 120
     push 110
     call host_draw_fill
-    // pic_core.h:289  host_draw_fill(220, 120, 110);
+    // pic_core.h:308  host_draw_fill(220, 120, 110);
     get x
     push 8
     add
@@ -173,20 +171,20 @@ export func bmp_paint -> i32
     eq
     select
     call host_draw_str
-    // pic_core.h:291  shown_w = 0;
+    // pic_core.h:310  shown_w = 0;
     push 0
     push 0
-    store 65828
+    store 65840
     push 32
     return
   end
-  // pic_core.h:294  if (p->moving) {
+  // pic_core.h:313  if (p->moving) {
   get name_p
   load 164
   eqz
   eqz
   if
-    // pic_core.h:295  now = host_time_ms();
+    // pic_core.h:314  now = host_time_ms();
     call host_time_ms
     tee now_k
     get name_p
@@ -196,10 +194,10 @@ export func bmp_paint -> i32
     tee l2
     push -10
     lt
-    // pic_core.h:297  if (now - due >= -10) {
+    // pic_core.h:316  if (now - due >= -10) {
     eqz
     if
-      // pic_core.h:298  if (pic_frame(p) != 1) p->moving = 0;
+      // pic_core.h:317  if (pic_frame(p) != 1) {
       get name_p
       call pic_frame
       push 1
@@ -209,8 +207,18 @@ export func bmp_paint -> i32
         get name_p
         push 0
         store 164
+        // pic_core.h:319  if (p->told == 2) desktop_tick(p->name, 0);
+        get name_p
+        load 176
+        push 2
+        ne
+        branch 0
+        get name_p
+        push 0
+        call desktop_tick
+        drop
       end
-      // pic_core.h:299  p->due = (now - due < p->delay ? due : now) + p->delay;
+      // pic_core.h:321  p->due = (now - due < p->delay ? due : now) + p->delay;
       get name_p
       get due
       get now_k
@@ -224,11 +232,11 @@ export func bmp_paint -> i32
       add
       store 172
     end
-    // pic_core.h:301  pic_tell(p);
+    // pic_core.h:323  pic_tell(p);
     get name_p
     call pic_tell
   end
-  // pic_core.h:305  host_draw_pixels(p->out, p->ow, p->oh, x, y, 1);
+  // pic_core.h:327  host_draw_pixels(p->out, p->ow, p->oh, x, y, 1);
   get name_p
   load 124
   get name_p
@@ -265,18 +273,18 @@ export func bmp_paint -> i32
   add
   push 1
   call host_draw_pixels
-  // pic_core.h:306  shown_w = p->ow;
+  // pic_core.h:328  shown_w = p->ow;
   push 0
   get name_p
   load 116
-  store 65828
-  // pic_core.h:307  return p->oh;
+  store 65840
+  // pic_core.h:329  return p->oh;
   get name_p
   load 120
 end
 
 // C: pic * pic_want(const char * name, const char * blk, int w, int h)
-//    pic_core.h lines 232-258
+//    pic_core.h lines 240-266
 func pic_want -> i32
   param name
   param blk
@@ -285,7 +293,7 @@ func pic_want -> i32
   local l0
   local l1
   local p
-  // pic_core.h:232  {
+  // pic_core.h:240  {
   push 0
   set l0
   block
@@ -293,22 +301,22 @@ func pic_want -> i32
       block
         loop
           get l0
-          push 65936
+          push 65952
           add
           load
           tee l1
           eqz
-          // pic_core.h:237  if (q->status && !strcmp(q->name, name) && !strcmp(q->blk, blk)) { p = q; break; }
+          // pic_core.h:245  if (q->status && !strcmp(q->name, name) && !strcmp(q->blk, blk)) { p = q; break; }
           eqz
           if
             get l0
-            push 65840
+            push 65856
             add
             get name
             call strcmp
             branch 0
             get l0
-            push 65904
+            push 65920
             add
             get blk
             call strcmp
@@ -316,25 +324,25 @@ func pic_want -> i32
             branch 2
           end
           get l0
-          push 4316
+          push 4320
           add
           tee l0
-          push 17264
+          push 17280
           ne
           branch 0
         end
-        // pic_core.h:235  for (i = 0; i < PIC_SLOTS; i++) {
-        push 65840
+        // pic_core.h:243  for (i = 0; i < PIC_SLOTS; i++) {
+        push 65856
         set p
         push 0
         set l0
         loop
           get l0
-          push 70156
+          push 70176
           add
           get p
           get l0
-          push 70256
+          push 70276
           add
           load
           get p
@@ -342,20 +350,20 @@ func pic_want -> i32
           lt
           select
           set p
-          // pic_core.h:243  for (i = 1; i < PIC_SLOTS; i++) if (slots[i].used < p->used) p = &slots[i];
+          // pic_core.h:251  for (i = 1; i < PIC_SLOTS; i++) if (slots[i].used < p->used) p = &slots[i];
           get l0
-          push 4316
+          push 4320
           add
           tee l0
-          push 12948
+          push 12960
           ne
           branch 0
           jump 2
         end
       end
-      // pic_core.h:240  if (p->status != 1 || pick_scale(p, w, h) == p->scale) { p->used = ++stamp; last = p; r...
+      // pic_core.h:248  if (p->status != 1 || pick_scale(p, w, h) == p->scale) { p->used = ++stamp; last = p; r...
       get l0
-      push 65840
+      push 65856
       add
       set p
       get l1
@@ -368,52 +376,52 @@ func pic_want -> i32
         get h
         call pick_scale
         get l0
-        push 65952
+        push 65968
         add
         load
         ne
         branch 1
       end
       get l0
-      push 65940
+      push 65956
       add
       push 0
-      load 83112
+      load 83144
       push 1
       add
       tee l0
       store
       push 0
       get l0
-      store 83112
+      store 83144
       jump 1
     end
-    // pic_core.h:245  pic_drop(p);
+    // pic_core.h:253  pic_drop(p);
     get p
     call pic_drop
     get p
     get name
     push 64
     call copy_name
-    // pic_core.h:246  copy_name(p->name, name, sizeof p->name);
+    // pic_core.h:254  copy_name(p->name, name, sizeof p->name);
     get p
     push 64
     add
     get blk
     push 32
     call copy_name
-    // pic_core.h:248  p->used = ++stamp;
+    // pic_core.h:256  p->used = ++stamp;
     get p
     push 0
-    load 83112
+    load 83144
     push 1
     add
     tee l0
     store 100
     push 0
     get l0
-    store 83112
-    // pic_core.h:249  p->status = pic_open(p, w, h);
+    store 83144
+    // pic_core.h:257  p->status = pic_open(p, w, h);
     get p
     get p
     get w
@@ -425,35 +433,35 @@ func pic_want -> i32
     push 1
     eq
     branch 0
-    // pic_core.h:252  free(p->out); p->out = 0;
+    // pic_core.h:260  free(p->out); p->out = 0;
     get p
     load 124
     call free
     get p
     push 0
     store 124
-    // pic_core.h:253  free(p->acc); p->acc = 0;
+    // pic_core.h:261  free(p->acc); p->acc = 0;
     get p
     load 128
     call free
     get p
     push 0
     store 164
-    // pic_core.h:254  p->moving = 0;
+    // pic_core.h:262  p->moving = 0;
     get p
     push 0
     store 128
   end
-  // pic_core.h:253  free(p->acc); p->acc = 0;
+  // pic_core.h:261  free(p->acc); p->acc = 0;
   push 0
   get p
-  store 83104
-  // pic_core.h:258  }
+  store 83136
+  // pic_core.h:266  }
   get p
 end
 
 // C: int pic_frame(pic * p)
-//    pic_core.h lines 144-170
+//    pic_core.h lines 152-178
 func pic_frame -> i32
   param p
   local s
@@ -468,17 +476,17 @@ func pic_frame -> i32
   local n
   local l10
   local l11
-  // pic_core.h:144  int r, x, y, k, n, cw, ch, s = p->scale;
+  // pic_core.h:152  int r, x, y, k, n, cw, ch, s = p->scale;
   block
     get p
     load 112
     tee s
     push 1
     gt
-    // pic_core.h:147  if (s > 1) memset(p->acc, 0, (unsigned)p->ow * p->oh * 10);
+    // pic_core.h:155  if (s > 1) memset(p->acc, 0, (unsigned)p->ow * p->oh * 10);
     eqz
     if
-      // pic_core.h:148  r = fmt_frame(p);
+      // pic_core.h:156  r = fmt_frame(p);
       get p
       call fmt_frame
       set r
@@ -486,7 +494,7 @@ func pic_frame -> i32
     end
     push 0
     set y
-    // pic_core.h:147  if (s > 1) memset(p->acc, 0, (unsigned)p->ow * p->oh * 10);
+    // pic_core.h:155  if (s > 1) memset(p->acc, 0, (unsigned)p->ow * p->oh * 10);
     get p
     load 128
     push 0
@@ -499,22 +507,22 @@ func pic_frame -> i32
     mul
     call memset
     drop
-    // pic_core.h:148  r = fmt_frame(p);
+    // pic_core.h:156  r = fmt_frame(p);
     get p
     call fmt_frame
     set r
-    // pic_core.h:151  for (y = 0; y < p->oh; y++) {
+    // pic_core.h:159  for (y = 0; y < p->oh; y++) {
     get p
     load 120
     tee l3
     push 1
     lt
     branch 0
-    // pic_core.h:153  for (x = 0; x < p->ow; x++) {
+    // pic_core.h:161  for (x = 0; x < p->ow; x++) {
     get p
     load 116
     set n_k
-    // pic_core.h:150  a = p->acc; o = p->out;
+    // pic_core.h:158  a = p->acc; o = p->out;
     get p
     load 128
     set a
@@ -525,7 +533,7 @@ func pic_frame -> i32
       get n_k
       push 1
       lt
-      // pic_core.h:153  for (x = 0; x < p->ow; x++) {
+      // pic_core.h:161  for (x = 0; x < p->ow; x++) {
       eqz
       if
         get p
@@ -543,14 +551,14 @@ func pic_frame -> i32
         set ch
         push 0
         set x
-        // pic_core.h:154  if (a[4]) {
+        // pic_core.h:162  if (a[4]) {
         loop
           get a
           load16 8
           eqz
           eqz
           if
-            // pic_core.h:155  cw = p->sw - x * s; if (cw > s) cw = s;
+            // pic_core.h:163  cw = p->sw - x * s; if (cw > s) cw = s;
             get p
             load 104
             get x
@@ -569,12 +577,12 @@ func pic_frame -> i32
             push 2
             div
             set l10
-            // pic_core.h:156  n = cw * ch;
+            // pic_core.h:164  n = cw * ch;
             push 0
             set n_k
             get a
             set l3
-            // pic_core.h:158  o[k] = (unsigned char)((a[k] + (n - a[4]) * o[k] + n / 2) / n);
+            // pic_core.h:166  o[k] = (unsigned char)((a[k] + (n - a[4]) * o[k] + n / 2) / n);
             loop
               get o
               get n_k
@@ -599,7 +607,7 @@ func pic_frame -> i32
               push 2
               add
               set l3
-              // pic_core.h:157  for (k = 0; k < 4; k++)
+              // pic_core.h:165  for (k = 0; k < 4; k++)
               get n_k
               push 1
               add
@@ -608,7 +616,7 @@ func pic_frame -> i32
               ne
               branch 0
             end
-            // pic_core.h:153  for (x = 0; x < p->ow; x++) {
+            // pic_core.h:161  for (x = 0; x < p->ow; x++) {
             get p
             load 116
             set n_k
@@ -617,7 +625,7 @@ func pic_frame -> i32
           push 4
           add
           set o
-          // pic_core.h:160  a += 5; o += 4;
+          // pic_core.h:168  a += 5; o += 4;
           get a
           push 10
           add
@@ -630,7 +638,7 @@ func pic_frame -> i32
           lt
           branch 0
         end
-        // pic_core.h:151  for (y = 0; y < p->oh; y++) {
+        // pic_core.h:159  for (y = 0; y < p->oh; y++) {
         get p
         load 120
         set l3
@@ -644,13 +652,13 @@ func pic_frame -> i32
       branch 0
     end
   end
-  // pic_core.h:164  if (p->opaque) {
+  // pic_core.h:172  if (p->opaque) {
   get p
   load 160
   eqz
   eqz
   if
-    // pic_core.h:166  for (n = p->ow * p->oh; n > 0; n--) { o[3] = 255; o += 4; }
+    // pic_core.h:174  for (n = p->ow * p->oh; n > 0; n--) { o[3] = 255; o += 4; }
     get p
     load 120
     get p
@@ -665,13 +673,13 @@ func pic_frame -> i32
       push 1
       add
       set l3
-      // pic_core.h:165  o = p->out;
+      // pic_core.h:173  o = p->out;
       get p
       load 124
       push 3
       add
       set n_k
-      // pic_core.h:166  for (n = p->ow * p->oh; n > 0; n--) { o[3] = 255; o += 4; }
+      // pic_core.h:174  for (n = p->ow * p->oh; n > 0; n--) { o[3] = 255; o += 4; }
       loop
         get n_k
         push 255
@@ -693,19 +701,19 @@ func pic_frame -> i32
     push 0
     store 160
   end
-  // pic_core.h:169  p->frame++;
+  // pic_core.h:177  p->frame++;
   get p
   get p
   load 156
   push 1
   add
   store 156
-  // pic_core.h:170  return r;
+  // pic_core.h:178  return r;
   get r
 end
 
 // C: void pic_tell(pic * p)
-//    pic_core.h lines 262-275
+//    pic_core.h lines 274-294
 func pic_tell
   param p
   local l0
@@ -713,21 +721,46 @@ func pic_tell
   local v_2
   local l3
   local l4
-  // pic_core.h:262  {
+  local __case
+  // pic_core.h:274  {
   global_get __stack_pointer
   push 16
   sub
   tee l0
   global_set __stack_pointer
-  // pic_core.h:265  if (p->told) return;
-  get p
-  load 176
-  eqz
-  if
-    get p
-    push 1
-    store 176
-    // pic_core.h:267  v = host_cas10_get(PIC_MOD, "tick", 0);
+  // pic_core.h:277  if (p->told == 1) return;
+  block
+    block
+      block
+        get p
+        load 176
+        push -1
+        add
+        set __case
+        // switch over `__case`: 2 cases, 3 targets
+        get __case
+        push 1
+        lt_u
+        if    // cases below 1
+          jump 3
+        end
+        get __case
+        push 2
+        lt_u
+        if    // cases below 2
+          jump 1
+        end
+        jump 1
+      end
+      // pic_core.h:278  if (p->told == 2) { desktop_tick(p->name, p->tickv); return; }
+      get p
+      get p
+      load 184
+      call desktop_tick
+      drop
+      jump 1
+    end
+    // pic_core.h:279  v = host_cas10_get(PIC_MOD, "tick", 0);
     push 65700
     push 65812
     push 0
@@ -735,18 +768,14 @@ func pic_tell
     tee v
     push 0
     gt
-    // pic_core.h:268  if (v <= 0) v = p->tick0;
+    // pic_core.h:280  if (v <= 0) v = p->tick0;
     eqz
     if
       get p
       load 180
       set v
     end
-    // pic_core.h:271  if (host_cas10_get(p->name, "interval", 0) == v) return;
     get p
-    push 65817
-    push 0
-    call host_cas10_get
     get v
     push 20
     get v
@@ -760,14 +789,41 @@ func pic_tell
     lt_u
     select
     tee v_2
-    eq
-    branch 0
-    // pic_core.h:271  if (host_cas10_get(p->name, "interval", 0) == v) return;
+    store 184
+    // pic_core.h:284  if (host_providers("desktop_tick") > 0) {
+    push 65817
+    call host_providers
+    push 1
+    lt
+    eqz
+    if
+      get p
+      push 2
+      store 176
+      // pic_core.h:286  desktop_tick(p->name, v);
+      get p
+      get v_2
+      call desktop_tick
+      drop
+      jump 1
+    end
+    get p
+    push 1
+    store 176
+    // pic_core.h:289  p->told = 1;
     push 0
     set l3
+    // pic_core.h:290  if (host_cas10_get(p->name, "interval", 0) == v) return;
+    get p
+    push 65830
+    push 0
+    call host_cas10_get
+    get v_2
+    eq
+    branch 0
     push 1000
     set v
-    // pic_core.h:272  for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
+    // pic_core.h:291  for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
     loop
       block
         get v_2
@@ -809,7 +865,7 @@ func pic_tell
       get l4
       branch 0
     end
-    // pic_core.h:273  t[n] = 0;
+    // pic_core.h:292  t[n] = 0;
     get l0
     push 4
     add
@@ -817,15 +873,15 @@ func pic_tell
     add
     push 0
     store8
-    // pic_core.h:274  host_cas10_put(p->name, "interval", t);
+    // pic_core.h:293  host_cas10_put(p->name, "interval", t);
     get p
-    push 65817
+    push 65830
     get l0
     push 4
     add
     call host_cas10_put
   end
-  // pic_core.h:275  }
+  // pic_core.h:294  }
   get l0
   push 16
   add
@@ -833,7 +889,7 @@ func pic_tell
 end
 
 // C: int pick_scale(pic * p, int w, int h)
-//    pic_core.h lines 176-188
+//    pic_core.h lines 184-196
 func pick_scale -> i32
   param p
   param w
@@ -843,7 +899,7 @@ func pick_scale -> i32
   local s
   local b
   local b_2
-  // pic_core.h:176  int s, a, b, most = host_cas10_get(PIC_MOD, "max_pixels", 307200);
+  // pic_core.h:184  int s, a, b, most = host_cas10_get(PIC_MOD, "max_pixels", 307200);
   push 65700
   push 65704
   push 307200
@@ -854,7 +910,7 @@ func pick_scale -> i32
   set a
   push 0
   set s
-  // pic_core.h:178  a = (p->sw + s - 1) / s;
+  // pic_core.h:186  a = (p->sw + s - 1) / s;
   loop
     block
       block
@@ -870,10 +926,10 @@ func pick_scale -> i32
             div
             get w
             gt
-            // pic_core.h:180  if ((a <= w && b <= h) || s == 16) break;
+            // pic_core.h:188  if ((a <= w && b <= h) || s == 16) break;
             eqz
             if
-              // pic_core.h:179  b = (p->sh + s - 1) / s;
+              // pic_core.h:187  b = (p->sh + s - 1) / s;
               get s
               get p
               load 108
@@ -885,7 +941,7 @@ func pick_scale -> i32
               push 15
               eq
               branch 1
-              // pic_core.h:180  if ((a <= w && b <= h) || s == 16) break;
+              // pic_core.h:188  if ((a <= w && b <= h) || s == 16) break;
               get b_2
               get h
               le
@@ -910,7 +966,7 @@ func pick_scale -> i32
           gt_u
           branch 1
         end
-        // pic_core.h:182  for (; s <= 16; s++) {
+        // pic_core.h:190  for (; s <= 16; s++) {
         get a
         push -1
         add
@@ -920,7 +976,7 @@ func pick_scale -> i32
         push -1
         add
         set b_2
-        // pic_core.h:184  b = (p->sh + s - 1) / s;
+        // pic_core.h:192  b = (p->sh + s - 1) / s;
         loop
           get b_2
           get s
@@ -928,7 +984,7 @@ func pick_scale -> i32
           get s
           div
           set b
-          // pic_core.h:183  a = (p->sw + s - 1) / s;
+          // pic_core.h:191  a = (p->sw + s - 1) / s;
           get w
           get s
           add
@@ -937,7 +993,7 @@ func pick_scale -> i32
           tee a
           push 1024
           gt
-          // pic_core.h:185  if (a <= 1024 && b <= 4096 && a * b <= most) return s;
+          // pic_core.h:193  if (a <= 1024 && b <= 4096 && a * b <= most) return s;
           eqz
           if
             get b
@@ -953,7 +1009,7 @@ func pick_scale -> i32
             get s
             return
           end
-          // pic_core.h:188  }
+          // pic_core.h:196  }
           get s
           push 1
           add
@@ -962,11 +1018,11 @@ func pick_scale -> i32
           ne
           branch 0
         end
-        // pic_core.h:182  for (; s <= 16; s++) {
+        // pic_core.h:190  for (; s <= 16; s++) {
         push 0
         set b
       end
-      // pic_core.h:188  }
+      // pic_core.h:196  }
       get b
       push 1
       if    // (always: a return the checker can follow)
@@ -985,37 +1041,37 @@ func pick_scale -> i32
 end
 
 // C: void pic_drop(pic * p)
-//    pic_core.h lines 193-197
+//    pic_core.h lines 201-205
 func pic_drop
   param p
-  // pic_core.h:193  free(p->out);
+  // pic_core.h:201  free(p->out);
   get p
   load 124
   call free
-  // pic_core.h:194  free(p->acc);
+  // pic_core.h:202  free(p->acc);
   get p
   load 128
   call free
-  // pic_core.h:195  if (last == p) last = 0;
+  // pic_core.h:203  if (last == p) last = 0;
   push 0
-  load 83104
+  load 83136
   get p
   ne
   eqz
   if
     push 0
     push 0
-    store 83104
+    store 83136
   end
   get p
   push 0
-  push 4316
+  push 4320
   call memset
   drop
 end
 
 // C: void copy_name(char * d, const char * s, int max)
-//    pic_core.h lines 59-63
+//    pic_core.h lines 67-71
 func copy_name
   param d
   param s
@@ -1023,10 +1079,10 @@ func copy_name
   local i
   local l1
   local l2
-  // pic_core.h:59  {
+  // pic_core.h:67  {
   push 0
   set i
-  // pic_core.h:61  while (s && s[i] && i < max - 1) { d[i] = s[i]; i++; }
+  // pic_core.h:69  while (s && s[i] && i < max - 1) { d[i] = s[i]; i++; }
   get s
   eqz
   eqz
@@ -1079,7 +1135,7 @@ func copy_name
       branch 0
     end
   end
-  // pic_core.h:62  d[i] = 0;
+  // pic_core.h:70  d[i] = 0;
   get d
   get i
   add
@@ -1088,7 +1144,7 @@ func copy_name
 end
 
 // C: int pic_open(pic * p, int w, int h)
-//    pic_core.h lines 201-228
+//    pic_core.h lines 209-236
 func pic_open -> i32
   param p
   param w
@@ -1096,20 +1152,20 @@ func pic_open -> i32
   local s_r
   local t0
   local l2
-  // pic_core.h:202  if (!hv_made) { for (s = 0; s < 256; s++) hv[s] = (signed char)hexval(s); hv_made = 1; }
+  // pic_core.h:210  if (!hv_made) { for (s = 0; s < 256; s++) hv[s] = (signed char)hexval(s); hv_made = 1; }
   push 0
   set s_r
-  // pic_core.h:201  int t0 = host_time_ms(), s, r;
+  // pic_core.h:209  int t0 = host_time_ms(), s, r;
   call host_time_ms
   set t0
-  // pic_core.h:202  if (!hv_made) { for (s = 0; s < 256; s++) hv[s] = (signed char)hexval(s); hv_made = 1; }
+  // pic_core.h:210  if (!hv_made) { for (s = 0; s < 256; s++) hv[s] = (signed char)hexval(s); hv_made = 1; }
   push 0
-  load8 83116
+  load8 83148
   eqz
   if
     loop
       get s_r
-      push 83120
+      push 83152
       add
       get s_r
       call hexval
@@ -1124,19 +1180,19 @@ func pic_open -> i32
     end
     push 0
     push 1
-    store8 83116
+    store8 83148
   end
-  // pic_core.h:203  decodes++;
+  // pic_core.h:211  decodes++;
   push 0
   push 0
-  load 83108
+  load 83140
   push 1
   add
-  store 83108
-  // pic_core.h:204  rd_seek(p, 0);
+  store 83140
+  // pic_core.h:212  rd_seek(p, 0);
   get p
   call rd_seek
-  // pic_core.h:205  if (!rd_fill(p)) return -1;
+  // pic_core.h:213  if (!rd_fill(p)) return -1;
   get p
   call rd_fill
   eqz
@@ -1144,18 +1200,18 @@ func pic_open -> i32
     push -1
     return
   end
-  // pic_core.h:206  r = fmt_open(p);
+  // pic_core.h:214  r = fmt_open(p);
   get p
   call fmt_open
   tee s_r
   push 1
   ne
-  // pic_core.h:207  if (r != 1) return r;
+  // pic_core.h:215  if (r != 1) return r;
   eqz
   if
     push -6
     set s_r
-    // pic_core.h:208  if (p->sw < 1 || p->sh < 1 || p->sw > 32767 || p->sh > 32767
+    // pic_core.h:216  if (p->sw < 1 || p->sh < 1 || p->sw > 32767 || p->sh > 32767
     get p
     load 104
     tee l2
@@ -1173,7 +1229,7 @@ func pic_open -> i32
     push -32767
     lt_u
     branch 0
-    // pic_core.h:209  || p->sw > host_cas10_get(PIC_MOD, "max_source", 40000000) / p->sh) return -6;
+    // pic_core.h:217  || p->sw > host_cas10_get(PIC_MOD, "max_source", 40000000) / p->sh) return -6;
     get l2
     push 65700
     push 65715
@@ -1184,7 +1240,7 @@ func pic_open -> i32
     div
     gt
     branch 0
-    // pic_core.h:210  s = pick_scale(p, w, h);
+    // pic_core.h:218  s = pick_scale(p, w, h);
     get p
     get w
     get h_s
@@ -1192,7 +1248,7 @@ func pic_open -> i32
     tee h_s
     eqz
     branch 0
-    // pic_core.h:212  p->scale = s;
+    // pic_core.h:220  p->scale = s;
     get p
     get h_s
     store 112
@@ -1208,7 +1264,7 @@ func pic_open -> i32
     div
     tee w
     store 116
-    // pic_core.h:214  p->oh = (p->sh + s - 1) / s;
+    // pic_core.h:222  p->oh = (p->sh + s - 1) / s;
     get p
     get s_r
     get p
@@ -1218,7 +1274,7 @@ func pic_open -> i32
     div
     tee s_r
     store 120
-    // pic_core.h:215  p->out = calloc((unsigned)p->ow * p->oh, 4);
+    // pic_core.h:223  p->out = calloc((unsigned)p->ow * p->oh, 4);
     get p
     get s_r
     get w
@@ -1230,14 +1286,14 @@ func pic_open -> i32
     store 124
     push -8
     set s_r
-    // pic_core.h:216  if (!p->out) return -8;
+    // pic_core.h:224  if (!p->out) return -8;
     get w
     eqz
     branch 0
     get h_s
     push 2
     lt
-    // pic_core.h:217  if (s > 1) {
+    // pic_core.h:225  if (s > 1) {
     eqz
     if
       get p
@@ -1247,18 +1303,18 @@ func pic_open -> i32
       call malloc
       tee h_s
       store 128
-      // pic_core.h:219  if (!p->acc) return -8;
+      // pic_core.h:227  if (!p->acc) return -8;
       get h_s
       eqz
       branch 1
     end
-    // pic_core.h:221  r = pic_frame(p);
+    // pic_core.h:229  r = pic_frame(p);
     get p
     call pic_frame
     tee s_r
     push 1
     eq
-    // pic_core.h:222  if (r != 1) return r < 0 ? r : -7;
+    // pic_core.h:230  if (r != 1) return r < 0 ? r : -7;
     eqz
     if
       get s_r
@@ -1269,7 +1325,7 @@ func pic_open -> i32
       select
       return
     end
-    // pic_core.h:223  if (!p->moving) { free(p->acc); p->acc = 0; }
+    // pic_core.h:231  if (!p->moving) { free(p->acc); p->acc = 0; }
     get p
     load 164
     eqz
@@ -1281,19 +1337,19 @@ func pic_open -> i32
       push 0
       store 128
     end
-    // pic_core.h:224  p->tick0 = p->delay;
+    // pic_core.h:232  p->tick0 = p->delay;
     get p
     get p
     load 168
     store 180
-    // pic_core.h:225  p->ms = host_time_ms() - t0;
+    // pic_core.h:233  p->ms = host_time_ms() - t0;
     get p
     call host_time_ms
     tee s_r
     get t0
     sub
     store 152
-    // pic_core.h:226  p->due = t0 + p->ms + p->delay;
+    // pic_core.h:234  p->due = t0 + p->ms + p->delay;
     get p
     get s_r
     get p
@@ -1303,7 +1359,7 @@ func pic_open -> i32
     push 1
     set s_r
   end
-  // pic_core.h:228  }
+  // pic_core.h:236  }
   get s_r
 end
 
@@ -1345,23 +1401,23 @@ func fmt_frame -> i32
   global_set __stack_pointer
   // bmp_neos.c:111  unsigned z, all_a = (unsigned)p->all_a, mr = p->mr, mg = p->mg, mb = p->mb, ma = p->ma;
   get p
-  load 216
+  load 220
   set ma_v
   get p
-  load 212
+  load 216
   set mb_pad
   get p
-  load 208
+  load 212
   set mg_j
   get p
-  load 204
+  load 208
   set mr
   get p
-  load 200
+  load 204
   set all_a_v2
   // bmp_neos.c:109  int w = p->sw, h = p->sh, bpp = p->bpp, psize = 0, i, j, y, v, v2, bit, width, pad, eas...
   get p
-  load 184
+  load 188
   set bpp
   get p
   load 108
@@ -1379,7 +1435,7 @@ func fmt_frame -> i32
         block
           block
             get p
-            load 188
+            load 192
             push 12
             ne
             eqz
@@ -1396,7 +1452,7 @@ func fmt_frame -> i32
             branch 2
             // bmp_neos.c:115  else { if (bpp < 16) psize = (p->offset - p->bytes) >> 2; }
             get p
-            load 192
+            load 196
             get p
             load 148
             sub
@@ -1407,7 +1463,7 @@ func fmt_frame -> i32
           end
           // bmp_neos.c:114  if (p->hsz == 12) { if (bpp < 24) psize = (p->offset - p->bytes) / 3; }
           get p
-          load 192
+          load 196
           get p
           load 148
           sub
@@ -1430,7 +1486,7 @@ func fmt_frame -> i32
         lt_u
         branch 2
         // bmp_neos.c:118  if (psize <= 0 || psize > 256) return -7;
-        push 83376
+        push 83408
         set width
         get psize_y_bit
         set all_a_v2
@@ -1455,7 +1511,7 @@ func fmt_frame -> i32
           store8
           // bmp_neos.c:123  if (p->hsz != 12) get8(p);
           get p
-          load 188
+          load 192
           push 12
           eq
           eqz
@@ -1494,7 +1550,7 @@ func fmt_frame -> i32
           get psize_y_bit
           push 2
           shl
-          push 83376
+          push 83408
           add
           set width
           loop
@@ -1515,7 +1571,7 @@ func fmt_frame -> i32
         // bmp_neos.c:127  rd_skip(p, p->offset - p->bytes);
         get p
         get p
-        load 192
+        load 196
         get p
         load 148
         sub
@@ -1602,7 +1658,7 @@ func fmt_frame -> i32
           add
           get mg_j
           get p
-          load 196
+          load 200
           select
           set i_y
           // bmp_neos.c:135  if (bpp == 1) {
@@ -1635,7 +1691,7 @@ func fmt_frame -> i32
                 select
                 push 2
                 shl
-                push 83376
+                push 83408
                 add
                 call pic_put
                 // bmp_neos.c:145  pic_put(p, i, y, bpal[v]);
@@ -1672,7 +1728,7 @@ func fmt_frame -> i32
                 get all_a_v2
                 push 2
                 shl
-                push 83376
+                push 83408
                 add
                 call pic_put
                 // bmp_neos.c:148  pic_put(p, i + 1, y, bpal[v]);
@@ -1712,7 +1768,7 @@ func fmt_frame -> i32
               and
               push 2
               shl
-              push 83376
+              push 83408
               add
               call pic_put
               get width
@@ -1778,7 +1834,7 @@ func fmt_frame -> i32
       store8 15
       // bmp_neos.c:156  rd_skip(p, p->offset - p->bytes);
       get p
-      load 192
+      load 196
       get p
       load 148
       sub
@@ -1999,7 +2055,7 @@ func fmt_frame -> i32
         add
         get j
         get p
-        load 196
+        load 200
         select
         set psize_y_bit
         // bmp_neos.c:174  if (easy) {
@@ -2196,7 +2252,7 @@ func fmt_frame -> i32
 end
 
 // C: int rows(const char * name, const char * blk, int w, int h, int y, char * out, int max)
-//    pic_core.h lines 315-327
+//    pic_core.h lines 337-349
 export func bmp_rows -> i32
   param p
   param blk
@@ -2207,8 +2263,7 @@ export func bmp_rows -> i32
   param max
   local name_n
   local l1
-  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pic_core.h:315  if (!blk || !*blk) blk = "image";
+  // pic_core.h:337  if (!blk || !*blk) blk = "image";
   block
     get blk
     eqz
@@ -2232,29 +2287,29 @@ export func bmp_rows -> i32
     get y
     push -1
     gt
-    // pic_core.h:316  if (y < 0)
+    // pic_core.h:338  if (y < 0)
     eqz
     if
       push 0
       set p
       loop
         get p
-        push 65936
+        push 65952
         add
         load
         eqz
-        // pic_core.h:318  if (slots[i].status && !strcmp(slots[i].name, name) && !strcmp(slots[i].blk, blk)) pic_...
+        // pic_core.h:340  if (slots[i].status && !strcmp(slots[i].name, name) && !strcmp(slots[i].blk, blk)) pic_...
         eqz
         if
           get p
-          push 65840
+          push 65856
           add
           tee y
           get name_n
           call strcmp
           branch 0
           get p
-          push 65904
+          push 65920
           add
           get blk
           call strcmp
@@ -2263,14 +2318,14 @@ export func bmp_rows -> i32
           call pic_drop
         end
         get p
-        push 4316
+        push 4320
         add
         tee p
-        push 17264
+        push 17280
         ne
         branch 0
       end
-      // pic_core.h:319  p = pic_want(name, blk, w, h);
+      // pic_core.h:341  p = pic_want(name, blk, w, h);
       get name_n
       get blk
       get w
@@ -2281,7 +2336,7 @@ export func bmp_rows -> i32
       push 1
       ne
       branch 1
-      // pic_core.h:321  if (y < 0) return p->ow * 65536 + p->oh;
+      // pic_core.h:343  if (y < 0) return p->ow * 65536 + p->oh;
       get p
       load 116
       push 16
@@ -2291,7 +2346,7 @@ export func bmp_rows -> i32
       add
       return
     end
-    // pic_core.h:319  p = pic_want(name, blk, w, h);
+    // pic_core.h:341  p = pic_want(name, blk, w, h);
     get name_n
     get blk
     get w
@@ -2302,7 +2357,7 @@ export func bmp_rows -> i32
     push 1
     ne
     branch 0
-    // pic_core.h:322  if (y >= p->oh) return -1;
+    // pic_core.h:344  if (y >= p->oh) return -1;
     get p
     load 120
     get y
@@ -2325,7 +2380,7 @@ export func bmp_rows -> i32
     push 1
     lt
     branch 0
-    // pic_core.h:325  if (n > 0) memcpy(out, p->out + (unsigned)y * p->ow * 4, n);
+    // pic_core.h:347  if (n > 0) memcpy(out, p->out + (unsigned)y * p->ow * 4, n);
     get out_
     get p
     load 124
@@ -2338,78 +2393,75 @@ export func bmp_rows -> i32
     get name_n
     call memcpy
     drop
-    // pic_core.h:326  return p->ow;
+    // pic_core.h:348  return p->ow;
     get p
     load 116
     set l1
   end
-  // pic_core.h:327  }
+  // pic_core.h:349  }
   get l1
 end
 
 // C: int content_w(void)
-//    pic_core.h lines 329
+//    pic_core.h lines 351
 export func bmp_content_w -> i32
-  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pic_core.h:329  int content_w(void) { return shown_w; }
+  // pic_core.h:351  int content_w(void) { return shown_w; }
   push 0
-  load 65828
+  load 65840
 end
 
 // C: void forget(void)
-//    pic_core.h lines 332-336
+//    pic_core.h lines 354-358
 export func bmp_forget
   local l0
-  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pic_core.h:332  {
+  // pic_core.h:354  {
   push 0
   set l0
   loop
     get l0
-    push 65840
+    push 65856
     add
     call pic_drop
-    // pic_core.h:334  for (i = 0; i < PIC_SLOTS; i++) pic_drop(&slots[i]);
+    // pic_core.h:356  for (i = 0; i < PIC_SLOTS; i++) pic_drop(&slots[i]);
     get l0
-    push 4316
+    push 4320
     add
     tee l0
-    push 17264
+    push 17280
     ne
     branch 0
   end
-  // pic_core.h:335  shown_w = 0;
+  // pic_core.h:357  shown_w = 0;
   push 0
   push 0
-  store 65828
+  store 65840
 end
 
 // C: int stat(int i)
-//    pic_core.h lines 340-358
+//    pic_core.h lines 362-380
 export func bmp_stat -> i32
   param i
   local l0
   local p
   local __case
-  push 65536  global_set __stack_pointer    // a call from outside: the C stack starts at its top
-  // pic_core.h:340  {
-  push 83108
+  // pic_core.h:362  {
+  push 83140
   set l0
   block
     get i
     push 7
     eq
-    // pic_core.h:342  if (i == 7) return decodes;
+    // pic_core.h:364  if (i == 7) return decodes;
     eqz
     if
       push 0
       set l0
       push 0
-      load 83104
+      load 83136
       tee p
       eqz
       branch 1
-      // pic_core.h:344  switch (i) {
+      // pic_core.h:366  switch (i) {
       block
         block
           block
@@ -2502,70 +2554,70 @@ export func bmp_stat -> i32
                           push 96
                           add
                           set l0
-                          // pic_core.h:345  case 0: return p->status;
+                          // pic_core.h:367  case 0: return p->status;
                           jump 10
                         end
                         get p
                         push 104
                         add
                         set l0
-                        // pic_core.h:346  case 1: return p->sw;
+                        // pic_core.h:368  case 1: return p->sw;
                         jump 9
                       end
                       get p
                       push 108
                       add
                       set l0
-                      // pic_core.h:347  case 2: return p->sh;
+                      // pic_core.h:369  case 2: return p->sh;
                       jump 8
                     end
                     get p
                     push 112
                     add
                     set l0
-                    // pic_core.h:348  case 3: return p->scale;
+                    // pic_core.h:370  case 3: return p->scale;
                     jump 7
                   end
                   get p
                   push 116
                   add
                   set l0
-                  // pic_core.h:349  case 4: return p->ow;
+                  // pic_core.h:371  case 4: return p->ow;
                   jump 6
                 end
                 get p
                 push 120
                 add
                 set l0
-                // pic_core.h:350  case 5: return p->oh;
+                // pic_core.h:372  case 5: return p->oh;
                 jump 5
               end
               get p
               push 152
               add
               set l0
-              // pic_core.h:351  case 6: return p->ms;
+              // pic_core.h:373  case 6: return p->ms;
               jump 4
             end
             get p
             push 148
             add
             set l0
-            // pic_core.h:352  case 8: return p->bytes;
+            // pic_core.h:374  case 8: return p->bytes;
             jump 3
           end
           get p
           push 156
           add
           set l0
-          // pic_core.h:353  case 9: return p->frame;
+          // pic_core.h:375  case 9: return p->frame;
           jump 2
         end
         get p
         push 164
         add
         set l0
-        // pic_core.h:354  case 10: return p->moving;
+        // pic_core.h:376  case 10: return p->moving;
         jump 1
       end
       get p
@@ -2573,28 +2625,28 @@ export func bmp_stat -> i32
       add
       set l0
     end
-    // pic_core.h:355  case 11: return p->delay;
+    // pic_core.h:377  case 11: return p->delay;
     get l0
     load
     set l0
   end
-  // pic_core.h:358  }
+  // pic_core.h:380  }
   get l0
 end
 
 // C: int hexval(int c)
-//    pic_core.h lines 66-71
+//    pic_core.h lines 74-79
 func hexval -> i32
   param c
   local l0
-  // pic_core.h:66  {
+  // pic_core.h:74  {
   get c
   push -48
   add
   tee l0
   push 10
   lt_u
-  // pic_core.h:67  if (c >= '0' && c <= '9') return c - '0';
+  // pic_core.h:75  if (c >= '0' && c <= '9') return c - '0';
   eqz
   if
     get c
@@ -2612,18 +2664,18 @@ func hexval -> i32
     select
     set l0
   end
-  // pic_core.h:71  }
+  // pic_core.h:79  }
   get l0
 end
 
 // C: void rd_seek(pic * p, int pos)
-//    pic_core.h lines 123
+//    pic_core.h lines 131
 func rd_seek
   param p
   local __a
   local __ylo
   local __yhi
-  // pic_core.h:123  static void rd_seek(pic *p, int pos) { p->off = pos; p->n = 0; p->i = 0; p->eof = 0; }
+  // pic_core.h:131  static void rd_seek(pic *p, int pos) { p->off = pos; p->n = 0; p->i = 0; p->eof = 0; }
   get p
   push 0  push 0    // 0 (64-bit)
   set __yhi  set __ylo  tee __a  get __ylo  store 132  get __a  get __yhi  store 136    // a 64-bit store: low word, high word
@@ -2635,20 +2687,20 @@ func rd_seek
 end
 
 // C: int rd_fill(pic * p)
-//    pic_core.h lines 78-85
+//    pic_core.h lines 86-93
 func rd_fill -> i32
   param p
   local l0
   local l1
-  // pic_core.h:78  {
+  // pic_core.h:86  {
   push 0
   set l0
-  // pic_core.h:79  if (p->eof) return 0;
+  // pic_core.h:87  if (p->eof) return 0;
   get p
   load 144
   eqz
   if
-    // pic_core.h:80  p->off += p->n;
+    // pic_core.h:88  p->off += p->n;
     get p
     get p
     load 132
@@ -2663,16 +2715,16 @@ func rd_fill -> i32
     add
     get l0
     get p
-    push 220
+    push 224
     add
     push 4096
     call host_data_read_at
     set l1
-    // pic_core.h:81  p->n = host_data_read_at(p->name, p->blk, p->off, p->buf, sizeof p->buf);
+    // pic_core.h:89  p->n = host_data_read_at(p->name, p->blk, p->off, p->buf, sizeof p->buf);
     get p
     push 0
     store 140
-    // pic_core.h:81  p->n = host_data_read_at(p->name, p->blk, p->off, p->buf, sizeof p->buf);
+    // pic_core.h:89  p->n = host_data_read_at(p->name, p->blk, p->off, p->buf, sizeof p->buf);
     get p
     get l1
     store 136
@@ -2682,7 +2734,7 @@ func rd_fill -> i32
     push 0
     gt
     branch 0
-    // pic_core.h:83  if (p->n <= 0) { p->n = 0; p->eof = 1; return 0; }
+    // pic_core.h:91  if (p->n <= 0) { p->n = 0; p->eof = 1; return 0; }
     get p
     push 1
     store 144
@@ -2692,7 +2744,7 @@ func rd_fill -> i32
     push 0
     set l0
   end
-  // pic_core.h:85  }
+  // pic_core.h:93  }
   get l0
 end
 
@@ -2736,30 +2788,30 @@ func fmt_open -> i32
     get p
     get p
     call get32
-    store 192
+    store 196
     // bmp_neos.c:64  p->hsz = hsz = get32(p);
     get p
     call get32
     set hsz
     get p
     push 0  push 0    // 0 (64-bit)
-    set __yhi  set __ylo  tee __a  get __ylo  store 204  get __a  get __yhi  store 208    // a 64-bit store: low word, high word
+    set __yhi  set __ylo  tee __a  get __ylo  store 208  get __a  get __yhi  store 212    // a 64-bit store: low word, high word
     // bmp_neos.c:64  p->hsz = hsz = get32(p);
     get p
     get hsz
-    store 188
+    store 192
     get p
-    push 212
+    push 216
     add
     push 0  push 0    // 0 (64-bit)
     set __yhi  set __ylo  tee __a  get __ylo  store  get __a  get __yhi  store 4    // a 64-bit store: low word, high word
     // bmp_neos.c:65  p->mr = p->mg = p->mb = p->ma = 0;
     get p
     push 255
-    store 200
+    store 204
     // bmp_neos.c:67  if (p->offset < 0) return -7;
     get p
-    load 192
+    load 196
     push 0
     ge
     eqz
@@ -2863,7 +2915,7 @@ func fmt_open -> i32
     get p
     get p
     call get16
-    store 184
+    store 188
     get hsz
     push 12
     eq
@@ -2895,7 +2947,7 @@ func fmt_open -> i32
         push -7
         set l0
         get p
-        load 184
+        load 188
         push -16
         add
         set __case
@@ -2979,7 +3031,7 @@ func fmt_open -> i32
         // bmp_neos.c:81  if (p->bpp == 16 || p->bpp == 32) {
         block
           get p
-          load 184
+          load 188
           push -16
           add
           set __case
@@ -3026,23 +3078,23 @@ func fmt_open -> i32
         get p
         get p
         call get32
-        store 204
+        store 208
         // bmp_neos.c:85  p->mg = (unsigned)get32(p);
         get p
         get p
         call get32
-        store 208
+        store 212
         // bmp_neos.c:86  p->mb = (unsigned)get32(p);
         get p
         get p
         call get32
         tee hsz
-        store 212
+        store 216
         // bmp_neos.c:87  if (p->mr == p->mg && p->mg == p->mb) return -7;
         get p
-        load 204
-        get p
         load 208
+        get p
+        load 212
         tee compress
         ne
         branch 1
@@ -3058,22 +3110,22 @@ func fmt_open -> i32
       get p
       get p
       call get32
-      store 204
+      store 208
       // bmp_neos.c:92  p->mg = (unsigned)get32(p);
       get p
       get p
       call get32
-      store 208
+      store 212
       // bmp_neos.c:93  p->mb = (unsigned)get32(p);
       get p
       get p
       call get32
-      store 212
+      store 216
       // bmp_neos.c:94  p->ma = (unsigned)get32(p);
       get p
       get p
       call get32
-      store 216
+      store 220
       get compress
       push 3
       eq
@@ -3126,7 +3178,7 @@ func fmt_open -> i32
     tee l0
     push 0
     gt
-    store 196
+    store 200
     get l0
     push -1
     gt
@@ -3151,13 +3203,13 @@ func fmt_open -> i32
 end
 
 // C: int get8(pic * p)
-//    pic_core.h lines 101-112
+//    pic_core.h lines 109-120
 func get8 -> i32
   param p
   local l0
   local a_b
   local a_b_2
-  // pic_core.h:101  if (p->i + 1 < p->n) {
+  // pic_core.h:109  if (p->i + 1 < p->n) {
   block
     block
       get p
@@ -3172,13 +3224,13 @@ func get8 -> i32
       eqz
       if
         get p
-        push 220
+        push 224
         add
         tee a_b_2
         get a_b
         add
         load8
-        push 83120
+        push 83152
         add
         load8
         push 24
@@ -3190,7 +3242,7 @@ func get8 -> i32
         get l0
         add
         load8
-        push 83120
+        push 83152
         add
         load8
         push 24
@@ -3202,7 +3254,7 @@ func get8 -> i32
         push 0
         lt
         branch 0
-        // pic_core.h:104  if ((a | b) >= 0) { p->i += 2; p->bytes++; return a * 16 + b; }
+        // pic_core.h:112  if ((a | b) >= 0) { p->i += 2; p->bytes++; return a * 16 + b; }
         get p
         get l0
         push 2
@@ -3222,24 +3274,24 @@ func get8 -> i32
       end
       push 0
       set l0
-      // pic_core.h:106  a = rd_digit(p);
+      // pic_core.h:114  a = rd_digit(p);
       get p
       call rd_digit
       tee a_b
       push 0
       lt
       branch 1
-      // pic_core.h:107  if (a < 0) return 0;
+      // pic_core.h:115  if (a < 0) return 0;
       push 0
       set l0
-      // pic_core.h:108  b = rd_digit(p);
+      // pic_core.h:116  b = rd_digit(p);
       get p
       call rd_digit
       tee a_b_2
       push 0
       lt
       branch 1
-      // pic_core.h:110  p->bytes++;
+      // pic_core.h:118  p->bytes++;
       get p
       get p
       load 148
@@ -3251,21 +3303,21 @@ func get8 -> i32
       shl
       set a_b
     end
-    // pic_core.h:111  return a * 16 + b;
+    // pic_core.h:119  return a * 16 + b;
     get a_b_2
     get a_b
     add
     set l0
   end
-  // pic_core.h:112  }
+  // pic_core.h:120  }
   get l0
 end
 
 // C: int get32(pic * p)
-//    pic_core.h lines 115
+//    pic_core.h lines 123
 func get32 -> i32
   param p
-  // pic_core.h:115  static int get32(pic *p) { int a = get16(p); return (int)((unsigned)a | ((unsigned)get1...
+  // pic_core.h:123  static int get32(pic *p) { int a = get16(p); return (int)((unsigned)a | ((unsigned)get1...
   get p
   call get16
   get p
@@ -3276,10 +3328,10 @@ func get32 -> i32
 end
 
 // C: int get16(pic * p)
-//    pic_core.h lines 114
+//    pic_core.h lines 122
 func get16 -> i32
   param p
-  // pic_core.h:114  static int get16(pic *p) { int a = get8(p); return a | (get8(p) << 8); }
+  // pic_core.h:122  static int get16(pic *p) { int a = get8(p); return a | (get8(p) << 8); }
   get p
   call get8
   get p
@@ -3307,7 +3359,7 @@ func mask_defaults
       block
         block
           get p
-          load 184
+          load 188
           push -16
           add
           set __case
@@ -3334,28 +3386,28 @@ func mask_defaults
         end
         get p
         push 31
-        store 212
+        store 216
         get p
         push 31744  push 992    // 4260607589376 (64-bit)
-        set __yhi  set __ylo  tee __a  get __ylo  store 204  get __a  get __yhi  store 208    // a 64-bit store: low word, high word
+        set __yhi  set __ylo  tee __a  get __ylo  store 208  get __a  get __yhi  store 212    // a 64-bit store: low word, high word
         // bmp_neos.c:56  }
         return
       end
       get p
       push -16777216
-      store 216
+      store 220
       // bmp_neos.c:53  else if (p->bpp == 32) { p->mr = 0xffu << 16; p->mg = 0xffu << 8; p->mb = 0xffu; p->ma ...
       get p
       push 65280  push 255    // 1095216725760 (64-bit)
-      set __yhi  set __ylo  tee __a  get __ylo  store 208  get __a  get __yhi  store 212    // a 64-bit store: low word, high word
+      set __yhi  set __ylo  tee __a  get __ylo  store 212  get __a  get __yhi  store 216    // a 64-bit store: low word, high word
       get p
       push 0  push 16711680    // 71776119061217280 (64-bit)
-      set __yhi  set __ylo  tee __a  get __ylo  store 200  get __a  get __yhi  store 204    // a 64-bit store: low word, high word
+      set __yhi  set __ylo  tee __a  get __ylo  store 204  get __a  get __yhi  store 208    // a 64-bit store: low word, high word
       // bmp_neos.c:56  }
       return
     end
     get p
-    push 204
+    push 208
     add
     tee p
     push 0  push 0    // 0 (64-bit)
@@ -3370,13 +3422,13 @@ func mask_defaults
 end
 
 // C: int rd_digit(pic * p)
-//    pic_core.h lines 91-95
+//    pic_core.h lines 99-103
 func rd_digit -> i32
   param p
   local l0
   local v
   local l2
-  // pic_core.h:91  if (p->i >= p->n && !rd_fill(p)) return -1;
+  // pic_core.h:99  if (p->i >= p->n && !rd_fill(p)) return -1;
   get p
   load 140
   set l0
@@ -3394,7 +3446,7 @@ func rd_digit -> i32
         push -1
         return
       end
-      // pic_core.h:92  v = hexval((unsigned char)p->buf[p->i++]);
+      // pic_core.h:100  v = hexval((unsigned char)p->buf[p->i++]);
       get p
       load 140
       set l0
@@ -3412,7 +3464,7 @@ func rd_digit -> i32
     get v
     set l0
     get l2
-    push 220
+    push 224
     add
     load8
     call hexval
@@ -3421,20 +3473,20 @@ func rd_digit -> i32
     lt
     branch 0
   end
-  // pic_core.h:95  }
+  // pic_core.h:103  }
   get v
 end
 
 // C: void rd_skip(pic * p, int n)
-//    pic_core.h lines 118-120
+//    pic_core.h lines 126-128
 func rd_skip
   param p
   param n
-  // pic_core.h:118  {
+  // pic_core.h:126  {
   get n
   push 1
   lt
-  // pic_core.h:119  while (n-- > 0 && !p->eof) get8(p);
+  // pic_core.h:127  while (n-- > 0 && !p->eof) get8(p);
   eqz
   if
     get n
@@ -3460,14 +3512,14 @@ func rd_skip
 end
 
 // C: void pic_put(pic * p, int x, int y, const unsigned char * c)
-//    pic_core.h lines 130-138
+//    pic_core.h lines 138-146
 func pic_put
   param p_o_a
   param x
   param y
   param c
   local l0
-  // pic_core.h:130  if ((unsigned)x >= (unsigned)p->sw || (unsigned)y >= (unsigned)p->sh) return;
+  // pic_core.h:138  if ((unsigned)x >= (unsigned)p->sw || (unsigned)y >= (unsigned)p->sh) return;
   get p_o_a
   load 104
   get x
@@ -3479,7 +3531,7 @@ func pic_put
     get y
     le_u
     branch 0
-    // pic_core.h:131  if (p->scale == 1) {
+    // pic_core.h:139  if (p->scale == 1) {
     get p_o_a
     load 112
     tee l0
@@ -3487,7 +3539,7 @@ func pic_put
     ne
     eqz
     if
-      // pic_core.h:132  o = p->out + ((unsigned)y * p->ow + x) * 4;
+      // pic_core.h:140  o = p->out + ((unsigned)y * p->ow + x) * 4;
       get p_o_a
       load 124
       get p_o_a
@@ -3503,7 +3555,7 @@ func pic_put
       get c
       load8
       store8
-      // pic_core.h:133  o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; o[3] = c[3];
+      // pic_core.h:141  o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; o[3] = c[3];
       get p_o_a
       get c
       load8 1
@@ -3516,10 +3568,10 @@ func pic_put
       get c
       load8 3
       store8 3
-      // pic_core.h:138  }
+      // pic_core.h:146  }
       return
     end
-    // pic_core.h:136  a = p->acc + ((unsigned)(y / p->scale) * p->ow + x / p->scale) * 5;
+    // pic_core.h:144  a = p->acc + ((unsigned)(y / p->scale) * p->ow + x / p->scale) * 5;
     get p_o_a
     load 128
     get p_o_a
@@ -3542,7 +3594,7 @@ func pic_put
     load8
     add
     store16
-    // pic_core.h:137  a[0] += c[0]; a[1] += c[1]; a[2] += c[2]; a[3] += c[3]; a[4]++;
+    // pic_core.h:145  a[0] += c[0]; a[1] += c[1]; a[2] += c[2]; a[3] += c[3]; a[4]++;
     get p_o_a
     get p_o_a
     load16 2
@@ -3859,7 +3911,7 @@ func free
     store
     // nano-free.c:63  if (!__malloc_bins_off && _size(p_to_free) < MALLOC_BIN_MAX)
     push 0
-    load 84676
+    load 84708
     eqz
     if
       get free_p
@@ -3870,7 +3922,7 @@ func free
       branch 0
       // nano-free.c:66  p_to_free->next = __malloc_bins[b];
       get free_p
-      push 84416
+      push 84448
       get r
       push 1
       shr_u
@@ -3887,7 +3939,7 @@ func free
       // nano-free.c:120  }
       return
     end
-    push 84672
+    push 84704
     set r_2
     // nano-free.c:71  for (p = &__malloc_free_list; (r = *p) != NULL; p = &r->next)
     block
@@ -4034,7 +4086,7 @@ func __malloc_grow_chunk -> i32
   call chunk_end
   tee chunk_e
   push 0
-  load 84400
+  load 84432
   ne
   // nano-malloc.c:125  if (chunk_e != __malloc_sbrk_top)
   eqz
@@ -4138,7 +4190,7 @@ func __malloc_sbrk_aligned -> i32
     get s_d_align_p
     add
     tee l2
-    store 84400
+    store 84432
     get p_adjust
     push 19
     add
@@ -4166,17 +4218,17 @@ func __malloc_sbrk_aligned -> i32
       get l2
       get p_adjust
       add
-      store 84400
+      store 84432
     end
     push 0
-    load 84680
+    load 84712
     // nano-malloc.c:114  if (__malloc_sbrk_start == NULL)
     eqz
     if
       // nano-malloc.c:115  __malloc_sbrk_start = align_p;
       push 0
       get s_d_align_p
-      store 84680
+      store 84712
     end
     get s_d_align_p
     set l0
@@ -4258,7 +4310,7 @@ func malloc -> i32
       shr_u
       push 2147483644
       and
-      push 84416
+      push 84448
       add
       tee r_rem
       load
@@ -4277,12 +4329,12 @@ func malloc -> i32
       block
         loop
           push 0
-          load 84672
+          load 84704
           tee r_rem
           eqz
           eqz
           if
-            push 84672
+            push 84704
             set l2
             loop
               get r_rem
@@ -4424,14 +4476,14 @@ func __malloc_bins_flush -> i32
   set l0
   push 0
   push 1
-  store 84676
+  store 84708
   push 0
   set i
   loop
     get i
     push 2
     shl
-    push 84416
+    push 84448
     add
     tee l2
     load
@@ -4469,7 +4521,7 @@ func __malloc_bins_flush -> i32
   // nano-malloc.c:53  __malloc_bins_off = 0;
   push 0
   push 0
-  store 84676
+  store 84708
   // nano-malloc.c:54  return any;
   get l0
 end
@@ -4488,7 +4540,7 @@ end
 //    errno.c lines 9
 func __errno_location -> i32
   // errno.c:9  return &errno_val;
-  push 84684
+  push 84716
 end
 
 // C: void * sbrk(intptr_t n)
@@ -4500,19 +4552,19 @@ func sbrk -> i32
   local l2
   // sbrk.c:22  if (!cur) {
   push 0
-  load 84688
+  load 84720
   tee old_at
   eqz
   if
     push 0
     push 131072
-    store 84692
+    store 84724
     // sbrk.c:23  cur = __heap_base;
-    push 84704
+    push 84736
     set old_at
     push 0
-    push 84704
-    store 84688
+    push 84736
+    store 84720
   end
   get n
   push -1
@@ -4530,7 +4582,7 @@ func sbrk -> i32
   // sbrk.c:30  if ((uintptr_t)n > (uintptr_t)(end - cur)) {
   block
     push 0
-    load 84692
+    load 84724
     get old_at
     sub
     get n
@@ -4550,7 +4602,7 @@ func sbrk -> i32
       branch 1
       // sbrk.c:41  if (at != end) cur = at;
       push 0
-      load 84692
+      load 84724
       set l2
       push 0
       get old_at
@@ -4561,10 +4613,10 @@ func sbrk -> i32
       push -65536
       and
       add
-      store 84692
+      store 84724
       // sbrk.c:41  if (at != end) cur = at;
       push 0
-      load 84688
+      load 84720
       get old_at
       get l2
       get old_at
@@ -4576,7 +4628,7 @@ func sbrk -> i32
     get old_at
     get n
     add
-    store 84688
+    store 84720
     // sbrk.c:47  }
     get old_at
     push 1
@@ -5598,94 +5650,8 @@ func strcmp -> i32
   sub
 end
 
-// The module's init calls this for each data block: the block's text is
-// read 4 KB at a time (host_data_read_at) into the spare page and turned
-// into bytes at dst: hex: pairs of hex digits (anything else is passed
-// over); text: each character is its byte, a backslash and two hex
-// digits one byte, line ends are not bytes.
-func __nb_data
-  param blk
-  param dst
-  param n
-  param hex
-  local off
-  local got
-  local i
-  local c
-  local d
-  local v
-  local k
-  block
-    loop
-      get n push 0 le branch 1
-      push __nb_self get blk get off push 131088 push 4096 call host_data_read_at set got
-      get got push 0 le branch 1
-      get off get got add set off
-      push 0 set i
-      block
-        loop
-          get i get got ge branch 1
-          get n push 0 le branch 1
-          push 131088 get i add load8 set c
-          get i push 1 add set i
-          get c call __nb_hexval set d
-          get hex get k or
-          if
-            get d push 0 ge
-            if
-              get v push 4 shl get d or set v
-              get k push 1 add set k
-              get k get hex push 2 mul get hex eqz push 3 mul add eq
-              if
-                get dst get v store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-                push 0 set k
-                push 0 set v
-              end
-            end
-          else
-            get c push 92 eq
-            if
-              push 1 set k
-              push 0 set v
-            else
-              get c push 10 ne
-              if
-                get dst get c store8
-                get dst push 1 add set dst
-                get n push 1 sub set n
-              end
-            end
-          end
-          jump 0
-        end
-      end
-      get got push 4096 lt branch 1
-      jump 0
-    end
-  end
-end
-
-// a hex digit's value, -1 for anything else
-func __nb_hexval -> i32
-  param c
-  get c push 48 ge get c push 57 le and
-  if
-    get c push 48 sub
-    return
-  end
-  get c push 97 ge get c push 102 le and
-  if
-    get c push 87 sub
-    return
-  end
-  get c push 65 ge get c push 70 le and
-  if
-    get c push 55 sub
-    return
-  end
-  push -1
+func __nb_trap_the_loader_did_not_place_the_data
+  push 1 push 0 div drop
 end
 
 // str: 31 bytes at 65536, 3 C symbols together, text: \xx is a byte, line ends are not (the shell keeps 12 blocks a module):
@@ -5743,11 +5709,13 @@ end
 //| 00000000
 // end shifts_2
 
-// str_11: 14 bytes at 65812, 2 C symbols together, text: \xx is a byte, line ends are not (the shell keeps 12 blocks a module):
+// str_11: 27 bytes at 65812, 3 C symbols together, text: \xx is a byte, line ends are not (the shell keeps 12 blocks a module):
 //   +0 (at 65812): 5 bytes, C: a string constant; segment .rodata..L.str.11
-//   +5 (at 65817): 9 bytes, C: a string constant; segment .rodata..L.str.12
+//   +5 (at 65817): 13 bytes, C: a string constant; segment .rodata..L.str.12
+//   +18 (at 65830): 9 bytes, C: a string constant; segment .rodata..L.str.13
 // data str_11
 //| tick\00
+//| desktop_tick\00
 //| interval\00
 // end str_11
 
@@ -5968,8 +5936,10 @@ end
 //|  * the formats' own pieces from stb_image (gif_neos.c, bmp_neos.c).
 //|  * PIC_SLOTS pictures are kept (the least lately used gives way).
 //|  * A picture that moves (a GIF): paint shows the next one when its time
-//|  * has come, and says once, in the picture module's own footer
-//|  * (`interval`), how often its window is to be painted again.
+//|  * has come, and says how often its window is to be painted again: to
+//|  * the desktop (desktop_tick, kept in its memory: nothing is saved), at
+//|  * each paint; where no desktop gives that call, once, in the picture
+//|  * module's own footer (`interval`).
 //|  *
 //|  * The including file sets PIC_MOD ("gif"), PIC_NOT (the words for "not
 //|  * one of mine"), PIC_FMT_STATE (its own fields of a slot) and gives
@@ -5982,9 +5952,15 @@ end
 //| #include <stdlib.h>
 //| #include <string.h>
 //|
+//| #ifndef _NEOS_H
+//| typedef char neos_str;           /* neos.h's: a text copied to another module */
+//| #endif
+//|
 //| extern int  host_data_read_at(const char *mod, const char *blk, int off, char *out, int max);
 //| extern int  host_cas10_get(const char *mod, const char *key, int def);
 //| extern void host_cas10_put(const char *mod, const char *key, const char *val);
+//| extern int  host_providers(const char *name);
+//| extern int  desktop_tick(const neos_str *name, int ms);
 //| extern int  host_time_ms(void);
 //| extern void host_draw_fill(int r, int g, int b);
 //| extern void host_draw_str(int x, int y, const char *s);
@@ -6002,7 +5978,7 @@ end
 //|     unsigned short *acc;         /* a cell's sums and count while a picture comes */
 //|     int off, n, i, eof, bytes;   /* the reader: where buf starts in the text */
 //|     int ms, frame, opaque;
-//|     int moving, delay, due, told, tick0;
+//|     int moving, delay, due, told, tick0, tickv;
 //|     PIC_FMT_STATE
 //|     char buf[4096];
 //| } pic;
@@ -6217,17 +6193,28 @@ end
 //|     return p;
 //| }
 //|
-//| /* a picture that moves says once how often its window is painted again */
+//| /* a picture that moves says how often its window is painted again:
+//|  * to the desktop where it gives desktop_tick (in its memory, no save;
+//|  * said at each paint, the same value costs nothing there, and a place
+//|  * the desktop gave away while the window was closed is taken again);
+//|  * else once, in the picture module's footer `interval` (told 1) */
 //| static void pic_tell(pic *p)
 //| {
 //|     char t[12];
 //|     int v, n = 0, d;
-//|     if (p->told) return;
-//|     p->told = 1;
+//|     if (p->told == 1) return;
+//|     if (p->told == 2) { desktop_tick(p->name, p->tickv); return; }
 //|     v = host_cas10_get(PIC_MOD, "tick", 0);
 //|     if (v <= 0) v = p->tick0;
 //|     if (v < 20) v = 20;
 //|     if (v > 2000) v = 2000;
+//|     p->tickv = v;
+//|     if (host_providers("desktop_tick") > 0) {
+//|         p->told = 2;
+//|         desktop_tick(p->name, v);
+//|         return;
+//|     }
+//|     p->told = 1;
 //|     if (host_cas10_get(p->name, "interval", 0) == v) return;
 //|     for (d = 1000; d > 0; d /= 10) if (v >= d || d == 1) t[n++] = (char)('0' + v / d % 10);
 //|     t[n] = 0;
@@ -6255,7 +6242,10 @@ end
 //|         now = host_time_ms();
 //|         due = p->due;
 //|         if (now - due >= -10) {
-//|             if (pic_frame(p) != 1) p->moving = 0;
+//|             if (pic_frame(p) != 1) {
+//|                 p->moving = 0;       /* it moves no more: as its footer says again */
+//|                 if (p->told == 2) desktop_tick(p->name, 0);
+//|             }
 //|             p->due = (now - due < p->delay ? due : now) + p->delay;
 //|         }
 //|         pic_tell(p);
@@ -7525,7 +7515,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

@@ -31,10 +31,10 @@
 //| view data interval align cursor wrap follow_end show_source scale
 //| grid pen color scroll_y scroll_x scrollbar scrollbar_color
 //| scrollbar_thumb grip grip_color brand toolbar toolbar_main panel
-//| panel_tab panel_w status keywords accent bar button_color panel_bg
-//| border kw_color num_color str_color btn_color btn_sel_color
-//| btn_radius btn_edge_color btn_text_color see_through bg_picture.
-//| Your own keys go after them, each with a default.
+//| panel_tab panel_w status keywords accent bar panel_bg border
+//| kw_color num_color str_color btn_color btn_sel_color btn_radius
+//| btn_edge_color btn_text_color see_through bg_picture. Your own
+//| keys go after them, each with a default.
 //|
 //| THE SHARED MODULES
 //|
@@ -59,6 +59,8 @@
 //|     button_touch() -> i32
 //|     button_min() -> i32
 //|     button_text(owner, state) -> i32
+//|     button_forget(x, y, w, h)
+//|     button_press(x, y) -> i32
 //|     button_draw(owner, x, y, w, h, state)
 //|     button_label(x, y, w, h, s, cw, rh)
 //|     button_hit(x, y, w, h, px, py) -> i32
@@ -107,6 +109,7 @@
 //|   moves it (finger, wheel, bars)
 //|   calls:
 //|     scroller_open(name, s, flags)
+//|     scroller_refit()
 //|     scroller_area(s, x, y, w, h)
 //|     scroller_part(s, x, y, w, h) -> i32
 //|     scroller_at(s, x, y) -> i32
@@ -152,10 +155,16 @@
 //|   switch is in the desktop's memory: never write your footer's
 //|   background at run time (it is only where a job starts at boot;
 //|   leave it 0). Do one small step a call and turn it off when done.
-//|   Also desktop_open(name), desktop_close(name), desktop_again()
+//|   How often your open window is painted again while you run is the
+//|   same kind of switch: desktop_tick(your name, ms), 0: as your
+//|   footer's interval says (a picture that moves, a timer); in memory,
+//|   nothing saved. A pop-up that comes by itself says open_keep: 0 in
+//|   its footer (its open state is never saved). Also
+//|   desktop_open(name), desktop_close(name), desktop_again()
 //|   calls:
 //|     desktop_job(name, ms) -> i32
 //|     desktop_keys(name, on) -> i32
+//|     desktop_tick(name, ms) -> i32
 //|     desktop_layout(n) -> i32
 //|     desktop_open_editor(name) -> i32
 //|     desktop_open(name) -> i32
@@ -182,7 +191,7 @@
 //|     wrap_key(c) -> i32
 //|     wrap_init()
 //|   its footer (key default): max_bytes 8388608, keyboard 0, step_ms
-//|   250, background 0
+//|   250, background 0, open_keep 0
 //|
 //| doc.nb
 //|   saving: New, the draft, Save as a module of its own, open again (a
@@ -233,8 +242,8 @@
 //|   its footer (key default): park 1, heading In the card's EXPORT
 //|   folder:, none_text Nothing exported yet. Drop an icon here., drop
 //|   export_put, reset open=0 x=0 y=0 focus=0 scroll_y=0 scroll_x=0
-//|   full=0 full_was=, secret_keys saved_key saved_ssid, secret_blocks
-//|   key
+//|   full=0 full_was=, secret_keys saved_key saved_ssid code,
+//|   secret_blocks key peers
 //|
 //| trash.nb
 //|   deleting a module: never erase one yourself; trash_put(name) moves
@@ -275,13 +284,13 @@
 //|     rollback_tick()
 //|     rollback_click(col, row)
 //|     rollback_key(ch) -> i32
-//|   its footer (key default): park 1, button_rows 2, button_fill 1,
-//|   step minute, most 200, skip open focus scroll_y scroll_x panel_tab
-//|   full_was next held applied used last, skip_modules guard timesync
-//|   sys_canary sys_watchdog, next 1, block_bytes 262144, code_bytes
-//|   1048576, fresh_points 2, keep_bytes 4194304, skip_blocks, boots 0,
-//|   updates 0, stub Rollback next: restore at boot (needs the shell,
-//|   see its top), diffs
+//|   its footer (key default): park 1, button_rows 2, button_fill 2,
+//|   step hour, on 1, most 200, skip open focus scroll_y scroll_x
+//|   panel_tab full_was next held applied used last, skip_modules guard
+//|   timesync sys_canary sys_watchdog, next 1, block_bytes 262144,
+//|   code_bytes 1048576, fresh_points 2, keep_bytes 4194304,
+//|   skip_blocks, boots 0, updates 0, stub Rollback next: restore at
+//|   boot (needs the shell, see its top), diffs
 //|
 //| icon.nb
 //|   icons and grids of icons
@@ -328,6 +337,49 @@
 //|     http_reply(st, ctype, len, out, max) -> i32
 //|   its footer (key default): redirects 5, connect_wait 20, read_wait
 //|   180, park 1
+//|
+//| far.nb
+//|   calling a function on another NEos (named there in far's footer
+//|   allow)
+//|   calls:
+//|     far_devices() -> i32
+//|     far_waiting() -> i32
+//|     far_ask(fn, args) -> i32
+//|     far_state(n_a) -> i32
+//|     far_value(n_a) -> i32
+//|     far_text(n_a, out_, max) -> i32
+//|     far_forget(n_a) -> i32
+//|     far_call(fn_n, args) -> i32
+//|     far_run(fn, args) -> i32
+//|     far_where() -> i32
+//|     far_open(addr, code) -> i32
+//|     far_pair(addr, code) -> i32
+//|     far_close() -> i32
+//|     far_tick() -> i32
+//|     far_key(k_r) -> i32
+//|     far_click(col, line)
+//|     far_background() -> i32
+//|   its footer (key default): word_wrap 1, allow, port 7458,
+//|   served_a_second 50, wait_ms 60000, call_ms 5000, idle_s 600
+//|
+//| split.nb
+//|   a long job in pieces, over this device and the linked ones, with
+//|   its progress
+//|   calls:
+//|     split_start(fn, first, past, piece) -> i32
+//|     split_stop() -> i32
+//|     split_state() -> i32
+//|     split_total() -> i32
+//|     split_piece(i) -> i32
+//|     split_ms() -> i32
+//|     split_there() -> i32
+//|     split_background() -> i32
+//|     split_primes(first, past) -> i32
+//|     split_tick() -> i32
+//|     split_click(col, line_)
+//|     split_key(k) -> i32
+//|   its footer (key default): word_wrap 1, park 1, here 1, step_ms
+//|   100, upto 1000000, piece 10000
 //|
 //| meter.nb
 //|   rate clamps (pixels, card, network a second): ask for more, never
@@ -402,8 +454,7 @@
 //| bmp.nb: decodes and draws BMP pictures a piece of the file at a
 //| time (stb_image's pieces, translated); the decoder of modules
 //| whose header says decoder: bmp
-//|     bmp__nb_init bmp_paint bmp_rows bmp_content_w bmp_forget
-//|     bmp_stat
+//|     bmp_paint bmp_rows bmp_content_w bmp_forget bmp_stat
 //|
 //| bootscreen.nb: the boot screen: the NEos picture fades in at
 //| power-on, stays while NEos starts, fades out as the desktop
@@ -416,17 +467,17 @@
 //|
 //| checker.nb: the loader as a module: an NB text parsed, checked and
 //| made into bytecode (kernelout 8)
-//|     checker__nb_init checker_clear checker_append checker_known
-//|     checker_run checker_kind checker_count checker_warnings
-//|     checker_issue checker_build checker_made_sum checker_made_func
+//|     checker_clear checker_append checker_known checker_run
+//|     checker_kind checker_count checker_warnings checker_issue
+//|     checker_build checker_made_sum checker_made_func
 //|     checker_made_bytes checker_knows checker_errors checker_room
 //|     checker_load checker_out checker_out_len
 //|
 //| cjson.nb: translated from C (cjson_neos.c cJSON.c cJSON.h
 //| cJSON_Utils.c cJSON_Utils.h) by tools/pipeline
-//|     cjson__nb_init cjson_valid cjson_pretty cjson_minify cjson_get
-//|     cjson_count cjson_set cjson_patch cjson_diff cjson_merge
-//|     cjson_result cjson_clear cjson_append cjson_version
+//|     cjson_valid cjson_pretty cjson_minify cjson_get cjson_count
+//|     cjson_set cjson_patch cjson_diff cjson_merge cjson_result
+//|     cjson_clear cjson_append cjson_version
 //|
 //| claudeapi.nb: NEos calls the Claude API: a model reached over the
 //| network, NEos as the container; its tool is the terminal
@@ -441,7 +492,7 @@
 //|
 //| draw.nb: drawing as a module: what is drawn, as records for the
 //| kernel's raster (kernelout 3)
-//|     draw__nb_init draw_run
+//|     draw_run
 //|
 //| f64.nb: IEEE 754 double precision in software, on pairs of 32-bit
 //| halves: + - * / sqrt fmod, compares, conversions, rounding, text
@@ -467,8 +518,8 @@
 //|
 //| frame.nb: draws the frame of any module's window from its Cas10
 //| footer
-//|     frame_span frame_draw frame_body frame_stopped frame_mark
-//|     frame_grip frame_hit
+//|     frame_span frame_draw frame_body frame_stopped frame_grip
+//|     frame_hit
 //|
 //| genesis.nb: the genesis loader (host_load_genesis: modules new on
 //| the card, loaded by name) as a module (kernelout 4)
@@ -477,8 +528,7 @@
 //| gif.nb: decodes and draws GIF pictures, still or moving, a piece
 //| of the file at a time (stb_image's pieces, translated); the
 //| decoder of modules whose header says decoder: gif
-//|     gif__nb_init gif_paint gif_rows gif_content_w gif_forget
-//|     gif_stat
+//|     gif_paint gif_rows gif_content_w gif_forget gif_stat
 //|
 //| i64.nb: 64-bit whole numbers as two 32-bit halves: add, multiply,
 //| divide, shift, compare, count bits, text
@@ -499,10 +549,10 @@
 //|     jpeg_paint_at jpeg_paint jpeg_rows jpeg_content_w jpeg_forget
 //|     jpeg_stat
 //|
-//| js.nb: MuJS 1.3.7 (Artifex, ISC licence), a JavaScript (ES5)
-//| interpreter: js_eval(code, out, max); translated from C by
-//| tools/pipeline
-//|     js__nb_init js_kept js_eval js_result js_clear js_append
+//| js.nb: MuJS 1.3.7 (Artifex, ISC licence), a JavaScript
+//| interpreter: js_eval(code, out, max); newer JavaScript is
+//| rewritten as ES5 first; translated from C by tools/pipeline
+//|     js_js_neos_lib js_kept js_eval js_result js_clear js_append
 //|     js_limit js_steps js_reset js_keep js_base js_version
 //|
 //| js2nb.nb: one call from a JavaScript text to its NB module:
@@ -556,11 +606,11 @@
 //| libm.nb: C's maths library (musl 1.2.5's libm, translated by
 //| tools/pipeline): pow exp log sin cos tan atan2 hypot cbrt ... and
 //| their float forms; doubles through f64.nb
-//|     libm__nb_init libm__hi libm_acos libm_acosf libm_acosh libm_asin
-//|     libm_asinf libm_asinh libm_atan libm_atan2 libm_atan2f
-//|     libm_atanf libm_atanh libm_cbrt libm_cbrtf libm_cos libm_cosf
-//|     libm_cosh libm_coshf libm_erf libm_erfc libm_exp libm_exp2
-//|     libm_exp2f libm_expf libm_expm1 libm_expm1f libm_fdim libm_hypot
+//|     libm__hi libm_acos libm_acosf libm_acosh libm_asin libm_asinf
+//|     libm_asinh libm_atan libm_atan2 libm_atan2f libm_atanf
+//|     libm_atanh libm_cbrt libm_cbrtf libm_cos libm_cosf libm_cosh
+//|     libm_coshf libm_erf libm_erfc libm_exp libm_exp2 libm_exp2f
+//|     libm_expf libm_expm1 libm_expm1f libm_fdim libm_hypot
 //|     libm_hypotf libm_ilogb libm_log libm_log10 libm_log10f
 //|     libm_log1p libm_log1pf libm_log2 libm_log2f libm_logb libm_logf
 //|     libm_nextafter libm_pow libm_powf libm_remainder libm_remquo
@@ -569,27 +619,31 @@
 //|
 //| merge.nb: the update's merge as a module: UPDATE's files into
 //| MODULES at boot, the person's changes kept (kernelout 5a)
-//|     merge__nb_init merge_run merge_count merge_note
+//|     merge_run merge_count merge_note
 //|
 //| mjpeg.nb: plays MJPEG video (a .mjpeg stream or an .avi of JPEG
 //| pictures): finds each picture in the module's text and has jpeg.nb
 //| draw the one due; Space stops and goes on; the decoder of modules
 //| whose header says decoder: mjpeg
-//|     mjpeg__nb_init mjpeg_paint mjpeg_content_w mjpeg_key
-//|     mjpeg_forget mjpeg_stat
+//|     mjpeg_paint mjpeg_content_w mjpeg_key mjpeg_forget mjpeg_stat
+//|
+//| nbchip.nb: a program for an Arduino board: NB text made into the
+//| chip's machine code, with a listing
+//|     nbchip_build nbchip_save nbchip_why nbchip_name nbchip_view
+//|     nbchip_cell nbchip_key
 //|
 //| netstack.nb: lwIP and Mbed TLS as a module: host_net_*,
 //| host_tcp_*, host_tls_* (kernelout 1+2)
-//|     netstack__nb_init host_net_up host_net_input host_net_output
-//|     host_net_poll host_net_ip host_tcp_open host_tcp_state
-//|     host_tcp_write host_tcp_read host_tcp_close host_tls_open
-//|     host_tls_state host_net_why host_tls_error host_tls_write
-//|     host_tls_read host_tls_close
+//|     host_net_up host_net_input host_net_output host_net_poll
+//|     host_net_ip host_tcp_open host_tcp_state host_tcp_write
+//|     host_tcp_read host_tcp_close host_tls_open host_tls_state
+//|     host_net_why host_tls_error host_tls_write host_tls_read
+//|     host_tls_close
 //|
 //| pane.nb: lays out and draws pages written in Pane's page format;
 //| the decoder of every module whose header says format: pane
-//|     pane_paint pane_launch pane_height pane_link_at pane_content_w
-//|     pane_stat pane_click pane_key
+//|     pane_closed pane_paint pane_launch pane_height pane_link_at
+//|     pane_content_w pane_stat pane_click pane_key
 //|
 //| pars2nb.nb: pars2nb.js translated from JavaScript by the pipeline
 //|     pars2nb_isScriptProgram pars2nb_emitArrGet pars2nb_coerceSlot
@@ -896,13 +950,13 @@
 //| FlateDecode (miniz's inflater, translated), fonts' ToUnicode maps
 //| and encodings; no drawing of the page; the decoder of modules
 //| whose header says decoder: pdf
-//|     pdf__nb_init pdf_view pdf_key pdf_cell pdf_stat pdf_forget
+//|     pdf_view pdf_key pdf_cell pdf_stat pdf_forget
 //|
 //| picture.nb: decodes and draws GIF, BMP and progressive JPEG
 //| pictures (stb_image, translated); the decoder of modules whose
 //| header says decoder: picture
-//|     picture__nb_init picture_paint picture_rows picture_content_w
-//|     picture_forget picture_stat
+//|     picture_paint picture_rows picture_content_w picture_forget
+//|     picture_stat
 //|
 //| plan.nb: the cortex's service (plans, name hashes, weights) as a
 //| module (kernelout 4)
@@ -923,7 +977,7 @@
 //|
 //| qr.nb: QR codes: qr_make(text), qr_draw(x, y, w, h) (Nayuki's QR
 //| Code generator, MIT, translated)
-//|     qr__nb_init qr_make qr_size qr_at qr_draw
+//|     qr_make qr_size qr_at qr_draw
 //|
 //| register.nb: gives a newly registered module its Cas10 parameters
 //|     register_module
@@ -950,15 +1004,14 @@
 //|
 //| storage.nb: FAT as a module: the card's files, a FAT volume by
 //| number, sectors from the kernel (kernelout 6)
-//|     storage__nb_init storage_mount storage_why storage_info
-//|     storage_list storage_size storage_read_at storage_write
-//|     storage_append storage_write_at storage_delete storage_exists
+//|     storage_mount storage_why storage_info storage_list storage_size
+//|     storage_read_at storage_write storage_append storage_write_at
+//|     storage_delete storage_replace storage_exists
 //|
 //| svg.nb: draws SVG pictures at the size shown (nanosvg's parser and
 //| rasterizer, translated); the decoder of modules whose header says
 //| decoder: svg
-//|     svg__nb_init svg_paint svg_rows svg_content_w svg_forget
-//|     svg_stat
+//|     svg_paint svg_rows svg_content_w svg_forget svg_stat
 //|
 //| taskbar.nb: draws the task bar: badge, one button per window, key
 //| hints, status icons, uptime
@@ -973,13 +1026,12 @@
 //| ttf.nb: shows TrueType and OpenType fonts: the font's name and a
 //| sample at a few sizes, drawn with the font (stb_truetype,
 //| translated); the decoder of modules whose header says decoder: ttf
-//|     ttf__nb_init ttf_paint ttf_content_w ttf_name ttf_forget
-//|     ttf_stat
+//|     ttf_paint ttf_content_w ttf_name ttf_forget ttf_stat
 //|
 //| usb.nb: USB as a module: CherryUSB and the keyboard and mouse
 //| glue, the controller reached through the shell (kernelout 7)
-//|     usb__nb_init usb_kbd_init usb_kbd_poll usb_kbd_leds
-//|     usb_mouse_init usb_mouse_poll usb_mouse_view usb_describe
+//|     usb_kbd_init usb_kbd_poll usb_kbd_leds usb_mouse_init
+//|     usb_mouse_poll usb_mouse_view usb_describe
 //|
 //| wallpaper.nb: draws the desktop background and the empty-desktop
 //| hint
@@ -988,16 +1040,15 @@
 //| webp.nb: decodes and draws WebP pictures, lossy and lossless, with
 //| alpha (simplewebp, libwebp's decoder, translated); the decoder of
 //| modules whose header says decoder: webp
-//|     webp__nb_init webp_paint webp_rows webp_content_w webp_forget
-//|     webp_stat
+//|     webp_paint webp_rows webp_content_w webp_forget webp_stat
 //|
 //| zip.nb: lists a .zip file's entries as buttons and unpacks the one
 //| tapped onto the card (UNZIP), where it is asked about like any
 //| file; stored and deflate (miniz's inflater, translated), size and
 //| CRC-32 checked; the decoder of modules whose header says decoder:
 //| zip
-//|     zip__nb_init zip_view zip_cell zip_key zip_unpack_one zip_last
-//|     zip_stat zip_forget
+//|     zip_view zip_cell zip_key zip_unpack_one zip_last zip_stat
+//|     zip_forget
 //|
 //| A NEW APP, IN SHORT
 //|   header: name, category: app, memory, public: what you export
@@ -1065,7 +1116,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

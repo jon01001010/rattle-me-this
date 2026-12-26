@@ -250,6 +250,24 @@ void place_data(size_t who) {
         refuse("no frame is free for the data of", mods[who].name, mods[who].name_len);
 }
 
+/* DATA LINES, as NEos's app_place: a module's data blocks put at their places in its memory, as its header's `// place:` lines say.
+ * Before the first call into it, each time it is built. 0, or -1 with the reason in place_error: the module must not run then. */
+#include "place.h"
+const char* place_error;
+static int place_rd(void* u, const char* block, uint32_t off, char* out, uint32_t n) {
+    long got = block_read(u, block, off, (uint8_t*)out, n);
+    return got < 0 ? -1 : (int)got;
+}
+static int place_wr(void* u, uint32_t addr, const uint8_t* p, size_t n) { return mem_put((size_t)((struct module*)u - mods), addr, p, n); }
+int place_lines(size_t who) {
+    static char why[96];
+    struct module* m = &mods[who];
+    if (!m->text || nb_place_all((const char*)m->text, m->text_len, place_rd, place_wr, m, why, sizeof why) >= 0) return 0;
+    place_error = why;
+    say("[nb] "); say_bytes((const uint8_t*)m->name, m->name_len); say(" cannot run: "); say(why); say("\n");
+    return -1;
+}
+
 /* The function that starts a module, as NEos's shell picks it: the one its header names (`// init:`, and an empty one means
  * none), else its `init`, else its only function without numbers whose name ends in `_init`. Its place among the offers, or -1. */
 long init_function(size_t who) {
@@ -325,6 +343,7 @@ void load_all(void) {
     /* Every function is there now, so those of one name are chained. Whatever adds or removes one later has to do this again. */
     if (!gate_index(REF(gate_Function, functions, offers_n), MUT(usize, name_first, NAMES + 1), MUT(usize, name_next, OFFERS))) refuse("too many functions or names", NULL, 0);
     for (size_t who = 1; who < mods_n; who++) place_data(who);
+    for (size_t who = 1; who < mods_n; who++) if (place_lines(who) != 0) modules[who].f1.tag = 3;      /* Dead: no call goes to it */
     for (size_t who = 1; who < mods_n; who++) {
         struct module* m = &mods[who];
         say("module "); say_number(who); say(" "); say_bytes((const uint8_t*)m->name, m->name_len);
@@ -418,6 +437,11 @@ long load_text(const uint8_t* text, size_t len, const char* name, size_t name_le
     serve_from(offers_before);
     say_notes();
     dirty_seq++;
+    if (place_lines(who) != 0) {
+        unload(who);
+        text_error = place_error;
+        return -1;
+    }
     return (long)who;
 }
 

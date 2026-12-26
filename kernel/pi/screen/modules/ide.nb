@@ -37,6 +37,9 @@
 // extern void field_put(out, i32, str, i32, i32)
 // extern i32 desktop_job(str, i32)
 // extern i32 host_providers(i32)
+// extern i32 nbchip_save(str, str)
+// extern i32 nbchip_why(out, i32)
+// extern i32 nbchip_name(out, i32)
 //
 // SAVING AND OPENING AGAIN (doc.nb, the one way every editor keeps its
 // work; the person, 2026-12-06: "a saved as would still need to be
@@ -52,6 +55,12 @@
 // a name on the status line (field.nb), writes it as the text's
 // `// name:` line and saves; a name another module has that the forge
 // did not make is refused there, still asked; Esc puts it back.
+//
+// A PROGRAM FOR AN ARDUINO BOARD (2026-12-24): NB text with a line
+// `// board: uno`. RUN and SAVE both hand it to nbchip.nb (nbchip_save),
+// which makes it into the chip's machine code and keeps it as a module of
+// format chip, made_by ide; the nb tab shows the listing. The examples tab
+// lists the board programs too. Nothing about the boards is known here.
 //
 // The editor keeps a text buffer and a cursor, and draws nothing. After
 // every change it publishes the buffer as its saved data block `source`
@@ -152,6 +161,14 @@ string M_NOROOM "! the text is full: no room for the name"
 string M_ASBACK "save as: put back"
 string K_NAME "name"
 string NAMEL "// name: "
+string BOARDL "// board:"
+string F_CHIP "nbchip_save"
+string K_FORMAT "format"
+string V_CHIP "chip"
+string B_CODE "code"
+string M_COLON ": "
+string M_MAKE "> make "
+string M_NOCHIP "! this device has no nbchip: a board program cannot be made here"
 string M_SHIPPED "the example as it is: its own NB (made by the compiler here), no compiling"
 string T_NEW "// name: sketch|// icon_show: 1|// icon_color: 255 107 43||let t = 0||func tick,|  t = t + 1|  if t > 300, t = 0 .|  clear 6 6 16|  fill 255 107 43|  circle 60 + t 120 40|.|"
 
@@ -404,6 +421,12 @@ func run_it
   push 1  call ide_load
   call flush_edit
   call ide_publish
+  // a program for an Arduino board is made for the board, not run here
+  call board_text
+  if
+    call make_board
+    return
+  end
   // RUN of an example as it came: its module already holds the NB the
   // compiler made from it (make shipped), so it opens without compiling
   get keep  eqz  call ex_unchanged  and
@@ -473,6 +496,86 @@ func run_it
   push LINEB  call status_set
   push RUNNING  push 0  store
   // the console shows why
+  push SELF  push K_TAB  push 0  call host_cas10_set
+end
+
+// 1 if a line of the text begins with "// board:": a program for an
+// Arduino board (NB text; nbchip.nb makes it into the chip's code)
+func board_text -> i32
+  local i
+  local j
+  local len
+  push 20  load  set len
+  block loop
+    get i  get len  ge  branch 1
+    push 0  set j
+    block loop
+      push BOARDL  get j  add  load8  eqz  branch 1
+      get i  get j  add  get len  ge  branch 1
+      push BUF  get i  add  get j  add  load8  push BOARDL  get j  add  load8  ne  branch 1
+      get j  push 1  add  set j
+      jump 0
+    end end
+    push BOARDL  get j  add  load8  eqz
+    if
+      push 1  return
+    end
+    block loop
+      get i  get len  ge  branch 1
+      push BUF  get i  add  load8  push 10  eq  branch 1
+      get i  push 1  add  set i
+      jump 0
+    end end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+// RUN and SAVE of a board program: nbchip makes it and keeps it as a
+// module of its own (nothing runs here, so nothing is there to try); the
+// nb tab shows the listing, the status line what it said
+func make_board
+  local r
+  local n
+  push RUNNING  push 0  store
+  push F_CHIP  call host_providers  eqz
+  if
+    push M_NOCHIP  call status_set
+    return
+  end
+  push SELF  push B_SOURCE  call nbchip_save  set r
+  push NAMEB  push 0  store8
+  push MSG  push 0  store8
+  push NAMEB  push 40  call nbchip_name  drop
+  push MSG  push 250  call nbchip_why  drop
+  push 0  push M_MAKE  call cat  push NAMEB  call cat  drop
+  push LINEB  call con_add
+  // -3: made, only the card took no file
+  get r  push 0  ge  get r  push 0  push 3  sub  eq  or
+  if
+    push MSG  call con_add
+    push NAMEB  push B_CODE  push NBOUT  push NB_MAX  call host_data_read  set n
+    get n  push 0  lt
+    if
+      push 0  set n
+    end
+    push SELF  push B_NB  push NBOUT  get n  call host_data_write  drop
+    // edited in place from now on, as any program saved here
+    push NAMEB  push K_MADEBY  push SELF  call host_cas10_put
+    push SELF  push NAMEB  call doc_open  drop
+    push EDNAME  push NAMEB  call scopy
+    push EXNAME  push NAMEB  call scopy
+    push S_WSEQ  push S_SEQ  load  store
+    push 0  push NAMEB  call cat  push M_COLON  call cat  push MSG  call cat  drop
+    push LINEB  call status_set
+    push SELF  push K_TAB  push 1  call host_cas10_set
+    return
+  end
+  push 0  push M_ERR  call cat  push MSG  call cat  drop
+  push LINEB  call con_add
+  push 0  push M_BANG  call cat  push MSG  call cat  drop
+  push LINEB  call status_set
   push SELF  push K_TAB  push 0  call host_cas10_set
 end
 
@@ -853,6 +956,19 @@ export func ide_tick
   push 1  call ide_load
   call ide_publish
   call ex_scan
+  // the page's size or the buttons a row changed in the footer: the list
+  // is written again (a click counts with them)
+  call ex_shape  global_get G_EXSHAPE  ne  push EXCNT  load  push 0  gt  and
+  if
+    call ex_text
+  end
+end
+
+// the examples tab's page size and buttons a row, in one number
+global G_EXSHAPE 0     // as the list shown was written
+func ex_shape -> i32
+  push SELF  push K_EXPP  push 16  call host_cas10_get  push 2  call imax2  push 256  mul
+  push SELF  push K_EXPR  push 2  call host_cas10_get  push 1  call imax2  add
 end
 
 // ── examples: every module of category example ──────────────────────
@@ -953,6 +1069,10 @@ func ex_scan
       push WORDB  push V_EXAMPLE  call seq  push WORDB  push V_FACE  call seq  or
       push EXN2  get c  push 40  mul  add  push K_MADEBY  push WORDB  push 24  call host_cas10_str  push 0  gt
       push WORDB  push SELF  call seq  and  or
+      // a program for an Arduino board
+      push WORDB  push 0  store8
+      push EXN2  get c  push 40  mul  add  push K_FORMAT  push WORDB  push 24  call host_cas9_get  drop
+      push WORDB  push V_CHIP  call seq  or
       if
         get c  push 1  add  set c
       end
@@ -1011,6 +1131,7 @@ func ex_text
   local col
   local pp
   local e
+  call ex_shape  global_set G_EXSHAPE
   push EXCNT  load  set c
   push SELF  push K_EXPP  push 16  call host_cas10_get  set pp
   get pp  push 2  lt
@@ -1031,10 +1152,7 @@ func ex_text
   block loop
     get i  get e  ge  branch 1
     push EXN  get i  push 40  mul  add  set nm
-    get nm  load8  push 101  eq
-    if
-      get nm  push 8  add  set nm
-    end
+    get nm  call ex_short  set nm
     push EXT  get o  add  push 91  store8
     get o  push 1  add  set o
     push 0  set col
@@ -1073,6 +1191,22 @@ func ex_text
     get o  get i  add  set o
   end
   push SELF  push B_EXAMPLES  push EXT  get o  call host_data_write  drop
+end
+
+// a name without its "example_"
+func ex_short -> i32
+  param a
+  local i
+  block loop
+    push PFX_EX  get i  add  load8  eqz  branch 1
+    get a  get i  add  load8  push PFX_EX  get i  add  load8  ne
+    if
+      get a  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get a  push 8  add
 end
 
 // append n in decimal to LINEB at offset o; the new offset
@@ -1163,7 +1297,7 @@ func ex_load
   push S_WSEQ  push S_SEQ  load  store
   call ide_publish
   // the name without "example_" (a face's whole name)
-  push 0  push M_EXAMPLE  call cat  get name  get name  load8  push 101  eq  push 8  mul  add  call cat  drop
+  push 0  push M_EXAMPLE  call cat  get name  call ex_short  call cat  drop
   push LINEB  call con_add
   push M_READY  call status_set
 end
@@ -1990,6 +2124,14 @@ end
 //| name(a b)   a function of the system
 //| 3d words are not on NEos.
 //|
+//| FOR AN ARDUINO BOARD: the text is NB, not
+//| Opcode, and has the line // board: uno
+//| (nano, promini, mega). RUN or SAVE makes it into
+//| the chip's code: the nb tab lists it, the
+//| card has EXPORT/NAME.HEX. Begin from the
+//| examples tab: board_blink. Its words: read
+//| guide, topic chip.
+//|
 //| NEW   a new program    STOP  unload it
 //| the nb tab shows the NB text it was made into
 // end help
@@ -2053,7 +2195,6 @@ end
 // keywords: kw                         
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 22 22 36               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

@@ -8,12 +8,13 @@
 // memory: 1
 // init:
 // unload: no
-// public: button_text button_draw button_hit button_label button_touch button_min
+// public: button_text button_draw button_hit button_label button_touch button_min button_press button_forget
 // host:
 // extern i32 host_cas10_num(i32, i32, i32, i32)
 // extern void host_draw_fill(i32, i32, i32)
 // extern void host_draw_rrect(i32, i32, i32, i32, i32)
 // extern void host_draw_str(i32, i32, i32)
+// extern void host_draw_alpha(i32)
 // extern i32 host_pointer(i32)
 //
 // ONE PLACE PER BEHAVIOUR (the person, 2026-12-01: "any time there is a
@@ -40,6 +41,14 @@
 //   button_min() -> the least size a button is laid out at, px:
 //       `touch_min` on a touch screen, else 0 (a row whose cells follow
 //       their labels, winedit's button_fill, keeps each this wide).
+//   button_press(x, y) -> 1 if a button drawn last is there: press_color
+//       laid over it, half see-through, its label still read. The
+//       desktop's one call (press_look), before it takes the press, so a
+//       tap is seen at once however long its work takes; the window is
+//       painted again after. press_color -1: never. The places of the
+//       last 128 buttons drawn are kept for it.
+//   button_forget(x, y, w, h): the places that touch this rectangle are
+//       forgotten (the desktop, before it paints a window or the screen).
 //   button_touch() -> 1 if the pointer is a finger (host_pointer(4) is
 //       2). The one place that question is asked: what it means (no
 //       cursor, no scrollbars, no chosen mark, bigger targets) is up to
@@ -48,7 +57,8 @@
 // Footer keys:
 //   color       a button (52 58 80)
 //   sel_color   the chosen button (60 100 180)
-//   press_color a button held down (90 110 160)
+//   press_color a button just hit (90 110 160; -1: not shown); an
+//               owner's own btn_press_color wins
 //   radius      the corners' radius at most, px (14)
 //   inset       the box inside its cell, px each side (4)
 //   touch_min   a touch target's least size, px (0: as drawn)
@@ -81,6 +91,13 @@ string K_EDGE "edge_color"
 string O_EDGE "btn_edge_color"
 string K_TEXT "text_color"
 string O_TEXT "btn_text_color"
+
+// the last MOST buttons drawn, in a ring: x y w h radius, then the
+// owner's name (32 bytes: what a caller hands over is gone after the call)
+const PLACES 1024
+const MOST 128
+const SIZE 52
+global G_N 0          // drawn since the last forget
 
 func imin -> i32
   param a
@@ -155,6 +172,115 @@ export func button_text -> i32
   push 0
 end
 
+// press_color as one word, the owner's own first; -1: no press is shown
+func press_ink -> i32
+  param owner
+  local r
+  get owner  push O_PRESS  push 0  push -1  call host_cas10_num  set r
+  get r  push 0  ge
+  if
+    get r  push 255  and  push 16  shl
+    get owner  push O_PRESS  push 1  push 110  call host_cas10_num  push 255  and  push 8  shl  or
+    get owner  push O_PRESS  push 2  push 160  call host_cas10_num  push 255  and  or  return
+  end
+  push SELF  push K_PRESS  push 0  push 90  call host_cas10_num  set r
+  get r  push 0  lt
+  if
+    push -1  return
+  end
+  get r  push 255  and  push 16  shl
+  push SELF  push K_PRESS  push 1  push 110  call host_cas10_num  push 255  and  push 8  shl  or
+  push SELF  push K_PRESS  push 2  push 160  call host_cas10_num  push 255  and  or
+end
+
+// keep where a button was drawn (button_press)
+func remember
+  param owner
+  param x
+  param y
+  param w
+  param h
+  param r
+  local p
+  local i
+  push PLACES  global_get G_N  push MOST  mod  push SIZE  mul  add  set p
+  get p  get x  store
+  get p  push 4  add  get y  store
+  get p  push 8  add  get w  store
+  get p  push 12  add  get h  store
+  get p  push 16  add  get r  store
+  get p  push 20  add  set p
+  block loop
+    get i  push 31  ge  branch 1
+    get owner  get i  add  load8  eqz  branch 1
+    get p  get i  add  get owner  get i  add  load8  store8
+    get i  push 1  add  set i
+    jump 0
+  end end
+  get p  get i  add  push 0  store8
+  global_get G_N  push 1  add  global_set G_N
+end
+
+export func button_forget
+  param x
+  param y
+  param w
+  param h
+  local i
+  local n
+  local p
+  global_get G_N  push MOST  call imin  set n
+  block loop
+    get i  get n  ge  branch 1
+    push PLACES  get i  push SIZE  mul  add  set p
+    get p  load  get x  get w  add  lt
+    get p  load  get p  push 8  add  load  add  get x  gt  and
+    get p  push 4  add  load  get y  get h  add  lt  and
+    get p  push 4  add  load  get p  push 12  add  load  add  get y  gt  and
+    if
+      // no width: under no point
+      get p  push 8  add  push 0  store
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+export func button_press -> i32
+  param x
+  param y
+  local i
+  local p
+  local c
+  global_get G_N  set i
+  block loop
+    // the newest first: what is on top
+    get i  push 0  le  branch 1
+    global_get G_N  get i  sub  push MOST  ge  branch 1
+    get i  push 1  sub  set i
+    push PLACES  get i  push MOST  mod  push SIZE  mul  add  set p
+    get x  get p  load  ge
+    get x  get p  load  get p  push 8  add  load  add  lt  and
+    get y  get p  push 4  add  load  ge  and
+    get y  get p  push 4  add  load  get p  push 12  add  load  add  lt  and
+    if
+      get p  push 20  add  call press_ink  set c
+      get c  push 0  lt
+      if
+        push 0  return
+      end
+      get c  push 16  shr_u  get c  push 8  shr_u  push 255  and  get c  push 255  and  call host_draw_fill
+      push 110  call host_draw_alpha
+      get p  load  get p  push 4  add  load  get p  push 8  add  load  get p  push 12  add  load
+      get p  push 16  add  load  call host_draw_rrect
+      push 255  call host_draw_alpha
+      push 1  return
+    end
+    jump 0
+  end end
+  push 0
+end
+
 // the fill of a button in this state (not for state bit 4)
 func fill_of
   param owner
@@ -218,6 +344,7 @@ export func button_draw
     get owner  get state  call fill_of
   end
   get x  get y  get w  get h  get r  call host_draw_rrect
+  get owner  get x  get y  get w  get h  get r  call remember
 end
 
 export func button_label
@@ -324,7 +451,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 

@@ -29,6 +29,8 @@
 // extern i32 host_cas10_get(i32, i32, i32)
 // extern i32 host_time_ms()
 // extern i32 desktop_again()
+// extern i32 desktop_tick(str, i32)
+// extern i32 desktop_keys(str, i32)
 // extern i32 js_reset()
 // extern i32 js_clear()
 // extern i32 js_append(str)
@@ -39,6 +41,7 @@
 // extern i32 js_keep(str, i32)
 // extern void host_cas10_set(i32, i32, i32)
 // extern i32 scroller_y(i32)
+// extern void scroller_show(i32, i32, i32)
 // extern i32 scroller_view_w(i32)
 // extern i32 scroller_view_h(i32)
 //
@@ -125,7 +128,7 @@
 //     script js
 //       ... JavaScript lines ...
 //     end script
-// (several such parts are one script). js.nb (MuJS, ES5) runs it. It
+// (several such parts are one script). js.nb (MuJS; newer JavaScript too) runs it. It
 // sees the page through TWO functions and nothing else, no DOM:
 //     get(id)          the value the page keeps under id: a number when
 //                      it is one (a tick box 0 / 1, a choice's number, a
@@ -181,11 +184,12 @@
 // come back with its changes and pane keeps the timers, in its own
 // memory, for each page it knows (8): they end when the page's window is
 // opened afresh (pane_launch) and with a restart of the device; they are
-// never in the block values. HOW TIME ARRIVES: pane writes the page
-// module's own footer `interval` (the desktop paints an open window
-// again at that period and follows a change of it): the soonest ms
-// asked, at most 1000, at least pane's footer timer_min; 0 again when no
-// timer is left. A paint looks at the clock (host_time_ms) and runs ONE
+// never in the block values. HOW TIME ARRIVES: pane tells the desktop
+// how often the page's open window is painted again (desktop_tick(page,
+// ms), kept in the desktop's memory, nothing written; where no desktop
+// gives that call, the page module's own footer `interval`, which the
+// desktop follows): the soonest ms asked, at most 1000, at least pane's
+// footer timer_min; 0 (as the footer says) again when no timer is left. A paint looks at the clock (host_time_ms) and runs ONE
 // timer that is due, by the same one js_eval as a tap's event; so a
 // timer is late by up to that period, a closed or hidden window's timers
 // do not run (they wait), and a page with no timer is not painted for
@@ -203,6 +207,34 @@
 // scroller is asked how far (scroller_y of the window's slot, found by
 // its view's size, the page's saved scroll_y and where the foot was
 // last).
+// KEYS (2026-12-24). A page line
+//     keys ID
+// says that the page's script takes the keyboard: a key typed while the
+// window has the focus and no text box is being typed is kept under ID
+// (as set() would: get(ID) is the key) and on_ID() / on('ID') runs. A
+// letter, digit or sign is itself (a digit read with get is a number);
+// the others are words: Up Down Left Right Enter Space Backspace Tab
+// Escape Delete. Home, End, Page Up and Page Down stay the window's (they
+// scroll). KEYS TYPED TOGETHER ARE ONE RUN: the ones that wait at a paint
+// (16 at most, the rest dropped) go to one js_eval, on_ID() called for
+// each in order, within one script_steps (so draw lightly); a script's
+// error in one loses that run. No keys line, or
+// no script: the page takes no keys, as before.
+// THE ON-SCREEN KEYBOARD: a text box being typed says so to the desktop
+// (desktop_keys(page, 1), kept in its memory), which brings the keyboard
+// up on a touch screen, and takes it back when the box is kept, put back
+// or its window closed (the words typed are kept then). The box is
+// scrolled into view when typing starts and when the window's height
+// changes meanwhile (the keyboard came up): scroller_show.
+// WHAT A SCRIPT SETS STAYS IN MEMORY (2026-12-23, the person: "Yes hold
+// in ram for pane"): a run's values go into the page's working block
+// ~values (never saved: the whole block values with the changes in it),
+// which is what is shown and handed to the next run while it holds
+// anything. It becomes the block values, one save, when the page's
+// window closes (pane_closed(name): the desktop calls a decoder's
+// <decoder>_closed(name)) or when the person sets something themselves
+// (a tap, a typed box: kept at once as before, the script's with it). A
+// power cut while the window is open loses only what scripts set since.
 // Still passed over: scl is shown as a box, script ... end script (no
 // js: the Pane browser's own language) and the statement lines (if,
 // set) are skipped; pane_stat(1) counts the lines passed over.
@@ -242,6 +274,12 @@ const S_L1 124
 const S_JERR 128
 const S_ACTED 132
 const S_TCH 136
+const S_HOLD 140
+const S_KQN 144
+const S_KIX 148
+const S_KIL 152
+const S_TYH 156
+const S_SLOT 160
 const LINEB 512
 const LINE_MAX 250
 const STK 1024
@@ -338,6 +376,9 @@ const JOUT_MAX 8000
 const PNAME 217344
 const PID 217408
 const NOJS 217472
+// keys that wait for the page's script (a word each)
+const KQ 217600
+const KQ_MAX 16
 const INP_BG 1053736
 const HINT_FG 9934766
 const NOTE_BG 4204560
@@ -385,6 +426,7 @@ string W_IMG "img"
 string F_WPIC "wallpaper_picture"
 string SFX_IMG "_pane_img"
 string B_VALUES "values"
+string B_HELD "~values"
 string W_BUTTON "button"
 string M_YES ": yes"
 string M_NO ": no"
@@ -402,6 +444,17 @@ string N_BROWSER "browser"
 string W_ID "id"
 string W_JS "js"
 string W_OUT "out"
+string W_KEYS "keys"
+string KN_UP "Up"
+string KN_DOWN "Down"
+string KN_LEFT "Left"
+string KN_RIGHT "Right"
+string KN_ENTER "Enter"
+string KN_SPACE "Space"
+string KN_BACK "Backspace"
+string KN_TAB "Tab"
+string KN_ESC "Escape"
+string KN_DEL "Delete"
 string SELF "pane"
 string K_SMAX "script_max"
 string K_SSTEPS "script_steps"
@@ -419,10 +472,13 @@ string M_STOP "script: stopped before its end"
 string M_TMANY "script: no more timers for this page (pane's timers)"
 string M_TSTOP "script: its timers are stopped: 3 runs in a row failed"
 string K_INTERVAL "interval"
+string F_DTICK "desktop_tick"
+string F_DKEYS "desktop_keys"
 string K_TMIN "timer_min"
 string K_TIMERS "timers"
 string K_SCROLLY "scroll_y"
 string F_SCRY "scroller_y"
+string F_SCRS "scroller_show"
 string J_B1 "print=function(){};console={log:print};var __w=this,__v={},__c={},__t='';function __in(s){var a=s.split(String.fromCharCode(10)),i;for(i=0;i+1<a.length;i+=2)__v[a[i]]=a[i+1]}"
 string J_B2 "function get(i){var x=__v[String(i)];if(typeof x!='string')return '';return x.trim()!==''&&isFinite(x)?Number(x):x}function set(i,x){i=String(i).split(/[^!-~]/).join('');x=String(x).split(/[^ -~]/).join(' ');if(i){__v[i]=x;__c[i]=x}}"
 string J_B3 "function __k(k,m,n){n=String(n).split(/[^0-9A-Za-z_]/).join('');if(n)__t+=' '+k+' '+(m|0)+' '+n+String.fromCharCode(10)}function after(m,n){__k('a',m,n)}function every(m,n){__k('e',m,n)}function stop(n){__k('s',0,n)}"
@@ -435,6 +491,9 @@ string J_ON1 ";__go('"
 string J_ON2 "',1)"
 string J_ON3 "',0)"
 string J_POST ";__o()"
+string J_KEY1 ";set('"
+string J_KEY2 "','"
+string J_KEY3 "')"
 string F_JSB "js_base"
 string T_PANE "pane"
 
@@ -1206,6 +1265,16 @@ func line
   if
     push T_OUT  get r  get b  call ctl  return
   end
+  // keys ID: the script takes the keyboard
+  get a  get wl  push W_KEYS  push W_KEYS_len  call wis
+  if
+    get b  get r  sub  push 32  lt  get r  get b  get r  sub  call namey  and
+    if
+      push S_KIX  get r  store
+      push S_KIL  get b  get r  sub  store
+      return
+    end
+  end
   get a  get wl  push W_TITLE  push W_TITLE_len  call wis
   get a  get wl  push W_ID  push W_ID_len  call wis  or
   if
@@ -1239,6 +1308,7 @@ func parse
   push S_SKIP  push 0  store
   push S_UNK  push 0  store
   push S_JS  push 0  store
+  push S_KIL  push 0  store
   push 0  call nd  set a
   get a  push N_TYPE  add  push T_COL  store
   get a  push N_PARENT  add  push -1  store
@@ -2029,11 +2099,16 @@ func itoa -> i32
   get n
 end
 
-// the values of page `name` into VALS
+// the values of page `name` into VALS: what a script's runs hold in
+// memory (~values) while there is any, else what is saved
 func vread
   param name
   local n
-  get name  push B_VALUES  push VALS  push VALS_MAX  call host_data_read  set n
+  get name  push B_HELD  push VALS  push VALS_MAX  call host_data_read  set n
+  get n  push 1  lt
+  if
+    get name  push B_VALUES  push VALS  push VALS_MAX  call host_data_read  set n
+  end
   get n  push 0  lt
   if
     push 0  set n
@@ -2174,8 +2249,58 @@ func vset
   end end
   get o  push 10  store8
   get o  push 1  add  set o
+  // a script's run holds it in memory; what the person set is saved, and
+  // what was held with it
+  push S_HOLD  load
+  if
+    get name  push B_HELD  push TMPV  get o  push TMPV  sub  call host_data_write  push 0  ge
+    if
+      get name  call vread
+      return
+    end
+  end
   get name  push B_VALUES  push TMPV  get o  push TMPV  sub  call host_data_write  drop
+  get name  call held_none
   get name  call vread
+end
+
+// nothing held in memory for page `name` any more
+func held_none
+  param name
+  get name  push B_HELD  push TMPV  push 1  call host_data_read  push 0  gt
+  if
+    get name  push B_HELD  push TMPV  push 0  call host_data_write  drop
+  end
+end
+
+// the page's window closed (the desktop calls a decoder's
+// <decoder>_closed(name)): what its scripts set and was held in memory
+// is saved now. 1: something was.
+export func pane_closed -> i32
+  param name
+  local n
+  // a box still being typed: kept, no script is run for it any more
+  push S_TYP  load  push 0  ne  get name  push TPAGE  call seq  and
+  if
+    call type_keep
+  end
+  push S_PEND  load  push 0  ne  push PNAME  get name  call seq  and
+  if
+    push S_PEND  push 0  store
+    push S_KQN  push 0  store
+  end
+  get name  push B_HELD  push TMPV  push VALS_MAX  call host_data_read  set n
+  get n  push 1  lt
+  if
+    push 0  return
+  end
+  get n  push VALS_MAX  call imin  set n
+  get name  push B_VALUES  push TMPV  get n  call host_data_write  push 0  lt
+  if
+    push 0  return
+  end
+  get name  call held_none
+  push 1
 end
 
 // the same with a number
@@ -2735,6 +2860,11 @@ export func pane_paint -> i32
   end
   push 0  call draw
   push S_H  get ph  store
+  push S_TYP  load  push 0  ne  push S_TYH  load  get h  ne  and  get name  push TPAGE  call seq  and
+  if
+    push S_TYH  get h  store
+    get name  get e  get y  get w  get h  call typed_show
+  end
   // a word about the last tap (a link that went nowhere, a script's
   // error), at its foot
   push S_NOTEON  load  push S_NOTEP  load  get name  call seq  and
@@ -2746,6 +2876,43 @@ export func pane_paint -> i32
     get x  get y  get name  get e  get y  get w  get h  call scroll_now  add  get w  get h  push M_WORK  call foot
   end
   get ph
+end
+
+// the box being typed (the page was just laid out, its corner at y)
+// brought into view, a little room round it
+func typed_show
+  param name
+  param e
+  param y
+  param w
+  param h
+  local i
+  local a
+  push F_SCRS  call host_providers  eqz
+  if
+    return
+  end
+  push S_SLOT  push -1  store
+  get name  get e  get y  get w  get h  call scroll_now  drop
+  push S_SLOT  load  push 0  lt
+  if
+    return
+  end
+  push 1  set i
+  block loop
+    get i  push S_N  load  ge  branch 1
+    get i  call is_typed
+    if
+      get i  call nd  set a
+      push S_SLOT  load
+      get a  push N_Y  add  load  get y  sub  push 8  sub  push 0  call imax
+      get a  push N_Y  add  load  get y  sub  get a  push N_H  add  load  add  push 8  add
+      call scroller_show
+      return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
 end
 
 // how far down the window of page `name` is scrolled now. pane_paint is
@@ -2795,6 +2962,7 @@ func scroll_now -> i32
         if
           get k  set bk
           get oy  set best
+          push S_SLOT  get s  store
         end
       end
     end
@@ -2839,9 +3007,11 @@ func tmr_count -> i32
   get n
 end
 
-// the page's footer `interval` (how often the desktop paints its open
-// window again) follows its timers: the soonest ms asked, at most 1000,
-// at least pane's timer_min; none left: 0. Written only when it differs.
+// how often the desktop paints the page's open window again follows its
+// timers: the soonest ms asked, at most 1000, at least pane's timer_min;
+// none left: 0. Said to the desktop (desktop_tick: in its memory, no
+// save); a desktop without that call: the page's footer `interval`,
+// written only when it differs.
 func tmr_ival
   param name
   param e
@@ -2864,6 +3034,11 @@ func tmr_ival
   get want  push 0  gt
   if
     get want  push 1000  call imin  call tmr_min  call imax  set want
+  end
+  push F_DTICK  call host_providers  push 0  gt
+  if
+    get name  get want  call desktop_tick  drop
+    return
   end
   get name  push K_INTERVAL  push 0  push 0  call host_cas10_num  get want  ne
   if
@@ -3008,7 +3183,13 @@ func tmr_turn -> i32
   local best
   get e  call tmr_count  eqz
   if
-    // no timer waits: the window is not painted again by itself
+    // no timer waits: the window is not painted again by itself (a
+    // period said for a page pane no longer knows; a footer interval
+    // left from before)
+    push F_DTICK  call host_providers  push 0  gt
+    if
+      get name  push 0  call desktop_tick  drop
+    end
     get name  push K_INTERVAL  push 0  push 0  call host_cas10_num  push 0  ne
     if
       get name  push K_INTERVAL  push 0  call host_cas10_set
@@ -3185,8 +3366,121 @@ func namey -> i32
   push 1
 end
 
+// key k by its name, 0-ended, at NUMB or a string: 0 not a page's key
+func key_name -> i32
+  param k
+  get k  push 32  gt  get k  push 127  lt  and
+  if
+    push NUMB  get k  store8
+    push NUMB  push 1  add  push 0  store8
+    push NUMB  return
+  end
+  get k  push 32  eq
+  if
+    push KN_SPACE  return
+  end
+  get k  push 1  eq
+  if
+    push KN_UP  return
+  end
+  get k  push 2  eq
+  if
+    push KN_DOWN  return
+  end
+  get k  push 4  eq  get k  push 260  eq  or
+  if
+    push KN_LEFT  return
+  end
+  get k  push 3  eq  get k  push 261  eq  or
+  if
+    push KN_RIGHT  return
+  end
+  get k  push 10  eq  get k  push 13  eq  or
+  if
+    push KN_ENTER  return
+  end
+  get k  push 8  eq  get k  push 127  eq  or
+  if
+    push KN_BACK  return
+  end
+  get k  push 9  eq
+  if
+    push KN_TAB  return
+  end
+  get k  push 27  eq
+  if
+    push KN_ESC  return
+  end
+  get k  push 262  eq
+  if
+    push KN_DEL  return
+  end
+  push 0
+end
+
+// a key for the script of page `name`, if the page has a `keys` line:
+// 1 taken (it waits, with those typed just before it, for the next paint)
+func key_event -> i32
+  param name
+  param k
+  local e
+  get k  call key_name  eqz
+  if
+    push 0  return
+  end
+  push SELF  push K_SCRIPTS  push 0  push 1  call host_cas10_num  eqz  push F_JS  call host_providers  eqz  or
+  if
+    push 0  return
+  end
+  // keys of this page wait already: this one with them
+  push S_PEND  load  push 0  ne  push S_PSTART  load  push 2  eq  and  push PNAME  get name  call seq  and
+  if
+    push S_KQN  load  push KQ_MAX  lt
+    if
+      push KQ  push S_KQN  load  push 4  mul  add  get k  store
+      push S_KQN  push S_KQN  load  push 1  add  store
+    end
+    push 1  return
+  end
+  get name  push 0  call ptab_at  set e
+  get e  push 0  lt
+  if
+    push 0  return
+  end
+  get name  get e  push 32  add  load  get e  push 36  add  load  get e  push 40  add  load  get e  push 44  add  load  call lay  push 0  lt
+  if
+    push 0  return
+  end
+  push S_KIL  load  eqz  push S_JS  load  eqz  or
+  if
+    push 0  return
+  end
+  // another event of this page waits (a tap, start): it runs first
+  push S_PEND  load  push 0  ne  push PNAME  get name  call seq  and
+  if
+    push S_PEND  push 0  store
+    get name  call script_run
+  end
+  push S_NOTEON  push 0  store
+  get name  push S_KIX  load  push S_KIL  load  push 2  call pend
+  push KQ  get k  store
+  push S_KQN  push 1  store
+  push 1
+end
+
+// the on-screen keyboard for the box typed in page `name`: on 1, -1 no more
+func kbd_say
+  param name
+  param on
+  push F_DKEYS  call host_providers
+  if
+    get name  get on  call desktop_keys  drop
+  end
+end
+
 // an event waits for page `name`: the control id (idl bytes) was used,
-// or (start 1) its window was opened. The newest only.
+// (start 1) its window was opened, or (start 2) keys were typed (KQ).
+// The newest only.
 func pend
   param name
   param id
@@ -3195,6 +3489,7 @@ func pend
   push PNAME  get name  push 63  call scpy_n  drop
   push S_PIDL  push PID  get id  get idl  push 31  call imin  call scpy_n  store
   push S_PSTART  get start  store
+  push S_KQN  push 0  store
   push S_PEND  push 1  store
 end
 
@@ -3223,7 +3518,10 @@ func turn -> i32
     end
     push 0  return
   end
-  push F_AGAIN  call host_providers
+  // a key is not said once a script has run (the word would flicker):
+  // it runs at once
+  push F_AGAIN  call host_providers  push 0  gt
+  push S_PSTART  load  push 2  eq  push S_RUNS  load  push 0  gt  and  eqz  and
   if
     call desktop_again  set p
     push S_PEND  load  push 1  eq
@@ -3380,10 +3678,32 @@ func script_run
     return
   end
   push 10  call jput
-  push S_PSTART  load
+  push S_PSTART  load  push 1  eq
   if
     push J_START  call jputs
-  else
+  end
+  // the keys that waited: each kept under the id, then its on_ID()
+  push S_PSTART  load  push 2  eq
+  if
+    push 0  set o
+    block loop
+      get o  push S_KQN  load  ge  branch 1
+      push J_KEY1  call jputs
+      push PID  push S_PIDL  load  call jputn
+      push J_KEY2  call jputs
+      push KQ  get o  push 4  mul  add  load  call key_name  set p
+      get p  get p  call slen  call jesc
+      push J_KEY3  call jputs
+      push J_ON1  call jputs
+      push PID  push S_PIDL  load  call jputn
+      push J_ON2  call jputs
+      get o  push 1  add  set o
+      jump 0
+    end end
+    push S_KQN  push 0  store
+  end
+  push S_PSTART  load  eqz
+  if
     // on_ID() where the id can be part of a name, else on('ID')
     push J_ON1  call jputs
     push PID  push S_PIDL  load  call jesc
@@ -3451,6 +3771,7 @@ func script_run
   call js_reset  drop
   // out of its quotes and marks, then a line a change
   push JOUT  call unquote  set n
+  push S_HOLD  push 1  store
   push JOUT  set p
   push JOUT  get n  add  set e
   block loop
@@ -3486,6 +3807,7 @@ func script_run
     get le  push 1  add  set p
     jump 0
   end end
+  push S_HOLD  push 0  store
   // the page's footer interval follows its timers
   push S_TCH  load
   if
@@ -3580,6 +3902,8 @@ export func pane_launch -> i32
   local e
   get name  push K_OPEN  push 0  call host_cas10_get  eqz
   if
+    // held since its last time (a desktop that says no close): saved
+    get name  call pane_closed  drop
     // opened afresh: the timers of its last time are no more
     get name  push 0  call ptab_at  set e
     get e  push 0  ge
@@ -3662,6 +3986,7 @@ func type_keep
     return
   end
   push S_TYP  push 0  store
+  push TPAGE  push -1  call kbd_say
   push TPAGE  push TID  push S_TIDL  load  push FLD  push 16  add  push FLD  load  push 0  call imax  push 255  call imin  call vset
   // the page's script hears of it (a page without one: dropped at its paint)
   push TPAGE  push TID  push S_TIDL  load  push 0  call pend
@@ -3838,6 +4163,8 @@ func act
     if
       push FLD  push FLD_N  push SHOW  push 255  push 0  call field_put
       push S_TYP  push 1  store
+      push S_TYH  push 0  store
+      get name  push 1  call kbd_say
     end
   end
 end
@@ -4008,18 +4335,15 @@ export func pane_click -> i32
 end
 
 // a key for page `name` (the desktop gives a decoder's window its keys):
-// 1 if it was used (the text box being typed takes it)
+// 1 if it was used (the text box being typed takes it, else the page's
+// script if it has a `keys` line)
 export func pane_key -> i32
   param name
   param k
   local r
-  push S_TYP  load  eqz
+  push S_TYP  load  eqz  get name  push TPAGE  call seq  eqz  or
   if
-    push 0  return
-  end
-  get name  push TPAGE  call seq  eqz
-  if
-    push 0  return
+    get name  get k  call key_event  return
   end
   push FLD  push FLD_N  push FLD  push FLD_N  get k  call field_key  set r
   get r  push 2  eq
@@ -4030,6 +4354,7 @@ export func pane_key -> i32
   get r  push 3  eq
   if
     push S_TYP  push 0  store
+    get name  push -1  call kbd_say
     push 1  return
   end
   get r  push 0  ne
@@ -4094,7 +4419,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -4112,4 +4436,3 @@ end
 // script_steps: 30000                  
 // timer_min: 250                       
 // timers: 4                            
-// stub: Pane scripts: get set on_ID start timers; next: more events

@@ -30,13 +30,16 @@
 //| Known of kind (b), to move to RAM:
 //| - DONE 2026-12-22: a background job's switch and "keyboard now":
 //|   the desktop keeps them (desktop_job, desktop_keys).
-//| - a window's repaint period set while it runs (footer interval:
-//|   gif, mjpeg, pane's timers).
+//| - DONE 2026-12-23: a window's repaint period set while it runs
+//|   (desktop_tick: gif, mjpeg, pane's timers).
 //| - focus, open, scroll_y, x y w h: the person's, saved; check they
 //|   are written once when they settle, not while they move.
 //| - a page's values (pane): saved at each change; a timer that sets a
 //|   value writes the card each tick.
-//| - rollback's journal, guard's table, sys_canary: how often.
+//| - guard's table, sys_canary: how often.
+//| - DONE 2026-12-24: rollback's journal ends in a line of blanks that
+//|   fills whole 2048s of the file: a change writes 2 sectors of the
+//|   module's file, was 11 (exo QEMU).
 //| FOUND 2026-12-22: on the exo kernel every save wrote the whole
 //| file afresh (fs/fat_call.c: write 4 KB, then appends into new
 //| clusters; ~7 sector writes a sector of file).
@@ -55,6 +58,68 @@
 //| Also where RAM can help reads: what is read again and again from
 //| the card (a parked module's text at each wake; INDEX.TXT).
 //| Check each step: the [save] lines for one use before and after.
+//| THE AUDIT, MEASURED (2026-12-23). Exo kernel, four cores, QEMU, a
+//| fresh card, the same steps before and after (a GIF and a video from
+//| DROP made modules, the video stopped and started twice, windows
+//| closed and opened, notes typed in, a page with a script and its 5
+//| second countdown, a value changed in settings, 100 s idle).
+//| Every [save] line, sectors written of the file's:
+//|   module       cause                        how often     keep?
+//|   guard        the trust table              see below     yes
+//|   rollback     its journal                  a change      yes
+//|   a page       a value set (also by a       each change,  the values
+//|                timer); interval (before)    each tick     yes
+//|   a picture,   open (1); interval when it   open, close;  open yes,
+//|   a video      moves, stops, goes on        each Space    interval no
+//|   any window   open                         open, close   yes
+//|   notes        the text typed (doc.nb)      2 s after     yes
+//|   settings ->  the value changed            each change   yes
+//|   wrap         open, when its pop-up comes  each start    no
+//|                and goes                     with a file
+//|   first start  screenfit, sys_canary,       once a card   yes
+//|                frames, guard, rollback
+//|   focus, a click, a terminal line, idle: nothing.
+//|   BEFORE: 70 saves, 840 sectors.   AFTER: 48 saves, 590 sectors.
+//|     guard       12 / 436  ->  4 / 285   (216 of them the first run)
+//|     rollback    19 / 193  -> 11 / 103
+//|     video        6 /  36  ->  2 /  32   (Space: 1 + rollback 10 -> 0)
+//|     page        12 /  57  -> 12 /  56   (its values: left, below)
+//|     wrap         2 /   4  ->  0
+//|   A restart of the used card with a file waiting in DROP, then No:
+//|     4 saves, 36 sectors  ->  none.
+//| DONE 2026-12-23, modules only:
+//| - interval: desktop_tick(name, ms) in the desktop's memory (the jobs
+//|   table, 48 places; 0 or -1: as the footer says). gif, bmp, webp,
+//|   mjpeg (made again from their C) and pane's timers say it where the
+//|   desktop gives it, else the footer as before. Said at each paint (the
+//|   same value costs nothing); a closed window's place may be given away.
+//|   So rollback no longer journals a video's stop or a page's timer.
+//| - open: footer open_keep (1; 0: never written, never opened again at
+//|   the start). wrap says 0: its pop-up comes when a file waits. An
+//|   ordinary window's open is still written when it opens and closes:
+//|   one sector, and it is what brings the window back; writing it later
+//|   would need a timer or a "going down" moment the machine has not got.
+//| - guard: the table was written again at every start and after every
+//|   minute in which anything happened, for the call counts alone. Now
+//|   when a line changes (a new module, a trust level, a clamp, a hand
+//|   edit), and at most once a minute while a module still earning its
+//|   trust made calls. The counts and its clock in the block are as of
+//|   the last write; a module's earned calls are kept as before.
+//| LEFT, and why:
+//| - rollback: its journal is meant to be on the card (it must outlive a
+//|   crash); one save a flush already. A line costs ~10 sectors because
+//|   the footer comes after the block and moves when it grows: a block
+//|   kept at a fixed length (padded) would make it 1. Not done.
+//| - a page's values (pane): saved at each change; a timer that sets a
+//|   value writes the card each tick (and a rollback line). They are the
+//|   person's (a box typed, a tick) and a script's alike: pane cannot
+//|   tell them apart. A way: values a timer's run set stay in pane's
+//|   memory until the window closes. To say first.
+//| - guard's first run on a card (216 sectors, once).
+//| - openlist and other windows that come by themselves: open_keep 0.
+//| - a card from before keeps a stale interval in a picture module's
+//|   footer until its file is replaced (painted at that period).
+//| - reads: a parked module's text at each wake; INDEX.TXT.
 // end info
 
 // cas10: 1
@@ -116,7 +181,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -129,4 +193,4 @@
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// stub: RAM first: run-time switches and state in RAM, saved only when needed
+// stub: RAM first, left: open written at each open and close; guard's table

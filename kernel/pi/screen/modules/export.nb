@@ -1112,7 +1112,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -1130,5 +1129,5 @@ end
 // none_text: Nothing exported yet. Drop an icon here.
 // drop: export_put                     
 // reset: open=0 x=0 y=0 focus=0 scroll_y=0 scroll_x=0 full=0 full_was=
-// secret_keys: saved_key saved_ssid    
-// secret_blocks: key                   
+// secret_keys: saved_key saved_ssid code
+// secret_blocks: key peers             

@@ -10,13 +10,30 @@
 // public:
 // host:
 //
-// STUB: this part of the system is not built yet. The file has no code.
-// Its window is the text below, and the `stub` line in its footer is
-// what the To Do list shows. To finish it, give the module its real
-// content and remove the `stub` line; it then leaves the list.
+// DONE: built elsewhere (the note at its top). The file has no code.
+// Its window is the text below.
 
 // data info
 //| Hardware grants
+//| DONE (2026-12-24), points 2 to 4: shell/hw_core.h, hw_never. What
+//| reaches the Pi's memory by itself, or stops or starts the machine,
+//| is never a module's, whatever its footer says: the DMA engines, the
+//| mailboxes, the power manager, the 3D core, the display's lists, the
+//| cameras' receivers, the transposer, the memory's controller, the
+//| cores' mailboxes. The USB controller's address registers take only a
+//| place in the module's transfer area, named in dma_regs or not, and
+//| its address lists stay off. The firmware's tags that run code or
+//| write registers or memory are never sent. Checked by CBMC
+//| (tests/cbmc/hw*.c).
+//| DECIDED against point 1 (a table of names in the kernel): every new
+//| driver would then need a new kernel. The footer still asks, the
+//| person sees it when they trust a module (wrap.nb), and what could
+//| take the whole machine is shut for all. A trusted module may still
+//| change its own footer: trusted is the system.
+//| NOT stopped: the LENGTH a driver writes for a transfer (usb.nb is
+//| the only one): past its area's end the controller would go on.
+//| The plan as it was:
+//|
 //| From the security look, 2026-11-27. Still to decide.
 //|
 //| A module may touch registers where its own footer says
@@ -97,7 +114,6 @@
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -110,4 +126,3 @@
 // btn_text_color: -1                   
 // see_through: 0                       
 // bg_picture:                          
-// stub: Hardware grants: kept in the kernel, never DMA or power manager

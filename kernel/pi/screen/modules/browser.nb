@@ -166,6 +166,7 @@ const C_LAB 352
 const FORMS 0x38000
 const FORM_SZ 512
 const FORM_MAX 16
+const FM_SRC 504
 const FLD2 0x3A000
 const OPTS 0x3A200
 const OPTS_MAX 7600
@@ -297,6 +298,7 @@ string T_TEMPLATE "template"
 string T_SVG "svg"
 string T_WEBP "webp"
 string Q_SO "<script"
+string Q_INP "<input"
 string Q_SC "</script"
 string Q_YO "<style"
 string Q_YC "</style"
@@ -500,8 +502,8 @@ string W_ESCR "ecmascript"
 string VOIDS " input img br hr meta link area base col embed source track wbr "
 string NOCLICK " form select textarea option body html head label table tr ul ol "
 string TAPS " a img input button select textarea form iframe video audio "
-string SHOWW " document.write document.title alert( getelementbyid queryselector innerhtml textcontent innertext createtextnode classlist classname .style. removechild getelementsbyclassname "
-string DOMW " getelement queryselector createelement document.body document.head documentelement "
+string SHOWW " document.write document.title alert( getelementbyid queryselector innerhtml textcontent innertext createtextnode classlist classname .style. removechild getelementsbyclassname document.forms .onsubmit .onchange .oninput .onkey .onblur .onfocus .onmouse .onpointer .ondblclick "
+string DOMW " getelement queryselector createelement document.body document.head documentelement document.forms .value .checked "
 string AUTOCL " p li option tr td th dt dd "
 string W_TO "<title>"
 string W_TC "</title>"
@@ -534,7 +536,8 @@ string T_B2 "web2"
 string J_S1 "__n="
 string J_S2 ";try{eval('"
 string J_S3 "');__r++}catch(e){__s++}"
-string J_T1 "__fin(1);__rs();try{eval('(function(event){"
+string J_TF "__fin(1);"
+string J_T1 "__rs();try{eval('(function(event){"
 string J_T2 "\n})').call("
 string J_TN "__g("
 string J_DI "',__I='"
@@ -544,12 +547,46 @@ string J_T3 ",__ev);__r++}catch(e){__s++}__rt();"
 string J_L1 "__fin();"
 string J_OUT "__out()"
 string K_SPARTS "script_parts"
+string K_SMS "script_ms"
 string J_RK "__rk="
 string J_G1 "if(__rk!=="
 string J_G2 ")throw 0;"
 string J_K1 "__k0;"
 string J_K2 "__nd;"
 string J_OC "__oc()"
+// a form's own events (2026-12-24)
+string J_GO "__go(this,"
+string A_ONCHG "onchange"
+string A_ONINP "oninput"
+string A_ONKD "onkeydown"
+string A_ONKU "onkeyup"
+string A_ONKP "onkeypress"
+string A_ONSUB "onsubmit"
+string A_ONFOC "onfocus"
+string A_ONBLR "onblur"
+string A_ONMD "onmousedown"
+string A_ONMU "onmouseup"
+string A_ONPD "onpointerdown"
+string W_ON "on"
+string W_OPT "option"
+// a script's asks of its own site (2026-12-24)
+string K_SASKS "script_asks"
+string K_AMAX "ask_max"
+string B_ASK "ask"
+string ASKW " fetch( xmlhttprequest promise async "
+string J_NX "__nx()"
+string J_UR "$5ur.length=0;"
+string J_FW "__fw("
+string J_FW2 ",'"
+string J_FW3 "','"
+string J_FW4 "')"
+string R_CTYPE "content-type: "
+string R_CTEXT "text/plain;charset=UTF-8"
+string H_CTYPE "content-type"
+string MS_ASK "scripts: asking the site"
+string MS_AGOT " asks answered"
+string MS_ABAD " asks failed"
+string MS_AREF " asks not made"
 
 
 // WHETHER THIS WINDOW TAKES TYPED TEXT NOW (1 / 0) is said to the
@@ -2911,6 +2948,7 @@ func form_open
   push FORMS  get f  push FORM_SZ  mul  add  set f
   get q  get t  push A_METHOD  push TYPEB  push 32  call aget  drop
   get f  push TYPEB  push V_POST  call streqci  store
+  get f  push FM_SRC  add  get q  store
   get q  get t  push A_ACTION  call attr  set k
   get k  push 0  gt
   if
@@ -3095,6 +3133,7 @@ func ctl_radio -> i32
     if
       get nx  return
     end
+    get g  push C_SRC  add  get q  store
     get g  push C_NAME  add  push XB  push XB  call slen  push 1  add  call mcopy
     get g  get q  get t  call ctl_label
     get g  push C_RAD  add  push 1  store
@@ -3164,6 +3203,7 @@ func ctl_button -> i32
   if
     get t  push 1  add  return
   end
+  get c  push C_SRC  add  get q  store
   get q  get t  push A_NAME  get c  push C_NAME  add  push 64  call aget  drop
   get c  call fresh
   if
@@ -3242,6 +3282,7 @@ func ctl_select -> i32
   if
     get x  return
   end
+  get c  push C_SRC  add  get q  store
   get q  get t  push A_NAME  get c  push C_NAME  add  push 64  call aget  drop
   get q  get t  push A_ARIA  get c  push C_LAB  add  push 100  call aget  push 1  lt
   if
@@ -3449,6 +3490,9 @@ end
 func keep_edit
   local c
   local n
+  local d
+  push 0  global_set G_KCH
+  push 0  global_set G_KQ
   push S_EDIT  load  eqz
   if
     return
@@ -3464,6 +3508,17 @@ func keep_edit
   if
     push 0  set n
   end
+  // changed: its page may want to hear of it (kept_ev)
+  get c  push C_VAL  add  call slen  get n  ne
+  if
+    push 1  set d
+  else
+    get c  push C_VAL  add  push FLD2  push 16  add  get n  call same  eqz  set d
+  end
+  get d
+  if
+    get c  push CTL  sub  push CTL_SZ  div_u  push 1  add  global_set G_KCH
+  end
   get c  push C_VAL  add  push FLD2  push 16  add  get n  call mcopy
   get c  push C_VAL  add  get n  add  push 0  store8
 end
@@ -3476,6 +3531,7 @@ func ctl_act
   local j
   local d
   call keep_edit
+  call kept_ev
   push CTL  get i  push CTL_SZ  mul  add  set c
   get c  push C_KIND  add  load  set k
   get k  push 9  eq
@@ -3497,6 +3553,12 @@ func ctl_act
   end
   get k  push 6  eq
   if
+    // its page's own handlers first (they may keep it from being sent)
+    get i  push 16  get c  push C_FORM  add  load  push 0  ge  push 8  mul  or  call ctl_ev
+    if
+      call rerender
+      return
+    end
     get c  push C_FORM  add  load  get c  call submit
     return
   end
@@ -3534,6 +3596,291 @@ func ctl_act
     push FLD2  push FLD_N  get c  push C_VAL  add  push 255  get k  push 2  eq  call field_put
   end
   call rerender
+  // ticked, chosen: said to the page's handlers
+  get k  push 4  eq  get k  push 7  eq  get c  push C_RAD  add  load  push 0  ne  and  or
+  if
+    get i  push 3  call ctl_ev  drop
+  else
+    get k  push 7  eq
+    if
+      get i  push 1  call ctl_ev  drop
+    end
+  end
+end
+
+// ── A FORM'S OWN EVENTS (2026-12-24, see FORMS' EVENTS) ──
+// n bytes at a and b the same: 1
+func same -> i32
+  param a
+  param b
+  param n
+  local i
+  block loop
+    get i  get n  ge
+    if
+      push 1  return
+    end
+    get a  get i  add  load8  get b  get i  add  load8  ne
+    if
+      push 0  return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+// the box just kept (keep_edit) holds something else now: said
+func kept_ev
+  global_get G_KCH
+  if
+    global_get G_KCH  push 1  sub  push 1  call ctl_ev  global_set G_KQ
+  end
+end
+
+// where radio j of the choice c is in the answer (its tag's name ends),
+// 0 if it is not found
+func radio_at -> i32
+  param c
+  param j
+  local p
+  local e
+  local t
+  get c  push C_SRC  add  load  set p
+  push RESP  push S_RESPN  load  add  set e
+  block loop
+    get p  eqz  branch 1
+    get j  eqz
+    if
+      get p  return
+    end
+    get p  get e  push Q_INP  call findci  set p
+    get p  eqz  branch 1
+    get p  push 6  add  set p
+    get p  get e  call tag_end  set t
+    get p  get t  push A_TYPE  push TYPEB  push 32  call aget  drop
+    push TYPEB  push V_RADIO  call streqci
+    if
+      get p  get t  push A_NAME  push EVB  push 64  call aget  drop
+      push EVB  get c  push C_NAME  add  call streq
+      if
+        get j  push 1  sub  set j
+      end
+    end
+    jump 0
+  end end
+  push 0
+end
+
+// the tick box or radio at q: its control in G_TKC (0 none), which radio
+// of it in G_TKI; 1 if it is on
+func tick_of -> i32
+  param q
+  local i
+  local j
+  local c
+  push 0  global_set G_TKC
+  block loop
+    get i  push S_NCTL  load  ge  branch 1
+    push CTL  get i  push CTL_SZ  mul  add  set c
+    get c  push C_KIND  add  load  push 4  eq  get c  push C_SRC  add  load  get q  eq  and
+    if
+      get c  global_set G_TKC
+      push 0  global_set G_TKI
+      get c  push C_ON  add  load  push 0  ne  return
+    end
+    get c  push C_KIND  add  load  push 7  eq  get c  push C_RAD  add  load  push 0  ne  and  get c  push C_SRC  add  load  get q  le_u  and
+    if
+      push 0  set j
+      block loop
+        get j  get c  push C_NOPT  add  load  ge  branch 1
+        get c  get j  call radio_at  get q  eq
+        if
+          get c  global_set G_TKC
+          get j  global_set G_TKI
+          get c  push C_ON  add  load  get j  eq  return
+        end
+        get j  push 1  add  set j
+        jump 0
+      end end
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  push 0
+end
+
+// 1 if the tag [q, t) has a handler for what is typed or chosen
+func ev_tag -> i32
+  param q
+  param t
+  get q  get t  push A_ONCHG  call attr  push 0  gt
+  get q  get t  push A_ONINP  call attr  push 0  gt  or
+  get q  get t  push A_ONKU  call attr  push 0  gt  or
+  get q  get t  push A_ONKD  call attr  push 0  gt  or
+  get q  get t  push A_ONKP  call attr  push 0  gt  or
+  get q  get t  push A_ONFOC  call attr  push 0  gt  or
+  get q  get t  push A_ONBLR  call attr  push 0  gt  or
+end
+
+// 1 if an element that holds others (a form, a div: not a control) has
+// such a handler: what happens inside it is said to it too
+func ev_any -> i32
+  local p
+  local b
+  local e
+  local c
+  push RESP  push 1  add  set p
+  push RESP  push S_RESPN  load  add  set e
+  block loop
+    get p  push 8  add  get e  ge_u  branch 1
+    get p  load8  push 32  or  push 111  eq
+    if
+      get p  push 1  add  load8  push 32  or  push 110  eq  get p  push 1  sub  load8  push 33  lt  and
+      if
+        get p  get e  push A_ONCHG  call startsci  push 0  ne
+        get p  get e  push A_ONINP  call startsci  push 0  ne  or
+        get p  get e  push A_ONKU  call startsci  push 0  ne  or
+        get p  get e  push A_ONKD  call startsci  push 0  ne  or
+        get p  get e  push A_ONKP  call startsci  push 0  ne  or
+        if
+          // back to the < of its tag (a > first: only words of the page)
+          get p  set b
+          block loop
+            get b  push RESP  le_u  branch 1
+            get p  get b  sub  push 1000  gt  branch 1
+            get b  load8  set c
+            get c  push 60  eq  get c  push 62  eq  or  branch 1
+            get b  push 1  sub  set b
+            jump 0
+          end end
+          get b  load8  push 60  eq
+          if
+            get b  push 1  add  set b
+            get b  get e  push T_INPUT  call startsci  push 0  ne
+            get b  get e  push T_SELECT  call startsci  push 0  ne  or
+            get b  get e  push T_TEXTAREA  call startsci  push 0  ne  or
+            get b  get e  push T_BUTTON  call startsci  push 0  ne  or  eqz
+            if
+              push 1  return
+            end
+          end
+        end
+      end
+    end
+    get p  push 1  add  set p
+    jump 0
+  end end
+  push 0
+end
+
+// what the person did to control i, for the page's handlers: bits 1 its
+// value changed, 2 a tick or radio tapped, 4 Enter in a box, 8 its form
+// is to be sent after, 16 a send button tapped. 1: some handler wants to
+// know, a run waits (the form is then sent, or not, when it is over); 0:
+// nobody does (nothing woken), the caller goes on as ever
+func ctl_ev -> i32
+  param i
+  param bits
+  local c
+  local f
+  local q
+  local t
+  local need
+  local n
+  global_get G_JS  eqz
+  if
+    push 0  return
+  end
+  push CTL  get i  push CTL_SZ  mul  add  set c
+  get c  push C_FORM  add  load  set f
+  get c  push C_SRC  add  load  set q
+  get c  push C_RAD  add  load
+  if
+    get c  get c  push C_ON  add  load  call radio_at  set q
+  end
+  get q  eqz
+  if
+    push 0  return
+  end
+  get q  push RESP  push S_RESPN  load  add  call tag_end  set t
+  get bits  push 8  and
+  if
+    // a change of the box before it waits to be heard: this after it
+    global_get G_KQ  set need
+    push FORMS  get f  push FORM_SZ  mul  add  push FM_SRC  add  load  set n
+    get n  get n  push RESP  push S_RESPN  load  add  call tag_end  push A_ONSUB  call attr  push 0  gt
+    if
+      push 1  set need
+    end
+  end
+  get bits  push 18  and
+  if
+    get q  get t  push A_ONCLICK  call attr  push 0  gt
+    if
+      push 1  set need
+    end
+  end
+  get bits  push 5  and  push 0  ne  get need  eqz  and
+  if
+    get q  get t  call ev_tag  set need
+    get need  eqz
+    if
+      call ev_any  set need
+    end
+  end
+  get need  eqz
+  if
+    push 0  return
+  end
+  push HNW  push J_GO  call scpy  set n
+  push HNW  get n  add  get bits  call dec_at  get n  add  set n
+  push HNW  get n  add  push 41  store8
+  push HNW  get n  add  push 1  add  push 0  store8
+  push HNW  push 320  add  get q  store
+  push HNW  push 324  add  get f  push 1  add  get bits  push 8  and  push 0  ne  mul  store
+  push HNW  push 328  add  get i  store
+  call tap_wait
+  push 1
+end
+
+// the form a run was asked to send: how 1 the one tapped (HNB), 2 the
+// one a script named (its tag at G_SDP)
+func ev_send
+  param how
+  local f
+  local i
+  local by
+  push -1  set f
+  get how  push 1  eq
+  if
+    push HNB  push 324  add  load  push 1  sub  set f
+    push HNB  push 328  add  load  set i
+    get i  push 0  ge  get i  push S_NCTL  load  lt  and
+    if
+      push CTL  get i  push CTL_SZ  mul  add  set by
+      get by  push C_KIND  add  load  push 6  ne
+      if
+        push 0  set by
+      end
+    end
+  else
+    block loop
+      get i  push S_NFORM  load  ge  branch 1
+      push FORMS  get i  push FORM_SZ  mul  add  push FM_SRC  add  load  global_get G_SDP  eq
+      if
+        get i  set f
+      end
+      get i  push 1  add  set i
+      jump 0
+    end end
+  end
+  push HNB  push 324  add  push 0  store
+  get f  push 0  lt  get f  push S_NFORM  load  ge  or
+  if
+    return
+  end
+  get f  get by  call submit
 end
 
 // ── the main part first (the person, 2026-12-08: "just the important
@@ -6407,7 +6754,37 @@ end
 // the next tap. What changed goes back as the new inside of the
 // outermost changed elements (tree_put's comment has the form); what
 // did not change keeps its bytes in the answer.
-// NOT THERE: events other than click, forms' own events, CSS, sizes and
+// FORMS' EVENTS (2026-12-24): what the person does to a form is said to
+// the page's own handlers, inline (onchange="...") or a script's
+// (addEventListener, onchange = f), as a tap's code is run: a box kept
+// with something else in it: input, keyup, change; Enter in it: keydown
+// and keypress first, their key Enter; a tick or a radio: click, input,
+// change; a choice: input, change; a send button: click; then the
+// form's submit. Each goes up through the elements around it. A handler
+// that says no (preventDefault, return false) keeps the form from being
+// sent; one that STOPS (it asks for something NEos has not) does not:
+// the form is sent as it always was. Said only where the control, its
+// form or an element around it has such a handler: else js.nb is not
+// woken. A key is not said one by one (a run a letter): the box is, once,
+// when it is kept. A script sees checked, a choice's value,
+// selectedIndex and options, form, form.elements, a form's boxes by
+// their names (this.form.a, document.forms, document.NAME), and may set
+// checked and a choice's value, and send a form (submit()).
+// ASKS (2026-12-24): fetch, XMLHttpRequest, Promise: see ASKS below.
+// NEWER JAVASCRIPT (2026-12-24: const, =>, class, async ...) is js.nb's
+// own work: nothing here knows of it but ASKW (an async function's rest
+// is run as a then is, so `async` brings the ask parts).
+// THE MOUSE'S AND FOCUS (2026-12-24): a tap is a whole press, said in a
+// mouse's order: pointerover / mouseover / mouseenter / mousemove,
+// pointerdown, mousedown, pointerup, mouseup, click (dblclick where no
+// click is listened for). A listener for a press or a letting go makes
+// its element a button as a click's does (inline onmousedown, onmouseup,
+// onpointerdown too); one for the pointer only being over it does not
+// (every row of a table that lights up would be one). A box kept:
+// focus, focusin before its keys, blur, focusout after its change (not
+// at an Enter that sends the form). Nothing runs as a pointer moves,
+// and touch events are not said (a page that has both has the mouse's).
+// NOT THERE: other events (scroll, resize, touch), CSS, sizes and
 // places, cloneNode, an element's own attributes beyond those named
 // (kept in the page, not seen by the script). KNOWN: at a tap the
 // page's scripts run again on the page AS IT IS NOW: a script that took
@@ -6429,8 +6806,8 @@ end
 // values (numbers, words, yes / no) the scripts held after the last
 // run, then the button's code; document.write is nothing then.
 // Footer scripts (1; 0: as before), script_max, script_nodes, script_steps,
-// script_files, script_sites, script_timers, script_parts (1; 0: a run
-// is one call of the background job, as it was). The job's switch and
+// script_asks (8), ask_max (64000), script_files, script_sites, script_timers, script_parts (1; 0: a run
+// is one call of the background job, as it was), script_ms. The job's switch and
 // "takes typed text now" flip at every page and tap: both are said to
 // the desktop (job, keys: desktop_job, desktop_keys), kept in memory
 // there, so no footer is written, nothing saved or journaled. No js.nb on
@@ -6528,6 +6905,17 @@ global G_CHG 0
 global G_SP 0
 global G_SM 0
 global G_TKE 0
+// a form's events: the box just kept that changed (its number and 1), a
+// run waits for it; the tick asked about (tick_of); a form to send: 1
+// the one tapped, 2 the one of node G_SDV (its tag at G_SDP)
+global G_KCH 0
+global G_KQ 0
+global G_TKC 0
+global G_TKI 0
+global G_SDO 0
+global G_SDV 0
+global G_SDP 0
+const EVB 0x217800
 // the tag asked about (ctl_of): where its name ends
 global G_FQ 0
 // the tree: nodes in NODT (0: none this run), elements open, no more
@@ -6782,6 +7170,30 @@ func scr_said -> i32
     call ssep
     global_get G_STM  call sputd
     push MS_TM  call sput
+  end
+  global_get G_AGOT
+  if
+    call ssep
+    global_get G_AGOT  call sputd
+    push MS_AGOT  call sput
+    global_get G_AMS  push 0  gt
+    if
+      push MS_IN  call sput
+      global_get G_AMS  call sputd
+      push M_MS  call sput
+    end
+  end
+  global_get G_ABAD
+  if
+    call ssep
+    global_get G_ABAD  call sputd
+    push MS_ABAD  call sput
+  end
+  global_get G_AREF
+  if
+    call ssep
+    global_get G_AREF  call sputd
+    push MS_AREF  call sput
   end
   global_get G_TCUT
   if
@@ -7073,6 +7485,8 @@ func scr_start
   push 0  global_set G_SFBAD
   push 0  global_set G_FMS
   push 0  global_set G_JST
+  push 0  call ask_none
+  push 1  call ask_none
   push 0  global_set G_TCUT
   push ALB  push 0  store8
   push GLB  push 0  store8
@@ -7130,6 +7544,12 @@ func scr_tap
   push HNW  get c  push C_VAL  add  push 256  call mcopy
   push HNW  push 255  add  push 0  store8
   push HNW  push 320  add  get c  push C_SRC  add  load  store
+  push HNW  push 324  add  push 0  store
+  call tap_wait
+end
+
+// the code in HNW waits for the background job
+func tap_wait
   push 1  global_set G_JST
   // the page's files, its own run, or a run that goes on: after them
   // (a tap taken that has not begun yet too: this one after it)
@@ -7148,7 +7568,7 @@ end
 // a new page comes while a run waits or goes on: the run is dropped;
 // what it left in js.nb (parts 1 to 7) is wiped
 func run_drop
-  global_get G_RS  push 0  gt  global_get G_RS  push 8  lt  and
+  global_get G_RS  push 0  gt  global_get G_RS  push 8  ne  and
   if
     call js_reset  drop
   end
@@ -7278,7 +7698,8 @@ func ctl_of -> i32
     push CTL  get i  push CTL_SZ  mul  add  set c
     get c  push C_KIND  add  load  set k
     get c  push C_SRC  add  load  global_get G_FQ  eq
-    get k  push 1  eq  get k  push 2  eq  or  get k  push 3  eq  or  get k  push 8  eq  or  and
+    get k  push 1  eq  get k  push 2  eq  or  get k  push 3  eq  or  get k  push 8  eq  or
+    get k  push 7  eq  get c  push C_RAD  add  load  eqz  and  or  and
     if
       get c  return
     end
@@ -7328,6 +7749,11 @@ func resp_put -> i32
     get i  push 1  add  set i
     jump 0
   end end
+  // a tap that waits: its element too
+  push HNW  push 320  add  load  get at  gt_u
+  if
+    push HNW  push 320  add  push HNW  push 320  add  load  get d  add  store
+  end
   // the tree's nodes after it too
   push 0  set i
   get at  get old  add  set e
@@ -7536,6 +7962,59 @@ func nod_line
   push 1  call jput
 end
 
+// what a box or a choice holds now
+func ctl_val -> i32
+  param c
+  get c  push C_KIND  add  load  push 7  eq
+  if
+    get c  push C_NOPT  add  load
+    if
+      get c  get c  push C_ON  add  load  call opt_at  return
+    end
+    push Z_EMPTY  return
+  end
+  get c  push C_VAL  add
+end
+
+// digit d if the tag's attribute name is one an earlier run wrote (__k)
+func ours
+  param q
+  param t
+  param name
+  param d
+  local k
+  get q  get t  get name  call attr  set k
+  get k  push 3  gt
+  if
+    push ATTR  push ATTR  get k  add  push W_KK  call startsci
+    if
+      call tflush
+      get d  call jput
+    end
+  end
+end
+
+// the page's own handler name (onchange ...) of the tag: change, byte
+// 3, its code, byte 3
+func ev_put
+  param q
+  param t
+  param name
+  local k
+  get q  get t  get name  call attr  set k
+  get k  push 0  gt  get k  push 500  lt  and
+  if
+    push ATTR  push ATTR  get k  add  push W_KK  call startsci  eqz
+    if
+      call tflush
+      get name  push 2  add  call jputs
+      push 3  call jput
+      push ATTR  get k  call jesc
+      push 3  call jput
+    end
+  end
+end
+
 // the tree of the answer kept, written into the code as the text __D
 func tree_put
   local p
@@ -7667,10 +8146,11 @@ func tree_put
         call ctl_of  set c
         get c
         if
-          get c  push C_VAL  add  load8
+          get c  call ctl_val  set k
+          get k  load8
           if
             call tflush
-            get c  push C_VAL  add  get c  push C_VAL  add  call slen  call jesc
+            get k  get k  call slen  call jesc
           end
         else
           get q  get t  push A_VALUE  call attr  set k
@@ -7684,14 +8164,50 @@ func tree_put
         get q  get t  push A_TYPE  call tfield
         get q  get t  push A_DATAN  call tfield
         // ours: its onclick was written by an earlier run (__k)
+        // 1; an onchange 2; an onsubmit 3
+        get q  get t  push W_ON  call findci  set c
         global_get G_NPS  push 1  add  global_set G_NPS
-        get q  get t  push A_ONCLICK  call attr  set k
-        get k  push 3  gt
+        get c
         if
-          push ATTR  push ATTR  get k  add  push W_KK  call startsci
+          get q  get t  push A_ONCLICK  push 49  call ours
+          get q  get t  push A_ONCHG  push 50  call ours
+          get q  get t  push A_ONSUB  push 51  call ours
+        end
+        // a tick or radio that is on: 1; an option whose value is there
+        // and empty: 0
+        global_get G_NPS  push 1  add  global_set G_NPS
+        push TAG  push T_INPUT  call streq  set k
+        get k
+        if
+          get q  call tick_of
           if
             call tflush
             push 49  call jput
+          end
+        end
+        push TAG  push W_OPT  call streq
+        if
+          get q  get t  push A_VALUE  call attr  eqz
+          if
+            call tflush
+            push 48  call jput
+          end
+        end
+        // its own handlers: a name, byte 3, its code, byte 3
+        global_get G_NPS  push 1  add  global_set G_NPS
+        get c
+        if
+          get q  get t  push A_ONCHG  call ev_put
+          get q  get t  push A_ONINP  call ev_put
+          get q  get t  push A_ONKD  call ev_put
+          get q  get t  push A_ONKU  call ev_put
+          get q  get t  push A_ONKP  call ev_put
+          get q  get t  push A_ONFOC  call ev_put
+          get q  get t  push A_ONBLR  call ev_put
+          get q  get t  push A_ONSUB  call ev_put
+          get k  push TAG  push T_BUTTON  call streq  or
+          if
+            get q  get t  push A_ONCLICK  call ev_put
           end
         end
         push 0  global_set G_NPS
@@ -8255,6 +8771,18 @@ func rec
     end
     return
   end
+  // s NODE|0: a form is to be sent when the run is over (node 0: the
+  // one tapped)
+  get kd  push 115  eq
+  if
+    get a  get b  call rnum  set v
+    get mode  push 2  eq  get v  global_get G_NN  lt  and
+    if
+      push 1  get v  push 0  gt  add  global_set G_SDO
+      get v  global_set G_SDV
+    end
+    return
+  end
   // the rest: NAME|TEXT
   get a  get b  call bar_at  set bar
   get bar  get b  ge_u
@@ -8284,13 +8812,52 @@ func rec
     get v  get bar  push 1  add  get n  call dom_rec
     return
   end
+  // h NODE|1: a tick or a radio put on (0 off)
+  get kd  push 104  eq
+  if
+    push NODT  get v  push NOD_SZ  mul  add  push N_Q  add  load  call tick_of  drop
+    global_get G_TKC  set c
+    get c
+    if
+      get bar  push 1  add  load8  push 49  eq  set n
+      get c  push C_KIND  add  load  push 4  eq
+      if
+        get c  push C_ON  add  get n  store
+      else
+        get n
+        if
+          get c  push C_ON  add  global_get G_TKI  store
+        end
+      end
+      push 1  global_set G_CHG
+    end
+    return
+  end
   get kd  push 118  eq
   if
     push NODT  get v  push NOD_SZ  mul  add  push N_Q  add  load  global_set G_FQ
     call ctl_of  set c
-    get c
+    get n  push 255  call imin  set n
+    get c  push 0  ne
     if
-      get n  push 255  call imin  set n
+      get c  push C_KIND  add  load  push 7  eq
+      if
+        // a choice: the option of that value
+        push EVB  get bar  push 1  add  get n  call mcopy
+        push EVB  get n  add  push 0  store8
+        block loop
+          get i  get c  push C_NOPT  add  load  ge  branch 1
+          get c  get i  call opt_at  push EVB  call streq
+          if
+            get c  push C_ON  add  get i  store
+            push 1  global_set G_CHG
+            return
+          end
+          get i  push 1  add  set i
+          jump 0
+        end end
+        return
+      end
       get c  push C_VAL  add  get bar  push 1  add  get n  call mcopy
       get c  push C_VAL  add  get n  add  push 0  store8
       // the box being typed: its field too
@@ -8347,8 +8914,9 @@ end
 // ── THE RUN IN STEPS (2026-12-23) ──
 // A run (G_JSW: 1 the page's scripts, 2 a tap's code after them) was ONE
 // call of the background job and the screen waited for all of it. Now a
-// part a call, the status line a progress line (progress.nb) between
-// them:
+// call does parts until footer script_ms (250) has passed (a part is
+// never cut: a quick run is one call, painted once), the status line a
+// progress line (progress.nb) between two calls:
 //   0 begin: js.nb's base put back (js_base) and, in the same call, part
 //     3; no such base: js_reset, the block prelude run
 //   1 2 (only while the base is made) the blocks dom, dom2 run, then the
@@ -8360,6 +8928,8 @@ end
 //   6 what the run changed gathered (__oc)
 //   7 the changes handed back as one text (__out), then js_reset
 //   8 the changes put into the answer kept, the page read again
+//   9 (after 5, only when the scripts asked for something) one ask of
+//     the page's own site, its answer handed over: see ASKS
 // Between two calls js.nb keeps the run (its interpreter stays). WHO
 // ELSE USES js.nb (pane.nb; js.nb parked and woken) leaves a fresh
 // interpreter: part 3 sets __rk to this run's number and every later
@@ -8399,13 +8969,16 @@ const HNW 0x215200
 
 // the tap that waited: its code is the run's now
 func tap_take
-  push HNB  push HNW  push 324  call mcopy
+  push HNB  push HNW  push 332  call mcopy
   push 0  global_set G_JST
   push 2  global_set G_JSW
 end
 
 // a run ends without a result (said: G_SBAD, G_SBIG): js.nb fresh
 func run_stop
+  local f
+  // a form waited for its handlers: they cannot answer, it is sent
+  global_get G_JSW  push 2  eq  push HNB  push 324  add  load  push 0  gt  and  set f
   call js_reset  drop
   push 0  global_set G_JSW
   push 0  global_set G_RS
@@ -8416,6 +8989,10 @@ func run_stop
   push 0  global_set G_NN
   push 0  global_set G_DN
   call said_all
+  get f
+  if
+    push 1  call ev_send
+  end
 end
 
 // js.nb did not hold this run any more (another used it between two
@@ -8443,6 +9020,12 @@ func run_bar
     return
   end
   push LINE  push 40  global_get G_RD  global_get G_RTOT  call progress_line  set n
+  global_get G_RS  push 9  eq
+  if
+    push LINE  get n  add  push MS_ASK  call scpy  get n  add  set n
+    push SELF  push B_STATUS  push LINE  get n  call host_data_write  drop
+    return
+  end
   global_get G_RS  push 4  ge  global_get G_RSC  push 0  gt  and
   if
     push LINE  get n  add  push MS_SC  call scpy  get n  add  set n
@@ -8567,6 +9150,17 @@ func st_begin
       global_get G_RMK  push SELF  push B_DOM2  call host_data_size  add  global_set G_RMK
     end
   end
+  // the block ask: only for scripts that name a word of it. A run begun
+  // again finds the answers its first try got (none is asked twice)
+  push ASKW  get mode  push 2  eq  call has_word  global_set G_ASK
+  global_get G_RN  eqz
+  if
+    get mode  push 2  eq  call ask_none
+  end
+  push 0  global_set G_AGOT
+  push 0  global_set G_ABAD
+  push 0  global_set G_AREF
+  push 0  global_set G_AMS
   // the scripts there are to run (the progress line counts them)
   push 0  global_set G_RSC
   push SCR  set p
@@ -8698,6 +9292,10 @@ func st_page
   // ... and __in(): the address's parts, the tree's elements made
   push J_E  call jputs
   push 10  call jput
+  global_get G_ASK
+  if
+    push B_ASK  call blk_put  drop
+  end
   global_get G_JOV
   if
     push 1  global_set G_SBIG
@@ -8793,12 +9391,40 @@ end
 // first, then the tapped button's code (this: its element, where the
 // tree has it) and its timers
 func st_end
+  global_get G_ASK
+  if
+    // what the scripts asked for comes first (part 9); at a tap the page's
+    // scripts, run again, get the answers kept
+    global_get G_JSW  push 2  eq  call ask_phase
+    push JSB  global_set G_JP
+    push 0  global_set G_JOV
+    call guard_put
+    global_get G_JSW  push 2  eq
+    if
+      push J_TF  call jputs
+    else
+      push J_L1  call jputs
+    end
+    push J_NX  call jputs
+    call ask_eval
+    return
+  end
+  call st_end2
+end
+
+func st_end2
   local k
   push JSB  global_set G_JP
   push 0  global_set G_JOV
   call guard_put
   global_get G_JSW  push 2  eq
   if
+    global_get G_ASK
+    if
+      push J_UR  call jputs
+    else
+      push J_TF  call jputs
+    end
     push J_T1  call jputs
     push HNB  push HNB  call slen  call jesc
     push J_T2  call jputs
@@ -8823,6 +9449,13 @@ func st_end
   if
     push 1  global_set G_SBIG
     call run_stop
+    return
+  end
+  global_get G_ASK
+  if
+    push J_NX  call jputs
+    push 2  call ask_phase
+    call ask_eval
     return
   end
   push 1  call step_eval  call st_bad
@@ -8850,13 +9483,33 @@ func st_gather
   call run_bar
 end
 
+// an answer of js.nb's r characters long: what one call did not carry
+// read after it into JOUT; its length there
+func out_rest -> i32
+  param r
+  local o
+  local n
+  get r  push 4000  lt
+  if
+    get r  return
+  end
+  push 3999  set o
+  block loop
+    get o  push JOUT_MAX  push 4000  sub  ge  branch 1
+    get o  push JOUT  get o  add  push 4000  call js_result  set n
+    get n  push 1  lt  branch 1
+    get o  get n  add  set o
+    jump 0
+  end end
+  get o
+end
+
 // part 7: the changes handed back as one text (an answer longer than
 // one call carries: the rest in pieces), then js.nb fresh: nothing of
 // the page stays in it
 func st_out
   local r
   local o
-  local n
   push JSB  global_set G_JP
   push 0  global_set G_JOV
   call guard_put
@@ -8872,18 +9525,7 @@ func st_out
     call run_stop
     return
   end
-  get r  set o
-  get r  push 3999  gt
-  if
-    push 3999  set o
-    block loop
-      get o  push JOUT_MAX  push 4000  sub  ge  branch 1
-      get o  push JOUT  get o  add  push 4000  call js_result  set n
-      get n  push 1  lt  branch 1
-      get o  get n  add  set o
-      jump 0
-    end end
-  end
+  get r  call out_rest  set o
   call js_reset  drop
   get o  global_set G_RO
   push 8  global_set G_RS
@@ -8907,6 +9549,7 @@ func st_apply
     get e  push 1  sub  set e
   end
   push 0  global_set G_CHG
+  push 0  global_set G_SDO
   push LOCB  push 0  store8
   push JOUT  push 1  add  set p
   block loop
@@ -8923,6 +9566,10 @@ func st_apply
     jump 0
   end end
   call dom_flush
+  global_get G_SDO  push 2  eq
+  if
+    push NODT  global_get G_SDV  push NOD_SZ  mul  add  push N_Q  add  load  global_set G_SDP
+  end
   push 0  global_set G_NN
   global_get G_CHG
   if
@@ -8943,6 +9590,11 @@ func st_apply
   get mode  push 2  eq  push LOCB  load8  push 0  ne  and
   if
     call loc_go
+  else
+    global_get G_SDO
+    if
+      global_get G_SDO  call ev_send
+    end
   end
   // a tap that came while the run went on: its turn now
   global_get G_JST  global_get G_JSW  eqz  and
@@ -8953,6 +9605,440 @@ func st_apply
     push ALB  push 0  store8
     push 1  call job
   end
+end
+
+// ── ASKS (2026-12-24, the to-do "next: fetch") ──
+// A script may ask its own site for something and put the answer into
+// the page: fetch(address, {method, body, headers}) with then / catch,
+// XMLHttpRequest (open, send, onload, onreadystatechange ...) and a
+// Promise (js.nb's own). The two are JavaScript in the block `ask`, handed
+// over (after the base) only when a script names one of them. An ask is
+// a line in __fa; __nx() runs what is due (then's functions, timers) and
+// hands the first ask back as one text METHOD|ADDRESS|TYPE|BODY (each
+// %XX), empty when none is left; part 9 asks http.nb and gives __fw the
+// answer (status, type, text), whose functions run in that same part;
+// so on until none is left, then what the run changed goes into the page.
+// WHAT IS ASKED: GET and POST, an http(s) address on the page's own host
+// (footer script_sites any: others too), at most footer script_asks a
+// run (8; 0 none, 16 at most); of a page's own headers only content-type
+// goes along. Any other ask fails as with no network (its catch or
+// onerror runs), counted "asks not made". The answers of a page
+// together at most footer ask_max bytes (64000, the most there is room
+// for); one past that fails.
+// KEPT: the page's scripts run again at every tap (see SCRIPTS). What
+// they asked for then is answered from what is kept here (ANS, a table
+// AKT: the ask's sum and length, its answer), never asked again, so a
+// list they loaded is there for the button's code; an ask not kept is
+// left out. A run begun again (js.nb was another's) finds its own answers
+// too: nothing is sent twice. The button's own asks are always made.
+// NOT THERE: a request that waits (open(.., false)) stops its script;
+// FormData, streams, abort; other methods.
+const ANS 0x370000
+const ANS_ROOM 0x10000
+const AKT 0x363100
+const AK_SZ 32
+const AK_LEN 4
+const AK_ST 8
+const AK_TY 12
+const AK_TX 16
+const AK_N 20
+const AK_USED 24
+const AK_MAX 16
+const ATY 0x363600
+// the scripts name something of `ask`; whose asks these are: 0 the
+// page's (its first run), 1 the page's again at a tap (kept ones only),
+// 2 the tapped button's; the asks this phase, made or not; asks and
+// bytes kept, the page's and the button's
+global G_ASK 0
+global G_APH 0
+global G_AT 0
+global G_AMADE 0
+global G_AN0 0
+global G_AN1 0
+global G_AB0 0
+global G_AB1 0
+global G_AGOT 0
+global G_ABAD 0
+global G_AREF 0
+global G_AMS 0
+
+// nothing kept in the store s (0 the page's, 1 the button's)
+func ask_none
+  param s
+  get s
+  if
+    push 0  global_set G_AN1
+    push 0  global_set G_AB1
+  else
+    push 0  global_set G_AN0
+    push 0  global_set G_AB0
+  end
+end
+
+// a phase begins: none asked, every answer kept may be given (again)
+func ask_phase
+  param ph
+  local i
+  get ph  global_set G_APH
+  push 0  global_set G_AT
+  push 0  global_set G_AMADE
+  block loop
+    get i  push AK_MAX  push 2  mul  ge  branch 1
+    push AKT  get i  push AK_SZ  mul  add  push AK_USED  add  push 0  store
+    get i  push 1  add  set i
+    jump 0
+  end end
+end
+
+// the code written is run; its answer is the next ask (part 9) or
+// empty: the phase is over
+func ask_eval
+  local r
+  global_get G_JOV
+  if
+    push 1  global_set G_SBIG
+    call run_stop
+    return
+  end
+  push 1  call step_eval  set r
+  get r  call st_bad
+  if
+    return
+  end
+  global_get G_RD  push 1  add  global_set G_RD
+  get r  push 5  lt  push JOUT  load8  push 34  ne  or  global_get G_AT  push 40  ge  or
+  if
+    // none left (or a script that asks without end: the rest dropped)
+    global_get G_APH  push 1  eq
+    if
+      call st_end2
+      return
+    end
+    push 6  global_set G_RS
+    call run_bar
+    return
+  end
+  get r  call out_rest  global_set G_RO
+  global_get G_RTOT  push 1  add  global_set G_RTOT
+  push 9  global_set G_RS
+  call run_bar
+end
+
+// part 9: the ask in JOUT ("M|U|T|B", G_RO characters with its quotes)
+// answered: kept, made now, or not
+func st_ask
+  local a
+  local b
+  local e
+  local h
+  local n
+  local i
+  local k
+  global_get G_AT  push 1  add  global_set G_AT
+  push JOUT  push 1  add  set a
+  push JOUT  global_get G_RO  add  push 1  sub  set e
+  // longer than JOUT holds: not made
+  global_get G_RO  push JOUT_MAX  push 4096  sub  ge
+  if
+    push 0  push 1  call ask_answer
+    return
+  end
+  // the sum of its text (FNV-1a), and whether an answer is kept
+  push 0x811C9DC5  set h
+  get a  set b
+  block loop
+    get b  get e  ge_u  branch 1
+    get h  get b  load8  xor  push 0x01000193  mul  set h
+    get b  push 1  add  set b
+    jump 0
+  end end
+  get e  get a  sub  set n
+  global_get G_APH  push 2  eq
+  if
+    push AK_MAX  set i
+    global_get G_AN1  push AK_MAX  add  set k
+  else
+    global_get G_AN0  set k
+  end
+  block loop
+    get i  get k  ge  branch 1
+    push AKT  get i  push AK_SZ  mul  add  set b
+    get b  load  get h  eq  get b  push AK_LEN  add  load  get n  eq  and  get b  push AK_USED  add  load  eqz  and
+    if
+      get b  push AK_USED  add  push 1  store
+      get b  push 0  call ask_answer
+      return
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  global_get G_APH  push 1  eq
+  if
+    push 0  push 0  call ask_answer
+    return
+  end
+  get a  get e  get h  get n  call ask_make
+end
+
+// a new ask ([a, e), its sum h and length n): made, if it may be, its
+// answer kept
+func ask_make
+  param a
+  param e
+  param h
+  param n
+  local s
+  local k
+  local u
+  local ue
+  local ty
+  local tn
+  local bo
+  local bn
+  local post
+  local ok
+  local i
+  local t0
+  // METHOD
+  get a  get e  call bar_at  set u
+  get a  load8  push 71  eq  get u  get a  sub  push 3  eq  and  set ok
+  get a  load8  push 80  eq  get u  get a  sub  push 4  eq  and  set post
+  get ok  get post  or  set ok
+  // ADDRESS
+  get u  push 1  add  set u
+  get u  get e  call bar_at  set ue
+  // TYPE, BODY
+  get ue  push 1  add  set ty
+  get ty  get e  call bar_at  set bo
+  get bo  push 1  add  set bo
+  get bo  get e  gt_u
+  if
+    push 0  push 1  call ask_answer
+    return
+  end
+  get ty  get bo  get ty  sub  push 1  sub  call undec  set tn
+  get bo  get e  get bo  sub  call undec  set bn
+  get u  get ue  get u  sub  call undec  set i
+  get u  get i  push XB  call resolve  set i
+  get ok  get i  push 0  gt  and  get i  push 251  lt  and  set ok
+  get ok
+  if
+    push XB  get i  add  push 0  store8
+    push XB  push XB  get i  add  push P_HTTP  call startsci
+    push XB  push XB  get i  add  push P_HTTPS  call startsci  or  set ok
+    // an address with a blank or a line end in it is none
+    block loop
+      get i  push 1  lt  branch 1
+      get i  push 1  sub  set i
+      push XB  get i  add  load8  push 33  lt
+      if
+        push 0  set ok
+      end
+      jump 0
+    end end
+  end
+  get ok
+  if
+    push SELF  push K_SSITES  push LOOKB  push 16  call host_cas10_str  push 3  eq
+    if
+      push LOOKB  push W_ANY  push 3  call mcmp  eqz  set k
+    end
+    get k  eqz
+    if
+      push XB  call host_of  drop
+      push HOSTB  push PHB  call streq  set ok
+    end
+  end
+  push SELF  push K_SASKS  push 8  call host_cas10_get  push AK_MAX  call imin  set k
+  get ok  eqz  global_get G_AMADE  get k  ge  or
+  if
+    push 0  push 1  call ask_answer
+    return
+  end
+  global_get G_AMADE  push 1  add  global_set G_AMADE
+  // its place in the table
+  global_get G_APH  push 2  eq  set s
+  get s
+  if
+    global_get G_AN1  push AK_MAX  add  set k
+    global_get G_AN1  push 1  add  global_set G_AN1
+  else
+    global_get G_AN0  set k
+    global_get G_AN0  push 1  add  global_set G_AN0
+  end
+  push AKT  get k  push AK_SZ  mul  add  set k
+  get k  get h  store
+  get k  push AK_LEN  add  get n  store
+  get k  push AK_ST  add  push 0  store
+  get k  push AK_USED  add  push 1  store
+  // the type as a header's words: no line end in it
+  get tn  push 0  gt  get tn  push 100  lt  and  eqz
+  if
+    push R_CTEXT  set ty
+    push R_CTEXT  call slen  set tn
+  end
+  push ATY  push R_CTYPE  call scpy  set i
+  push ATY  get i  add  get ty  get tn  call mcopy
+  push ATY  get i  add  get tn  add  push 0  store8
+  block loop
+    push ATY  get i  add  load8  eqz  branch 1
+    push ATY  get i  add  load8  push 32  lt
+    if
+      push ATY  get i  add  push 32  store8
+    end
+    get i  push 1  add  set i
+    jump 0
+  end end
+  call host_time_ms  set t0
+  get k  get s  get post  get bo  get bn  call ask_http
+  global_get G_AMS  call host_time_ms  get t0  sub  add  global_set G_AMS
+  get k  push 0  call ask_answer
+end
+
+// the ask itself: the address in XB, the type's header in ATY, the body
+// (bn bytes at bo, a POST's); its answer into the store s: AK_ST the
+// status (0: it failed)
+func ask_http
+  param k
+  param s
+  param post
+  param bo
+  param bn
+  local h
+  local t
+  local r
+  local o
+  local left
+  get post
+  if
+    push R_POST  push XB  get bn  call http_begin  set h
+  else
+    push R_GET  push XB  push -1  call http_begin  set h
+  end
+  get h  push 0  lt
+  if
+    return
+  end
+  get h  push R_REST  call http_header  drop
+  get post
+  if
+    get h  push ATY  call http_header  drop
+    block loop
+      get t  get bn  ge  branch 1
+      get bn  get t  sub  push CHUNK  call imin  set r
+      get h  get bo  get t  add  get r  call http_write  push 0  lt
+      if
+        get h  call http_close  drop
+        return
+      end
+      get t  get r  add  set t
+      jump 0
+    end end
+  end
+  get h  call http_status  set r
+  get r  push 1  lt
+  if
+    get h  call http_close  drop
+    return
+  end
+  // where it goes, and the room left there
+  push ANS  get s  push ANS_ROOM  mul  add  set o
+  push SELF  push K_AMAX  push 64000  call host_cas10_get  push 0  call imax  push 64000  call imin  set left
+  get s
+  if
+    get left  global_get G_AB1  sub  set left
+    get o  global_get G_AB1  add  set o
+  else
+    get left  global_get G_AB0  sub  set left
+    get o  global_get G_AB0  add  set o
+  end
+  get left  push 200  lt
+  if
+    get h  call http_close  drop
+    return
+  end
+  get k  push AK_TY  add  get o  store
+  get h  push H_CTYPE  get o  push 100  call http_get_header  push 0  call imax  push 99  call imin  set t
+  get o  get t  add  push 0  store8
+  get o  get t  add  push 1  add  set o
+  get left  get t  sub  push 1  sub  set left
+  get k  push AK_TX  add  get o  store
+  push 0  set t
+  block loop
+    get left  push 1  add  get t  sub  push CHUNK  call imin  set r
+    get r  push 1  lt
+    if
+      // longer than the room: it fails, nothing of it kept
+      get h  call http_close  drop
+      return
+    end
+    get h  get o  get t  add  get r  call http_read  set r
+    get r  push 0  le  branch 1
+    get t  get r  add  set t
+    jump 0
+  end end
+  get h  call http_status  set r
+  get h  call http_close  drop
+  get k  push AK_N  add  get t  store
+  get k  push AK_ST  add  get r  store
+  get o  get t  add  push ANS  get s  push ANS_ROOM  mul  add  sub
+  get s
+  if
+    global_set G_AB1
+  else
+    global_set G_AB0
+  end
+end
+
+// what the first ask gets: the answer kept at k (its status 0: it
+// failed); k 0: none, and with bad 1 it fails, counted "not made"
+// (0: left out, its functions not run). Then the next ask
+func ask_answer
+  param k
+  param bad
+  local st
+  get k
+  if
+    get k  push AK_ST  add  load  set st
+  else
+    get bad  push 1  sub  set st
+  end
+  global_get G_APH  push 1  ne
+  if
+    get bad
+    if
+      global_get G_AREF  push 1  add  global_set G_AREF
+    else
+      get st  push 0  gt
+      if
+        global_get G_AGOT  push 1  add  global_set G_AGOT
+      else
+        global_get G_ABAD  push 1  add  global_set G_ABAD
+      end
+    end
+  end
+  push JSB  global_set G_JP
+  push 0  global_set G_JOV
+  call guard_put
+  push J_FW  call jputs
+  get st  push 0  lt
+  if
+    push 45  call jput
+    push 1  set st
+  end
+  get st  call jputdec
+  push J_FW2  call jputs
+  get k
+  if
+    get k  push AK_ST  add  load  push 0  gt
+    if
+      get k  push AK_TY  add  load  get k  push AK_TY  add  load  call slen  call jesc
+      push J_FW3  call jputs
+      get k  push AK_TX  add  load  get k  push AK_N  add  load  call jesc
+    end
+  end
+  push J_FW4  call jputs
+  call ask_eval
 end
 
 // the background job's call while a run waits: its next part
@@ -9002,16 +10088,27 @@ func scr_step
     call st_out
     return
   end
+  get s  push 9  eq
+  if
+    call st_ask
+    return
+  end
   call st_apply
 end
 
-// the run that waits: a part (footer script_parts 0, or js.nb twice
-// another's between two parts: every part, in this one call)
+// the run that waits: parts until footer script_ms has passed (0: one),
+// then the window is painted with how far it is, and the next call goes
+// on. (Footer script_parts 0, or js.nb twice another's between two
+// parts: every part, in this one call.)
 func scr_work
+  local t0
+  local most
+  call host_time_ms  set t0
+  push SELF  push K_SMS  push 250  call host_cas10_get  set most
   block loop
     call scr_step
-    global_get G_RONE  eqz  branch 1
     global_get G_JSW  eqz  branch 1
+    global_get G_RONE  eqz  call host_time_ms  get t0  sub  get most  ge  and  branch 1
     jump 0
   end end
 end
@@ -9122,6 +10219,19 @@ func js_tag -> i32
   get cn  eqz
   if
     get q  get t  push A_ONCLICK  call attr  set k
+    // no click of its own: a press or a letting go is one too
+    get k  push 1  lt
+    if
+      get q  get t  push A_ONMD  call attr  set k
+    end
+    get k  push 1  lt
+    if
+      get q  get t  push A_ONMU  call attr  set k
+    end
+    get k  push 1  lt
+    if
+      get q  get t  push A_ONPD  call attr  set k
+    end
     get k  push 1  lt  get k  push 255  gt  or
     if
       push 0  return
@@ -9400,6 +10510,7 @@ export func web_key -> i32
     if
       push S_EDIT  load  set n
       call keep_edit
+      call kept_ev
       block loop
         get n  push S_NCTL  load  ge  branch 1
         push CTL  get n  push CTL_SZ  mul  add  push C_KIND  add  load  set r
@@ -9420,6 +10531,11 @@ export func web_key -> i32
     if
       push CTL  push S_EDIT  load  push 1  sub  push CTL_SZ  mul  add  set n
       call keep_edit
+      get n  push CTL  sub  push CTL_SZ  div_u  push 4  global_get G_KCH  push 0  ne  or  get n  push C_FORM  add  load  push 0  ge  push 8  mul  or  call ctl_ev
+      if
+        call rerender
+        push 1  return
+      end
       get n  push C_FORM  add  load  push 0  call submit
       push 1  return
     end
@@ -9580,7 +10696,7 @@ end
 //| Type an address and press Enter: example.com opens https://example.com/.
 //| A tap on a link follows it, b goes back, a tap on the address types a new one.
 // data prelude
-//| var __T,__U,__G,__TM,__D,__I,__Q,window=this,self=this,top=this,print=function(){},console={log:print,warn:print,error:print,info:print,debug:print},navigator={userAgent:'NEos',language:'en'},innerWidth=800,innerHeight=480,screen={width:800,height:480},__w={},__n=-1,__r=0,__s=0,__tm=0,__q=[],__tq=[],__tn=0,__td=0,__tb=0,__al='',__loc='',__ld=1,__ls={},__t0,__rk,__ol,__ec={},__ev={preventDefault:print,stopPropagation:print};
+//| var __T,__U,__G,__TM,__D,__I,__Q,window=this,self=this,top=this,print=function(){},console={log:print,warn:print,error:print,info:print,debug:print},navigator={userAgent:'NEos',language:'en'},innerWidth=800,innerHeight=480,screen={width:800,height:480},__w={},__n=-1,__r=0,__s=0,__tm=0,__q=[],__tq=[],__tn=0,__td=0,__tb=0,__al='',__loc='',__ld=1,__ls={},__t0,__rk,__ol,__ec={},__ev={button:0,buttons:1,detail:1,clientX:0,clientY:0,pageX:0,pageY:0,pointerType:'mouse',preventDefault:print,stopPropagation:print};
 //| function __x(s){return String(s).split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;')}function __tx(h){return String(h).replace(/<[^>]*>/g,'').replace(/&nbsp;/g,' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&')}
 //| function addEventListener(t,f){if((t=='load'||t=='DOMContentLoaded')&&typeof f=='function')__q.push(f)}var removeEventListener=print;
 //| var document={readyState:'interactive',write:function(){var i,s='';if(__ld&&__n>=0){for(i=0;i<arguments.length;i++)s+=arguments[i];__w[__n]=(__w[__n]||'')+s}},cookie:'',addEventListener:addEventListener,removeEventListener:print},location={assign:function(v){__loc=String(v)},toString:function(){return __U}};
@@ -9596,57 +10712,85 @@ end
 //| function __out(){var o='c'+__r+'|'+__s+'|'+__tm,i,r;for(i=0;i<__ol.length;i++){r=__ol[i];r=r[0]+__e(r[1],r[2]);if(o.length+r.length<60000)o+='~'+r}return o}
 //| var __k0={__k0:1};Object.getOwnPropertyNames(this).forEach(function(k){__k0[k]=1});
 // data dom
-//| var __N=[],__R,__cr=[],__cn=0,__cm,__mv,__ad,__tg,__ti,__dl,__sl,__vl,__id,__ml=[],__bc,__P=__nd.prototype,__an=[0,0,'id','class','href','src','value','name','type','data-n'];
-//| function __nd(i,t){this.i=i;this.t=t}__P._c=__P._a=__P._o=__P._s=null;__P._p=__P._d=__P._e=0;__P.x='';
-//| function __g(i){var n=__N[i],f,c;if(n)return n;f=__R[i-1].split('\x01');if(f.length>9&&(c=__cr[f[9]])&&c.i<0&&c._n<=__cm){n=c;n.i=i;n._p=0;n._c=n._a=null}else{n=new __nd(i,f[1]);__ml.push(n)}n.f=f;if(f[1]=='#')n.x=f[2]||'';return __N[i]=n}
-//| function __bt(){var i,n;__cm=__R?__cn:1e9;__R=__D.split('\x02');__R.pop();__dl=[];__sl=[];__vl={};__id=null;__mv=0;__ad=[];__bc={};for(i=0;i<__ml.length;i++){n=__ml[i];n._c=n._a=n._o=n._s=null;n._p=n._d=n._e=0;if(n._m){n._m=0;n.f=__R[n.i-1].split('\x01')}if(n.t=='#')n.x=n.f[2]||'';if(n.f[9])__N[n.i]=null}
-//| for(i=1;i<__cr.length;i++){n=__cr[i];if(n.i>0){__N[n.i]=null;n._c=[];n._a=n._a||{};n.f=null}n.i=-1;n._p=null;n._d=n._e=0}if(!__N[0]){__N[0]=n=new __nd(0,'');n.f=[''];__ml.push(n)}}
-//| function __ws(n){return n.f&&n.f[0].charAt(0)==' '}
-//| function __gs(k,g,s){Object.defineProperty(__P,k,{get:g,set:s||print})}__gs('parentNode',function(){return this._p===0?(this._p=this.i>0?__g(parseInt(__R[this.i-1])):null):this._p});
-//| __gs('childNodes',function(){var c=this._c,i=this.i,j,p;if(!c){c=this._c=[];for(j=i;j<__R.length;j++){p=parseInt(__R[j]);if(p<i)break;if(p==i)c.push(__g(j+1))}}return c});
-//| __gs('a',function(){var a=this._a,f=this.f,k;if(!a){a=this._a={};if(f&&this.t!='#')for(k=2;k<f.length&&k<10;k++)if(f[k])a[__an[k]]=f[k]}return a});
-//| __gs('nodeType',function(){return this.t=='#'?3:this.t?1:11});__gs('nodeName',function(){return this.t.toUpperCase()});__gs('tagName',function(){return this.t.toUpperCase()});
+//| var __N=[],__R,__cr=[],__cn=0,__cm,__mv,__ad,__tg,__ti,__dl,__sl,__vl,__id,__ml=[],__bc,__P=__nd.prototype,__sd='',__er,__hl,__et={mousedown:1,mouseup:1,pointerdown:1,pointerup:1,dblclick:1,mouseover:9,mouseenter:9,mousemove:9,pointerover:9,pointerenter:9,focus:2,blur:2,focusin:2,focusout:2,click:1,change:2,input:2,keydown:2,keyup:2,keypress:2,submit:3},__an=[0,0,'id','class','href','src','value','name','type','data-n'];
+//| function __nd(i,t){this._i=i;this._t=t}__P._c=__P._a=__P._o=__P._s=__P._h=null;__P._p=__P._d=__P._e=0;__P._x='';
+//| function __g(i){var n=__N[i],f,c;if(n)return n;f=__R[i-1].split('\x01');if(f.length>9&&(c=__cr[f[9]])&&c._i<0&&c._n<=__cm){n=c;n._i=i;n._p=0;n._c=n._a=null}else{n=new __nd(i,f[1]);__ml.push(n)}n._f=f;if(f[1]=='#')n._x=f[2]||'';__N[i]=n;if(n._t=='form')__fm(n);return n}
+//| function __bt(){var i,n;__cm=__R?__cn:1e9;__R=__D.split('\x02');__R.pop();__dl=[];__sl=[];__vl={};__hl={};__sd='';__id=null;__mv=0;__ad=[];__bc={};for(i=0;i<__ml.length;i++){n=__ml[i];n._c=n._a=n._o=n._s=n._h=null;n._p=n._d=n._e=0;if(n._m){n._m=0;n._f=__R[n._i-1].split('\x01')}if(n._t=='#')n._x=n._f[2]||'';if(n._f[9])__N[n._i]=null}
+//| for(i=1;i<__cr.length;i++){n=__cr[i];if(n._i>0){__N[n._i]=null;n._c=[];n._a=n._a||{};n._f=null}n._i=-1;n._p=null;n._d=n._e=0}if(!__N[0]){__N[0]=n=new __nd(0,'');n._f=[''];__ml.push(n)}if(__D.indexOf('\x01form')>=0)for(i=0;i<__R.length;i++)if(__R[i].indexOf('\x01form')>=0)__fd(__R[i].split('\x01'),i+1)}
+//| function __fd(l,i){if(l[1]=='form'&&l[7]&&!(l[7] in document))Object.defineProperty(document,l[7],{get:function(){return __g(i)}})}
+//| function __ws(n){return n._f&&n._f[0].charAt(0)==' '}
+//| function __gs(k,g,s){Object.defineProperty(__P,k,{get:g,set:s||print})}__gs('parentNode',function(){return this._p===0?(this._p=this._i>0?__g(parseInt(__R[this._i-1])):null):this._p});
+//| __gs('childNodes',function(){var c=this._c,i=this._i,j,p;if(!c){c=this._c=[];for(j=i;j<__R.length;j++){p=parseInt(__R[j]);if(p<i)break;if(p==i)c.push(__g(j+1))}}return c});
+//| __gs('_b',function(){var a=this._a,f=this._f,k;if(!a){a=this._a={};if(f&&this._t!='#')for(k=2;k<f.length&&k<10;k++)if(f[k])a[__an[k]]=f[k]}return a});
+//| __gs('nodeType',function(){return this._t=='#'?3:this._t?1:11});__gs('nodeName',function(){return this._t.toUpperCase()});__gs('tagName',function(){return this._t.toUpperCase()});
 //| function __m(n){var p;if(!n._d){n._d=1;__dl.push(n)}for(p=n;p&&!p._e;p=p.parentNode)p._e=1}
-//| function __qt(v){return __x(v).split('"').join('&quot;')}function __tc(n){var s='',i,c,k;if(n.t=='#')return __tx(n.x);for(k=n.childNodes,i=0;i<k.length;i++){c=k[i];s+=(__ws(c)?' ':'')+__tc(c)}return s}
-//| function __nw(t){var n=new __nd(-1,t);n._p=null;n._c=[];n._a={};return n}function __nt(s){var n=__nw('#');n.x=s;return n}
+//| function __qt(v){return __x(v).split('"').join('&quot;')}function __tc(n){var s='',i,c,k;if(n._t=='#')return __tx(n._x);for(k=n.childNodes,i=0;i<k.length;i++){c=k[i];s+=(__ws(c)?' ':'')+__tc(c)}return s}
+//| function __nw(t){var n=new __nd(-1,t);n._p=null;n._c=[];n._a={};return n}function __nt(s){var n=__nw('#');n._x=s;return n}
 //| function __sc(n,k){var i,o=n.childNodes;for(i=0;i<o.length;i++)o[i]._p=null;n._c=k;for(i=0;i<k.length;i++)k[i]._p=n;__m(n);__mv=1}
-//| function __ts(v){v=String(v);if(this.t=='#'){this.x=__x(v);this._d=1;if(this.parentNode)__m(this.parentNode)}else __sc(this,v===''?[]:[__nt(__x(v))])}
-//| ['id','className','href','src','value','name','type'].forEach(function(k,i){__gs(k,function(){return this.a[__an[i+2]]||''},function(v){this.setAttribute(__an[i+2],v)})});
+//| function __ts(v){v=String(v);if(this._t=='#'){this._x=__x(v);this._d=1;if(this.parentNode)__m(this.parentNode)}else __sc(this,v===''?[]:[__nt(__x(v))])}
+//| ['id','className','href','src','value','name','type'].forEach(function(k,i){__gs(k,i==4?function(){return this._b.value||(this._t=='option'&&!(this._f&&this._f[11])?__tc(this):'')}:function(){return this._b[__an[i+2]]||''},function(v){this.setAttribute(__an[i+2],v)})});
 //| ['textContent','innerText','nodeValue','data'].forEach(function(k){__gs(k,function(){return __tc(this)},__ts)});__gs('innerHTML',function(){return __si(this,1)},function(v){__sc(this,v===''?[]:[__nt(String(v))])});__gs('outerHTML',function(){return __sz(this,1)});
 //| __gs('firstChild',function(){return this.childNodes[0]||null});__gs('lastChild',function(){var k=this.childNodes;return k[k.length-1]||null});
-//| __gs('parentElement',function(){var p=this.parentNode;return p&&p.t?p:null});__gs('style',function(){if(!this._s){this._s={};__sl.push(this)}return this._s});__gs('hidden',function(){return this.style.display=='none'},function(v){this.style.display=v?'none':''});
-//| __gs('onclick',function(){return this._k?this._k[0]:null},function(f){this._k=[];this.addEventListener('click',f)});__P.addEventListener=function(t,f){if(t=='click'&&typeof f=='function'){(this._k||(this._k=[])).push(f);if(!(this.f&&this.f[10])&&this.parentNode)__m(this.parentNode)}};
-//| function __av(n,k){return(n._a?n._a[__an[k]]:n.f&&n.t!='#'&&n.f[k])||''}function __hc(n,c){return(' '+__av(n,3)+' ').indexOf(' '+c+' ')>=0}__gs('classList',function(){var n=this;function h(c){return __hc(n,c)}function s(c,y){var a=(n.a['class']||'').split(/\s+/),i=a.indexOf(c);if(y&&i<0)a.push(c);if(!y&&i>=0)a.splice(i,1);n.setAttribute('class',a.join(' ').replace(/^ /,''))}return{contains:h,add:function(c){s(c,1)},remove:function(c){s(c,0)},toggle:function(c){s(c,!h(c));return h(c)}}});
-//| __P.getAttribute=function(k){k=String(k).toLowerCase();return this.a.hasOwnProperty(k)?this.a[k]:null};__P.hasAttribute=function(k){return this.getAttribute(k)!=null};__P.removeAttribute=function(k){if(k=='hidden')this.hidden=0;else if(this.getAttribute(k)!=null)this.setAttribute(k,'')};
-//| __P.setAttribute=function(k,v){k=String(k).toLowerCase();v=String(v);if(k=='hidden'){this.hidden=1;return}if(this.a[k]===v)return;this.a[k]=v;if(k=='id')__im()[v]=this;if(this.i>0&&(k=='id'||k=='class')){this.f[k=='id'?2:3]=v;__R[this.i-1]=this.f.join('\x01');this._m=1}if(this.i>0){if(k=='value'){__vl[this.i]=1;return}(this._o||(this._o={}))[k]=v}if(this.parentNode)__m(this.parentNode)};
+//| __gs('parentElement',function(){var p=this.parentNode;return p&&p._t?p:null});__gs('style',function(){if(!this._s){this._s={};__sl.push(this)}return this._s});__gs('hidden',function(){return this.style.display=='none'},function(v){this.style.display=v?'none':''});
+//| Object.keys(__et).forEach(function(y){__gs('on'+y,function(){return this._k&&this._k[y]&&this._k[y][0]||null},function(f){(this._k||(this._k={}))[y]=[];this.addEventListener(y,typeof f=='function'?function(e){var r=f.call(this,e);if(r===false&&e)e.preventDefault();return r}:f)})});
+//| __P.addEventListener=function(t,f){if(__et[t]&&typeof f=='function'){if(!this._k)this._k={};(this._k[t]||(this._k[t]=[])).push(f);if(__mk(this)&&this.parentNode)__m(this.parentNode)}};
+//| function __mk(n){var s='',k,m,f=n._f||[];for(k in n._k){m=__et[k];if(m<4&&n._k[k].length&&s.indexOf(m)<0&&!((f[10]||'').indexOf(m)>=0||m>1&&(f[12]||'').indexOf(m>2?'submit\x03':'\x03')>=0&&(m>2||/(change|input|key\w+|focus|blur)\x03/.test(f[12]))))s+=m}return s}
+//| function __fm(n){var j,k,o=n._l=[];for(j=n._i;j<__R.length&&parseInt(__R[j])>=n._i;j++)if(/^ ?\d+\x01(input|select|textarea|button)(\x01|$)/.test(__R[j])){k=__g(j+1);o.push(k);[k.name,k.id].forEach(function(s){if(s){if(!(s in o))o[s]=k;if(!(s in n))n[s]=k}})}}
+//| __gs('elements',function(){return this._l||[]});__gs('form',function(){var p=this;while(p&&p._t!='form')p=p.parentNode;return p||null});__P.submit=__P.requestSubmit=function(){__sd=(this._i>0?this._i:0)+'|0'};__P.reset=print;
+//| Object.defineProperty(document,'forms',{get:function(){var o=[],j,n;for(j=0;j<__R.length;j++)if(/^ ?\d+\x01form(\x01|$)/.test(__R[j])){n=__g(j+1);o.push(n);if(n.name&&!(n.name in o))o[n.name]=n}return o}});
+//| __gs('checked',function(){return this._h!=null?this._h:!!(this._f&&this._t=='input'&&this._f[11])},function(v){var j,n;v=!!v;if(v&&this.type=='radio')for(j=0;j<__R.length;j++)if(__R[j].indexOf('\x01input\x01')>0){n=__g(j+1);if(n!==this&&n.type=='radio'&&n.name==this.name)n._h=false}this._h=v;if(this._i>0)__hl[this._i]=1});
+//| function __ow(n,o){var i,k=n.childNodes;for(i=0;i<k.length;i++)if(k[i]._t=='option')o.push(k[i]);else if(k[i]._t!='#')__ow(k[i],o);return o}__gs('options',function(){return __ow(this,[])});__gs('text',function(){return __tc(this)},__ts);
+//| __gs('selectedIndex',function(){var o=this.options,i,v=this.value;for(i=0;i<o.length;i++)if(o[i].value==v)return i;return -1},function(i){var o=this.options[i];if(o)this.value=o.value});
+//| function __se(n){while(n&&n._t!='select')n=n.parentNode;return n}__gs('selected',function(){var p=__se(this);return !!p&&p.options[p.selectedIndex]===this},function(v){var p=__se(this);if(p&&v)p.value=this.value});
+//| function __av(n,k){return(n._a?n._a[__an[k]]:n._f&&n._t!='#'&&n._f[k])||''}function __hc(n,c){return(' '+__av(n,3)+' ').indexOf(' '+c+' ')>=0}__gs('classList',function(){var n=this;function h(c){return __hc(n,c)}function s(c,y){var a=(n._b['class']||'').split(/\s+/),i=a.indexOf(c);if(y&&i<0)a.push(c);if(!y&&i>=0)a.splice(i,1);n.setAttribute('class',a.join(' ').replace(/^ /,''))}return{contains:h,add:function(c){s(c,1)},remove:function(c){s(c,0)},toggle:function(c){s(c,!h(c));return h(c)}}});
+//| __P.getAttribute=function(k){k=String(k).toLowerCase();return this._b.hasOwnProperty(k)?this._b[k]:null};__P.hasAttribute=function(k){return this.getAttribute(k)!=null};__P.removeAttribute=function(k){if(k=='hidden')this.hidden=0;else if(this.getAttribute(k)!=null)this.setAttribute(k,'')};
+//| __P.setAttribute=function(k,v){k=String(k).toLowerCase();v=String(v);if(k=='hidden'){this.hidden=1;return}if(this._b[k]===v)return;this._b[k]=v;if(k=='id')__im()[v]=this;if(this._i>0&&(k=='id'||k=='class')){this._f[k=='id'?2:3]=v;__R[this._i-1]=this._f.join('\x01');this._m=1}if(this._i>0){if(k=='value'){__vl[this._i]=1;return}(this._o||(this._o={}))[k]=v}if(this.parentNode)__m(this.parentNode)};
 //| __P.contains=function(n){for(;n;n=n.parentNode)if(n===this)return true;return false};__P.focus=__P.blur=__P.click=__P.removeEventListener=print;
 //| function __im(){var a,i;if(!__id){__id={};a=__I.split('\x01');for(i=a.length-3;i>=0;i-=2)__id[a[i]]=+a[i+1]}return __id}
 //| document.getElementById=function(v){var m=__im(),n;v=String(v);if(!m.hasOwnProperty(v))return null;n=m[v];if(typeof n=='number')n=m[v]=__g(n);return __mv&&!__N[0].contains(n)?null:n};
-//| function __op(n){var s='<'+n.t,k;for(k in n.a)if(n.a[k]!=='')s+=' '+k+'="'+__qt(n.a[k])+'"';return s}function __si(n,m){var s='',i,k=n.childNodes,l=k.length;if(m||n.i<0)l=-1;else while(l>0&&k[l-1].i<0)l--;for(i=0;i<=k.length;i++){if(i==l)s+='\x01r'+n.i+'\x01';if(i<k.length)s+=__sz(k[i],m)}return s}
-//| function __sz(n,m){var s=__ws(n)?' ':'',k,h=n._s?n._s.display:null,c=m||n.i<0,o=n._k&&!(n.f&&n.f[10]);if(n.t=='#')return s+(c||n._d?n.x:'\x01n'+n.i+'\x01');if(!c&&!n._e&&!n._o&&h==null&&!o)return s+'\x01n'+n.i+'\x01';
-//| if(c){s+=__op(n);if(!m&&n._n<=__cm)s+=' data-n="'+n._n+'"'}else{s+='\x01'+(h!=null&&h!='none'?'O':'o')+n.i;for(k in n._o)s+=' '+k+'="'+__qt(n._o[k])+'"'}if(!m){if(o)s+=' onclick="__k(this)"';if(h=='none')s+=' hidden'}s+=c?'>':'\x01';return/^(br|hr|img|input|meta|link)$/.test(n.t)?s:s+__si(n,m)+'</'+n.t+'>'}
-//| function __do(a){var i,n,p;for(i in __vl)a('v'+i+'|',__N[i].a.value,1);for(i=0;i<__sl.length;i++){n=__sl[i];if(n._s.display!=null&&n.parentNode)__m(n.parentNode)}for(i=0;i<__dl.length;i++){n=__dl[i];for(p=n.parentNode;p&&!p._d;p=p.parentNode);if(n.i>=0&&!p&&__N[0].contains(n))a('d'+n.i+'|',__cl(__si(n)),1)}}
-//| function __k(t){var i,k=t&&t._k||[];__ev.target=t;for(i=0;i<k.length;i++)k[i].call(t,__ev)}Object.getOwnPropertyNames(this).forEach(function(k){__k0[k]=1});
+//| function __op(n){var s='<'+n._t,k;for(k in n._b)if(n._b[k]!=='')s+=' '+k+'="'+__qt(n._b[k])+'"';return s}function __si(n,m){var s='',i,k=n.childNodes,l=k.length;if(m||n._i<0)l=-1;else while(l>0&&k[l-1]._i<0)l--;for(i=0;i<=k.length;i++){if(i==l)s+='\x01r'+n._i+'\x01';if(i<k.length)s+=__sz(k[i],m)}return s}
+//| function __sz(n,m){var s=__ws(n)?' ':'',k,h=n._s?n._s.display:null,c=m||n._i<0,o=n._k?__mk(n):'';if(n._t=='#')return s+(c||n._d?n._x:'\x01n'+n._i+'\x01');if(!c&&!n._e&&!n._o&&h==null&&!o)return s+'\x01n'+n._i+'\x01';
+//| if(c){s+=__op(n);if(!m&&n._n<=__cm)s+=' data-n="'+n._n+'"'}else{s+='\x01'+(h!=null&&h!='none'?'O':'o')+n._i;for(k in n._o)s+=' '+k+'="'+__qt(n._o[k])+'"'}if(!m){for(k=0;k<o.length;k++)s+=' on'+['click','change','submit'][o.charAt(k)-1]+'="__k(this)"';if(h=='none')s+=' hidden'}s+=c?'>':'\x01';return/^(br|hr|img|input|meta|link)$/.test(n._t)?s:s+__si(n,m)+'</'+n._t+'>'}
+//| function __do(a){var i,n,p;for(i in __vl)a('v'+i+'|',__N[i]._b.value,1);for(i in __hl)a('h'+i+'|',__N[i].checked?1:0);if(__sd)a('s',__sd);for(i=0;i<__sl.length;i++){n=__sl[i];if(n._s.display!=null&&n.parentNode)__m(n.parentNode)}for(i=0;i<__dl.length;i++){n=__dl[i];for(p=n.parentNode;p&&!p._d;p=p.parentNode);if(n._i>=0&&!p&&__N[0].contains(n))a('d'+n._i+'|',__cl(__si(n)),1)}}
+//| function __ih(n,y){var i,f=n._f&&n._f[12];if(f)for(f=f.split('\x03'),i=0;i+1<f.length;i+=2)if(f[i]==y)return f[i+1];return ''}
+//| function __fi(t,y){var p,q,k,i,c,r=1;__ev.type=y;__ev.target=__ev.srcElement=t;__ev.defaultPrevented=false;__ev.preventDefault=function(){r=0;__ev.defaultPrevented=true};__ev.stopPropagation=__ev.stopImmediatePropagation=function(){q=1};for(p=t;p&&!q;p=y=='focus'||y=='blur'?null:p.parentNode){__ev.currentTarget=p;k=p._k&&p._k[y]||[];for(i=0;i<k.length;i++)try{k[i].call(p,__ev)}catch(e){__s++;__er=1}
+//| c=__ih(p,y);if(c)try{if(eval('(function(event){'+c+'\n})').call(p,__ev)===false)r=0}catch(e){__s++;__er=1}}return r}
+//| function __pr(t){'pointerover pointerenter mouseover mouseenter mousemove pointerdown mousedown pointerup mouseup'.split(' ').forEach(function(y){__fi(t,y)});return __fi(t,'click')}
+//| function __k(t){if(t&&t._t){__pr(t);if(!(t._k&&t._k.click))__fi(t,'dblclick')}}
+//| function __go(t,b){var o=1,f;__er=0;__ev.key=b&4?'Enter':'';__ev.keyCode=__ev.which=b&4?13:0;if(!t||!t._t){if(b&8)__sd='0|0';return}if(b&5&&!(b&2)){__fi(t,'focus');__fi(t,'focusin')}if(b&4)o=__fi(t,'keydown')&__fi(t,'keypress');if(b&18)o&=__pr(t);if(b&1)__fi(t,'input');if(b&5)__fi(t,'keyup');if(b&1)__fi(t,'change');if(b&1&&!(b&2)&&(b&12)!=12){__fi(t,'blur');__fi(t,'focusout')}if(b&8&&(o||__er)){f=t.form;if(!f||__fi(f,'submit')||__er)__sd='0|0'}}
+//| Object.getOwnPropertyNames(this).forEach(function(k){__k0[k]=1});
 // data dom2
 //| function __dt(c){var p=c.parentNode,i;if(p){i=p.childNodes.indexOf(c);if(i>=0)p.childNodes.splice(i,1);__m(p);c._p=null;__mv=1}}
-//| __gs('children',function(){return this.childNodes.filter(function(c){return c.t&&c.t!='#'})});
+//| __gs('children',function(){return this.childNodes.filter(function(c){return c._t&&c._t!='#'})});
 //| __gs('firstElementChild',function(){return this.children[0]||null});
 //| function __sb(n,d,e){var p=n.parentNode,k;if(!p)return null;k=e?p.children:p.childNodes;return k[k.indexOf(n)+d]||null}__gs('nextSibling',function(){return __sb(this,1)});__gs('previousSibling',function(){return __sb(this,-1)});__gs('nextElementSibling',function(){return __sb(this,1,1)});__gs('previousElementSibling',function(){return __sb(this,-1,1)});
-//| __P.insertBefore=function(c,r){var k,i;if(/^(script|link|style)$/.test(c.t))return c;if(c.t==''){for(k=c.childNodes.slice(),i=0;i<k.length;i++)this.insertBefore(k[i],r);return c}if(c.contains(this))throw new Error('a node cannot go inside itself');__dt(c);k=this.childNodes;i=r?k.indexOf(r):-1;if(i<0)k.push(c);else k.splice(i,0,c);c._p=this;__m(this);if(c.i<0){__ri(c);if(!c._q&&c.t!='#'){c._q=1;__ad.push(c)}}return c};
+//| __P.insertBefore=function(c,r){var k,i;if(/^(script|link|style)$/.test(c._t))return c;if(c._t==''){for(k=c.childNodes.slice(),i=0;i<k.length;i++)this.insertBefore(k[i],r);return c}if(c.contains(this))throw new Error('a node cannot go inside itself');__dt(c);k=this.childNodes;i=r?k.indexOf(r):-1;if(i<0)k.push(c);else k.splice(i,0,c);c._p=this;__m(this);if(c._i<0){__ri(c);if(!c._q&&c._t!='#'){c._q=1;__ad.push(c)}}return c};
 //| __P.appendChild=function(c){return this.insertBefore(c,null)};__P.removeChild=function(c){if(c.parentNode===this)__dt(c);return c};__P.replaceChild=function(n,o){this.insertBefore(n,o);return this.removeChild(o)};__P.remove=function(){__dt(this)};
 //| document.createElement=function(t){var n=__nw(String(t).toLowerCase());n._n=++__cn;__cr[__cn]=n;return n};document.createTextNode=function(s){return __nt(__x(s))};document.createDocumentFragment=function(){return __nw('')};
 //| ['body','head','html'].forEach(function(t,i){Object.defineProperty(document,i<2?t:'documentElement',{get:function(){var j;if(!__bc[t]){__bc[t]=__N[0];for(j=0;j<__R.length;j++)if(__R[j].split('\x01')[1]==t){__bc[t]=__g(j+1);break}}return __bc[t]}})});
-//| function __ri(n){var i,k=n.childNodes;if(n.t!='#'){if(n.a.id)__im()[n.a.id]=n;for(i=0;i<k.length;i++)__ri(k[i])}}
-//| function __wk(r,o){var i,c,k=r.childNodes;for(i=0;i<k.length;i++){c=k[i];if(c.t!='#'){o.push(c);__wk(c,o)}}return o}
-//| function __fq(r,t,w){var o=[],i,e,n,j,a,m,b;if(!__tg){__tg=__Q.split('\x01');__ti={};for(i=0;i<__R.length;i++){n=__tg[i];if(__ti.hasOwnProperty(n))__ti[n].push(i);else __ti[n]=[i]}}i=e=r.i;if(i>0)while(e<__R.length&&parseInt(__R[e])>=i)e++;else if(!i)e=__R.length;
+//| function __ri(n){var i,k=n.childNodes;if(n._t!='#'){if(n._b.id)__im()[n._b.id]=n;for(i=0;i<k.length;i++)__ri(k[i])}}
+//| function __wk(r,o){var i,c,k=r.childNodes;for(i=0;i<k.length;i++){c=k[i];if(c._t!='#'){o.push(c);__wk(c,o)}}return o}
+//| function __fq(r,t,w){var o=[],i,e,n,j,a,m,b;if(!__tg){__tg=__Q.split('\x01');__ti={};for(i=0;i<__R.length;i++){n=__tg[i];if(__ti.hasOwnProperty(n))__ti[n].push(i);else __ti[n]=[i]}}i=e=r._i;if(i>0)while(e<__R.length&&parseInt(__R[e])>=i)e++;else if(!i)e=__R.length;
 //| if(t&&i>=0){m=__ti.hasOwnProperty(t)?__ti[t]:[];b=i;for(j=0;j<m.length;j++){i=m[j];if(i>=b&&i<e&&(!w||__R[i].indexOf(w)>=0)){n=__N[i+1]||__g(i+1);if(!__mv||r.contains(n))o.push(n)}}}
 //| else for(;i>=0&&i<e;i++)if(__tg[i]!='#'&&(!w||__R[i].indexOf(w)>=0)){n=__N[i+1]||__g(i+1);if(!__mv||r.contains(n))o.push(n)}
-//| for(j=0;j<__ad.length;j++){n=__ad[j];if(n._p&&(n._p===r||n._p.i>=0&&r.contains(n._p))){a=__wk(n,[n]);for(i=0;i<a.length;i++)if(!t||a[i].t==t)o.push(a[i])}}return o}
+//| for(j=0;j<__ad.length;j++){n=__ad[j];if(n._p&&(n._p===r||n._p._i>=0&&r.contains(n._p))){a=__wk(n,[n]);for(i=0;i<a.length;i++)if(!t||a[i]._t==t)o.push(a[i])}}return o}
 //| __P.getElementsByTagName=function(t){t=String(t).toLowerCase();return __fq(this,t=='*'?'':t).slice()};__P.getElementsByClassName=function(c){var a=__fq(this,'',c),o=[],i;for(i=0;i<a.length;i++)if(__hc(a[i],c))o.push(a[i]);return o};
-//| function __mt(n,m){var i;if(m[0]&&m[0]!=n.t||m[1]&&m[1]!=__av(n,2))return 0;for(i=2;i<m.length;i++)if(!__hc(n,m[i]))return 0;return 1}
+//| function __mt(n,m){var i;if(m[0]&&m[0]!=n._t||m[1]&&m[1]!=__av(n,2))return 0;for(i=2;i<m.length;i++)if(!__hc(n,m[i]))return 0;return 1}
 //| function __qa(r,s,e){var c=String(s).replace(/^\s+|\s+$/g,'').split(/\s+/),i,j,m,q,a,o=[],n,p,l;for(i=0;i<c.length;i++){m=/^([\w-]*|\*)((?:[#.][\w-]+)*)$/.exec(c[i]);if(!m||!c[i])return o;q=m[2].match(/[#.][\w-]+/g)||[];l=[m[1]=='*'?'':m[1].toLowerCase(),''];for(j=0;j<q.length;j++)if(q[j].charAt(0)=='#')l[1]=q[j].slice(1);else l.push(q[j].slice(1));c[i]=l}
 //| l=c.length-1;a=__fq(r,c[l][0],c[l][1]||c[l][2]);for(j=0;j<a.length;j++){n=a[j];if(__mt(n,c[l])){for(i=l,p=n.parentNode;i>0&&p&&p!==r.parentNode;p=p.parentNode)if(__mt(p,c[i-1]))i--;if(i<1){o.push(n);if(e)break}}}return o}
 //| __P.querySelectorAll=function(s){return __qa(this,s)};__P.querySelector=function(s){return __qa(this,s,1)[0]||null};['getElementsByTagName','getElementsByClassName','querySelectorAll','querySelector'].forEach(function(k){document[k]=function(s){return __N[0][k](s)}});
+// data ask
+//| var __fa=[];
+//| function __hv(h,n){for(var k in h)if(k.toLowerCase()==n&&typeof h[k]!='function')return String(h[k]);return ''}
+//| function __rp(s,t,b,u){return{status:s,ok:s>199&&s<300,url:u,statusText:s==200?'OK':'',headers:{get:function(k){return String(k).toLowerCase()=='content-type'?t:null}},text:function(){return Promise.resolve(b)},json:function(){return new Promise(function(r){r(JSON.parse(b))})}}}
+//| function fetch(u,o){o=o||{};return new Promise(function(r,j){__fa.push([String(o.method||'GET').toUpperCase(),String(u),__hv(o.headers||{},'content-type'),o.body==null?'':String(o.body),function(s,t,b){r(__rp(s,t,b,String(u)))},function(){j(new TypeError('failed to fetch'))}])})}
+//| function XMLHttpRequest(){this.readyState=this.status=0;this.responseText=this.response=this.responseType=this.statusText='';this._h={};this._l=[]}
+//| (function(P){P.open=function(m,u,a){this._m=String(m).toUpperCase();this._r=String(u);this._y=a===false;this.readyState=1};P.setRequestHeader=function(k,v){this._h[k]=v};P.addEventListener=function(t,f){this._l.push([t,f])};P.removeEventListener=P.abort=P.overrideMimeType=function(){};
+//| P.getResponseHeader=function(k){return String(k).toLowerCase()=='content-type'?this._c||null:null};P.getAllResponseHeaders=function(){return this._c?'content-type: '+this._c+'\r\n':''};
+//| function done(x,t){var i,k,a=['readystatechange',t,'loadend'],e;x.readyState=4;for(k=0;k<3;k++){e={type:a[k],target:x,currentTarget:x};if(typeof x['on'+a[k]]=='function')try{x['on'+a[k]](e)}catch(z){__s++}for(i=0;i<x._l.length;i++)if(x._l[i][0]==a[k])try{x._l[i][1].call(x,e)}catch(z){__s++}}}
+//| P.send=function(b){var x=this;if(x._y)throw new Error('a request that waits is not made');__fa.push([x._m||'GET',x._r||'',__hv(x._h,'content-type'),b==null?'':String(b),function(s,t,b){x.status=s;x.statusText=s==200?'OK':'';x.responseText=x.response=b;x._c=t;if(x.responseType=='json')try{x.response=JSON.parse(b)}catch(e){x.response=null}done(x,'load')},function(){done(x,'error')}])}})(XMLHttpRequest.prototype);
+//| function __nx(){var a,i;for(;;){do{$5dr();__rt()}while($5mq.length);a=__fa[0];if(!a)break;try{return [a[0],a[1],a[2],a[3]].map(encodeURIComponent).join('|')}catch(e){__fa.shift();a[5]()}}for(i=0;i<$5ur.length;i++)if(!$5ur[i]._u)__s++;$5ur.length=0;return ''}
+//| function __fw(s,t,b){var a=__fa.shift();if(a&&s>=0)try{if(s)a[4](s,t||'',b||'');else a[5]()}catch(e){__s++}return __nx()}
 
 // end info
 
@@ -9681,7 +10825,7 @@ end
 // icon_map_color: 255 255 255          
 // group:                               
 // view: show ~page                     
-// data: info start prelude dom dom2    
+// data: info start prelude dom dom2 ask
 // interval: 0                          
 // align: left                          
 // cursor: 0                            
@@ -9709,7 +10853,6 @@ end
 // keywords:                            
 // accent: 255 107 43                   
 // bar: 14 14 26                        
-// button_color: 26 26 42               
 // panel_bg: 10 10 20                   
 // border: 30 30 50                     
 // kw_color: 92 184 255                 
@@ -9723,7 +10866,6 @@ end
 // see_through: 0                       
 // bg_picture:                          
 // empty: start                         
-// stub: Browser scripts: the run goes in steps; next more events
 // look: rows                           
 // reader: 1                            
 // pictures: 1                          
@@ -9744,3 +10886,6 @@ end
 // script_sites: same                   
 // script_timers: 8                     
 // script_parts: 1                      
+// script_ms: 250                       
+// script_asks: 8                       
+// ask_max: 64000                       
