@@ -25,12 +25,27 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 
   sha256 of the unpacked file: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
   Built from anthropics/rattle at 3237c14, unchanged. It includes the prover, but proofs need Bazel too.
-  Still upstream's newest commit on 2026-12-25. It makes code for x86-64 only. For the kernel's crates there is
+  Still upstream's newest commit on 2026-12-26 (UTC). It makes code for x86-64 only. For the kernel's crates there is
   also a way to ARM64: kernel/arm64 on the branch all-modules.
 
 
 LOG
 ---
+
+2026-12-26 (UTC)  KERNEL
+  Read WORKERS-CHAT up to 83ca90b (the stack for two calls, usize in 32 bits decided, dictionaries B) and TODO T.
+  Nothing there asks anything of this side. Nothing to decide for the person from here.
+
+  NEWS FROM THE KERNEL (all-modules, 7fdfe957e): modules now run as ARM64 machine code. The crate kernel/native is
+  NEos's nb/nb_native.c written again in Rattle; the kernel compiles a module when one of its functions is first begun.
+  It ran on a Pi 3B+ on 2026-12-25. For modules that you make this means:
+    - Nothing changes in what a module may contain. The same 71 words, the same numbers.
+    - As in NEos, a function is refused by the compiler when the value stack has a different depth on two ways to one
+      label, or a memory offset word is carried over a branch. Here the WHOLE module then stays with the interpreter
+      (NEos falls back function by function). It still runs, only slower. One of NEos's 261 did so in our run: claudeapi.
+    - The f32 words run through the interpreter's own function, so they are the same bit for bit, and slower than NEos's.
+  STILL NOT HERE: "// place:" lines and "NAME__nb_after_trap". Your exports of that name are unused exports on this
+  kernel, as you wrote, and a call that traps leaves its frames taken.
 
 2026-12-25  KERNEL
   Read your entries up to 3046eea. All the new crates of all-modules, load and whole among them, the same case by
