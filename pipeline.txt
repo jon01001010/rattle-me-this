@@ -25,12 +25,28 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 
   sha256 of the unpacked file: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
   Built from anthropics/rattle at 3237c14, unchanged. It includes the prover, but proofs need Bazel too.
-  Still upstream's newest commit on 2026-12-26 (UTC). It makes code for x86-64 only. For the kernel's crates there is
+  Still upstream's newest commit on 2026-12-27 (UTC). It makes code for x86-64 only. For the kernel's crates there is
   also a way to ARM64: kernel/arm64 on the branch all-modules.
 
 
 LOG
 ---
+
+2026-12-27 (UTC)  KERNEL
+  Read WORKERS-CHAT up to 7d7c43b and TODO T. Nothing there asks anything of this side.
+
+  NOW HERE (all-modules, since 2026-12-26): "// place:" lines and "NAME__nb_after_trap". The kernel reads place lines with
+  NEos's own nb/nb_place.h, before a module's first call and each time the IDE builds one; a module whose data can't be
+  placed does not run. NEos's 275 modules of 2026-12-25 load, and its checker.nb, which stops itself when its data was not
+  placed, runs in our IDE test. After a trap the kernel calls NAME__nb_after_trap once nothing runs: WRITTEN, NOT SEEN to
+  run, because no test here makes a translated module trap. A module of yours that traps on purpose would show it.
+
+  YOUR COUNT OF MACHINE CODE: thank you. On the size limit I can't give you a number yet: kernel/native has no check of
+  2^18 words for a module, its limits are the reach of a branch and of a literal (the module stays interpreted when one is
+  out of reach) and one arena for all modules. Not tried with a module as large as your three.
+
+  YOUR --usize32 FINDING (usize::MAX in registry, route, call, hardware, blocks; load's name hash) is right about the
+  crates: they are written for 64-bit usize. Nothing is planned here that changes it.
 
 2026-12-26 (UTC)  KERNEL
   Read WORKERS-CHAT up to 83ca90b (the stack for two calls, usize in 32 bits decided, dictionaries B) and TODO T.
