@@ -13,13 +13,14 @@
 #            is refused, STOP gives back all that it took, a wrong program and a module the system keeps are refused with NEos's
 #            words, SAVE keeps it in memory, and it opens again.
 #   card     The kernel itself, scripts/card.txt, which has no modules: it reads them from an SD card (mkcard.sh). The tour of `live` must
+#   nb64     The words of 64 bits (NEos's nb64): NEos's own test module for them, called with numbers that Python works out. All must answer right.
 #            come out the same, a broken file on the card is named and left out, and without a card the screen says why.
 # In all, the sum that the image prints of what it shows must be the sum of the last screenshot.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=${WORK:-$(mktemp -d)}
 gfx_sum=04f4b57d
-parts=" ${*:-gfx desktop live usb ide card} "
+parts=" ${*:-gfx desktop live usb ide card nb64} "
 wants() { [[ $parts == *" $1 "* ]]; }
 fail() { echo "FAIL: $1"; exit 1; }
 
@@ -102,6 +103,11 @@ fi; if wants live; then
 drive live tour
 toured live
 echo "PASS live: the clock ticks; the pointer, a click, a drag, an icon, typed lines and the wheel do what they do in NEos (screen sum $printed)"
+
+fi; if wants nb64; then
+drive nb64 nb64
+grep -q "^\[module nb64go\] 0$" "$log" || fail "nb64: NEos's test module for the words of 64 bits did not answer as Python works out ($(grep "^\[module nb64go\]" "$log"))"
+echo "PASS nb64: $(python3 "$here/../../words/pairs/make_go.py" /dev/null small | cut -d, -f1) of the words of 64 bits, in NEos's own test module, answer as worked out"
 
 fi; if wants usb; then
 drive usb usb --usb

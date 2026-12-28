@@ -228,3 +228,279 @@ pub fn is_zero(a: u32) -> u32
 {
     truth(a == 0)
 }
+
+// ---- NB's words for numbers of 64 bits: whole numbers (81 to 112) and `f64` (120 to 149). NEos's nb64, word for word from the cases of
+// its nb/nb_interp.c.
+//
+// A number of 64 bits is two cells of the stack, the low half below the high one. So nothing else changes: the stack, the locals and
+// the calls keep their cells of 32 bits.
+//
+// What is proven of them is that a word stays inside the stack and keeps its length. What each word answers is not stated in a
+// contract: it is compared with NEos's interpreter, case by case (kernel/words/pairs/run.sh).
+
+#[derive(Clone, Copy)]
+pub enum Did {
+    Done,
+    /// No word has this number.
+    Unknown,
+    Underflow,
+    Overflow,
+    /// A division by 0.
+    ByZero,
+    /// The smallest number divided by -1.
+    TooLarge,
+}
+
+#[derive(Clone, Copy)]
+enum Long { Is(u64), ByZero, TooLarge }
+
+const HALF64: u64 = 9223372036854775808;
+/// The one NaN that a word gives, as NEos's f64.nb.
+const NAN: u64 = 9221120237041090560;
+const SIGN: u64 = 9223372036854775808;
+
+/// How many cells the word takes. 0: no word has this number.
+#[total]
+pub fn takes(code: u8) -> usize
+    ensures { result ≤ 4 }
+{
+    match code {
+        81 | 82 | 140 | 141 | 148 => 1,
+        83 | 87 | 102 | 103 | 104 | 124 | 125 | 126 | 135 | 136 | 137 | 138 | 142 | 143 | 144 | 145 | 146 | 147 | 149 => 2,
+        84 | 85 | 86 | 88 | 89 | 90 | 91 | 92 | 93 | 94 | 95 | 96 | 97 | 98 | 99 | 100 | 101 => 4,
+        105 | 106 | 107 | 108 | 109 | 110 | 111 | 112 => 4,
+        120 | 121 | 122 | 123 | 127 | 128 | 129 | 130 | 131 | 132 | 133 | 134 | 139 => 4,
+        _ => 0,
+    }
+}
+
+/// Whether the word leaves one cell, and not two.
+#[total]
+pub fn gives_one(code: u8) -> bool {
+    match code {
+        83 | 87 | 88 | 89 | 142 | 143 | 149 => true,
+        105 | 106 | 107 | 108 | 109 | 110 | 111 | 112 => true,
+        129 | 130 | 131 | 132 | 133 | 134 => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn join(low: u32, high: u32) -> u64 {
+    ((high as u64) << 32) | (low as u64)
+}
+
+#[total]
+fn low(x: u64) -> u32 {
+    (x % 4294967296) as u32
+}
+
+#[total]
+fn truth64(is: bool) -> u64 {
+    if is { 1 } else { 0 }
+}
+
+/// The number without its sign.
+#[total]
+fn size64(a: u64) -> u64
+    ensures { 0 < a → 0 < result }
+{
+    if a < HALF64 { a } else { 18446744073709551615 - a + 1 }
+}
+
+/// The number with this size, below 0 or not.
+#[total]
+fn with_sign64(is_below: bool, size: u64) -> u64 {
+    if is_below { (18446744073709551615 - size).wrapping_add(1) } else { size }
+}
+
+/// Whether `a` is less than `b`, both with a sign.
+#[total]
+fn is_less64(a: u64, b: u64) -> bool {
+    if (a < HALF64) == (b < HALF64) { a < b } else { b < HALF64 }
+}
+
+#[total]
+fn real(a: u64) -> MaybeNan<f64> {
+    MaybeNan::<f64>::new(f64::from_bits(a))
+}
+
+/// The bits of a result. Every NaN is the one.
+#[total]
+fn bits(x: MaybeNan<f64>) -> u64 {
+    if x.is_nan() { NAN } else { x.to_bits() }
+}
+
+/// What the word makes of `a` and `b`. A word that takes one number has it in `a`; `lextend`, `i2d` and `f2d` have their one cell there.
+#[total]
+fn work64(code: u8, a: u64, b: u64) -> Long {
+    let n = b % 64;
+    Long::Is(match code {
+        81 => if low(a) < 2147483648 { low(a) as u64 } else { join(low(a), 4294967295) },
+        82 => low(a) as u64,
+        83 => low(a) as u64,
+        84 => a.wrapping_add(b),
+        85 => a.wrapping_sub(b),
+        86 => a.wrapping_mul(b),
+        87 => truth64(a == 0),
+        88 => truth64(a == b),
+        89 => truth64(is_less64(a, b)),
+        90 => {
+            if b == 0 {
+                return Long::ByZero;
+            }
+            if a == HALF64 && b == 18446744073709551615 {
+                return Long::TooLarge;
+            }
+            with_sign64((a < HALF64) != (b < HALF64), size64(a) / size64(b))
+        }
+        91 => {
+            if b == 0 {
+                return Long::ByZero;
+            }
+            a / b
+        }
+        92 => {
+            if b == 0 {
+                return Long::ByZero;
+            }
+            with_sign64(a >= HALF64, size64(a) % size64(b))
+        }
+        93 => {
+            if b == 0 {
+                return Long::ByZero;
+            }
+            a % b
+        }
+        94 => a & b,
+        95 => a | b,
+        96 => a ^ b,
+        97 => a << n,
+        98 => if a < HALF64 { a >> n } else { !(!a >> n) },
+        99 => a >> n,
+        100 => if n == 0 { a } else { (a << n) | (a >> ((64 - n) % 64)) },
+        101 => if n == 0 { a } else { (a >> n) | (a << ((64 - n) % 64)) },
+        102 => a.leading_zeros() as u64,
+        103 => a.trailing_zeros() as u64,
+        104 => a.count_ones() as u64,
+        105 => truth64(a != b),
+        106 => truth64(is_less64(b, a)),
+        107 => truth64(!is_less64(b, a)),
+        108 => truth64(!is_less64(a, b)),
+        109 => truth64(a < b),
+        110 => truth64(a > b),
+        111 => truth64(a <= b),
+        112 => truth64(a >= b),
+        120 => bits(real(a) + real(b)),
+        121 => bits(real(a) - real(b)),
+        122 => bits(real(a) * real(b)),
+        123 => bits(real(a) / real(b)),
+        124 => a ^ SIGN,
+        125 => a & (SIGN - 1),
+        126 => bits(real(a).sqrt()),
+        127 => {
+            let x = real(a);
+            let y = real(b);
+            if x.is_nan() || y.is_nan() { NAN } else if x == y { a | b } else if x < y { a } else { b }
+        }
+        128 => {
+            let x = real(a);
+            let y = real(b);
+            if x.is_nan() || y.is_nan() { NAN } else if x == y { a & b } else if x > y { a } else { b }
+        }
+        129 => truth64(real(a) == real(b)),
+        130 => truth64(real(a) != real(b)),
+        131 => truth64(real(a) < real(b)),
+        132 => truth64(real(a) > real(b)),
+        133 => truth64(real(a) <= real(b)),
+        134 => truth64(real(a) >= real(b)),
+        135 => bits(MaybeNan::<f64>::new(f64::from_bits(a).floor())),
+        136 => bits(MaybeNan::<f64>::new(f64::from_bits(a).ceil())),
+        137 => bits(MaybeNan::<f64>::new(f64::from_bits(a).trunc())),
+        138 => bits(MaybeNan::<f64>::new(f64::from_bits(a).round_ties_even())),
+        139 => (a & (SIGN - 1)) | (b & SIGN),
+        140 => {
+            let near: MaybeNan<f64> = FloatCast::cast(low(a).cast_signed());
+            bits(near)
+        }
+        141 => {
+            let near: MaybeNan<f64> = FloatCast::cast(low(a));
+            bits(near)
+        }
+        142 => {
+            let whole: i32 = FloatCast::cast(f64::from_bits(a));
+            whole.cast_unsigned() as u64
+        }
+        143 => {
+            let whole: u32 = FloatCast::cast(f64::from_bits(a));
+            whole as u64
+        }
+        144 => {
+            let near: MaybeNan<f64> = FloatCast::cast(a.cast_signed());
+            bits(near)
+        }
+        145 => {
+            let near: MaybeNan<f64> = FloatCast::cast(a);
+            bits(near)
+        }
+        146 => {
+            let whole: i64 = FloatCast::cast(f64::from_bits(a));
+            whole.cast_unsigned()
+        }
+        147 => {
+            let whole: u64 = FloatCast::cast(f64::from_bits(a));
+            whole
+        }
+        148 => {
+            let wide: MaybeNan<f64> = FloatCast::cast(MaybeNan::<f32>::new(f32::from_bits(low(a))));
+            bits(wide)
+        }
+        149 => {
+            let narrow: MaybeNan<f32> = FloatCast::cast(real(a));
+            if narrow.is_nan() { 2143289344 } else { narrow.to_bits() as u64 }
+        }
+        _ => 0,
+    })
+}
+
+/// Does the word with this number on the top of the stack. When it is not `Done`, the stack is as it was.
+#[total]
+pub fn pair(code: u8, stack: &mut [u32], sp: &mut usize, base: usize) -> Did
+    requires { sp.old ≤ length stack.old }
+    ensures bounds { (sp.new ≤ length stack.new) × (length stack.new ≡ length stack.old) × (sp.new ≤ sp.old + 1) }
+{
+    let n = takes(code);
+    if n == 0 {
+        return Did::Unknown;
+    }
+    let top = *sp;
+    if top < base || top - base < n {
+        return Did::Underflow;
+    }
+    let first = top - n;
+    let two = !gives_one(code);
+    if two && stack.len() - first < 2 {
+        return Did::Overflow;
+    }
+    let mut a = stack[first] as u64;
+    let mut b = 0u64;
+    if n >= 2 {
+        a = join(stack[first], stack[first + 1]);
+    }
+    if n == 4 {
+        b = join(stack[first + 2], stack[first + 3]);
+    }
+    let r = match work64(code, a, b) {
+        Long::Is(r) => r,
+        Long::ByZero => return Did::ByZero,
+        Long::TooLarge => return Did::TooLarge,
+    };
+    stack[first] = low(r);
+    if two {
+        stack[first + 1] = low(r >> 32);
+        *sp = first + 2;
+    } else {
+        *sp = first + 1;
+    }
+    Did::Done
+}

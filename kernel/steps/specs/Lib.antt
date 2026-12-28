@@ -7,7 +7,7 @@ from Rattle.words.specs use answer, code_of, real_code, truth
 from Rattle.words.types use Answer, ByZero, Is, TooLarge, Word
 from Rattle.steps.types use
     ByZero as StopByZero, TooLarge as StopTooLarge,
-    Op, Nop, Push, Get, Set, Tee, Drop, Dup, GlobalGet, GlobalSet, Work, EqZ, Select, MemSize, MemGrow, Offset, Load, Store, Float,
+    Op, Nop, Push, Get, Set, Tee, Drop, Dup, GlobalGet, GlobalSet, Work, EqZ, Select, MemSize, MemGrow, Offset, Load, Store, Float, Pair,
     If, Else, End, Block, Loop, Branch, Jump, Call, Return, One, Two, Four, Width,
     Trap, Underflow, Overflow, BadLocal, BadGlobal, BadLabel, StrayElse, TooNested, Area, Turn, Next, To, Finish, Stop
 
@@ -24,6 +24,8 @@ IsCode GlobalGet n = n ≡ 8
 IsCode GlobalSet n = n ≡ 9
 IsCode (Work w) n = code_of w ≡ n
 IsCode (Float w) n = real_code w ≡ n
+-- (113 to 119 have no word yet: `words::pair` answers `Unknown` for them.)
+IsCode (Pair c) n = (c ≡ n) × (81 ≤ n) × (n ≤ 149)
 IsCode EqZ n = n ≡ 26
 IsCode (Load Four) n = (n ≡ 40) ⊎ (n ≡ 67)
 IsCode (Store Four) n = (n ≡ 41) ⊎ (n ≡ 68)

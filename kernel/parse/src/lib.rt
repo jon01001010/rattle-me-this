@@ -339,9 +339,76 @@ fn word(toks: &[Span], i: usize) -> Span {
     if i < toks.len() { toks[i] } else { Span { at: 0, end: 0 } }
 }
 
+/// The number of a word for numbers of 64 bits (NEos's nb64), as NEos's table has it.
+#[total]
+fn pair_code_of(text: &[u8], s: Span) -> Option<u8> {
+    if s.end < s.at {
+        return None;
+    }
+    let n = s.end - s.at;
+    Some(if n == 3 {
+        if is_word(text, s, b"leq") { 88 } else if is_word(text, s, b"lor") { 95 } else if is_word(text, s, b"lne") { 105 }
+        else if is_word(text, s, b"deq") { 129 } else if is_word(text, s, b"dne") { 130 }
+        else if is_word(text, s, b"dlt") { 131 } else if is_word(text, s, b"dgt") { 132 }
+        else if is_word(text, s, b"dle") { 133 } else if is_word(text, s, b"dge") { 134 }
+        else if is_word(text, s, b"f2d") { 148 } else if is_word(text, s, b"d2f") { 149 }
+        else { return None; }
+    } else if n == 4 {
+        if is_word(text, s, b"ladd") { 84 } else if is_word(text, s, b"lsub") { 85 } else if is_word(text, s, b"lmul") { 86 }
+        else if is_word(text, s, b"leqz") { 87 } else if is_word(text, s, b"land") { 94 }
+        else if is_word(text, s, b"lxor") { 96 } else if is_word(text, s, b"lshl") { 97 }
+        else if is_word(text, s, b"lclz") { 102 } else if is_word(text, s, b"lctz") { 103 }
+        else if is_word(text, s, b"dadd") { 120 } else if is_word(text, s, b"dsub") { 121 }
+        else if is_word(text, s, b"dmul") { 122 } else if is_word(text, s, b"ddiv") { 123 }
+        else if is_word(text, s, b"dneg") { 124 } else if is_word(text, s, b"dabs") { 125 }
+        else if is_word(text, s, b"dmin") { 127 } else if is_word(text, s, b"dmax") { 128 }
+        else { return None; }
+    } else if n == 5 {
+        if is_word(text, s, b"lwrap") { 83 } else if is_word(text, s, b"llt_s") { 89 }
+        else if is_word(text, s, b"lrotl") { 100 } else if is_word(text, s, b"lrotr") { 101 }
+        else if is_word(text, s, b"lgt_s") { 106 } else if is_word(text, s, b"lle_s") { 107 }
+        else if is_word(text, s, b"lge_s") { 108 } else if is_word(text, s, b"llt_u") { 109 }
+        else if is_word(text, s, b"lgt_u") { 110 } else if is_word(text, s, b"lle_u") { 111 }
+        else if is_word(text, s, b"lge_u") { 112 } else if is_word(text, s, b"dsqrt") { 126 }
+        else if is_word(text, s, b"dceil") { 136 } else if is_word(text, s, b"i2d_s") { 140 }
+        else if is_word(text, s, b"i2d_u") { 141 } else if is_word(text, s, b"d2i_s") { 142 }
+        else if is_word(text, s, b"d2i_u") { 143 } else if is_word(text, s, b"l2d_s") { 144 }
+        else if is_word(text, s, b"l2d_u") { 145 } else if is_word(text, s, b"d2l_s") { 146 }
+        else if is_word(text, s, b"d2l_u") { 147 }
+        else { return None; }
+    } else if n == 6 {
+        if is_word(text, s, b"ldiv_s") { 90 } else if is_word(text, s, b"ldiv_u") { 91 }
+        else if is_word(text, s, b"lrem_s") { 92 } else if is_word(text, s, b"lrem_u") { 93 }
+        else if is_word(text, s, b"lshr_s") { 98 } else if is_word(text, s, b"lshr_u") { 99 }
+        else if is_word(text, s, b"dfloor") { 135 } else if is_word(text, s, b"dtrunc") { 137 }
+        else { return None; }
+    } else if n == 7 {
+        if is_word(text, s, b"lpopcnt") { 104 }
+        else { return None; }
+    } else if n == 8 {
+        if is_word(text, s, b"dnearest") { 138 }
+        else { return None; }
+    } else if n == 9 {
+        if is_word(text, s, b"lextend_s") { 81 } else if is_word(text, s, b"lextend_u") { 82 }
+        else if is_word(text, s, b"dcopysign") { 139 }
+        else { return None; }
+    } else {
+        return None;
+    })
+}
+
 /// The number of a word of bytecode, as NEos's table has it.
 #[total]
 fn code_of(text: &[u8], s: Span) -> Option<u8> {
+    match old_code_of(text, s) {
+        Some(c) => Some(c),
+        None => pair_code_of(text, s),
+    }
+}
+
+/// The words that every NEos has had.
+#[total]
+fn old_code_of(text: &[u8], s: Span) -> Option<u8> {
     if s.end < s.at {
         return None;
     }

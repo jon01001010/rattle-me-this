@@ -99,6 +99,39 @@ static inline float rt_mul_n32(float a, float b) { return rt_nan(a, b, a * b); }
 static inline float rt_div_n32(float a, float b) { return rt_nan(a, b, a / b); }
 static inline float rt_sqrt_n32(float a) { return rt_nan(a, a, __builtin_sqrtf(a)); }
 
+static inline uint32_t rt_clz_u64(uint64_t a) { return a ? (uint32_t)__builtin_clzll(a) : 64; }
+static inline uint32_t rt_ctz_u64(uint64_t a) { return a ? (uint32_t)__builtin_ctzll(a) : 64; }
+static inline uint32_t rt_ones_u64(uint64_t a) { return (uint32_t)__builtin_popcountll(a); }
+static inline double rt_f64_of_bits(uint64_t bits) { union { uint64_t u; double f; } x = { .u = bits }; return x.f; }
+static inline uint64_t rt_bits_of_f64(double value) { union { uint64_t u; double f; } x = { .f = value }; return x.u; }
+// Toward zero, to the nearest end if it does not fit, and 0 for a NaN.
+static inline int32_t rt_saturate_f64_i32(double value)
+{
+    if (value != value) return 0;
+    if (value <= -2147483648.0) return INT32_MIN;
+    if (value >= 2147483648.0) return INT32_MAX;
+    return (int32_t)value;
+}
+static inline uint32_t rt_saturate_f64_u32(double value)
+{
+    if (value != value || value <= 0.0) return 0;
+    if (value >= 4294967296.0) return UINT32_MAX;
+    return (uint32_t)value;
+}
+static inline int64_t rt_saturate_f64_i64(double value)
+{
+    if (value != value) return 0;
+    if (value <= -9223372036854775808.0) return INT64_MIN;
+    if (value >= 9223372036854775808.0) return INT64_MAX;
+    return (int64_t)value;
+}
+static inline uint64_t rt_saturate_f64_u64(double value)
+{
+    if (value != value || value <= 0.0) return 0;
+    if (value >= 18446744073709551616.0) return UINT64_MAX;
+    return (uint64_t)value;
+}
+
 // Toward zero, to the nearest end if it does not fit, and 0 for a NaN.
 static inline int32_t rt_saturate_f32_i32(float value)
 {

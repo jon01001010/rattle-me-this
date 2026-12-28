@@ -22,11 +22,11 @@ const char* nb_type_name(nb_type t) {
 }
 nb_type nb_type_from_name(const char* s) {
     if (!s) return NB_T_NONE;
-    if (!strcmp(s, "i32"))  return NB_T_I32;
-    if (!strcmp(s, "i64"))  return NB_T_I64;
-    if (!strcmp(s, "f32"))  return NB_T_F32;
-    if (!strcmp(s, "f64"))  return NB_T_F64;
-    if (!strcmp(s, "void")) return NB_T_NONE;
+    if (nb_is(s, "i32"))  return NB_T_I32;
+    if (nb_is(s, "i64"))  return NB_T_I64;
+    if (nb_is(s, "f32"))  return NB_T_F32;
+    if (nb_is(s, "f64"))  return NB_T_F64;
+    if (nb_is(s, "void")) return NB_T_NONE;
     return NB_T_NONE;
 }
 
@@ -65,6 +65,8 @@ static void vec_free(void* v) { if (v) free(vec_h(v)); }
 
 /* ─── Module struct (private) ─────────────────────────────────────────── */
 
+#define NB_WORDS 256      /* a power of two */
+
 struct nb_module {
     char*        filename;   /* owned, may be NULL */
     nb_meta      meta;
@@ -87,6 +89,9 @@ struct nb_module {
     /* Arena for owned short strings (names, identifiers). Each parse owns
      * its arena; AST string pointers borrow into it. Frees in one shot. */
     char**       arena;      /* vec of strdup'd pointers */
+    /* the word last kept in each place (arena_word): an instruction's or a
+     * variable's name is kept once, not once a use */
+    const char*  words[NB_WORDS];
 };
 
 /* ─── Arena alloc + dup ───────────────────────────────────────────────── */
@@ -104,6 +109,20 @@ static const char* arena_dup(nb_module* m, const char* s, size_t n) {
 }
 static const char* arena_dup_z(nb_module* m, const char* s) {
     return s ? arena_dup(m, s, strlen(s)) : NULL;
+}
+
+/* The same, but a word met before may give the text kept then: for names,
+ * which nobody writes to. */
+static const char* arena_word(nb_module* m, const char* s) {
+    if (!s) return NULL;
+    uint32_t h = 0;
+    size_t n = 0;
+    for (; s[n]; n++) h = h * 31u + (unsigned char)s[n];
+    const char** at = &m->words[(h ^ (h >> 8)) & (NB_WORDS - 1)];
+    if (*at && nb_is(*at, s)) return *at;
+    const char* k = arena_dup(m, s, n);
+    if (k) *at = k;
+    return k;
 }
 
 /* ─── Error reporting ─────────────────────────────────────────────────── */
@@ -126,47 +145,75 @@ static void parse_err(nb_module* m, int line, int col, const char* fmt, ...) {
 
 /* ─── Tokenizer (whitespace-split, comment-aware) ─────────────────────── */
 
-/* Strips // comments, returns a writable buffer of the line contents
- * with NULs inserted between tokens; tok[i] points into it. */
+/* A line cut into words: toks[i] point into buf, a 0 after each. One of
+ * these serves a whole text: its two buffers grow to the longest line. */
 typedef struct {
-    char*  buf;        /* owned, modified in place */
+    char*  buf;
+    char*  comment;     /* the line's comment from its // on, for the
+                         * metadata lines at a text's top */
+    size_t cap, ccap;
     char*  toks[64];
     int    n;
     int    line;
-    /* For metadata `// key: value` parsing we need the *raw* comment too */
-    char*  raw_comment; /* may be NULL; pointer into a separate buffer */
+    int    has_comment;
 } line_tok;
 
-static void tokenize_line(const char* src, size_t len, int lineno, line_tok* out) {
+#define is_blank(c) ((c) == ' ' || ((c) >= '\t' && (c) <= '\r'))
+
+static int room_for(char** b, size_t* cap, size_t n) {
+    if (n <= *cap) return 1;
+    size_t nc = *cap * 2 > n ? *cap * 2 : n < 256 ? 256 : n;
+    char* p = realloc(*b, nc);
+    if (!p) return 0;
+    *b = p;
+    *cap = nc;
+    return 1;
+}
+
+/* 0: no memory (the text cannot be read; said by the caller). */
+static int tokenize_line(const char* src, size_t len, int lineno, int want_comment, line_tok* out) {
     out->n = 0;
     out->line = lineno;
-    out->raw_comment = NULL;
-    out->buf = malloc(len + 1);
-    if (!out->buf) return;
-    memcpy(out->buf, src, len);
-    out->buf[len] = 0;
-
-    /* Find //; everything after is comment. We keep a separate copy of
-     * the comment text for metadata extraction (// name: foo). */
-    char* slash = strstr(out->buf, "//");
-    if (slash) {
-        out->raw_comment = strdup(slash); /* leak guarded by caller free */
-        *slash = 0;
+    out->has_comment = 0;
+    /* a line that is all comment needs no buffer: most of a translated
+     * module's lines, and the data blocks' */
+    size_t i = 0;
+    while (i < len && is_blank(src[i])) i++;
+    if (!(i + 1 < len && src[i] == '/' && src[i + 1] == '/') && i < len) {
+        if (!room_for(&out->buf, &out->cap, len + 1)) return 0;
+        char* w = out->buf;
+        int in = 0;
+        for (; i < len; i++) {
+            char c = src[i];
+            if (is_blank(c)) {
+                if (in) { *w++ = 0; in = 0; }
+                continue;
+            }
+            if (c == '/' && i + 1 < len && src[i + 1] == '/') break;
+            if (!in) {
+                if (out->n >= (int)(sizeof(out->toks)/sizeof(out->toks[0]))) break;
+                out->toks[out->n++] = w;
+                in = 1;
+            }
+            *w++ = c;
+        }
+        *w = 0;
     }
-
-    char* p = out->buf;
-    while (*p) {
-        while (*p && isspace((unsigned char)*p)) p++;
-        if (!*p) break;
-        if (out->n >= (int)(sizeof(out->toks)/sizeof(out->toks[0]))) break;
-        out->toks[out->n++] = p;
-        while (*p && !isspace((unsigned char)*p)) p++;
-        if (*p) { *p = 0; p++; }
+    if (want_comment) {
+        /* (past 64 words the comment is still found) */
+        while (i + 1 < len && !(src[i] == '/' && src[i + 1] == '/')) i++;
+        if (i + 1 < len) {
+            if (!room_for(&out->comment, &out->ccap, len - i + 1)) return 0;
+            memcpy(out->comment, src + i, len - i);
+            out->comment[len - i] = 0;
+            out->has_comment = 1;
+        }
     }
+    return 1;
 }
 static void free_line_tok(line_tok* lt) {
     free(lt->buf);
-    free(lt->raw_comment);
+    free(lt->comment);
 }
 
 /* ─── Number / float parsing ──────────────────────────────────────────── */
@@ -256,7 +303,7 @@ static void parse_meta_comment(nb_module* m, const char* raw, int line) {
                 if (pt[0]) {
                     int pi = (int)vec_len(params);
                     nb_type t = nb_type_from_name(pt);
-                    if (!strcmp(pt, "str") || !strcmp(pt, "buf") || !strcmp(pt, "out")) {
+                    if (nb_is(pt, "str") || nb_is(pt, "buf") || nb_is(pt, "out")) {
                         if (pi < 32) {
                             if (pt[0] == 's')      smask |= 1u << pi;
                             else if (pt[0] == 'b') bmask |= 1u << pi;
@@ -308,20 +355,20 @@ static void parse_meta_comment(nb_module* m, const char* raw, int line) {
     memcpy(key, p, klen);
     key[klen] = 0;
 
-    if (!strcmp(key, "name"))           m->meta.name        = arena_dup(m, v, vlen);
-    else if (!strcmp(key, "version"))   m->meta.version     = arena_dup(m, v, vlen);
-    else if (!strcmp(key, "category"))  m->meta.category    = arena_dup(m, v, vlen);
-    else if (!strcmp(key, "description"))m->meta.description = arena_dup(m, v, vlen);
-    else if (!strcmp(key, "memory"))    m->meta.memory      = atoi(v);
-    else if (!strcmp(key, "init"))      m->meta.init        = vlen ? arena_dup(m, v, vlen) : NULL;
-    else if (!strcmp(key, "cas9"))      m->meta.cas9        = atoi(v);
-    else if (!strcmp(key, "format"))    m->meta.format      = arena_dup(m, v, vlen);
-    else if (!strcmp(key, "decoder"))   m->meta.decoder     = arena_dup(m, v, vlen);
-    else if (!strcmp(key, "public") || !strcmp(key, "requires")) {
+    if (nb_is(key, "name"))           m->meta.name        = arena_dup(m, v, vlen);
+    else if (nb_is(key, "version"))   m->meta.version     = arena_dup(m, v, vlen);
+    else if (nb_is(key, "category"))  m->meta.category    = arena_dup(m, v, vlen);
+    else if (nb_is(key, "description"))m->meta.description = arena_dup(m, v, vlen);
+    else if (nb_is(key, "memory"))    m->meta.memory      = atoi(v);
+    else if (nb_is(key, "init"))      m->meta.init        = vlen ? arena_dup(m, v, vlen) : NULL;
+    else if (nb_is(key, "cas9"))      m->meta.cas9        = atoi(v);
+    else if (nb_is(key, "format"))    m->meta.format      = arena_dup(m, v, vlen);
+    else if (nb_is(key, "decoder"))   m->meta.decoder     = arena_dup(m, v, vlen);
+    else if (nb_is(key, "public") || nb_is(key, "requires")) {
         /* Whitespace-separated list. */
-        const char*** dst = (!strcmp(key, "public")) ? &m->meta.public_fns
+        const char*** dst = (nb_is(key, "public")) ? &m->meta.public_fns
                                                      : &m->meta.requires;
-        int* ndst        = (!strcmp(key, "public")) ? &m->meta.n_public
+        int* ndst        = (nb_is(key, "public")) ? &m->meta.n_public
                                                      : &m->meta.n_requires;
         const char** vec = vec_new(sizeof(const char*));
         char* tmp = malloc(vlen + 1);
@@ -383,22 +430,22 @@ static void parse_param_or_local(nb_module* m, line_tok* lt,
 
 /* Mnemonics that take an integer immediate. */
 static int op_takes_i32(const char* op) {
-    return !strcmp(op, "push")   || !strcmp(op, "branch") ||
-           !strcmp(op, "jump");
+    return nb_is(op, "push")   || nb_is(op, "branch") ||
+           nb_is(op, "jump");
 }
 static int op_takes_f32(const char* op) {
-    return !strcmp(op, "pushf");
+    return nb_is(op, "pushf");
 }
 static int op_takes_name(const char* op) {
-    return !strcmp(op, "get") || !strcmp(op, "set") || !strcmp(op, "tee") ||
-           !strcmp(op, "global_get") || !strcmp(op, "global_set") ||
-           !strcmp(op, "call");
+    return nb_is(op, "get") || nb_is(op, "set") || nb_is(op, "tee") ||
+           nb_is(op, "global_get") || nb_is(op, "global_set") ||
+           nb_is(op, "call");
 }
 static int op_takes_memarg(const char* op) {
-    return !strcmp(op, "load")   || !strcmp(op, "store")   ||
-           !strcmp(op, "load8")  || !strcmp(op, "store8")  ||
-           !strcmp(op, "load16") || !strcmp(op, "store16") ||
-           !strcmp(op, "fload")  || !strcmp(op, "fstore");
+    return nb_is(op, "load")   || nb_is(op, "store")   ||
+           nb_is(op, "load8")  || nb_is(op, "store8")  ||
+           nb_is(op, "load16") || nb_is(op, "store16") ||
+           nb_is(op, "fload")  || nb_is(op, "fstore");
 }
 
 /* Parse ONE instruction starting at token offset *ti. Advances *ti past
@@ -414,7 +461,7 @@ static int parse_one_insn(nb_module* m, line_tok* lt, nb_func* cur, int* ti) {
     nb_insn ins = {0};
     ins.line = lt->line;
     ins.col  = 0;
-    ins.mnemonic = arena_dup_z(m, lt->toks[*ti]);
+    ins.mnemonic = arena_word(m, lt->toks[*ti]);
     if (!ins.mnemonic) {               /* out of memory: an error, not a crash */
         parse_err(m, lt->line, 0, "no memory left to read the text");
         *ti = lt->n;
@@ -431,7 +478,7 @@ static int parse_one_insn(nb_module* m, line_tok* lt, nb_func* cur, int* ti) {
         } else if (next < lt->n) {
             /* Could be a constant name — emitter resolves; we pass through. */
             ins.okind = NB_OPR_NAME;
-            ins.arg.nm.name = arena_dup_z(m, lt->toks[next]);
+            ins.arg.nm.name = arena_word(m, lt->toks[next]);
             next++;
         } else {
             parse_err(m, lt->line, 0, "%s missing operand", op);
@@ -449,7 +496,7 @@ static int parse_one_insn(nb_module* m, line_tok* lt, nb_func* cur, int* ti) {
     } else if (op_takes_name(op)) {
         ins.okind = NB_OPR_NAME;
         if (next < lt->n) {
-            ins.arg.nm.name = arena_dup_z(m, lt->toks[next]);
+            ins.arg.nm.name = arena_word(m, lt->toks[next]);
             next++;
         } else {
             parse_err(m, lt->line, 0, "%s missing operand", op);
@@ -497,7 +544,7 @@ static nb_func* start_func(nb_module* m, line_tok* lt, int exported) {
     }
     f.name = arena_dup_z(m, lt->toks[idx]);
     f.ret = NB_T_NONE;
-    if (lt->n >= idx + 2 && !strcmp(lt->toks[idx+1], "->")) {
+    if (lt->n >= idx + 2 && nb_is(lt->toks[idx+1], "->")) {
         if (lt->n >= idx + 3) f.ret = nb_type_from_name(lt->toks[idx+2]);
         else f.ret = NB_T_I32;
         if (f.ret == NB_T_NONE) f.ret = NB_T_I32;
@@ -547,6 +594,7 @@ static int const_taken(nb_module* m, const char* name, size_t nl, int lineno) {
 static int parse_string_decl(nb_module* m, const char* line, size_t len, int lineno) {
     size_t i = 0;
     while (i < len && (line[i] == ' ' || line[i] == '\t')) i++;
+    if (i >= len || line[i] != 's') return 0;           /* most lines */
     if (len - i < 7 || strncmp(line + i, "string", 6) != 0 ||
         (line[i+6] != ' ' && line[i+6] != '\t')) return 0;
     i += 6;
@@ -594,19 +642,19 @@ static int parse_string_decl(nb_module* m, const char* line, size_t len, int lin
 }
 
 static void parse_line(nb_module* m, line_tok* lt, nb_func** cur_fn) {
-    if (lt->raw_comment) parse_meta_comment(m, lt->raw_comment, lt->line);
+    if (lt->has_comment) parse_meta_comment(m, lt->comment, lt->line);
     if (lt->n == 0) return;
 
     const char* tok = lt->toks[0];
 
     /* Any of these top-level tokens means we're past the metadata header. */
-    if (!strcmp(tok, "const")  || !strcmp(tok, "global") ||
-        !strcmp(tok, "struct") || !strcmp(tok, "field")  ||
-        !strcmp(tok, "func")   || !strcmp(tok, "export")) {
+    if (nb_is(tok, "const")  || nb_is(tok, "global") ||
+        nb_is(tok, "struct") || nb_is(tok, "field")  ||
+        nb_is(tok, "func")   || nb_is(tok, "export")) {
         m->past_header = 1;
     }
 
-    if (!strcmp(tok, "const")) {
+    if (nb_is(tok, "const")) {
         if (lt->n < 3) { parse_err(m, lt->line, 0, "const needs name and value"); return; }
         if (const_taken(m, lt->toks[1], strlen(lt->toks[1]), lt->line)) return;
         nb_const c;
@@ -619,7 +667,7 @@ static void parse_line(nb_module* m, line_tok* lt, nb_func** cur_fn) {
         return;
     }
 
-    if (!strcmp(tok, "global")) {
+    if (nb_is(tok, "global")) {
         if (lt->n < 2) { parse_err(m, lt->line, 0, "global needs name"); return; }
         nb_global g;
         g.name = arena_dup_z(m, lt->toks[1]);
@@ -644,7 +692,7 @@ static void parse_line(nb_module* m, line_tok* lt, nb_func** cur_fn) {
         return;
     }
 
-    if (!strcmp(tok, "struct")) {
+    if (nb_is(tok, "struct")) {
         if (lt->n < 2) { parse_err(m, lt->line, 0, "struct needs name"); return; }
         nb_struct s = {0};
         s.name = arena_dup_z(m, lt->toks[1]);
@@ -658,7 +706,7 @@ static void parse_line(nb_module* m, line_tok* lt, nb_func** cur_fn) {
         return;
     }
 
-    if (!strcmp(tok, "field")) {
+    if (nb_is(tok, "field")) {
         /* Attach to last struct. Struct field declarations are
          * documentation-only in NB; we capture them but emitters ignore. */
         size_t n = vec_len(m->structs);
@@ -674,29 +722,22 @@ static void parse_line(nb_module* m, line_tok* lt, nb_func** cur_fn) {
                                   sizeof(const char*) * (s->n_fields + 1));
         nb_type* new_types = realloc(s->field_types,
                                   sizeof(nb_type) * (s->n_fields + 1));
-        if (!new_names || !new_types) {
-            free(new_names); free(new_types);
-            return;
-        }
+        /* the struct owns its two lists (nb_free) */
+        if (new_names) s->field_names = new_names;
+        if (new_types) s->field_types = new_types;
+        if (!new_names || !new_types) return;
         new_names[s->n_fields] = fname;
         new_types[s->n_fields] = ft;
-        s->field_names = new_names;
-        s->field_types = new_types;
         s->n_fields++;
-        /* Track for free. */
-        void* nv = vec_push(m->arena, &(char*){(char*)new_names});
-        if (nv) m->arena = nv;
-        nv = vec_push(m->arena, &(char*){(char*)new_types});
-        if (nv) m->arena = nv;
         return;
     }
 
-    if (!strcmp(tok, "func")) {
+    if (nb_is(tok, "func")) {
         if (*cur_fn) finalize_func(*cur_fn);
         *cur_fn = start_func(m, lt, 0);
         return;
     }
-    if (!strcmp(tok, "export") && lt->n >= 2 && !strcmp(lt->toks[1], "func")) {
+    if (nb_is(tok, "export") && lt->n >= 2 && nb_is(lt->toks[1], "func")) {
         if (*cur_fn) finalize_func(*cur_fn);
         *cur_fn = start_func(m, lt, 1);
         return;
@@ -706,8 +747,8 @@ static void parse_line(nb_module* m, line_tok* lt, nb_func** cur_fn) {
      * end. Functions end implicitly when the next top-level declaration
      * (func/export/const/global/struct) begins, or at EOF. The validator
      * reports unbalanced block/end mismatches. */
-    if (!strcmp(tok, "param")) { parse_param_or_local(m, lt, *cur_fn, 0); return; }
-    if (!strcmp(tok, "local")) { parse_param_or_local(m, lt, *cur_fn, 1); return; }
+    if (nb_is(tok, "param")) { parse_param_or_local(m, lt, *cur_fn, 0); return; }
+    if (nb_is(tok, "local")) { parse_param_or_local(m, lt, *cur_fn, 1); return; }
 
     /* Anything else: treat as opcode if we're in a function. */
     if (*cur_fn) {
@@ -739,6 +780,8 @@ nb_module* nb_parse(const char* source, const char* filename) {
     }
 
     nb_func* cur_fn = NULL;
+    line_tok lt;
+    memset(&lt, 0, sizeof lt);
 
     const char* p = source;
     int lineno = 1;
@@ -746,15 +789,17 @@ nb_module* nb_parse(const char* source, const char* filename) {
         const char* eol = strchr(p, '\n');
         size_t len = eol ? (size_t)(eol - p) : strlen(p);
         if (!parse_string_decl(m, p, len, lineno)) {
-            line_tok lt;
-            tokenize_line(p, len, lineno, &lt);
+            if (!tokenize_line(p, len, lineno, !m->past_header, &lt)) {
+                parse_err(m, lineno, 0, "no memory left to read the text");
+                break;
+            }
             parse_line(m, &lt, &cur_fn);
-            free_line_tok(&lt);
         }
         if (!eol) break;
         p = eol + 1;
         lineno++;
     }
+    free_line_tok(&lt);
     if (cur_fn) finalize_func(cur_fn);
 
     return m;
@@ -776,6 +821,11 @@ void nb_free(nb_module* m) {
     vec_free(m->globals);
     vec_free(m->datas);
     vec_free(m->externs);
+    size_t ns = vec_len(m->structs);
+    for (size_t i = 0; i < ns; i++) {
+        free((void*)m->structs[i].field_names);
+        free(m->structs[i].field_types);
+    }
     vec_free(m->structs);
 
     /* errors: free messages first */
@@ -805,7 +855,7 @@ const nb_func* nb_module_find_func (const nb_module* m, const char* name) {
     if (!m || !name) return NULL;
     int n = (int)vec_len(m->funcs);
     for (int i = 0; i < n; i++)
-        if (m->funcs[i].name && !strcmp(m->funcs[i].name, name))
+        if (m->funcs[i].name && nb_is(m->funcs[i].name, name))
             return &m->funcs[i];
     return NULL;
 }

@@ -1,0 +1,443 @@
+// cas9: 1
+// name: nb64t
+// memory: 1
+// public: prod_is sum_is diff_is uext_is wrap_eq is_zero lt_s div_s_is div_u_is rem_s_is rem_u_is and_is or_is xor_is shl_is shr_s_is shr_u_is rotl_is rotr_is clz_is ctz_is pop_is ne_c gt_s_c le_s_c ge_s_c lt_u_c gt_u_c le_u_c ge_u_c dadd_is dsub_is dmul_is ddiv_is dmin_is dmax_is dneg_is dabs_is dsqrt_is deq_c dne_c dlt_c dgt_c dle_c dge_c floor_is ceil_is trunc_is nearest_is copysign_is i2d_s_is i2d_u_is d2i_s_c d2i_u_c l2d_s_is l2d_u_is d2l_s_is d2l_u_is f2d_is d2f_c
+export func prod_is -> i32
+  param a
+  param b
+  param elo
+  param ehi
+  get a lextend_s  get b lextend_s  lmul  get elo get ehi  leq
+end
+export func sum_is -> i32
+  param a
+  param b
+  param elo
+  param ehi
+  get a lextend_s  get b lextend_s  ladd  get elo get ehi  leq
+end
+export func diff_is -> i32
+  param a
+  param b
+  param elo
+  param ehi
+  get a lextend_s  get b lextend_s  lsub  get elo get ehi  leq
+end
+export func uext_is -> i32
+  param a
+  param elo
+  param ehi
+  get a lextend_u  get elo get ehi  leq
+end
+export func wrap_eq -> i32
+  param lo
+  param hi
+  param e
+  get lo get hi  lwrap  get e  eq
+end
+export func is_zero -> i32
+  param lo
+  param hi
+  get lo get hi  leqz
+end
+export func lt_s -> i32
+  param alo
+  param ahi
+  param blo
+  param bhi
+  get alo get ahi  get blo get bhi  llt_s
+end
+export func div_s_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  ldiv_s  get elo get ehi  leq
+end
+export func div_u_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  ldiv_u  get elo get ehi  leq
+end
+export func rem_s_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  lrem_s  get elo get ehi  leq
+end
+export func rem_u_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  lrem_u  get elo get ehi  leq
+end
+export func and_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  land  get elo get ehi  leq
+end
+export func or_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  lor  get elo get ehi  leq
+end
+export func xor_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  lxor  get elo get ehi  leq
+end
+export func shl_is -> i32
+ param alo
+ param ahi
+ param n
+ param elo
+ param ehi
+  get alo get ahi  get n lextend_u  lshl  get elo get ehi  leq
+end
+export func shr_s_is -> i32
+ param alo
+ param ahi
+ param n
+ param elo
+ param ehi
+  get alo get ahi  get n lextend_u  lshr_s  get elo get ehi  leq
+end
+export func shr_u_is -> i32
+ param alo
+ param ahi
+ param n
+ param elo
+ param ehi
+  get alo get ahi  get n lextend_u  lshr_u  get elo get ehi  leq
+end
+export func rotl_is -> i32
+ param alo
+ param ahi
+ param n
+ param elo
+ param ehi
+  get alo get ahi  get n lextend_u  lrotl  get elo get ehi  leq
+end
+export func rotr_is -> i32
+ param alo
+ param ahi
+ param n
+ param elo
+ param ehi
+  get alo get ahi  get n lextend_u  lrotr  get elo get ehi  leq
+end
+export func clz_is -> i32
+ param alo
+ param ahi
+ param e
+  get alo get ahi  lclz  get e lextend_u  leq
+end
+export func ctz_is -> i32
+ param alo
+ param ahi
+ param e
+  get alo get ahi  lctz  get e lextend_u  leq
+end
+export func pop_is -> i32
+ param alo
+ param ahi
+ param e
+  get alo get ahi  lpopcnt  get e lextend_u  leq
+end
+export func ne_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  lne
+end
+export func gt_s_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  lgt_s
+end
+export func le_s_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  lle_s
+end
+export func ge_s_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  lge_s
+end
+export func lt_u_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  llt_u
+end
+export func gt_u_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  lgt_u
+end
+export func le_u_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  lle_u
+end
+export func ge_u_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  lge_u
+end
+export func dadd_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  dadd  get elo get ehi  leq
+end
+export func dsub_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  dsub  get elo get ehi  leq
+end
+export func dmul_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  dmul  get elo get ehi  leq
+end
+export func ddiv_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  ddiv  get elo get ehi  leq
+end
+export func dmin_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  dmin  get elo get ehi  leq
+end
+export func dmax_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  dmax  get elo get ehi  leq
+end
+export func dneg_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  dneg  get elo get ehi  leq
+end
+export func dabs_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  dabs  get elo get ehi  leq
+end
+export func dsqrt_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  dsqrt  get elo get ehi  leq
+end
+export func deq_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  deq
+end
+export func dne_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  dne
+end
+export func dlt_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  dlt
+end
+export func dgt_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  dgt
+end
+export func dle_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  dle
+end
+export func dge_c -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+  get alo get ahi  get blo get bhi  dge
+end
+export func floor_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  dfloor  get elo get ehi  leq
+end
+export func ceil_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  dceil  get elo get ehi  leq
+end
+export func trunc_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  dtrunc  get elo get ehi  leq
+end
+export func nearest_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  dnearest  get elo get ehi  leq
+end
+export func copysign_is -> i32
+ param alo
+ param ahi
+ param blo
+ param bhi
+ param elo
+ param ehi
+  get alo get ahi  get blo get bhi  dcopysign  get elo get ehi  leq
+end
+export func i2d_s_is -> i32
+ param v
+ param elo
+ param ehi
+  get v  i2d_s  get elo get ehi  leq
+end
+export func i2d_u_is -> i32
+ param v
+ param elo
+ param ehi
+  get v  i2d_u  get elo get ehi  leq
+end
+export func d2i_s_c -> i32
+ param alo
+ param ahi
+  get alo get ahi  d2i_s
+end
+export func d2i_u_c -> i32
+ param alo
+ param ahi
+  get alo get ahi  d2i_u
+end
+export func l2d_s_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  l2d_s  get elo get ehi  leq
+end
+export func l2d_u_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  l2d_u  get elo get ehi  leq
+end
+export func d2l_s_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  d2l_s  get elo get ehi  leq
+end
+export func d2l_u_is -> i32
+ param alo
+ param ahi
+ param elo
+ param ehi
+  get alo get ahi  d2l_u  get elo get ehi  leq
+end
+export func f2d_is -> i32
+ param fb
+ param elo
+ param ehi
+  get fb  f2d  get elo get ehi  leq
+end
+export func d2f_c -> i32
+ param alo
+ param ahi
+  get alo get ahi  d2f
+end
+// cas10: 1
+// name: nb64t

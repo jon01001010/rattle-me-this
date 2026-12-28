@@ -35,20 +35,55 @@ static const op_def OPS[] = {
     {"fsqrt",76},{"fmin",77},{"fmax",78},
     /* memory.size / memory.grow: pages of 64 KB. */
     {"mem_size",79},{"mem_grow",80},
+    /* nb64: i64 (64-bit whole) values live as TWO i32 stack cells, low
+     * then high (the halves convention; a 64-bit value crosses a module
+     * call as two halves unchanged). An i64 constant is just `push lo`
+     * then `push hi`. 81-119 reserved for i64; f64 (double) takes 120+. */
+    {"lextend_s",81},{"lextend_u",82},{"lwrap",83},
+    {"ladd",84},{"lsub",85},{"lmul",86},
+    {"leqz",87},{"leq",88},{"llt_s",89},
+    {"ldiv_s",90},{"ldiv_u",91},{"lrem_s",92},{"lrem_u",93},
+    {"land",94},{"lor",95},{"lxor",96},
+    {"lshl",97},{"lshr_s",98},{"lshr_u",99},{"lrotl",100},{"lrotr",101},
+    {"lclz",102},{"lctz",103},{"lpopcnt",104},
+    {"lne",105},{"lgt_s",106},{"lle_s",107},{"lge_s",108},
+    {"llt_u",109},{"lgt_u",110},{"lle_u",111},{"lge_u",112},
+    /* nb64: f64 (double) values are also two cells, the IEEE-754 bit
+     * pattern low then high (120+). A double constant is `push lo_bits`
+     * then `push hi_bits`. NaN results are the canonical 0x7FF8...0 to
+     * match f64.nb. */
+    {"dadd",120},{"dsub",121},{"dmul",122},{"ddiv",123},
+    {"dneg",124},{"dabs",125},{"dsqrt",126},{"dmin",127},{"dmax",128},
+    {"deq",129},{"dne",130},{"dlt",131},{"dgt",132},{"dle",133},{"dge",134},
+    {"dfloor",135},{"dceil",136},{"dtrunc",137},{"dnearest",138},{"dcopysign",139},
+    {"i2d_s",140},{"i2d_u",141},{"d2i_s",142},{"d2i_u",143},
+    {"l2d_s",144},{"l2d_u",145},{"d2l_s",146},{"d2l_u",147},
+    {"f2d",148},{"d2f",149},
     {NULL,0}
 };
 
+/* An opcode's name is looked up among those with its first letter: the
+ * lists are made at the first call (the same whoever makes them). */
 static int find_opcode(const char* name, unsigned char* out) {
-    for (int i = 0; OPS[i].name; i++)
-        if (!strcmp(OPS[i].name, name)) { *out = OPS[i].code; return 1; }
+    static unsigned char first[26], next[sizeof OPS / sizeof OPS[0]];   /* a place in OPS + 1 */
+    static volatile int made;
+    if (!made) {
+        for (int i = (int)(sizeof OPS / sizeof OPS[0]) - 2; i >= 0; i--) {
+            unsigned char* f = &first[OPS[i].name[0] - 'a'];
+            if (*f != i + 1) { next[i] = *f; *f = (unsigned char)(i + 1); }
+        }
+        made = 1;
+    }
+    if (name[0] < 'a' || name[0] > 'z') return 0;
+    for (int i = first[name[0] - 'a']; i; i = next[i - 1])
+        if (!strcmp(OPS[i - 1].name, name)) { *out = OPS[i - 1].code; return 1; }
     return 0;
 }
 
-/* Opcodes that carry a 4-byte arg (matches nbasm.js list). */
-static int op_has_arg(const char* op) {
-    return !strcmp(op,"push") || !strcmp(op,"pushf") ||
-           !strcmp(op,"get")  || !strcmp(op,"set")   || !strcmp(op,"tee") ||
-           !strcmp(op,"branch") || !strcmp(op,"jump") || !strcmp(op,"call");
+/* Opcodes that carry a 4-byte arg (matches nbasm.js list): push pushf get
+ * set tee, branch jump call. */
+static int op_has_arg(unsigned char op) {
+    return (op >= 1 && op <= 5) || (op >= 55 && op <= 57);
 }
 
 /* ─── Local vector helper ─────────────────────────────────────────────── */
@@ -125,7 +160,7 @@ static int resolve_global(const nb_module* m, const char* name) {
     int n = nb_module_global_count(m);
     for (int i = 0; i < n; i++) {
         const nb_global* g = nb_module_global(m, i);
-        if (g && g->name && !strcmp(g->name, name)) return i;
+        if (g && g->name && nb_is(g->name, name)) return i;
     }
     return -1;
 }
@@ -171,7 +206,7 @@ static void vx_put(const char* name, int index) {
     if (!name) return;
     unsigned i = vx_hash(name) & (g_vx_cap - 1);
     for (; g_vx[i].name; i = (i + 1) & (g_vx_cap - 1))
-        if (!strcmp(g_vx[i].name, name)) return;
+        if (nb_is(g_vx[i].name, name)) return;
     g_vx[i].name = name; g_vx[i].index = index;
 }
 static int vx_make(const nb_func* f) {
@@ -193,13 +228,13 @@ static void vx_drop(void) { free(g_vx); g_vx = NULL; g_vx_cap = 0; g_vx_func = N
 static int resolve_var(const nb_func* f, const char* name) {
     if (f->n_params + f->n_locals > VX_MIN && (g_vx_func == f || vx_make(f) == 0)) {
         for (unsigned i = vx_hash(name) & (g_vx_cap - 1); g_vx[i].name; i = (i + 1) & (g_vx_cap - 1))
-            if (!strcmp(g_vx[i].name, name)) return g_vx[i].index;
+            if (nb_is(g_vx[i].name, name)) return g_vx[i].index;
         return -1;
     }
     for (int i = 0; i < f->n_params; i++)
-        if (!strcmp(f->params[i].name, name)) return i;
+        if (nb_is(f->params[i].name, name)) return i;
     for (int i = 0; i < f->n_locals; i++)
-        if (!strcmp(f->locals[i].name, name)) return f->n_params + i;
+        if (nb_is(f->locals[i].name, name)) return f->n_params + i;
     return -1;
 }
 
@@ -207,12 +242,20 @@ static int resolve_const(const nb_module* m, const char* name, int32_t* out) {
     int n = nb_module_const_count(m);
     for (int i = 0; i < n; i++) {
         const nb_const* c = nb_module_const(m, i);
-        if (c && c->name && !strcmp(c->name, name)) {
+        if (c && c->name && nb_is(c->name, name)) {
             *out = c->value;
             return 1;
         }
     }
     return 0;
+}
+
+/* The call sites found so far, let go when a function cannot be made. */
+static void drop_sites(int* offs, char** tgts) {
+    int n = (int)vlen(tgts);
+    for (int i = 0; i < n; i++) free(tgts[i]);
+    vfree(offs);
+    vfree(tgts);
 }
 
 static int emit_function(const nb_module* m, const nb_func* f, efunc* ef,
@@ -247,7 +290,7 @@ static int emit_function(const nb_module* m, const nb_func* f, efunc* ef,
         unsigned char op;
         if (!find_opcode(in->mnemonic, &op)) {
             if (strict) {
-                free(bc); vfree(call_offs); vfree(call_tgts);
+                free(bc); drop_sites(call_offs, call_tgts);
                 return -1;
             }
             /* Permissive: skip unknown opcode but ALWAYS warn so a typo
@@ -277,7 +320,7 @@ static int emit_function(const nb_module* m, const nb_func* f, efunc* ef,
                             nb_module_filename(m) ? nb_module_filename(m) : "<m>",
                             f->name ? f->name : "<f>", in->line, nm ? nm : "");
                     if (strict) {
-                        free(bc); vfree(call_offs); vfree(call_tgts);
+                        free(bc); drop_sites(call_offs, call_tgts);
                         return -1;
                     }
                     li = 0;
@@ -300,10 +343,10 @@ static int emit_function(const nb_module* m, const nb_func* f, efunc* ef,
 
         emit_byte(&bc, &bc_len, &bc_cap, op);
 
-        if (!op_has_arg(in->mnemonic)) continue;
+        if (!op_has_arg(op)) continue;
 
         int32_t arg = 0;
-        if (!strcmp(in->mnemonic, "call")) {
+        if (nb_is(in->mnemonic, "call")) {
             /* Record call site, emit zero placeholder. */
             const char* target = (in->okind == NB_OPR_NAME)
                                   ? in->arg.nm.name : "";
@@ -313,7 +356,7 @@ static int emit_function(const nb_module* m, const nb_func* f, efunc* ef,
             void* nv2 = nv1 ? vpush(call_tgts, &dup) : NULL;
             if (!nv1 || !nv2) {
                 free(dup);
-                free(bc); vfree(call_offs); vfree(call_tgts);
+                free(bc); drop_sites(call_offs, call_tgts);
                 return -1;
             }
             call_offs = nv1;
@@ -333,24 +376,24 @@ static int emit_function(const nb_module* m, const nb_func* f, efunc* ef,
                 /* For get/set/tee, resolve to local index. For push, may
                  * be a constant. Other name-arg ops were `call`, handled
                  * above. */
-                if (!strcmp(in->mnemonic, "get") ||
-                    !strcmp(in->mnemonic, "set") ||
-                    !strcmp(in->mnemonic, "tee")) {
+                if (nb_is(in->mnemonic, "get") ||
+                    nb_is(in->mnemonic, "set") ||
+                    nb_is(in->mnemonic, "tee")) {
                     arg = resolve_var(f, nm);
                     if (arg < 0) {
                         if (strict) {
-                            free(bc); vfree(call_offs); vfree(call_tgts);
+                            free(bc); drop_sites(call_offs, call_tgts);
                             return -1;
                         }
                         arg = 0; /* permissive */
                     }
-                } else if (!strcmp(in->mnemonic, "push")) {
+                } else if (nb_is(in->mnemonic, "push")) {
                     int32_t cv;
                     if (resolve_const(m, nm, &cv)) {
                         arg = cv;
                     } else {
                         if (strict) {
-                            free(bc); vfree(call_offs); vfree(call_tgts);
+                            free(bc); drop_sites(call_offs, call_tgts);
                             return -1;
                         }
                         arg = 0;
@@ -375,7 +418,9 @@ static int emit_function(const nb_module* m, const nb_func* f, efunc* ef,
         ef->call_targets = malloc(sizeof(char*) * ef->n_call_sites);
         ef->call_targets_view = malloc(sizeof(const char*) * ef->n_call_sites);
         if (!ef->call_offsets || !ef->call_targets || !ef->call_targets_view) {
-            vfree(call_offs); vfree(call_tgts);
+            free(ef->call_targets);       /* (nothing in it yet) */
+            ef->call_targets = NULL;
+            drop_sites(call_offs, call_tgts);
             return -1;
         }
         memcpy(ef->call_offsets, call_offs, sizeof(int) * ef->n_call_sites);
@@ -550,7 +595,7 @@ const nb_emitted_func* nb_bytecode_find(const nb_bytecode* bc, const char* name)
     if (!bc || !name) return NULL;
     int n = (int)vlen(bc->funcs);
     for (int i = 0; i < n; i++)
-        if (!strcmp(bc->funcs[i].name, name)) return &bc->funcs[i].cache;
+        if (nb_is(bc->funcs[i].name, name)) return &bc->funcs[i].cache;
     return NULL;
 }
 

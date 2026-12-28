@@ -209,9 +209,7 @@ class Emitter:
                 raise Refused("an integer of 128 bits")
             return INT_C[ty[1][0]]
         if kind in ("Float", "MaybeNan"):
-            if ty[1][0] != "Binary32":
-                raise Refused("a float of 64 bits")
-            return "float"
+            return "float" if ty[1][0] == "Binary32" else "double"
         raise Refused("a scalar of kind %s" % kind)
 
     def is_proven(self, name):
@@ -360,12 +358,12 @@ class Emitter:
                 raise Refused("a pointer constant that is not null")
             return "((uint8_t *)0)"
         if kind in ("Float", "MaybeNan"):
-            self.scalar_c(t)
-            if bits >> 32:
+            wide = self.scalar_c(t) == "double"
+            if bits >> (64 if wide else 32):
                 raise Refused("a float constant wider than its type")
             if in_static:
                 raise Refused("a float in a static")
-            return "rt_f32_of_bits(%dul)" % bits
+            return "rt_f64_of_bits(%dull)" % bits if wide else "rt_f32_of_bits(%dul)" % bits
         raise Refused("a constant of kind %s" % kind)
 
     # ---- statics
@@ -623,6 +621,9 @@ class Body:
             return "(uint8_t)(%s %s %s)" % (a, {"BitAnd": "&", "BitOr": "|", "BitXor": "^"}[name], b)
         if c == scalar(("MaybeNan", ("Binary32",))) and mode == "Strict" and name in ("Add", "Sub", "Mul", "Div"):
             return "rt_%s_n32(%s, %s)" % (name.lower(), a, b)
+        # (Which NaN a sum of doubles gives is the processor's choice. No RT_NAN_AS_X86 for them: `pairs` gives one NaN for all.)
+        if c == scalar(("MaybeNan", ("Binary64",))) and mode == "Strict" and name in ("Add", "Sub", "Mul", "Div"):
+            return "(%s %s %s)" % (a, {"Add": "+", "Sub": "-", "Mul": "*", "Div": "/"}[name], b)
         raise Refused("the operation %s%s on %s" % (name, " " + mode if mode else "", self.e.mangle(c)))
 
     def unary(self, op, ty, source):
@@ -641,6 +642,18 @@ class Body:
             return "(-%s)" % a
         if name == "Sqrt" and op[1][0] == "Strict" and c == scalar(("MaybeNan", ("Binary32",))):
             return "rt_sqrt_n32(%s)" % a
+        if n == "u64" and name in ("LeadingZeros", "TrailingZeros", "CountOnes"):
+            return "rt_%s_u64(%s)" % ({"LeadingZeros": "clz", "TrailingZeros": "ctz", "CountOnes": "ones"}[name], a)
+        F64 = scalar(("Float", ("Binary64",)))
+        whole = {"TowardZero": "trunc", "TowardNegative": "floor", "TowardPositive": "ceil", "TiesEven": "roundeven"}
+        if c in (F64, scalar(("MaybeNan", ("Binary64",)))) and name == "ToWhole" and op[1][0] == "Strict" and op[2][0] in whole:
+            return "__builtin_%s(%s)" % (whole[op[2][0]], a)
+        if c in (F64, scalar(("MaybeNan", ("Binary64",)))) and name == "IsNan":
+            return "(uint8_t)(%s != %s)" % (a, a)
+        if name == "Neg" and c == scalar(("MaybeNan", ("Binary64",))):
+            return "(-%s)" % a
+        if name == "Sqrt" and op[1][0] == "Strict" and c == scalar(("MaybeNan", ("Binary64",))):
+            return "__builtin_sqrt(%s)" % a
         raise Refused("the operation %s on %s" % (name, self.e.mangle(c)))
 
     def cast(self, kind, source_ty, target_ty, source, mode=None):
@@ -662,6 +675,21 @@ class Body:
         if kind == "RoundingCast" and mode == "Strict" and f == F32 and t == N32:
             return a
         if kind == "RoundingCast" and mode == "Strict" and fn == "i32" and t == N32:
+            return "(float)%s" % a
+        F64, N64 = scalar(("Float", ("Binary64",))), scalar(("MaybeNan", ("Binary64",)))
+        if kind == "SaturatingCast" and f == F64 and tn in ("i32", "u32", "i64", "u64"):
+            return "rt_saturate_f64_%s(%s)" % (tn, a)
+        if kind == "BitCast" and f == F64 and tn == "u64":
+            return "rt_bits_of_f64(%s)" % a
+        if kind == "BitCast" and fn == "u64" and t == F64:
+            return "rt_f64_of_bits(%s)" % a
+        if kind == "RoundingCast" and mode == "Strict" and f == F64 and t == N64:
+            return a
+        if kind == "RoundingCast" and mode == "Strict" and fn in ("i32", "u32", "i64", "u64") and t == N64:
+            return "(double)%s" % a
+        if kind == "RoundingCast" and mode == "Strict" and f in (F32, N32) and t == N64:
+            return "(double)%s" % a
+        if kind == "RoundingCast" and mode == "Strict" and f in (F64, N64) and t == N32:
             return "(float)%s" % a
         raise Refused("a %s%s from %s to %s" % (kind, " " + mode if mode else "", self.e.mangle(f), self.e.mangle(t)))
 

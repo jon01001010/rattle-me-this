@@ -27,6 +27,7 @@
 //! handed: every read and write below goes through `get`, `put`, `byte` or `emit`, which look at the length first.
 
 use machine::{Func, Host};
+use words::{gives_one, takes};
 
 const NONE: u32 = 4294967295;
 const HALF: u32 = 2147483648;
@@ -67,7 +68,8 @@ const LIT_HOST: u32 = 2;
 const LIT_GROW: u32 = 3;
 const LIT_MEM: u32 = 4;
 const LIT_REAL: u32 = 5;
-pub const N_LIT: u32 = 6;
+const LIT_PAIR: u32 = 6;
+pub const N_LIT: u32 = 7;
 
 // Why a function stops: the numbers of `steps::Trap`, and two of our own.
 const T_OVERFLOW: u32 = 1;
@@ -902,6 +904,41 @@ fn op_call(s: &mut S, w: &mut [u32], t: &mut [u32], funcs: &[Func], hosts: &[Hos
 }
 
 /// A word for `f32`: the interpreter's own function does it, on the stack in memory.
+/// A word for numbers of 64 bits, which are two cells (NEos's nb64): the interpreter's own function does it on the cells in memory,
+/// as `op_real` does for `f32`. (NEos has machine code for each of them. That is to come here.)
+fn op_pair(s: &mut S, w: &mut [u32], t: &mut [u32], op: u32) {
+    let code = (op % 256) as u8;
+    let n: u32 = match takes(code) { 1 => 1, 2 => 2, 4 => 4, _ => 0 };
+    if n == 0 {
+        failed(s, 9);
+        return;
+    }
+    if s.d < n {
+        failed(s, 4);
+        return;
+    }
+    spill_for_call(s, w, t, n);
+    save_locals(s, w, false);
+    emit(s, w, movx(0, R_X));
+    movi(s, w, 1, op);
+    addimm_x(s, w, 2, R_FB, s.d << 2);
+    call_lit(s, w, LIT_PAIR);
+    emit(s, w, movw(T0, 0));
+    save_locals(s, w, true);
+    if op >= 90 && op <= 93 {
+        // 1: a division by 0. 2: the least number by -1.
+        let zero = trap_at(s, t, T_BYZERO);
+        emit(s, w, cmpiw(T0, 1));
+        brc(s, w, t, C_EQ, zero);
+        let large = trap_at(s, t, T_TOOLARGE);
+        brz(s, w, t, T0, true, large);
+    }
+    s.d = s.d.wrapping_sub(n);
+    push(s, t, K_M, 0);
+    if !gives_one(code) {
+        push(s, t, K_M, 0);
+    }
+}
 fn op_real(s: &mut S, w: &mut [u32], t: &mut [u32], op: u32, two: bool) {
     let n = if two { 2 } else { 1 };
     spill_for_call(s, w, t, n);
@@ -1440,6 +1477,8 @@ fn body(s: &mut S, w: &mut [u32], t: &mut [u32], code: &[u8], ends: &[u32], else
         } else if op == 58 {
             emit_return(s, w, t);
             s.reach = 0;
+        } else if op >= 81 && op <= 149 {
+            op_pair(s, w, t, op);
         } else {
             failed(s, 9);
             return;

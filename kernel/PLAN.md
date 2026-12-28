@@ -367,7 +367,9 @@ update kernel. 350kb no longer the cap. Its what the 64 will take."
 
 - Order: NEos's dictionary is updated first (their side). Then this kernel: the new i64 and f64 words in `words`, `steps`,
   `machine`, `parse` and `native`, with their proofs, following NEos's branch `claude/nb64` word for word.
-- Until then this kernel knows the 71 words of today: a module with new words is refused at load.
+- DONE 2026-12-28, after the dictionary was synced (NEos c4f3f424): the interpreter, the parser and the loop know the 62 words
+  (ARCHITECTURE.md). Left: machine code for each word as in NEos's nb_native.c (now a call of the interpreter's function), the
+  route without C, and a run on the Pi with modules that NEos has translated again.
 - The kernel image may be larger than 350 KB.
 
 ## To do later: more of the kernel in Rattle

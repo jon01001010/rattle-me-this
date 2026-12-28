@@ -17,6 +17,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The same word? The first letter is looked at here, so most comparisons
+ * need no call. (A macro: the loader's module, checker.nb, is these files
+ * translated, and there a call costs far more than the look.) */
+#define nb_is(a, b) (*(a) == *(b) && !strcmp((a), (b)))
+
 #ifdef __cplusplus
 extern "C" {
 #endif

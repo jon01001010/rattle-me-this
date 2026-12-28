@@ -1,0 +1,14 @@
+# The words of 64 bits, through the parser, the loader and the loop: a line typed in the terminal calls nb64go, which prints how many
+# of its answers were wrong. For the image of scripts/nb64.txt.
+wait loop: begins
+sleep 1
+click 180 300
+keys call nb64go\r
+wait [module nb64go] 120
+sync
+block terminal ~screen
+# The clock and sysinfo are closed, so that nothing on the screen moves by itself any more (as in tour.steps).
+click 993 49
+click 999 228
+shot 40_nb64
+quit

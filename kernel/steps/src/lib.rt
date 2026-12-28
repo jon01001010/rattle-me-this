@@ -27,6 +27,8 @@ pub enum Op {
     Work(Word),
     /// One of the words for `f32`.
     Float(Real),
+    /// One of the words for numbers of 64 bits, which are two cells: `words::pair` does it. The number is the word's own.
+    Pair(u8),
     EqZ, Select, MemSize, MemGrow,
     /// The offset of the next load or store. It is never written in NB, only in the bytecode.
     Offset,
@@ -52,6 +54,9 @@ pub fn op_of(code: u8) -> Option<Op>
     }
     if let Some(word) = real_of(code) {
         return Some(Op::Float(word));
+    }
+    if code >= 81 && code <= 149 {
+        return Some(Op::Pair(code));
     }
     Some(match code {
         0 => Op::Nop,

@@ -150,6 +150,14 @@ static void nat_real(struct native_run* x, uint32_t op, uint32_t* top) {
     steps_reals(word, MUT(u32, stack, STACK), (uint8_t*)&sp, 0);
 }
 
+/* A word for numbers of 64 bits: the interpreter's own. 0, 1 for a division by 0, 2 for the least number by -1. */
+static uint32_t nat_pair(struct native_run* x, uint32_t op, uint32_t* top) {
+    (void)x;
+    uint64_t sp = (uint64_t)(top - stack);
+    words_Did did = words_pair((uint8_t)op, MUT(u32, stack, STACK), (uint8_t*)&sp, 0);
+    return did.tag == 4 ? 1 : did.tag == 5 ? 2 : 0;
+}
+
 /* Compiles a module. 1: its functions are machine code now. */
 static int nat_make(size_t who) {
     const whole_Program* p = &progs[who];
@@ -158,13 +166,14 @@ static int nat_make(size_t who) {
         if (nat_n == 0) return 0;
         nat_sync(nat_code, nat_n * 4);
     }
-    uint64_t lits[6] = {(uint64_t)(uintptr_t)(globals + p->f6), (uint64_t)(uintptr_t)nat_trap, (uint64_t)(uintptr_t)nat_host,
-                        (uint64_t)(uintptr_t)nat_grow, (uint64_t)(uintptr_t)nat_mem, (uint64_t)(uintptr_t)nat_real};
+    uint64_t lits[7] = {(uint64_t)(uintptr_t)(globals + p->f6), (uint64_t)(uintptr_t)nat_trap, (uint64_t)(uintptr_t)nat_host,
+                        (uint64_t)(uintptr_t)nat_grow, (uint64_t)(uintptr_t)nat_mem, (uint64_t)(uintptr_t)nat_real,
+                        (uint64_t)(uintptr_t)nat_pair};
     uint32_t* to = nat_code + nat_n;
     native_Made made = native_compile(
         REF(u8, code + p->f0, p->f1), REF(u32, ends + p->f0, p->f1), REF(u32, elses + p->f0, p->f1), REF(machine_Func, funcs + p->f2, p->f3),
         REF(machine_Host, hosts + p->f4, p->f5), p->f7, MUT(u32, to, NAT_WORDS - nat_n), MUT(u32, nat_table, NAT_TABLE),
-        REF(u32, (const uint32_t*)lits, 12), MUT(u32, nat_start + p->f2, p->f3), MUT(u32, nat_deep + p->f2, p->f3));
+        REF(u32, (const uint32_t*)lits, 14), MUT(u32, nat_start + p->f2, p->f3), MUT(u32, nat_deep + p->f2, p->f3));
     if (made.f0 == 0) {
         nat_refused++;
 #ifdef NATIVE_SAYS

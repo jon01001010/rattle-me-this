@@ -8,7 +8,7 @@
 
 use memory::{grow, Frame};
 use steps::{load, op_of, pop, push, reals, store, turn, values, Area, Op, Trap, Turn, Width, NEST};
-use words::Word;
+use words::{pair, Did, Word};
 
 ghost { from Rattle.memory.specs use Apart, Sound };
 ghost { from Rattle.steps.specs use IsCode };
@@ -219,6 +219,18 @@ fn act(
         Op::Float(word) => {
             if let Some(trap) = reals(word, stack, sp, here.base) {
                 return Next::Stop(trap);
+            }
+            here.at += size;
+            return Next::Go;
+        }
+        Op::Pair(word) => {
+            match pair(word, stack, sp, here.base) {
+                Did::Done => {}
+                Did::Unknown => return Next::Stop(Trap::Unknown),
+                Did::Underflow => return Next::Stop(Trap::Underflow),
+                Did::Overflow => return Next::Stop(Trap::Overflow),
+                Did::ByZero => return Next::Stop(Trap::ByZero),
+                Did::TooLarge => return Next::Stop(Trap::TooLarge),
             }
             here.at += size;
             return Next::Go;

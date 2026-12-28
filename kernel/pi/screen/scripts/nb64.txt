@@ -1,0 +1,34 @@
+# The desktop of live.txt, and NEos's own test module for the words of 64 bits (nb64t.nb, from tests/test_nb64.c of its branch
+# claude/nb64) with nb64go.nb, which calls its 60 functions with numbers worked out in Python (../../words/pairs/make_go.py).
+module modules/cas10.nb
+module modules/register.nb
+module modules/button.nb
+module modules/pointer.nb
+module modules/scroller.nb
+module modules/field.nb
+module modules/list.nb
+module modules/progress.nb
+module modules/confirm.nb
+module modules/frame.nb
+module modules/icon.nb
+module modules/wallpaper.nb
+module modules/taskbar.nb
+module modules/winedit.nb
+module modules/desktop.nb
+module modules/clock.nb
+module modules/sysinfo.nb
+module modules/terminal.nb
+module modules/todo.nb
+module modules/launcher.nb
+module modules/openlist.nb
+module modules/folder.nb
+module modules/source.nb
+module modules/screenfit.nb
+module modules/settings.nb
+module modules/notes.nb
+module modules/calc.nb
+module modules/doc.nb
+module modules/nb64t.nb
+module modules/nb64go.nb
+init
+loop
