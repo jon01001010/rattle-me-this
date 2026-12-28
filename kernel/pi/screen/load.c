@@ -214,7 +214,7 @@ static void load_one(const struct carried* c) {
     case 0: break;
     case 1: leave_out(c, m, "built::read refuses it"); return;
     case 2: leave_out(c, m, "built::lay refuses it"); return;
-    case 3: leave_out(c, m, "it asks for more than 1008 pages, and memory::MOST is 1024 with the 16 to grow by"); return;
+    case 3: leave_out(c, m, "it asks for more than 896 pages, and memory::MOST is 1024 with the 128 to grow by"); return;
     case 4: leave_out(c, m, "a piece of its data is outside its memory"); return;
     case 5: leave_out(c, m, "two of its calls share bytes"); return;
     case 6: refuse("too many modules", c->path, strlen(c->path));

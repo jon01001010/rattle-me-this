@@ -130,6 +130,12 @@ and through the whole kernel with NEos's own test module (pi/screen/test.sh nb64
 words, as it does for `f32`: right, and slower than NEos's own machine code for them, which is still to come here. The route
 without C (arm64) does not know `f64` yet.
 
+**A module's `// budget: N` and its room to grow (2026-12-28).** NEos gives each module its own count of steps for a call, N if its
+header names one (a picture's decoder needs 2,000,000,000). Here the steps of one call from outside are one sum, so a call of a
+module that names N adds N to what is left: no module gets less than in NEos, and the sum of a call can be more. NEos lets any module
+grow to 1,024 pages; here a module has 128 pages (8 MB) beyond what it asks for, where it had 16, because every module's map is
+laid out at load (`load::SPARE`). The picture behind the windows needs 38. A module that wants more than that is told no, as before.
+
 NEos's `// place:` lines (2026-12-24 there) are read by its own nb_place.h, copied as pi/screen/place.h: the data is in
 the module's memory before its first call, and a module whose data can't be placed does not run. After a trap the kernel calls the
 module's `NAME__nb_after_trap`, once nothing runs (written, never seen to run in a test). A name that the kernel's own function answers is bound as in NEos: the proven loop routes the

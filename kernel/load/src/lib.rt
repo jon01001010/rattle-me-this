@@ -36,7 +36,7 @@ use whole::{drive, is_running, start, Act, Began, Bridge, Carried, Program, Turn
 /// In a call's 4 bytes: the function is outside. The rest is its place in the module's list.
 pub const OUT: u32 = 2147483648;
 /// The pages that a module can grow by, beyond those that it asks for.
-pub const SPARE: usize = 16;
+pub const SPARE: usize = 128;
 
 /// How much of each pool the modules have.
 #[derive(Clone, Copy)]

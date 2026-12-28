@@ -143,6 +143,24 @@ static uint64_t budget;
 static int inside;              /* how many calls of `run_function` are under way */
 static int given_up;            /* the steps are used up: nothing runs any more, and all of them end */
 
+/* NEos gives a module whose header says `// budget: N` N steps for a call of it, in place of the usual (nb_runtime_set_budget in its
+ * shell: a picture's decoder needs them). Here the steps of a call from outside are one sum, so a call of such a module adds its N
+ * to what is left. 0: the module names none. */
+static const uint8_t* budget_text[MODS];
+static uint64_t budget_named[MODS];
+static uint64_t own_budget(size_t who) {
+    if (who >= MODS) return 0;
+    if (budget_text[who] != mods[who].text) {
+        char v[24];
+        uint64_t n = 0;
+        int len = header_get(&mods[who], "budget", v, sizeof v);
+        for (int i = 0; i < len && v[i] >= '0' && v[i] <= '9' && n < 4000000000ull; i++) n = n * 10 + (uint64_t)(v[i] - '0');
+        budget_named[who] = n < 2147483648ull ? n : 0;       /* as NEos's atoi: what does not fit an int is not a budget */
+        budget_text[who] = mods[who].text;
+    }
+    return budget_named[who];
+}
+
 /* Out of steps. Says who was running, and gives all of it up. */
 static void abandon(void) {
     say("\nout of steps in:");
@@ -206,6 +224,7 @@ static struct ran until(uint64_t level) {
 #endif
         steps_taken += before - left;
         budget -= before - left;
+        for (uint64_t k = open; k < acts_n && k < ACTS; k++) budget += own_budget(acts[k].f0);
         /* What stopped never put back what it took of its own stack (C's, in a translated module): NAME__nb_after_trap, below. */
         if (t.tag == 2 || t.tag == 9)
             for (uint64_t k = acts_n; k < open && k < ACTS; k++) { stopped[acts[k].f0] = 1; stopped_any = 1; }
@@ -328,7 +347,7 @@ static struct ran run_above(enum in_name as, size_t f, const uint32_t* args, siz
 }
 
 struct ran run_function(enum in_name as, long f, const uint32_t* args, size_t n, const struct give* gives) {
-    if (inside == 0) { budget = BUDGET; given_up = 0; }
+    if (inside == 0) { budget = BUDGET + (f >= 0 && (size_t)f < funcs_n ? own_budget(functions[f].f0) : 0); given_up = 0; }
     if (given_up) return (struct ran){RAN_BUDGET, 0, 0, 0};
     inside++;
     struct ran ran = acts_n == 0 ? run_first((size_t)f, args, n, gives) : run_above(as, (size_t)f, args, n, gives);

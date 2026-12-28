@@ -22,7 +22,7 @@
 #define KINDS 131072
 #define NAMES 131072
 #define TEXTS (4u << 20)            /* bytes of all names together, each once */
-#define MAPS 262144               /* granules of address space, all modules together: 1 GB */
+#define MAPS 786432               /* granules of address space, all modules together: 3 GB (each module has 128 pages to grow by) */
 #define FRAMES 32768              /* granules of memory that can be held: 128 MB */
 #define SERVICES 4096
 #define STACK 16384
