@@ -10,7 +10,9 @@
  *
  * Each text goes to the proven crate `parse`, which makes the module's bytes, and these to the proven crate `load` (load.c). Nothing
  * writes to the card. What is in FOREIGN is not looked at: a module from elsewhere needs the person's yes, and this image has no way
- * to ask for it yet. Nothing in this file is proven. */
+ * to ask for it yet. Nothing in this file is proven.
+ *
+ * Below that: what modules may read of the card later. */
 #include <stdarg.h>
 #include "glue.h"
 #include "neos/pi_block.h"
@@ -134,15 +136,18 @@ static _Noreturn void no_modules(const char* why, const char* more) {
     stop();
 }
 
+static pi_block_dev disk;
+static fatb_fs fs;
+static int there;              /* the card was understood at the start. 0 in the images that carry their modules */
+
 void card_load(void) {
-    static pi_block_dev disk;
-    static fatb_fs fs;
     const char *via = "", *why = "";
     boot_step("the SD card", "", 0, 0, 1);
     if (pi_block_init_card(&disk, &via) != 0) no_modules("the SD card does not answer", pi_block_why);
     if (fatb_mount(&fs, &disk, &why) != 0) no_modules("the SD card was not understood", why);
     if (fatb_list(&fs, "MODULES", note, NULL) != 0 || files_n == 0) no_modules("the card has no folder `modules` with .nb files in it", "");
     say("card: "); say(via); say(", FAT"); say_number((uint64_t)fs.bits); say(", "); say_number(files_n); say(" modules\n");
+    there = 1;
     if (passed_over) { say("card: "); say_number(passed_over); say(" files more than there is room for\n"); }
 
     uint64_t start = milliseconds();
@@ -189,4 +194,119 @@ void card_load(void) {
         if (!best) break;
         take(best);
     }
+}
+
+/* ── What modules may read of the card while the desktop runs ─────────
+ * NEos's host_card_list, host_card_read and host_block_read (shell/cardsvc_core.h), with its boot reader in place of its fat.c. Only
+ * reading: nothing here writes to the card. The boot reader knows folders of the top only; a path of more parts is walked here.
+ *
+ * A folder is asked for one entry at a time, from 0 on. NEos walks the folder from its start for each (its docs/TODO-LOG.md of
+ * 2026-12-28: 7 seconds for MODULES). Here the folder is walked when entry 0 is asked for, and kept for the others. */
+#define ENTRIES 2048
+static struct entry { char name[13]; uint8_t is_dir; uint32_t size; } entries[ENTRIES];
+static size_t entries_n;
+static char listed[CARD_PATH];
+static int is_listed;
+
+static int keep_entry(void* user, const char* name, uint32_t size, int is_dir) {
+    (void)user;
+    if (entries_n == ENTRIES) return 1;
+    struct entry* e = &entries[entries_n++];
+    memcpy(e->name, name, strlen(name) + 1);
+    e->size = size;
+    e->is_dir = is_dir != 0;
+    return 0;
+}
+
+static uint32_t le(const uint8_t* p, int n) { uint32_t v = 0; while (n--) v = v << 8 | p[n]; return v; }
+
+static uint32_t cluster_after(uint32_t c) {
+    uint8_t s[512];
+    uint32_t each = fs.bits == 32 ? 4 : 2;
+    if (disk.read(disk.ctx, fs.fat_lba + c * each / 512, 1, s) != 0) return 0;
+    return le(s + c * each % 512, (int)each) & 0x0FFFFFFF;
+}
+
+/* The first cluster of the folder `name`, `len` letters, in the folder that begins at `first` (0: the fixed top folder of FAT16). 0: none. */
+static uint32_t folder_in(uint32_t first, const char* name, size_t len) {
+    uint8_t want[11], s[512];
+    size_t o = 0, i = 0;
+    memset(want, ' ', sizeof want);
+    for (; i < len && name[i] != '.'; i++) { if (o >= 8) return 0; want[o++] = (uint8_t)name[i]; }
+    if (i < len) for (i++, o = 8; i < len; i++) { if (o >= 11) return 0; want[o++] = (uint8_t)name[i]; }
+    for (o = 0; o < 11; o++) if (want[o] >= 'a' && want[o] <= 'z') want[o] -= 32;
+    if (len == 0 || want[0] == ' ') return 0;
+    uint32_t c = first, hops = 0;
+    for (uint32_t n = 0;; n++) {
+        uint32_t lba;
+        if (first == 0) {
+            if (n >= fs.root_sectors) return 0;
+            lba = fs.root_lba + n;
+        } else {
+            if (n == fs.spc) { c = cluster_after(c); n = 0; if (++hops > fs.n_clusters) return 0; }
+            if (c < 2 || c >= fs.n_clusters + 2) return 0;
+            lba = fs.data_lba + (c - 2) * fs.spc + n;
+        }
+        if (disk.read(disk.ctx, lba, 1, s) != 0) return 0;
+        for (const uint8_t* e = s; e < s + 512; e += 32) {
+            if (e[0] == 0) return 0;
+            if (e[0] == 0xE5 || (e[11] & 0x08) || !(e[11] & 0x10) || memcmp(e, want, 11) != 0) continue;
+            return le(e + 26, 2) | (fs.bits == 32 ? le(e + 20, 2) << 16 : 0);
+        }
+    }
+}
+
+/* The volume as the boot reader has to see it to find `path`: its own for the top and a folder of the top. For a folder further down, the
+ * same with the folder above it as the top, which only FAT32's reader can be told. `last`: the part of the path that is left. */
+static int seen_from(const char* path, fatb_fs* as, const char** last) {
+    *as = fs;
+    for (;;) {
+        const char* end = path;
+        while (*end && *end != '/') end++;
+        *last = path;
+        if (!*end) return 1;
+        uint32_t c = folder_in(as->bits == 32 ? as->root_cluster : 0, path, (size_t)(end - path));
+        if (c < 2 || fs.bits != 32) return 0;
+        as->root_cluster = c;
+        path = end + 1;
+    }
+}
+
+/* "0:DIR" is DIR on volume 0, the card that the modules came from. There is no other. */
+static const char* on_card(const char* dir) {
+    if (!there) return NULL;
+    if (dir[0] >= '0' && dir[0] <= '9' && dir[1] == ':') { if (dir[0] != '0') return NULL; dir += 2; }
+    return dir;
+}
+
+int card_entry(const char* dir, uint32_t at, const char** name, uint32_t* size, int* is_dir) {
+    if (!(dir = on_card(dir))) return 0;
+    if (at == 0 || !is_listed || strcmp(listed, dir) != 0) {
+        fatb_fs as;
+        const char* last;
+        is_listed = 0;
+        entries_n = 0;
+        if (strlen(dir) >= sizeof listed || !seen_from(dir, &as, &last) || fatb_list(&as, last, keep_entry, NULL) != 0) return 0;
+        memcpy(listed, dir, strlen(dir) + 1);
+        is_listed = 1;
+    }
+    if (at >= entries_n) return 0;
+    *name = entries[at].name; *size = entries[at].size; *is_dir = entries[at].is_dir;
+    return 1;
+}
+
+long card_read(const char* dir, const char* name, uint32_t offset, uint8_t* to, uint32_t n) {
+    fatb_fs as;
+    const char* last;
+    uint32_t got = 0;
+    if (!(dir = on_card(dir)) || !seen_from(dir, &as, &last)) return -1;
+    return fatb_read_at(&as, last, name, offset, to, n, &got, NULL) == 0 ? (long)got : -1;
+}
+
+int card_sectors(uint32_t lba, uint32_t n, uint8_t* to) { return there && disk.read(disk.ctx, lba, n, to) == 0; }
+
+/* 0: 16 or 32, FAT's kind. 1: its size in MB. */
+int32_t card_stat(uint32_t what) {
+    if (!there) return 0;
+    return what == 0 ? fs.bits : what == 1 ? (int32_t)((uint64_t)fs.n_clusters * fs.spc / 2048) : 0;
 }

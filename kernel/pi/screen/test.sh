@@ -13,6 +13,7 @@
 #            is refused, STOP gives back all that it took, a wrong program and a module the system keeps are refused with NEos's
 #            words, SAVE keeps it in memory, and it opens again.
 #   card     The kernel itself, scripts/card.txt, which has no modules: it reads them from an SD card (mkcard.sh). The tour of `live` must
+#   look     What modules may read of the SD card (host_card_list, host_card_read, host_block_read), folders in folders and long names too.
 #   nb64     The words of 64 bits (NEos's nb64): NEos's own test module for them, called with numbers that Python works out. All must answer right.
 #            come out the same, a broken file on the card is named and left out, and without a card the screen says why.
 # In all, the sum that the image prints of what it shows must be the sum of the last screenshot.
@@ -20,7 +21,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=${WORK:-$(mktemp -d)}
 gfx_sum=04f4b57d
-parts=" ${*:-gfx desktop live usb ide card nb64} "
+parts=" ${*:-gfx desktop live usb ide card nb64 look} "
 wants() { [[ $parts == *" $1 "* ]]; }
 fail() { echo "FAIL: $1"; exit 1; }
 
@@ -162,5 +163,24 @@ toured card
 size=$(stat -c %s "$work/card/kernel8.img")
 [ "$size" -lt 1000000 ] || fail "card: the kernel has $size bytes: is there a module in it?"
 echo "PASS card: a kernel of $size bytes reads its modules from the card, and the tour comes out the same (screen sum $printed)"
+fi; if wants look; then
+mkdir -p "$work/look.files/many"
+for module in $(sed -n 's/^module //p' "$here/scripts/live.txt") modules/storage.nb modules/cardlook.nb; do cp "$here/$module" "$work/look.files/"; done
+printf '// name: broken\nfunc f -> i32\n  not a word of nb\nend\n' > "$work/look.files/broken.nb"
+"$here/mkcard.sh" "$work/look.img" "$work/look.files" 64
+# ONE/TWO/THREE holds 300 files, more than a cluster of names, and BIG.BIN: 50,000 numbers, the i-th is 7i + 1.
+python3 -c "import struct, sys; open(sys.argv[1], 'wb').write(b''.join(struct.pack('<I', i * 7 + 1) for i in range(50000)))" "$work/look.files/BIG.BIN"
+for i in $(seq 300); do echo "$i" > "$work/look.files/many/F$i.TXT"; done
+echo hello > "$work/look.files/A long file name here.txt"
+volume="$work/look.img@@1M"
+mmd -i "$volume" ::ONE ::ONE/TWO ::ONE/TWO/THREE
+mcopy -i "$volume" "$work/look.files/BIG.BIN" "$work/look.files/many"/*.TXT ::ONE/TWO/THREE/
+mcopy -i "$volume" "$work/look.files/A long file name here.txt" ::ONE/
+before=$(sha256sum < "$work/look.img")
+drive card look "--sd $work/look.img"
+said=$(sed -n 's/^\[module cardlook\] //p' "$log" | tr '\n' '|')
+[ "$said" = "2|301|1|0|0|f BIG.BIN 200000|5|175001|2|4096|-1|0|-1|25|A long file name here.txt|BROKEN.NB: it could not be parsed|7777|" ] || fail "look: a module read something else of the card: $said"
+[ "$before" = "$(sha256sum < "$work/look.img")" ] || fail "look: the card was written to"
+echo "PASS look: a module lists the card's folders, folders in folders too, reads files, sectors and long names, and nothing is written"
 fi
 echo "PASS"

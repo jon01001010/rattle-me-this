@@ -1,0 +1,14 @@
+# The SD card, read by a module: a line typed in the terminal calls cardlook, which prints what it reads
+# of the SD card (test.sh look).
+wait loop: begins
+sleep 1
+click 180 300
+keys call cardlook\r
+wait [module cardlook] 7777 60
+sync
+block terminal ~screen
+# The clock and sysinfo are closed, so that nothing on the screen moves by itself any more (as in tour.steps).
+click 993 49
+click 999 228
+shot 42_look
+quit

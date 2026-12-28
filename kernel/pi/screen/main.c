@@ -101,11 +101,21 @@ static void park_all(void) {
     say("init: "); say_number(waits); say(" modules wait for their first call, "); say_number(mods_n - 1 - waits); say(" start\n");
 }
 
+/* As NEos's fs/fat_call.c: storage.nb is told to mount the card that is in use, volume 0. It reads it with host_block_read. */
+static void mount_card(void) {
+    long f = card_stat(0) ? function_named(name_id((const uint8_t*)"storage_mount", 13, 0)) : -1;
+    if (f < 0 || shapes[f].f0 != 1) return;
+    uint32_t volume[1] = {0};
+    struct ran r = run_function(AS_KERNEL, f, volume, 1, NULL);
+    if (r.how != RAN_DONE || r.value != 0) say("card: storage.nb could not mount it: files keep their short names\n");
+}
+
 /* Starts the modules as NEos's shell_init_modules does, in the order they were loaded: the module that has register_module is told
  * each module's name (it hands out the shared footer defaults), then the module's own init runs: the one its header names
  * (`// init:`, and an empty one means none), else its `init`, else its only function without numbers whose name ends in `_init`. */
 static void init_all(void) {
     park_all();
+    mount_card();
     long reg = function_named(name_id((const uint8_t*)"register_module", 15, 0));
     uint64_t start = milliseconds(), steps = steps_taken;
     size_t ran = 0;

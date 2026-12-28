@@ -238,7 +238,7 @@ void load_file(const char* path, const uint8_t* text, size_t len) {
     const uint8_t* built;
     long n = parse_text(path, (const char*)text, len, &built);
     struct carried c = {path, text, text + len, built, built + (n < 0 ? 0 : n)};
-    if (n < 0) leave_out(&c, &mods[0], "it could not be parsed");
+    if (n < 0) leave_out(&c, &(struct module){0}, "it could not be parsed");
     else load_one(&c);
 }
 

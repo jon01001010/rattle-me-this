@@ -130,6 +130,12 @@ and through the whole kernel with NEos's own test module (pi/screen/test.sh nb64
 words, as it does for `f32`: right, and slower than NEos's own machine code for them, which is still to come here. The route
 without C (arm64) does not know `f64` yet.
 
+**The card, to look at (2026-12-28).** While the desktop runs, modules may read the SD card as in NEos: `host_card_list`,
+`host_card_read`, `host_block_read` (what storage.nb reads with; the kernel tells it to mount the card before the modules start),
+`host_card_volume`, `host_card_stat` and `host_load_failed` (pi/screen/card.c, services.c). It is C, and not proven. A folder is walked
+once and kept while its entries are asked for in turn, where NEos walks it again for each. Everything that writes, deletes, ejects or
+mounts is still a stub that says no, so the card is never written to (test.sh look compares it before and after).
+
 **A module's `// budget: N` and its room to grow (2026-12-28).** NEos gives each module its own count of steps for a call, N if its
 header names one (a picture's decoder needs 2,000,000,000). Here the steps of one call from outside are one sum, so a call of a
 module that names N adds N to what is left: no module gets less than in NEos, and the sum of a call can be more. NEos lets any module

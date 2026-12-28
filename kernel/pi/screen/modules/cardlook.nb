@@ -1,0 +1,54 @@
+// cas9: 1
+// name: cardlook
+// memory: 1
+// description: a test of what modules may read of the SD card: test.sh look
+// public: cardlook
+// extern void host_printnum(i32)
+// extern void host_print_str(i32)
+// extern i32 host_card_list(i32, i32, i32, i32)
+// extern i32 host_card_read(i32, i32, i32, i32, i32)
+// extern i32 host_block_read(i32, i32, i32, i32, i32)
+// extern i32 host_load_failed(i32, i32, i32)
+// extern i32 host_card_volume(i32, i32, i32)
+// extern i32 storage_long(str, str, out, i32)
+string TOP ""
+string DEEP "ONE/TWO/THREE"
+string DEEP0 "0:one/two"
+string VOL1 "1:MODULES"
+string NONE "NOWHERE"
+string BIG "BIG.BIN"
+string ONE "ONE"
+string LONG "ALONGF~1.TXT"
+func count_all -> i32
+  param d
+  local i
+  block loop
+    get d get i push 4096 push 48 call host_card_list push 0 lt branch 1
+    get i push 1 add set i
+    jump 0
+  end end
+  get i
+end
+export func cardlook -> i32
+  push TOP call count_all call host_printnum
+  push DEEP call count_all call host_printnum
+  push DEEP0 call count_all call host_printnum
+  push VOL1 call count_all call host_printnum
+  push NONE call count_all call host_printnum
+  push DEEP push 0 push 4096 push 48 call host_card_list drop push 4096 call host_print_str
+  push DEEP push BIG push 100000 push 8192 push 5 call host_card_read call host_printnum
+  push 8192 load call host_printnum
+  push DEEP push BIG push 199998 push 8192 push 4096 call host_card_read call host_printnum
+  push DEEP push BIG push 0 push 8192 push 9999 call host_card_read call host_printnum
+  push ONE push BIG push 0 push 8192 push 9999 call host_card_read call host_printnum
+  push 0 push 2048 push 1 push 8192 push 512 call host_block_read call host_printnum
+  push 1 push 2048 push 1 push 8192 push 512 call host_block_read call host_printnum
+  push ONE push LONG push 4096 push 64 call storage_long call host_printnum
+  push 4096 call host_print_str
+  push 0 push 4096 push 200 call host_load_failed drop
+  push 4096 call host_print_str
+  push 7777 call host_printnum
+  push 0
+end
+// cas10: 1
+// name: cardlook

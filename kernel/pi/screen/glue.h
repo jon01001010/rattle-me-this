@@ -78,6 +78,11 @@ long init_function(size_t who);                                       /* the fun
 void set_text(struct module* m, const uint8_t* text, size_t len);
 void load_file(const char* path, const uint8_t* text, size_t len);
 void card_load(void);                                                 /* card.c: every module of the card's folder MODULES */
+#define CARD_PATH 64
+int card_entry(const char* dir, uint32_t at, const char** name, uint32_t* size, int* is_dir);   /* entry `at` of a folder of the card; 0: none */
+long card_read(const char* dir, const char* name, uint32_t offset, uint8_t* to, uint32_t n);    /* how many bytes came, or -1 */
+int card_sectors(uint32_t lba, uint32_t n, uint8_t* to);                                        /* 1: read */
+int32_t card_stat(uint32_t what);
 long parse_text(const char* name, const char* text, size_t len, const uint8_t** built);   /* source.c: its bytes, until the next one */
 int place_lines(size_t who);                                          /* NEos's `// place:` lines: 0, or -1 and it must not run */
 void place_data(size_t who);                                          /* puts its pieces of data into its memory */

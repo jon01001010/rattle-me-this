@@ -449,6 +449,80 @@ static int32_t screen_stat(const struct call* c, int op) {
     }
 }
 
+/* The card, to look at (card.c; NEos's shell/cardsvc_core.h). Its functions that write, eject or mount are still stubs. */
+static size_t say_in(char* to, size_t at, size_t max, const char* s, size_t n) {
+    while (n-- && at + 1 < max) to[at++] = *s++;
+    to[at] = 0;
+    return at;
+}
+
+/* host_card_list(dir, i, to, max): "d NAME" or "f NAME SIZE". Its length, or -1 past the end. */
+static int32_t card_list(const struct call* c, int op) {
+    (void)op;
+    char dir[CARD_PATH], line[48], digits[11];
+    const char* name;
+    uint32_t size;
+    int is_dir;
+    mem_text(c->caller, c->args[0], dir, sizeof dir);
+    if ((int32_t)c->args[1] < 0 || !card_entry(dir, c->args[1], &name, &size, &is_dir)) return -1;
+    size_t n = say_in(line, 0, sizeof line, is_dir ? "d " : "f ", 2);
+    n = say_in(line, n, sizeof line, name, strlen(name));
+    if (!is_dir) {
+        size_t k = sizeof digits;
+        do { digits[--k] = (char)('0' + size % 10); size /= 10; } while (size);
+        n = say_in(line, n, sizeof line, " ", 1);
+        n = say_in(line, n, sizeof line, digits + k, sizeof digits - k);
+    }
+    return give_text(c, c->args[2], (int32_t)c->args[3], line, n);
+}
+
+static uint8_t from_card[4096] __attribute__((aligned(16)));
+
+/* host_card_read(dir, name, offset, to, max): how many bytes, at most 4096, or -1. */
+static int32_t card_read_at(const struct call* c, int op) {
+    (void)op;
+    char dir[CARD_PATH], name[16];
+    mem_text(c->caller, c->args[0], dir, sizeof dir);
+    mem_text(c->caller, c->args[1], name, sizeof name);
+    if ((int32_t)c->args[2] < 0 || (int32_t)c->args[4] <= 0) return -1;
+    long got = card_read(dir, name, c->args[2], from_card, c->args[4] > sizeof from_card ? sizeof from_card : c->args[4]);
+    if (got > 0 && mem_put(c->caller, c->args[3], from_card, (size_t)got) != 0) return -1;
+    return (int32_t)got;
+}
+
+/* host_block_read(volume, sector, count, to, max): 0, or -1. What storage.nb reads the card with. */
+static int32_t block_read_at(const struct call* c, int op) {
+    (void)op;
+    uint32_t n = c->args[2];
+    if (c->args[0] != 0 || n < 1 || n > 8 || (int32_t)c->args[4] < (int32_t)(n * 512) || !card_sectors(c->args[1], n, from_card)) return -1;
+    return mem_put(c->caller, c->args[3], from_card, n * 512) == 0 ? 0 : -1;
+}
+
+/* host_card_volume(i, to, max): the name of volume i. host_card_stat(what). */
+static int32_t card_volume(const struct call* c, int op) {
+    if (op == 1) return card_stat(c->args[0]);
+    return c->args[0] == 0 && card_stat(0) ? give_text(c, c->args[1], (int32_t)c->args[2], "card", 4) : -1;
+}
+
+/* host_load_failed(i, to, max): the i-th file that did not become a module, and why. i = -1: how many. */
+static int32_t load_failed(const struct call* c, int op) {
+    (void)op;
+    uint32_t i = c->args[0];
+    if (i == 0xFFFFFFFFu) return (int32_t)refused_n;
+    if (i >= refused_n) return -1;
+    const struct refused* r = &refused[i];
+    char line[200];
+    size_t n = 0;
+    if (r->name && r->name_len) {
+        n = say_in(line, n, sizeof line, r->name, r->name_len);
+        n = say_in(line, n, sizeof line, " (", 2);
+    }
+    n = say_in(line, n, sizeof line, r->path, strlen(r->path));
+    n = say_in(line, n, sizeof line, r->name && r->name_len ? "): " : ": ", r->name && r->name_len ? 3 : 2);
+    n = say_in(line, n, sizeof line, r->why, strlen(r->why));
+    return give_text(c, c->args[1], (int32_t)c->args[2], line, n);
+}
+
 static const struct { const char* name; service_fn fn; int op; } real[] = {
     {"host_time_ms", time_ms, 0}, {"host_time_us", time_us, 0},
     {"host_mod_lines", mod_lines, 0}, {"host_mod_line", mod_line, 0},
@@ -462,6 +536,8 @@ static const struct { const char* name; service_fn fn; int op; } real[] = {
     {"host_kmod_count", kmod, 0}, {"host_kmod_name", kmod, 1}, {"host_kfn_count", kfn, 0}, {"host_kfn_name", kfn, 1},
     {"host_kmod_index", kmod, 2}, {"host_kfn_params", kfn, 2}, {"host_mod_trust", mod_trust, 0}, {"host_mem_copy", mem_copy, 0},
     {"host_random", random_bits, 0},
+    {"host_card_list", card_list, 0}, {"host_card_read", card_read_at, 0}, {"host_block_read", block_read_at, 0},
+    {"host_card_volume", card_volume, 0}, {"host_card_stat", card_volume, 1}, {"host_load_failed", load_failed, 0},
     {"host_screen_stat", screen_stat, 0},
     {"host_mod_domain_of", domain_of, 0}, {"host_providers", providers, 0}, {"host_call_ok", was_ok, 0},
     {"host_call", call_by_name, 0}, {"host_post", post, 0},
@@ -469,15 +545,15 @@ static const struct { const char* name; service_fn fn; int op; } real[] = {
 
 /* What a stub answers, where 0 would say that something was done or found: the number that NEos gives when it can't do it or has
  * nothing to give. The host functions that are not here answer 0, and with NEos that means nothing came, nothing is there, or
- * nothing is said: host_card_status, host_card_stat, host_serial_read, host_serial_raw, host_hw_watchdog (the
+ * nothing is said: host_card_status, host_serial_read, host_serial_raw, host_hw_watchdog (the
  * seconds that are set), host_drawq_ops, host_drawq_blob and host_draw_records. In NEos a function that no module offers stops its
  * caller. Here it answers. */
 static const struct { const char* name; int32_t answer; } absent[] = {
     {"host_kstat", -1},              /* 0 would be "core 0" and "no calls" for every index: sysinfo counts cores until -1 */
     {"host_kstat_row", -1}, {"host_kstat_fn", -1}, {"host_edge", -1}, {"host_caller", -1},
-    {"host_card_list", -1}, {"host_card_read", -1}, {"host_card_append", -1}, {"host_card_delete", -1}, {"host_card_rescan", -1},
-    {"host_card_volume", -1}, {"host_card_eject", -1}, {"host_card_mount", -1}, {"host_card_mounted", -1}, {"host_card_test", -1},
-    {"host_block_read", -1}, {"host_block_write", -1}, {"host_load_failed", -1}, {"host_load_genesis", -1},
+    {"host_card_append", -1}, {"host_card_delete", -1}, {"host_card_rescan", -1},
+    {"host_card_eject", -1}, {"host_card_mount", -1}, {"host_card_mounted", -1}, {"host_card_test", -1},
+    {"host_block_write", -1}, {"host_load_genesis", -1},
     {"host_mod_text", -1}, {"host_mod_delete", -1}, {"host_mod_domain", -11}, {"host_fn_share", -11},
     {"host_on_change", -1}, {"host_clamp_set", -2}, {"host_clamp_allow", -2}, {"host_power", -1},
     {"host_log_text", -1}, {"host_restart_note", -1}, {"host_mem_stat", -1}, {"host_battery", -1}, {"host_usb_device", -1},
