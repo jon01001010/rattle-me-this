@@ -360,6 +360,16 @@ The result says "proved", "tested only" or "broken", and is tied to the file's c
 ✅ `kernel/promises/` proves code with `if`, blocks, loops, calls within a module, globals and memory on a PC, with the solver Z3. It can
 read 3,716 of NEos's 14,666 functions, with everything that they call. Next would be calls to other modules, strings and floats. Its README says what it covers and what it trusts.
 
+## Next, on the person's word: NB goes 64-bit
+
+The person, 2026-12-28: "We are officially going 64. Much faster. First need to update dictionary, so after thats done yes to
+update kernel. 350kb no longer the cap. Its what the 64 will take."
+
+- Order: NEos's dictionary is updated first (their side). Then this kernel: the new i64 and f64 words in `words`, `steps`,
+  `machine`, `parse` and `native`, with their proofs, following NEos's branch `claude/nb64` word for word.
+- Until then this kernel knows the 71 words of today: a module with new words is refused at load.
+- The kernel image may be larger than 350 KB.
+
 ## To do later: more of the kernel in Rattle
 
 On 2026-12-25 the Pi image is 9,293 lines of Rattle, 3,750 lines of C that we wrote and 2,105 lines of NEos's C (lines of code, without
