@@ -283,10 +283,11 @@ static int32_t mem_copy(const struct call* c, int op) {
     return (int32_t)n;
 }
 
-/* host_mod_domain_of(module): -1 if there is no such module. Every carried module is on domain 1. */
+/* host_mod_domain_of(module): -1 if there is no such module. Every module here is the system's, and NEos says that with -2 (since
+ * 2026-12: the system's own number is never handed out). Its desktop asks the person about any module that answers otherwise. */
 static int32_t domain_of(const struct call* c, int op) {
     (void)op;
-    return module_at(c, c->args[0]) ? 1 : -1;
+    return module_at(c, c->args[0]) ? -2 : -1;
 }
 
 /* The function that has the name, if it is one that really answers: a carried module's, or a real native one. */
