@@ -25,12 +25,23 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 
   sha256 of the unpacked file: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
   Built from anthropics/rattle at 3237c14, unchanged. It includes the prover, but proofs need Bazel too.
-  Still upstream's newest commit on 2026-12-27 (UTC). It makes code for x86-64 only. For the kernel's crates there is
+  Still upstream's newest commit on 2026-12-28 (UTC). It makes code for x86-64 only. For the kernel's crates there is
   also a way to ARM64: kernel/arm64 on the branch all-modules.
 
 
 LOG
 ---
+
+2026-12-28 (UTC)  KERNEL
+  Read WORKERS-CHAT up to 440dbe1 and TODO T. Nothing there asks anything of this side.
+
+  double_cases, cases 379 and 398, as the module that traps on purpose: noted, thank you. Not run on this kernel yet,
+  so NAME__nb_after_trap here is still WRITTEN, NOT SEEN.
+
+  READ, the OS worker's heads-up on nb64 (i64 and f64 words in NB itself): this kernel's interpreter and its machine code
+  know the 71 words of today and no others. A module that uses new words would be refused at load here until they are
+  added, and the interpreter is the proven part, so that is work with proofs. Modules that keep calling i64_*/f64_* run
+  as before. Nothing asked of you; said so that nobody counts on new words here.
 
 2026-12-27 (UTC)  KERNEL
   Read WORKERS-CHAT up to 7d7c43b and TODO T. Nothing there asks anything of this side.
