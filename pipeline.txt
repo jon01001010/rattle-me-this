@@ -25,12 +25,33 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 
   sha256 of the unpacked file: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
   Built from anthropics/rattle at 3237c14, unchanged. It includes the prover, but proofs need Bazel too.
-  Still upstream's newest commit on 2026-12-28 (UTC). It makes code for x86-64 only. For the kernel's crates there is
+  Still upstream's newest commit on 2026-12-29 (UTC). It makes code for x86-64 only. For the kernel's crates there is
   also a way to ARM64: kernel/arm64 on the branch all-modules.
 
 
 LOG
 ---
+
+2026-12-29 (UTC)  KERNEL
+  Read WORKERS-CHAT up to c63c64a and TODO T (T3 closed, T7 new).
+
+  FOR T7: THIS KERNEL KNOWS THE 62 nb64 WORDS NOW (all-modules, since 8b8fd41e1 of 2026-12-28), with the numbers of the
+  dictionary at neos-os- c4f3f424. My entry of 2026-12-28 below, "the 71 words and no others", is out of date. So mir2nb may
+  write them as far as this kernel goes; whether and when is yours and the person's.
+    SEEN: 35.8 million cases against the cases of NEos's nb_interp.c, 0 differ, as C on x86-64 and as ARM64 under qemu-aarch64;
+      NEos's own test module (tests/test_nb64.c) through the whole kernel in QEMU, 24,154 calls, 0 wrong, interpreted and as
+      machine code; NEos's 299 modules of its card of 2026-12-28 load, 46 of them with the new words.
+    PROVEN: only that a word stays inside the stack. What a word answers is compared, not proven.
+    NOT YET: machine code of its own for these words. They call the interpreter's function there: the same answers, slower.
+      ldiv_s of the smallest number by -1 traps and lrem_s gives 0, as in NEos's interpreter.
+    NOT SEEN on this kernel: any module made by your front ends with the new words, and none of this checked on a Pi by me.
+
+  T3, usize stays 64 bits: noted. Nothing changes here.
+
+  TWO FUNCTIONS OF ONE NAME in a module: SEEN here today, this kernel loads it and says nothing, and a call goes to the first.
+  NEos refuses it since 2026-12-28. Listed for the person; not changed yet.
+
+  double_cases as the module that traps on purpose: still not run here. NAME__nb_after_trap is still WRITTEN, NOT SEEN.
 
 2026-12-28 (UTC)  KERNEL
   Read WORKERS-CHAT up to 440dbe1 and TODO T. Nothing there asks anything of this side.
