@@ -2,7 +2,7 @@
  * a stub (load.c): it changes nothing, is counted, and answers what NEos answers when it can't do what was asked. services_report
  * prints the count of each.
  *
- * What is real here follows NEos's own services: the drawing calls are NEos's code (neos/draw_shapes.c), and the others are
+ * What is real here follows NEos's own services: the drawing calls go to its module draw.nb (canvas.c), and the others are
  * written after host/host_time.c, host/host_dispatch.c and the hs_* functions of shell/shell_host.c. Nothing here is proven. */
 #include "glue.h"
 #include "meter.h"
@@ -27,6 +27,42 @@ static int32_t draw(const struct call* c, int op) {
     drawing_for = c->caller;
     canvas_call(op, a, (int)c->n, &result);
     return result;
+}
+
+/* host_drawq_ops(i, to, max), host_drawq_blob(at, to, max), host_draw_records(from, bytes): the module that draws, and canvas.c. */
+static int32_t drawq(const struct call* c, int op) {
+    if (op == 2) {
+        static int32_t records[65536 / 4];
+        int32_t bytes = (int32_t)c->args[1];
+        uint64_t size = mem_size(c->caller);
+        if (bytes <= 0 || bytes > (int32_t)sizeof records || c->args[0] >= size) return 0;
+        if ((uint64_t)bytes > size - c->args[0]) bytes = (int32_t)(size - c->args[0]);
+        if (mem_get(c->caller, c->args[0], (uint8_t*)records, (size_t)bytes) == 0) canvas_records(records, bytes / (DS_REC * 4));
+        return 0;
+    }
+    int32_t max = (int32_t)c->args[2];
+    if (max <= 0) return 0;
+    size_t n = max > 65536 ? 65536 : (size_t)max;
+    const void* from;
+    if (op == 0) {
+        int k = max / 32;
+        from = canvas_ops((int32_t)c->args[0], &k);
+        n = (size_t)k * 32;
+    } else from = canvas_blob(c->args[0], &n);
+    return n && mem_put(c->caller, c->args[1], from, n) == 0 ? (int32_t)n : 0;
+}
+
+int canvas_module(int w, int h, int n) {
+    static const char name[] = "draw_run";
+    static int fails;
+    long f = function_named(name_id((const uint8_t*)name, sizeof name - 1, 0));
+    if (f < 0 || functions[f].f0 == 0) return -1;
+    uint32_t args[3] = {(uint32_t)w, (uint32_t)h, (uint32_t)n};
+    struct ran ran = run_function(AS_KERNEL, f, args, 3, NULL);
+    if (ran.how != RAN_DONE && fails++ < 20) {
+        say("draw: the draw module failed ("); say(ran_text(&ran)); say("): "); say_number((uint64_t)n); say(" calls not drawn\n");
+    }
+    return 0;
 }
 
 static int32_t time_ms(const struct call* c, int op) {
@@ -589,6 +625,7 @@ static const struct { const char* name; service_fn fn; int op; } real[] = {
     {"host_kmod_count", kmod, 0}, {"host_kmod_name", kmod, 1}, {"host_kfn_count", kfn, 0}, {"host_kfn_name", kfn, 1},
     {"host_kmod_index", kmod, 2}, {"host_kfn_params", kfn, 2}, {"host_mod_trust", mod_trust, 0}, {"host_mem_copy", mem_copy, 0},
     {"host_random", random_bits, 0},
+    {"host_drawq_ops", drawq, 0}, {"host_drawq_blob", drawq, 1}, {"host_draw_records", drawq, 2},
     {"host_card_list", card_list, 0}, {"host_card_read", card_read_at, 0}, {"host_block_read", block_read_at, 0},
     {"host_block_write", block_write_at, 0}, {"host_card_append", card_write, 0}, {"host_card_delete", card_write, 1},
     {"host_unsaved", unsaved, 0}, {"host_save_again", unsaved, 1},
@@ -601,7 +638,7 @@ static const struct { const char* name; service_fn fn; int op; } real[] = {
 /* What a stub answers, where 0 would say that something was done or found: the number that NEos gives when it can't do it or has
  * nothing to give. The host functions that are not here answer 0, and with NEos that means nothing came, nothing is there, or
  * nothing is said: host_card_status, host_serial_read, host_serial_raw, host_hw_watchdog (the
- * seconds that are set), host_drawq_ops, host_drawq_blob and host_draw_records. In NEos a function that no module offers stops its
+ * seconds that are set). In NEos a function that no module offers stops its
  * caller. Here it answers. */
 static const struct { const char* name; int32_t answer; } absent[] = {
     {"host_kstat", -1},              /* 0 would be "core 0" and "no calls" for every index: sysinfo counts cores until -1 */

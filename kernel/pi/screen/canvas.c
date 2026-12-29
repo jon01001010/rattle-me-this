@@ -1,5 +1,9 @@
-/* The canvas: NEos's drawing state and shapes (neos/draw_shapes.c, unchanged) and the raster under them. The raster is the one in
- * NEos's host/host_draw.c: `ink_span`, `copy_row` and `raster_run` are copied from there, with the kernel's bookkeeping taken out.
+/* The canvas: what the kernel does of drawing, as NEos's exo kernel does it (host/host_draw.c, NEOS_DRAW_MODULE). The modules' drawing
+ * calls are queued as they come, a string, a picture, a list or a letter's shape copied with them. Before a picture is shown, the module
+ * that offers `draw_run` (draw.nb) is called once: it reads the queue (host_drawq_ops, host_drawq_blob), puts the look's colours and
+ * the smooth letters on, and hands back records (host_draw_records), which are filled in here. `ink_span`, `copy_row` and `raster_run`
+ * are copied from NEos's file. An image that has no draw.nb draws the queue with NEos's shapes in C (neos/draw_shapes.c), in the
+ * modules' own colours, as NEos's kernel8.img does; NEos's exo kernel draws nothing then.
  * The canvas is 4 bytes a pixel, red first, and what changed is copied to the framebuffer as NEos's kernel_main.c does. Nothing here
  * is proven. */
 #include "canvas.h"
@@ -15,6 +19,14 @@ static uint8_t pixels[CANVAS_W * CANVAS_H * 4] __attribute__((aligned(16)));
 static ds_state shapes;
 static struct fb* screen;
 static canvas_read read_memory;
+#define OPS 16384
+#define OP_CALL 128
+static struct op { int32_t op, n, a[6]; } ops[OPS];
+static uint8_t blob[16u << 20] __attribute__((aligned(16)));    /* the largest picture that a call may hand over */
+static int ops_n, is_busy, org_x, org_y;
+static size_t blob_n;
+struct canvas_did canvas_did;
+extern uint64_t steps_taken;
 static int W, H;
 static int dirty_x0, dirty_y0, dirty_x1, dirty_y1;
 
@@ -41,16 +53,25 @@ static inline void ink_span(hd_px* p, int n, uint32_t ink) {
     }
 }
 
-/* One picture row: n pixels from (x, y), the source row at addr in the caller's memory, from column sx, `left` screen pixels of
+static int blob_read(void* user, uint32_t addr, uint8_t* buf, size_t max, size_t* got) {
+    (void)user;
+    if (addr >= blob_n) { if (got) *got = 0; return -1; }
+    size_t n = blob_n - addr < max ? blob_n - addr : max;
+    memcpy(buf, blob + addr, n);
+    if (got) *got = n;
+    return 0;
+}
+
+/* One picture row: n pixels from (x, y), the source row at addr in the queue's blob, from column sx, `left` screen pixels of
  * it, then a new column every sc. */
 #define HD_COPY_MAX 1024
 static void copy_row(int x, int y, int n, uint32_t addr, int sx, int left, int sc) {
-    if (!read_memory || sc < 1 || sc > 64 || left < 1 || left > sc || sx < 0) return;
+    if (sc < 1 || sc > 64 || left < 1 || left > sc || sx < 0) return;
     int cols = n <= left ? 1 : 1 + (n - left + sc - 1) / sc;
     if (cols > HD_COPY_MAX) return;
     static uint8_t row[HD_COPY_MAX * 4];
     size_t got = 0;
-    if (read_memory(NULL, addr + (uint32_t)sx * 4u, row, (size_t)cols * 4, &got) != 0 || got != (size_t)cols * 4) return;
+    if (blob_read(NULL, addr + (uint32_t)sx * 4u, row, (size_t)cols * 4, &got) != 0 || got != (size_t)cols * 4) return;
     const uint8_t* q = row;
     int x1 = x + n;
     if (x1 > x) mark_dirty(x < 0 ? 0 : x, y, x1 > W ? W : x1, y + 1);
@@ -65,6 +86,8 @@ static void copy_row(int x, int y, int n, uint32_t addr, int sx, int left, int s
         else *p = hd_blend(*p, ((uint32_t)c[0] | (uint32_t)c[2] << 16) * a, (uint32_t)c[1] * a, 255 - a);
     }
 }
+
+static void to_screen(void);
 
 /* Runs records (draw_shapes.h) on the canvas. Every coordinate is checked here. */
 static void raster_run(void* user, const int32_t* r, int n) {
@@ -95,7 +118,7 @@ static void raster_run(void* user, const int32_t* r, int n) {
             if (r[2] >= 0 && r[2] < H && r[3] > 0 && r[3] <= 1 << 16) copy_row(r[1], r[2], r[3], (uint32_t)r[4], r[5], r[6], r[7]);
             break;
         case DS_PRESENT:
-            canvas_show();
+            to_screen();
             break;
         }
     }
@@ -107,18 +130,81 @@ void canvas_start(struct fb* fb, canvas_read read) {
     W = fb->width > CANVAS_W ? CANVAS_W : fb->width;
     H = fb->height > CANVAS_H ? CANVAS_H : fb->height;
     ds_init(&shapes, W, H);
-    shapes.mem = read;
+    shapes.mem = blob_read;
     shapes.out = raster_run;
     /* NEos's canvas starts as zeros, which is black with no alpha. The screen shows it as black. */
     dirty_x0 = dirty_y0 = 0; dirty_x1 = W; dirty_y1 = H;
     canvas_show();
 }
 
-int canvas_call(int op, const int32_t* args, int n, int32_t* result) {
-    return ds_call(&shapes, op, args, n, result);
+/* The queue, drawn. */
+static void flush(void) {
+    if (is_busy || !ops_n) return;
+    is_busy = 1;
+    uint64_t start = microseconds(), steps = steps_taken;
+#ifdef DRAW_IN_C
+    int is_drawn = -1;
+#else
+    int is_drawn = canvas_module(W, H, ops_n);
+#endif
+    if (is_drawn < 0)
+        for (int i = 0; i < ops_n; i++) { int32_t none; ds_call(&shapes, ops[i].op, ops[i].a, ops[i].n, &none); }
+    uint64_t took = microseconds() - start;
+    canvas_did.pictures++; canvas_did.calls += (uint64_t)ops_n; canvas_did.us += took; canvas_did.steps += steps_taken - steps;
+    if (took > canvas_did.most_us) canvas_did.most_us = took;
+    ops_n = 0; blob_n = 0;
+    is_busy = 0;
 }
 
-void canvas_show(void) {
+int canvas_call(int op, const int32_t* args, int n, int32_t* result) {
+    if (n != ds_op_args(op)) return -1;
+    if (op == DS_WIDTH || op == DS_HEIGHT) { *result = op == DS_WIDTH ? W : H; return 0; }
+    if (op == DS_ORIGIN) { org_x = args[0]; org_y = args[1]; }
+    int arg = -1;
+    size_t len = 0;
+    if (op == DS_STR) { arg = 2; len = 255; }
+    else if (op == DS_FONT_DEFINE) { arg = 1; len = 95 * 16; }
+    else if (op == DS_RECTS) {
+        if (args[1] <= 0 || args[1] > 4096) return 0;
+        arg = 0; len = (size_t)args[1] * 20;
+    } else if (op == DS_PIXELS) {
+        if (args[1] <= 0 || args[2] <= 0 || args[1] > 1024 || args[2] > 4096) return 0;
+        arg = 0; len = (size_t)args[1] * (size_t)args[2] * 4;
+    }
+    if (ops_n == OPS || len > sizeof blob - blob_n) flush();
+    if (ops_n == OPS || len > sizeof blob - blob_n) return 0;      /* only what draw.nb itself draws while it draws */
+    struct op* o = &ops[ops_n];
+    o->op = op; o->n = n;
+    for (int i = 0; i < 6; i++) o->a[i] = i < n ? args[i] : 0;
+    if (arg >= 0) {
+        size_t got = 0;
+        if (read_memory(NULL, (uint32_t)args[arg], blob + blob_n, len, &got) != 0 || !got) return 0;
+        o->a[arg] = (int32_t)blob_n;
+        blob_n += (got + 3) & ~(size_t)3;
+        if (blob_n > sizeof blob) blob_n = sizeof blob;
+    }
+    ops_n++;
+    return 0;
+}
+
+const void* canvas_ops(int i, int* n) {
+    if (i < 0 || i >= ops_n) { *n = 0; return ops; }
+    if (*n > ops_n - i) *n = ops_n - i;
+    if (*n > OP_CALL) *n = OP_CALL;
+    return &ops[i];
+}
+
+const uint8_t* canvas_blob(uint32_t addr, size_t* n) {
+    if (addr >= blob_n) { *n = 0; return blob; }
+    if (*n > blob_n - addr) *n = blob_n - addr;
+    return blob + addr;
+}
+
+void canvas_records(const int32_t* records, int n) { raster_run(NULL, records, n); }
+
+void canvas_show(void) { flush(); to_screen(); }
+
+static void to_screen(void) {
     if (dirty_x1 <= dirty_x0) return;
     for (int y = dirty_y0; y < dirty_y1; y++) {
         const uint8_t* from = pixels + ((size_t)y * (size_t)W + (size_t)dirty_x0) * 4;
@@ -146,6 +232,6 @@ uint32_t canvas_sum(void) {
 }
 
 const uint8_t* canvas_pixels(void) { return pixels; }
-void canvas_origin(int* x, int* y) { *x = shapes.org_x; *y = shapes.org_y; }
+void canvas_origin(int* x, int* y) { *x = org_x; *y = org_y; }
 int canvas_width(void) { return W; }
 int canvas_height(void) { return H; }

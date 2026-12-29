@@ -156,6 +156,19 @@ it (`host_block_write`). It is C (pi/screen/save.c), and **nothing of it is prov
   writes 0 to 72 of a save of 33 KB. The file was as before 65 times and as after 8 times, and never anything else. A write that is cut
   off in the middle of its up to 8 sectors was not tried.
 
+**Drawing (2026-12-29).** As in NEos's exo kernel, a module draws, not the kernel: calls are queued, `draw.nb` is called once for each
+picture, and the kernel fills in the records that it hands back (pi/screen/canvas.c). `draw.nb` reads the look's colours from `style.nb`
+and draws smooth letters. Until then this kernel drew with NEos's C and the modules' own colours, so the look of 2026-12-26 was missing:
+seen by the person, not by a test. test.sh desktop now draws one desktop three ways: `draw.nb` without its look is the same as NEos's C,
+pixel for pixel, and with it orange and grey. An image without `draw.nb` still draws with the C; NEos's exo kernel draws nothing then.
+Measured in QEMU, the same window moved and words typed: 63 ms a picture against 29 ms with the C, as machine code; 630 ms interpreted.
+NEos does this work on another core.
+
+**What a kernel service answers (2026-12-29).** The first module that named a service decided for all whether it answers. If that one
+asked for no answer, a later one that wanted it was refused: `host_cas10_put` from settings, calc, sheet and four more. Now each service
+answers, and whoever wants none leaves it. Still refused at the call: `net_read` from paste, receive and far, and `field_put` from gguf
+and recovery, which ask for them in another form than the module that offers them has.
+
 **Two functions of one name (2026-12-29).** A call says only a name, so which of the two would run? NEos's checker calls it an error since
 2026-12-28. Here `parse::build` refuses such a text, and `parse::twice`, which finds them, is proven: it names the first function whose
 name an earlier one has, and if it names none, all names differ. That `build` asks it is plain to read and not part of a contract. The

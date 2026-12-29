@@ -29,7 +29,7 @@ wants() { [[ $parts == *" $1 "* ]]; }
 fail() { echo "FAIL: $1"; exit 1; }
 
 run() {
-    "$here/build.sh" "$work/$1" "$here/scripts/$1.txt" ${KERNEL_FLAGS:-}
+    "$here/build.sh" "$work/$1" "${2:-$here/scripts/$1.txt}" ${KERNEL_FLAGS:-}
     "$here/shot.py" "$work/$1/kernel8.img" "$work/$1.png" --until "SCRIPT DONE" --timeout 240 --log "$work/$1.log" > "$work/$1.shot" \
         || fail "$1: the serial line never said SCRIPT DONE (see $work/$1.log)"
     tr -d "\r" < "$work/$1.log" > "$work/$1.txt"
@@ -102,7 +102,27 @@ run desktop
 [ "$(grep -c "^call desktop_pump: done" "$work/desktop.txt")" = 4 ] || fail "desktop: desktop_pump did not finish four times"
 [ "$varied" -gt 100000 ] || fail "desktop: the picture is nearly blank ($varied pixels differ from the first)"
 grep -q "^  host_draw_str " "$work/desktop.txt" || fail "desktop: no module drew any text"
-echo "PASS desktop: every call finished, the screen shows what the modules drew (sum $printed, $varied pixels differ from the first)"
+sum_in_c=$printed
+# The same desktop, drawn by NEos's draw.nb. Without its look and its smoothing it has to be the same picture as from NEos's C, pixel for
+# pixel but for the two clocks, which run; with them, the one of orange and grey.
+mkdir -p "$work/looks"
+for look in in_c plain look; do
+    cp "$here/modules/draw.nb" "$work/looks/draw.nb"
+    [ "$look" = look ] || sed -i -E 's#^// (look|smooth): .*#// \1: 0#' "$work/looks/draw.nb"
+    { for module in i64 f64 libm style font_smooth; do echo "module modules/$module.nb"; done
+      echo "module $(realpath --relative-to="$here" "$work/looks/draw.nb")"; cat "$here/scripts/desktop.txt"; } > "$work/looks/$look.txt"
+    if [ "$look" = in_c ]; then KERNEL_FLAGS="${KERNEL_FLAGS:-} -DDRAW_IN_C" run "$look" "$work/looks/$look.txt"; continue; fi
+    run "$look" "$work/looks/$look.txt"
+    if grep "the draw module failed" "$work/$look.txt"; then fail "desktop: draw.nb did not draw"; fi
+    grep -q "^  host_draw_records " "$work/$look.txt" || fail "desktop: draw.nb was not asked"
+done
+check "$work" "a, b = shot('in_c'), shot('plain')
+for picture in a, b:
+    for clock in (850, 120, 940, 140), (850, 290, 940, 310): picture.paste((0, 0, 0), clock)
+assert a.tobytes() == b.tobytes()" "desktop: draw.nb draws another picture than NEos's C"
+check "$work" "seen = {colour: n for n, colour in shot('look').getcolors(1 << 24)}
+assert seen.get((255, 122, 26), 0) > 1000 and sum(n for (r, g, b), n in seen.items() if b > r + 60) < 2000" "desktop: the look is not orange and grey"
+echo "PASS desktop: every call finished, the screen shows what the modules drew (sum $sum_in_c, by draw.nb the same but for the clocks, and with its look $printed)"
 fi; if wants live; then
 drive live tour
 toured live

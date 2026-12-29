@@ -915,12 +915,13 @@ fn ask_for(
             if used.natives >= most_natives {
                 return Linked::TooManyNatives;
             }
-            // A name that nobody offers has a line here.
+            // A name that nobody offers has a line here. The kernel answers a number to each, which whoever asked for none leaves:
+            // a module that is loaded later may ask for it.
             let params = match line {
                 Some(line) => line.params,
                 None => 0,
             };
-            match offer(0, name, used.natives, params, host.returns, functions, shapes, numbers, kinds_at, kinds, offered, used) {
+            match offer(0, name, used.natives, params, true, functions, shapes, numbers, kinds_at, kinds, offered, used) {
                 Some(_) => used.natives += 1,
                 None => return Linked::TooManyOffers,
             }

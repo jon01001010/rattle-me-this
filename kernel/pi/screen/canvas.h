@@ -12,7 +12,15 @@ typedef int (*canvas_read)(void* user, uint32_t addr, uint8_t* buf, size_t max, 
 void canvas_start(struct fb* fb, canvas_read read);
 /* One host_draw_* call, by its place in draw_shapes.h's list. 0, or -1 if the count of numbers is wrong. */
 int canvas_call(int op, const int32_t* args, int n, int32_t* result);
-/* Copies what was drawn since the last call to the screen. */
+/* What drawing took. DRAW_IN_C: an image for comparing, which draws with NEos's C though it has draw.nb. */
+extern struct canvas_did { uint64_t pictures, calls, us, most_us, steps; } canvas_did;
+/* Hands n queued calls to the module that draws, and waits. -1: there is none. (services.c) */
+int canvas_module(int w, int h, int n);
+/* For that module: at most *n queued calls from the i-th on, 8 words each; at most *n bytes of what came with them; its records. */
+const void* canvas_ops(int i, int* n);
+const uint8_t* canvas_blob(uint32_t addr, size_t* n);
+void canvas_records(const int32_t* records, int n);
+/* Draws what is queued, and copies what was drawn since the last call to the screen. */
 void canvas_show(void);
 void canvas_all(void);      /* the next canvas_show shows all of it */
 /* How many pixels of the canvas are not the colour of its first pixel. */

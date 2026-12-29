@@ -182,6 +182,11 @@ void loop_run(uint64_t ms) {
     say("loop: ends after "); say_number(ran); say(" ms: "); say_number(all.pumps); say(" pumps, "); say_number(all.steps); say(" steps, ");
     say_number(all.ms); say(" ms in them (the longest "); say_number(all.worst_ms); say(" ms, the most steps "); say_number(all.worst_steps);
     say("), "); say_number(slept); say(" ms asleep or waiting\n");
+    if (canvas_did.pictures) {
+        say("drawing: "); say_number(canvas_did.pictures); say(" pictures of "); say_number(canvas_did.calls); say(" calls, ");
+        say_number(canvas_did.steps); say(" steps, on average "); say_number(canvas_did.us / canvas_did.pictures);
+        say(" us, the longest "); say_number(canvas_did.most_us); say(" us\n");
+    }
     if (with_input.pumps) {
         say("loop: "); say_number(with_input.pumps); say(" pumps took keys or pointer events: "); say_number(with_input.steps / with_input.pumps);
         say(" steps and "); say_number(with_input.ms / with_input.pumps); say(" ms each on average\n");

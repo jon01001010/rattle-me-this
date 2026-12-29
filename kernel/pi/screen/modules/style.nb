@@ -1,0 +1,256 @@
+// cas9: 1
+// name: style
+// version: 1
+// category: library
+// description: the looks of the whole screen as tables: which colour each colour becomes (dark grey, light grey)
+// format: nb
+// decoder: kernel
+// memory: 1
+// init:
+// public:
+// host:
+//
+// ONE PLACE FOR THE LOOK (the person, 2026-12-26: "Orange and Grey", "dark
+// grey with soft corners"). No code: draw.nb reads the table its footer key
+// `look` names (5: the block look5, 6: look6; Settings, Look) and changes
+// every colour as it is drawn, so no module's own colours are touched and
+// a look is changed here, in one place. How a table's lines are read: the
+// top of tools/pipeline/examples/draw_neos.c. A line changed here shows
+// after the look is chosen again, or a restart.
+
+// data info
+//| The looks of the screen, as tables: which colour each colour becomes.
+//| Chosen in Settings, Look. Blocks look5 (dark grey) and look6 (light
+//| grey) of this module; grey is what holds still, orange what is chosen,
+//| in front, or can be pressed.
+//|
+//| The design: docs/look-orange-grey.html. The letters: font_smooth.nb;
+//| the icons: icons.nb; the sky and its sun: sky.nb.
+// end info
+
+// data look5
+//| # dark grey and orange
+//| grey: 0 12 14 28 18 39 31 47 46 58 60 62 102 104 153 166 240 236 255 246
+//| blue: 255 122 26
+//| sky: 255 150 70
+//| 12 14 22    > 28 28 31     the bar
+//| 16 18 26    > 38 39 42     a window
+//| 14 14 26    > 33 34 37     a tool row
+//| 10 10 20    > 32 33 36     a side panel
+//| 6 6 16      > 30 31 34     where a program is typed
+//| 20 25 35    > 30 31 34     the terminal
+//| 30 30 50    > 70 73 79     a thin line
+//| 40 46 68    > 70 73 79     the line over the bar
+//| 38 36 28    > 38 39 42     a note
+//| 236 226 190 > 236 236 237  a note's words
+//| 200 230 220 > 236 236 237  the terminal's words
+//| 200 200 224 > 236 236 237  a program's words
+//| 236 240 252 > 236 236 237  words
+//| 255 255 255 > 245 245 246  white
+//| 146 152 174 > 163 166 172  quiet words
+//| 110 116 140 > 140 143 150  quieter words
+//| 52 58 78    > 70 73 79     a window's edge
+//| 86 140 255  > 255 122 26   the edge of the one in front
+//| 28 32 46    > 48 50 54     a title
+//| 34 46 82    > 59 61 66     the title of the one in front
+//| 52 58 80    > 57 59 64     a button
+//| 60 100 180  > 255 122 26   the chosen button
+//| 240 244 254 > 27 28 30     the words on it
+//| 90 110 160  > 255 170 110  a button as it is pressed
+//| 72 80 108   > 70 73 79     the bar's button of the one in front
+//| 30 34 46    > 46 48 52     behind a scroll bar
+//| 110 118 146 > 106 109 116  a scroll bar
+//| 24 28 42    > 33 34 37     a menu
+//| 20 40 70    > 38 39 42     behind a page
+//| 12 18 40    > 38 39 42     behind everything, above
+//| 26 48 98    > 62 64 69     behind everything, below
+//| 60 140 220  > 196 84 8     a progress bar
+//| 44 50 70    > 57 59 64     a box on the map
+//| 90 200 255  > 200 203 210  a line on the map
+//| 255 200 90  > 255 122 26   where the next letter goes
+//| 255 107 43  > 255 122 26   a name in orange
+//| 255 224 102 > 255 190 120  text in a program
+//| 217 160 255 > 214 216 222  a number in a program
+//| 60 110 230  > 58 60 65     an app's icon
+//| 70 84 120   > 58 60 65     an icon of the system
+//| 96 100 116  > 48 50 54     an icon of something not built
+//| 214 160 70  > 58 60 65     a document's icon
+//| 255 236 190 > 255 122 26   its corner
+//| 226 178 64  > 58 60 65     a folder's icon
+//| 180 142 51  > 255 122 26   its tab
+//| 120 170 255 > 255 122 26   the chosen icon
+//| 232 236 250 > 236 236 237  an icon's name
+//| 70 76 96    > 58 60 65     an icon
+//| 120 50 110  > 58 60 65     an icon
+//| 40 110 90   > 58 60 65     an icon
+//| 60 100 150  > 58 60 65     an icon
+//| 196 70 60   > 58 60 65     an icon
+//| 130 90 150  > 58 60 65     an icon
+//| 60 150 110  > 58 60 65     an icon
+//| 60 110 90   > 58 60 65     an icon
+//| 40 70 120   > 58 60 65     an icon
+//| 120 96 200  > 58 60 65     an icon
+//| 84 104 128  > 58 60 65     an icon
+//| 70 110 170  > 58 60 65     an icon
+//| 70 96 84    > 58 60 65     an icon
+//| 60 90 130   > 58 60 65     an icon
+//| 120 80 160  > 58 60 65     an icon
+//| 70 96 120   > 58 60 65     an icon
+//| 150 60 60   > 58 60 65     an icon
+//| 60 110 150  > 58 60 65     an icon
+//| 196 84 60   > 255 122 26   the trash with something in it
+//| 255 214 240 > 245 245 246  a picture on an icon
+//| 255 236 170 > 245 245 246  a picture on an icon
+//| 240 244 230 > 245 245 246  a picture on an icon
+//| 0 0 0       > 0 0 0        black, the shade of an icon's name
+// end look5
+
+// data look6
+//| # light grey and orange
+//| grey: 0 250 14 236 31 226 60 216 102 150 153 96 200 50 240 32 255 30
+//| blue: 255 122 26
+//| sky: 184 71 0
+//| 12 14 22    > 230 231 233  the bar
+//| 16 18 26    > 244 244 245  a window
+//| 14 14 26    > 232 233 235  a tool row
+//| 10 10 20    > 236 237 239  a side panel
+//| 6 6 16      > 248 248 249  where a program is typed
+//| 20 25 35    > 248 248 249  the terminal
+//| 30 30 50    > 196 198 202  a thin line
+//| 40 46 68    > 169 171 176  the line over the bar
+//| 38 36 28    > 244 244 245  a note
+//| 236 226 190 > 31 32 34     a note's words
+//| 200 230 220 > 31 32 34     the terminal's words
+//| 200 200 224 > 31 32 34     a program's words
+//| 236 240 252 > 31 32 34     words
+//| 255 255 255 > 36 37 40     white
+//| 146 152 174 > 93 96 102    quiet words
+//| 110 116 140 > 110 113 120  quieter words
+//| 52 58 78    > 169 171 176  a window's edge
+//| 86 140 255  > 255 122 26   the edge of the one in front
+//| 28 32 46    > 220 221 223  a title
+//| 34 46 82    > 203 204 208  the title of the one in front
+//| 52 58 80    > 223 224 227  a button
+//| 60 100 180  > 255 122 26   the chosen button
+//| 240 244 254 > 27 28 30     the words on it
+//| 90 110 160  > 255 170 110  a button as it is pressed
+//| 72 80 108   > 203 204 208  the bar's button of the one in front
+//| 30 34 46    > 226 227 229  behind a scroll bar
+//| 110 118 146 > 160 163 169  a scroll bar
+//| 24 28 42    > 236 237 239  a menu
+//| 20 40 70    > 244 244 245  behind a page
+//| 12 18 40    > 232 233 235  behind everything, above
+//| 26 48 98    > 200 202 206  behind everything, below
+//| 60 140 220  > 255 150 70   a progress bar
+//| 44 50 70    > 223 224 227  a box on the map
+//| 90 200 255  > 90 93 99     a line on the map
+//| 255 200 90  > 214 88 0     where the next letter goes
+//| 255 107 43  > 214 88 0     a name in orange
+//| 255 224 102 > 150 80 10    text in a program
+//| 217 160 255 > 70 73 79     a number in a program
+//| 60 110 230  > 244 244 245  an app's icon
+//| 70 84 120   > 244 244 245  an icon of the system
+//| 96 100 116  > 226 227 229  an icon of something not built
+//| 214 160 70  > 244 244 245  a document's icon
+//| 255 236 190 > 255 122 26   its corner
+//| 226 178 64  > 244 244 245  a folder's icon
+//| 180 142 51  > 255 122 26   its tab
+//| 120 170 255 > 255 122 26   the chosen icon
+//| 232 236 250 > 245 245 246  an icon's name
+//| 70 76 96    > 244 244 245  an icon
+//| 120 50 110  > 244 244 245  an icon
+//| 40 110 90   > 244 244 245  an icon
+//| 60 100 150  > 244 244 245  an icon
+//| 196 70 60   > 244 244 245  an icon
+//| 130 90 150  > 244 244 245  an icon
+//| 60 150 110  > 244 244 245  an icon
+//| 60 110 90   > 244 244 245  an icon
+//| 40 70 120   > 244 244 245  an icon
+//| 120 96 200  > 244 244 245  an icon
+//| 84 104 128  > 244 244 245  an icon
+//| 70 110 170  > 244 244 245  an icon
+//| 70 96 84    > 244 244 245  an icon
+//| 60 90 130   > 244 244 245  an icon
+//| 120 80 160  > 244 244 245  an icon
+//| 70 96 120   > 244 244 245  an icon
+//| 150 60 60   > 244 244 245  an icon
+//| 60 110 150  > 244 244 245  an icon
+//| 196 84 60   > 255 122 26   the trash with something in it
+//| 255 214 240 > 36 37 40     a picture on an icon
+//| 255 236 170 > 36 37 40     a picture on an icon
+//| 240 244 230 > 36 37 40     a picture on an icon
+//| 0 0 0       > 0 0 0        black, the shade of an icon's name
+// end look6
+
+// cas10: 1
+// open: 0                              
+// x: 0                                 
+// y: 0                                 
+// w: 0                                 
+// h: 0                                 
+// focus: 0                             
+// sides: 4                             
+// frame_style: 0                       
+// frame_color: 52 58 78                
+// frame_slice:                         
+// title: 0 0 0                         
+// glow: 0                              
+// shadow_size: 5                       
+// shadow_color: 0 0 0                  
+// bg: 16 18 26                         
+// bg_top: 0 0 0                        
+// bg_bot: 0 0 0                        
+// label_color: 236 240 252             
+// hint_color: 146 152 174              
+// font: 0                              
+// font_size: 8                         
+// icon_show: auto                      
+// icon_place:                          
+// icon_color: 0 0 0                    
+// icon_sides: 4                        
+// icon_border:                         
+// icon_map:                            
+// icon_map_color: 255 255 255          
+// group:                               
+// view: show info                      
+// data: info look5 look6               
+// interval: 0                          
+// align: left                          
+// cursor: 0                            
+// wrap: 1                              
+// follow_end: auto                     
+// show_source: 0                       
+// scale: 0                             
+// grid: 0                              
+// pen: 0                               
+// color: -1                            
+// scroll_y: 0                          
+// scroll_x: 0                          
+// scrollbar: 8                         
+// scrollbar_color: 30 34 46            
+// scrollbar_thumb: 110 118 146         
+// grip: 14                             
+// grip_color: 146 152 174              
+// brand:                               
+// toolbar:                             
+// toolbar_main: -1                     
+// panel:                               
+// panel_tab: 0                         
+// panel_w: 45                          
+// status:                              
+// keywords:                            
+// accent: 255 107 43                   
+// bar: 14 14 26                        
+// panel_bg: 10 10 20                   
+// border: 30 30 50                     
+// kw_color: 92 184 255                 
+// num_color: 217 160 255               
+// str_color: 255 224 102               
+// btn_color: -1                        
+// btn_sel_color: -1                    
+// btn_radius: -1                       
+// btn_edge_color: -1                   
+// btn_text_color: -1                   
+// see_through: 0                       
+// bg_picture:                          
+// changed:

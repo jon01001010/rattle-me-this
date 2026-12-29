@@ -183,7 +183,7 @@ FAULTS = [
 ]
 
 UNSEEN = [
-    ("a function of module 0 for a name that nobody offers gives nothing", "params, host.returns, functions", "params, false, functions"),
+    ("a function of module 0 for a name that nobody offers gives nothing", "params, true, functions", "params, false, functions"),
     # All of it.
     ("the bridge is never larger than 16 KB", "    if end > top - 24576 && end <= base {", "    if end > top - 8192 && end <= base {"),
     ("a refused module's numbers aren't said", "            _ => return Linked::Unknown(name),", "            _ => return Linked::Unknown(0),"),

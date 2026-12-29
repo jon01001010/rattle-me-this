@@ -252,7 +252,8 @@ module or service is missing for it: `field`, which makes the edit line, is carr
 - Reading the bytes (`built::read`, `built::lay`), every step of every module, every call between modules with its texts
   carried across the bridge, the modules' memory, and the decision on every register, transfer and firmware request of a driver
   module (`hardware`): the proven crates, translated to C by `../../arm/mir2c.py`.
-- The drawing: `neos/draw_shapes.c` is NEos's file, and the raster in `canvas.c` is copied from NEos's `host/host_draw.c`.
+- The drawing: `neos/draw_shapes.c` is NEos's file, and the raster in `canvas.c` is copied from NEos's `host/host_draw.c`. With `draw.nb`
+  loaded that module draws, as in NEos; without it `neos/draw_shapes.c` does (`../../ARCHITECTURE.md`, "Drawing").
   The font is NEos's 8x16 one, with its notice (`neos/font_8x16.NOTICE.txt`).
 - The start of the modules (`init`): as NEos's `shell_init_modules`, with NEos's `register` and `cas10` modules handing out
   the shared footer defaults.
@@ -345,7 +346,7 @@ pixel on the screen is one that a module's call drew.
 
 ## All of NEos's modules
 
-`modules/` holds 251 of NEos's modules, unchanged, and `gfx_demo.nb`: 194 from its `modules/shell`, the 29 example programs of the
+`modules/` holds 253 of NEos's modules, unchanged, and `gfx_demo.nb`: 196 from its `modules/shell`, the 29 example programs of the
 IDE, and the 28 of `modules/genesis`, the Opcode compiler among them. `order.py` writes `scripts/full.txt`, which loads them all in
 NEos's own order. 202 wait until they are first called.
 
