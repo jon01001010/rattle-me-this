@@ -1,0 +1,27 @@
+# What the kernel writes to the SD card (test.sh save): calls of the module cardsave, typed in the terminal. First start.
+wait loop: begins
+sleep 1
+click 180 300
+keys call save_files\r
+wait [module cardsave] 10 30
+keys call save_new\r
+wait source: loaded fresh 30
+keys call fresh_f\r
+sleep 1
+keys call save_twice\r
+wait source: twin is not loaded 30
+keys call save_block\r
+sleep 1
+keys call save_key\r
+sleep 1
+# A window that is moved: its place is a footer value.
+drag 400 382 420 300
+sync
+footer todo x
+# The clock and sysinfo are closed, so that nothing on the screen moves by itself any more (as in tour.steps).
+click 993 49
+click 999 228
+sleep 5
+sync
+shot 50_save
+quit

@@ -378,7 +378,8 @@ On 2026-12-25 the Pi image is 9,293 lines of Rattle, 3,750 lines of C that we wr
 the meter): 61 of 100 in Rattle. The person asked for 90. After the USB timing, in this order:
 
 1. The kernel's own bookkeeping: `run.c`, `loop.c`, `load.c`, `input.c`, `services.c`, `main.c` (about 1,650 lines).
-2. Reading the modules and files from the card: `source.c`, `files.c`, `card.c` (about 780).
+2. Reading the modules and files from the card: `source.c`, `files.c`, `card.c` (about 780), and since 2026-12-29 writing them: `save.c`
+   (about 400).
 3. The kernel's side of USB and the screen: `usb.c`, `canvas.c`, `fb.c`, `boot.c` (about 770).
 4. NEos's shape drawing (`draw_shapes.c`, 780) leaves when drawing is a module's, as NEos plans for the pointer.
 5. NEos's SD card driver and boot reader (about 1,330), last. These stay in the kernel by the person's decision, so 90 needs them.

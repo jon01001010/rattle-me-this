@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Boots an image in QEMU's Pi 3B with no window and drives it as a person would, over the serial line, saving pictures on the way.
 
-    drive.py IMAGE STEPS.txt [--log FILE] [--shots FOLDER] [--size WxH] [--usb] [--sd CARD]
+    drive.py IMAGE STEPS.txt [--log FILE] [--shots FOLDER] [--size WxH] [--usb] [--sd CARD [--keep]]
+
+What the image writes to CARD goes nowhere, unless --keep is there.
 
 STEPS.txt has one step a line (`#` starts a comment):
 
@@ -34,7 +36,7 @@ def fnv(data):
     return total
 
 class Machine:
-    def __init__(self, image, log, size, usb, sd=None):
+    def __init__(self, image, log, size, usb, sd=None, keep=False):
         width, height = size.split("x")
         self.work = tempfile.mkdtemp()
         self.log_path = log
@@ -49,7 +51,7 @@ class Machine:
         command = ["qemu-system-aarch64", "-name", "neos,debug-threads=on", "-M", "raspi3b", "-kernel", image, "-display", "none",
                    "-global", "bcm2835-fb.xres=" + width, "-global", "bcm2835-fb.yres=" + height,
                    "-monitor", "unix:%s,server,nowait" % monitor, "-serial", "null", "-serial", "unix:%s,server" % serial]
-        if sd: command += ["-drive", "file=%s,if=sd,format=raw,snapshot=on" % sd]       # what is written goes nowhere
+        if sd: command += ["-drive", "file=%s,if=sd,format=raw,snapshot=%s" % (sd, "off" if keep else "on")]
         if usb: command += ["-usb", "-device", "usb-kbd", "-device", "usb-mouse"]
         self.qemu = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.serial = self.connect(serial)
@@ -139,6 +141,7 @@ class Machine:
         size = -1
         for _ in range(100):
             time.sleep(0.1)
+            self.read()  # else QEMU waits for room for what the kernel says, which goes out byte by byte, and takes no picture
             if os.path.exists(ppm) and os.path.getsize(ppm) > 100:
                 if os.path.getsize(ppm) == size: break
                 size = os.path.getsize(ppm)
@@ -174,7 +177,7 @@ def unescape(text):
 def main():
     args = sys.argv[1:]
     image, steps = args[0], args[1]
-    log, shots, size, usb, sd = "drive.log", ".", "1024x768", False, None
+    log, shots, size, usb, sd, keep = "drive.log", ".", "1024x768", False, None, False
     i = 2
     while i < len(args):
         if args[i] == "--log": log = args[i + 1]; i += 2
@@ -182,9 +185,10 @@ def main():
         elif args[i] == "--size": size = args[i + 1]; i += 2
         elif args[i] == "--usb": usb = True; i += 1
         elif args[i] == "--sd": sd = args[i + 1]; i += 2
+        elif args[i] == "--keep": keep = True; i += 1
         else: sys.exit("unknown option " + args[i])
     os.makedirs(shots, exist_ok=True)
-    m = Machine(image, log, size, usb, sd)
+    m = Machine(image, log, size, usb, sd, keep)
     good = True
     try:
         for raw in open(steps):

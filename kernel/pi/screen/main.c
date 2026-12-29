@@ -107,7 +107,15 @@ static void mount_card(void) {
     if (f < 0 || shapes[f].f0 != 1) return;
     uint32_t volume[1] = {0};
     struct ran r = run_function(AS_KERNEL, f, volume, 1, NULL);
-    if (r.how != RAN_DONE || r.value != 0) say("card: storage.nb could not mount it: files keep their short names\n");
+    if (r.how != RAN_DONE || r.value != 0) { say("card: storage.nb could not mount it: files keep their short names, and nothing is saved\n"); return; }
+    /* As NEos's fat_call.c: 10 says what was done about a save that was cut off. */
+    uint32_t cut[2] = {0, 10};
+    f = function_named(name_id((const uint8_t*)"storage_info", 12, 0));
+    if (f < 0 || shapes[f].f0 != 2) return;
+    r = run_function(AS_KERNEL, f, cut, 2, NULL);
+    card_changed();
+    if (r.how == RAN_DONE && r.value == 1) say("card: a save that was cut off is finished now, from its journal\n");
+    if (r.how == RAN_DONE && r.value == 2) say("card: a save was cut off and the card changed since: it is left as it is\n");
 }
 
 /* Starts the modules as NEos's shell_init_modules does, in the order they were loaded: the module that has register_module is told

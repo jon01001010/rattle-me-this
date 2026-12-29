@@ -97,8 +97,8 @@ the processor's timer is set and a `WFI` waits for it, 10 ms at a time while it 
 `shots/10_clock_b.png` are three seconds apart.
 
 A pump in which nothing changed takes 1,348 steps and 1 ms. One that draws the clock's and sysinfo's new second takes 62,000 steps
-and 35 ms. NEos also saves changed footers once the keyboard has been quiet for 1.5 seconds: this image has no card, so nothing is
-saved (below).
+and 35 ms. As in NEos, changed modules are saved to the card once the keyboard has been quiet for 1.5 seconds (`save.c`;
+`../../ARCHITECTURE.md`, "Writing the card"). An image that carries its modules has no card, and saves nothing.
 
 ### 2. Keys and a pointer over the serial line: A STAND-IN
 
@@ -282,8 +282,8 @@ for ever, where NEos would say "looking". The firmware's power flags (15) are no
    the running tables right under the calls that are open. A module that a call is in isn't taken out.
 5. Its `init` runs, and the desktop opens its window. A program from RUN goes when its window closes.
 
-**SAVE writes nothing to a card.** The program is a module of the system until the image stops, and then it is gone. The IDE says "a
-module with its own file" all the same: those are the module's words, and it can't know.
+**SAVE writes the program to the card** when there is one: into its own file in MODULES (`save.c`). In an image that carries its modules it
+is a module of the system until the image stops, and then it is gone. The IDE says "a module with its own file" either way.
 
 A program is the system's own, as in NEos: only the person reaches the IDE. A module with `unload: no` is kept.
 
@@ -313,8 +313,7 @@ carry: `ip_filter_stat net_take net_line api_say api_grant api_state api_asking 
 api_use_claude api_stop api_clear web_open api_tick`. So the terminal's `read`, `web`, `>` and `calls`
 would meet a stub: none of them was typed in a test, nor were `load`, `run`, `new` and `try`, which meet real functions now.
 
-Also not there: a card. A footer value or a data block that a module writes is kept in memory and lost at the end: the todo
-window is where it was dragged to only until the image stops. Apart from the pointer, nothing is ever drawn by the glue itself: a
+An image that carries its modules has no card: a footer value or a data block that a module writes is lost at its end there. Apart from the pointer, nothing is ever drawn by the glue itself: a
 pixel on the screen is one that a module's call drew.
 
 ## How this differs from NEos

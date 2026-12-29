@@ -1,0 +1,15 @@
+# The second start, from the card that save.steps has written to: what is there now?
+wait loop: begins
+sleep 1
+footer cardsave mood
+footer todo x
+click 180 300
+keys call save_look\r
+wait [module cardsave] 30
+wait [module cardsave] 30
+keys call fresh_f\r
+sleep 3
+block terminal ~screen
+sync
+shot 51_saved
+quit

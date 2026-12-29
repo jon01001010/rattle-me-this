@@ -14,6 +14,9 @@
 #            words, SAVE keeps it in memory, and it opens again.
 #   card     The kernel itself, scripts/card.txt, which has no modules: it reads them from an SD card (mkcard.sh). The tour of `live` must
 #   look     What modules may read of the SD card (host_card_list, host_card_read, host_block_read), folders in folders and long names too.
+#   save     What the kernel writes to the SD card: modules' footers and data blocks, a new module, files of a module (host_card_append and
+#            _delete), all there at a second start, and FAT sound. A module with two functions of one name is refused. The card is a copy.
+#            Not here, since it takes a quarter of an hour: cut.py, the power gone after each single write of a save.
 #   nb64     The words of 64 bits (NEos's nb64): NEos's own test module for them, called with numbers that Python works out. All must answer right.
 #            come out the same, a broken file on the card is named and left out, and without a card the screen says why.
 # In all, the sum that the image prints of what it shows must be the sum of the last screenshot.
@@ -21,7 +24,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=${WORK:-$(mktemp -d)}
 gfx_sum=04f4b57d
-parts=" ${*:-gfx desktop live usb ide card nb64 look} "
+parts=" ${*:-gfx desktop live usb ide card nb64 look save} "
 wants() { [[ $parts == *" $1 "* ]]; }
 fail() { echo "FAIL: $1"; exit 1; }
 
@@ -122,7 +125,8 @@ check "$shots" "assert differ('23_usb_typed_count', '24_usb_calc', (200, 165, 50
 echo "PASS usb: NEos's driver module found QEMU's USB keyboard and mouse, and a click and a typed line arrived (screen sum $printed)"
 
 fi; if wants ide; then
-flags=-DMODS=32
+# Without the log's last lines over the screen's top (boot.c): the IDE's window is under them, and wipes them for up to half a second.
+flags="-DMODS=32 -DLOG_MS=0"
 drive ide ide
 shots=$work/ide.shots
 sun="(228, 215, 468, 370)"
@@ -141,7 +145,7 @@ grep -A1 "^source: sun is unloaded" "$log" | grep -q "^pools: 30 modules, 31 slo
 check "$shots" "assert not differ('31_ide_typed', '36_ide_stopped', $sun)" "ide: STOP did not take the program's window away"
 grep -q "^shell: compile error: desktop is a module the system keeps (unload: no); choose another name" "$log" || fail "ide: the desktop module was not kept"
 grep -q "sun refused by the checker (1 error), first: bad:0: stack underflow" "$log" || fail "ide: the wrong program was not refused by NEos's checker"
-grep -q "^source: loaded sun: .*, in memory: this image writes no card" "$log" || fail "ide: SAVE did not keep the program"
+grep -q "^source: loaded sun: .*, in memory: there is no card" "$log" || fail "ide: SAVE did not keep the program"
 check "$shots" "code = (20, 80, 220, 460)
 assert differ('38_ide_saved', '39_ide_new', code) and differ('39_ide_new', '41_ide_opened', code)
 assert not differ('32_ide_run', '41_ide_opened', (80, 100, 220, 460))" "ide: the saved program did not open again"
@@ -158,6 +162,7 @@ drive card tour "--sd $work/card.img"
 grep -q "^card: .*, FAT32, 30 modules$" "$log" && grep -q "^loaded 28 modules: " "$log" || fail "card: not every module was read from the card"
 [ "$(grep -c "^NOT LOADED: " "$log")" = 2 ] && grep -q "^NOT LOADED: BROKEN.NB: it could not be parsed" "$log" || fail "card: the broken files were not left out"
 toured card
+grep -q "^\[save\] .*: NOT SAVED: the module storage.nb, which writes the card, is not loaded" "$log" || fail "card: the kernel did not say why nothing is saved"
 "$here/shot.py" "$work/card/kernel8.img" "$work/nocard.png" --until "EMMC did not start" --timeout 60 --log "$work/nocard.log" > /dev/null \
     || fail "card: without a card the kernel did not say why there are no modules"
 size=$(stat -c %s "$work/card/kernel8.img")
@@ -176,11 +181,35 @@ volume="$work/look.img@@1M"
 mmd -i "$volume" ::ONE ::ONE/TWO ::ONE/TWO/THREE
 mcopy -i "$volume" "$work/look.files/BIG.BIN" "$work/look.files/many"/*.TXT ::ONE/TWO/THREE/
 mcopy -i "$volume" "$work/look.files/A long file name here.txt" ::ONE/
-before=$(sha256sum < "$work/look.img")
 drive card look "--sd $work/look.img"
 said=$(sed -n 's/^\[module cardlook\] //p' "$log" | tr '\n' '|')
 [ "$said" = "2|301|1|0|0|f BIG.BIN 200000|5|175001|2|4096|-1|0|-1|25|A long file name here.txt|BROKEN.NB: it could not be parsed|7777|" ] || fail "look: a module read something else of the card: $said"
-[ "$before" = "$(sha256sum < "$work/look.img")" ] || fail "look: the card was written to"
-echo "PASS look: a module lists the card's folders, folders in folders too, reads files, sectors and long names, and nothing is written"
+echo "PASS look: a module lists the card's folders, folders in folders too, reads files, sectors and long names"
+fi; if wants save; then
+mkdir -p "$work/save.files"
+for module in $(sed -n 's/^module //p' "$here/scripts/live.txt") modules/storage.nb modules/cardsave.nb; do cp "$here/$module" "$work/save.files/"; done
+printf '// name: pair\nexport func pair_f -> i32\n  push 1\nend\nfunc pair_g\nend\nfunc pair_f\nend\n' > "$work/save.files/pair.nb"
+"$here/mkcard.sh" "$work/save.img" "$work/save.files" 64
+file() { mcopy -n -i "$work/save.img@@1M" "::$1" -; }
+drive card save "--sd $work/save.img --keep"
+grep -q '^NOT LOADED: PAIR.NB: two functions named "pair_f": rename one of them' "$log" || fail "save: a module of the card with two functions of one name was not refused"
+grep -q '^source: twin is not loaded. It has two functions named "twin_f": rename one of them' "$log" || fail "save: a new module with two functions of one name was not refused"
+[ "$(sed -n 's/^\[module cardsave\] //p' "$log" | tr '\n' ' ')" = "5 5 30000 -1 -1 -1 5 0 -1 10 " ] || fail "save: files were not made, added to, refused or deleted as they should be"
+if grep "NOT SAVED" "$log"; then fail "save: a module was not saved"; fi
+[ "$(file HELLO.TXT)" = ABCDEFGHIJ ] && [ "$(file MADE/BIG.BIN | wc -c)" = 30000 ] || fail "save: the card has other files than a module wrote"
+file MODULES/FRESH.NB | grep -q "push 7177" || fail "save: the new module has no file"
+# Of todo's file only the footer may differ, and `changed:` says what an update has to keep.
+upto() { sed '/^\/\/ cas10:/,$d'; }
+[ "$(file MODULES/TODO.NB | upto | sha256sum)" = "$(upto < "$work/save.files/todo.nb" | sha256sum)" ] || fail "save: more than todo's footer changed"
+file MODULES/TODO.NB | grep -q '^// changed: \* x w y h' || fail "save: todo's file does not say what changed"
+sound() { tail -c +1048577 "$work/save.img" > "$work/save.fat"; fsck.vfat -n "$work/save.fat" > "$work/save.fsck" || fail "save: FAT is not sound, see $work/save.fsck"; rm "$work/save.fat"; }
+sound
+moved=$(sed -n 's/^footer todo x = //p' "$log")
+drive card saved "--sd $work/save.img --keep"
+[ "$(sed -n 's/^\[module cardsave\] //p' "$log" | tr '\n' ' ')" = "30000 -902091040 " ] || fail "save: the block is another at the second start"
+grep -q "^footer cardsave mood = fine" "$log" && [ "$(sed -n 's/^footer todo x = //p' "$log")" = "$moved" ] && [ "$moved" != 104 ] || fail "save: footer values are others at the second start"
+[ "$(after "| call fresh_f")" = "| = 7177" ] || fail "save: the new module is not there at the second start"
+sound
+echo "PASS save: footers, blocks, a new module and files are on the card at the next start, and FAT is sound"
 fi
 echo "PASS"

@@ -51,6 +51,10 @@ struct module {
     size_t externs_at, bfuncs_at, sites_at, pieces_at;
     uint32_t name_id;
     uint64_t born_ms;
+    char file[13];                /* its file in the card's folder MODULES. Empty: none yet */
+    size_t file_foot, file_len;   /* in that file, as it is now: where the footer begins, and where it ends */
+    uint8_t footer_dirty, text_dirty, is_temp;   /* to be saved: values of its footer, more than those. Never to be saved */
+    const char* unsaved;          /* why the last save failed. Its changes are in memory only then */
 };
 struct refused { const char* path; const char* name; size_t name_len; const char* why; };
 extern struct refused refused[MODS];
@@ -80,6 +84,8 @@ void load_file(const char* path, const uint8_t* text, size_t len);
 void card_load(void);                                                 /* card.c: every module of the card's folder MODULES */
 #define CARD_PATH 64
 int card_entry(const char* dir, uint32_t at, const char** name, uint32_t* size, int* is_dir);   /* entry `at` of a folder of the card; 0: none */
+int card_put_sectors(uint32_t lba, uint32_t n, const uint8_t* from);                            /* 1: written */
+void card_changed(void);                                                                        /* something was written: read anew */
 long card_read(const char* dir, const char* name, uint32_t offset, uint8_t* to, uint32_t n);    /* how many bytes came, or -1 */
 int card_sectors(uint32_t lba, uint32_t n, uint8_t* to);                                        /* 1: read */
 int32_t card_stat(uint32_t what);
@@ -93,6 +99,7 @@ extern uint64_t numbers[OFFERS];
 extern whole_Program progs[MODS];
 /* Modules that come and go while the system runs. */
 int is_loaded(size_t who);
+void came_from(size_t who, const char* file);
 long load_text(const uint8_t* text, size_t len, const char* name, size_t name_len, const uint8_t* built, size_t built_len);  /* its slot, or -1 */
 extern const char* text_error;                                        /* why load_text refused */
 int unload(size_t who);                                               /* 0: it can't go now */
@@ -128,6 +135,15 @@ int mem_get(size_t who, uint32_t addr, uint8_t* to, size_t n);         /* 0: all
 size_t mem_text(size_t who, uint32_t addr, char* to, size_t max);      /* up to its 0; the length */
 int mem_put(size_t who, uint32_t addr, const uint8_t* from, size_t n); /* 0: written */
 
+/* save.c */
+#define CARD_DIR "MODULES"
+int save_pending(void);
+int save_changed(size_t most);             /* changed modules into their files, at most so many: how many were written */
+int saves_waiting(void);                   /* how many could not be written */
+int saves_retry(void);
+int card_append(const char* dir, const char* name, const uint8_t* from, size_t n);   /* 1: done */
+int card_delete(const char* dir, const char* name);
+
 /* services.c */
 service_fn service_find(const uint8_t* name, size_t len, int* op);
 int32_t stub_answer(const uint8_t* name, size_t len);                 /* what a stub of this name answers: 0, but for a few */
@@ -145,6 +161,10 @@ int footer_item(const struct module* m, int index, char* key, char* value, size_
 long block_size(const struct module* m, const char* name);                              /* -1: no such block */
 long block_read(const struct module* m, const char* name, size_t offset, uint8_t* to, size_t n);
 int block_write(const struct module* m, const char* name, const uint8_t* from, size_t n);
+int footer_set_at(const struct module* m, size_t i, const char** key, size_t* key_len, const char** value, size_t* value_len);
+int footer_was_set(const struct module* m, const char* key, size_t len, size_t* which, const char** value, size_t* value_len);
+int block_at_place(const struct module* m, size_t i, const char** name, size_t* name_len, const uint8_t** at, size_t* n);
+const uint8_t* block_written(const struct module* m, const char* name, size_t len, size_t* which, size_t* n);
 int header_get(const struct module* m, const char* key, char* to, size_t max);
 footer_Grant footer_grant(const struct module* m);                                      /* the hardware that its footer gives it */
 void files_forget(const struct module* m);                                              /* the module is taken out */
@@ -156,5 +176,7 @@ void usb_forget(size_t who);                                                    
 /* source.c: a program's text is compiled and loaded while the system runs, as in NEos's shell. */
 service_fn source_service(const uint8_t* name, size_t len, int* op);
 void shared_default(const char* key, const char* value);          /* a default that some module was given: a program gets it too */
+extern char same_name[96];                                          /* the last text had two functions of one name: which */
+void tell_left_out(void);
 void source_forget(const uint8_t* text);                          /* the text's memory is free again */
 #endif

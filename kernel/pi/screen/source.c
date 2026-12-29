@@ -367,8 +367,9 @@ static const char* const parse_words[] = {
     "global needs name", "struct needs name", "field outside struct", "field needs name", "unexpected token at top level or outside function",
     "unknown opcode", "unknown global", "unknown name", "unknown constant", "too many constants", "too many globals", "too many extern lines",
     "too many functions", "too many params and locals", "too many strings", "too many calls in a function", "no room for the built module",
-    "it can't be built",
+    "it can't be built", "",
 };
+enum { FUNC_TWICE = sizeof parse_words / sizeof parse_words[0] - 1 };
 
 /* What the loader module says of a text: NEos's loader_build. 0: it is good. 1: it is refused, and the serial line says why.
  * -1: it can't be asked, or could not answer. */
@@ -441,6 +442,48 @@ done:;
     return answer;
 }
 
+/* Two functions of one name: NEos's checker calls it an error, since a call says only a name, and which of the two would run? The proven
+ * crate `parse` finds them. What it is, in NEos's words, and what to do about it. Empty: it is not that. */
+char same_name[96];
+static void say_twice(const char* text, size_t len, uint32_t line) {
+    size_t at = 0;
+    for (; line > 1 && at < len; at++) if (text[at] == '\n') line--;
+    const char* name = find_in(text + at, "func ");
+    size_t n = 0;
+    if (!name) return;
+    for (name += 5; *name == ' ' || *name == '\t'; name++) {}
+    while (name + n < text + len && (uint8_t)name[n] > ' ' && n < 40) n++;
+    struct made m = {same_name, 0, sizeof same_name, 0};
+    add(&m, "two functions named \""); add_bytes(&m, name, n); add(&m, "\": rename one of them");
+}
+
+/* The person is told, with NEos's own pop-up (notices.nb). */
+static void tell(const char* name, size_t name_len, const char* what, const char* why) {
+    long f = function_of("notices_say", 2);
+    char words[160];
+    struct made m = {words, 0, sizeof words, 0};
+    add_bytes(&m, name, name_len < 48 ? name_len : 48); add(&m, what); add(&m, why);
+    say("source: "); say(words); say("\n");
+    if (f < 0) return;
+    struct give gives[2] = {{"modules", NULL, 8}, {words, NULL, strlen(words) + 1}};
+    uint32_t args[2] = {0, 0};
+    struct ran ran = run_function(AS_KERNEL, f, args, 2, gives);
+    if (ran.how != RAN_DONE) { say("source: notices_say did not finish: "); say(ran_text(&ran)); say("\n"); }
+}
+
+/* The module, and the function that has to get another name. */
+static void tell_twice(const char* name, size_t name_len, const char* why) { tell(name, name_len, " is not loaded. It has ", why); }
+
+/* Those that the card's modules had, once the desktop is there. */
+void tell_left_out(void) {
+    for (size_t i = 0; i < refused_n; i++)
+        if (memcmp(refused[i].why, "two functions named", 19) == 0) {
+            const struct refused* r = &refused[i];
+            if (r->name && r->name_len) tell_twice(r->name, r->name_len, r->why);
+            else tell_twice(r->path, strlen(r->path), r->why);
+        }
+}
+
 /* The bytes that the proven crate `parse` makes of a text, or -1 after saying why not. A text of more than SOURCE_MOST bytes, which only
  * the card has, gets as much room as one of that size: the largest are mostly comments and data. If it is not enough, parse says so. */
 long parse_text(const char* name, const char* text, size_t len, const uint8_t** built) {
@@ -450,10 +493,13 @@ long parse_text(const char* name, const char* text, size_t len, const uint8_t** 
         MUT(parse_Global, p_globals, for_len / 8 + 1), MUT(parse_Extern, p_externs, for_len / 10 + 1), MUT(parse_Func, p_funcs, for_len / 7 + 1),
         MUT(parse_Var, p_vars, for_len / 8 + 1), MUT(parse_Data, p_strings, for_len / 10 + 1), MUT(parse_Site, p_sites, for_len / 7 + 1));
     *built = out_bytes;
+    same_name[0] = 0;
     if (r.tag == 0) return (long)r.u.v0.f0;
     size_t why = (size_t)r.u.v1.f0.f1.tag;
     say("shell: parse errors in "); say(name); say(":\n  line "); say_number(r.u.v1.f0.f0); say(": ");
-    say(why < sizeof parse_words / sizeof parse_words[0] ? parse_words[why] : "?"); say("\n");
+    say(why < sizeof parse_words / sizeof parse_words[0] ? parse_words[why] : "?");
+    if (why == FUNC_TWICE) { say_twice(text, len, r.u.v1.f0.f0); say(same_name); }
+    say("\n");
     return -1;
 }
 
@@ -465,7 +511,11 @@ static long build(const char* name, const char* text, size_t len) {
     uint64_t start = milliseconds(), steps = steps_taken;
     int checked = loader_check(name, text, len, &made, &made_at, &loader);
     uint64_t took = milliseconds() - start;
-    if (checked > 0) return -1;
+    if (checked > 0) {
+        const uint8_t* none;
+        parse_text(name, text, len, &none);       /* whether it is a function that is there twice */
+        return -1;
+    }
     if (checked < 0) { say("[nb] "); say(name); say(" runs unchecked: no loader module could check it\n"); }
     const uint8_t* built;
     long n = parse_text(name, text, len, &built);
@@ -539,7 +589,9 @@ static int32_t load_source(const char* src, size_t len, int is_temp) {
     memcpy(last_name, name, sizeof name);
     last_nb = nb;
     int was_there = 0;
+    char file[13] = "";
     long old = module_named(name, strlen(name));
+    same_name[0] = 0;
     if (old >= 0) {
         if (is_kept(&mods[old])) { error(name, " is a module the system keeps (unload: no); choose another name", NULL); return -3; }
         if (!is_temp) { module_tell(name, len, 1); old = module_named(name, strlen(name)); }
@@ -547,6 +599,7 @@ static int32_t load_source(const char* src, size_t len, int is_temp) {
     }
     /* NEos takes the old one out first, and builds the new text then. If a call into the old one is open it stays, and NEos's kernel
      * refuses the new one, since it knows the name. */
+    if (old >= 0) memcpy(file, mods[old].file, sizeof file);
     if (old >= 0 && !unload((size_t)old)) say("source: a call into the module, or from it, is open: it can't go now\n");
     uint8_t* kept = NULL;
     long who = -1, n = module_named(name, strlen(name)) >= 0 ? -1 : build(name, nb, len);
@@ -557,7 +610,17 @@ static int32_t load_source(const char* src, size_t len, int is_temp) {
         who = load_text(kept, len, name, strlen(name), out_bytes, (size_t)n);
         if (who < 0) { say("source: "); say(name); say(": "); say(text_error); say("\n"); source_forget(kept); }
     }
+    if (who < 0 && same_name[0]) {
+        error(name, ": ", same_name);
+        tell_twice(name, strlen(name), same_name);
+        return -1;
+    }
     if (who < 0) { error(name, ": the NB text did not load (serial says why)", NULL); return -1; }
+    /* A new text gets a file, so that it is there at the next start. A module that is replaced keeps the one it had. What was only to
+     * be run is never written. */
+    memcpy(mods[who].file, file, sizeof file);
+    mods[who].is_temp = is_temp != 0;
+    mods[who].text_dirty = !is_temp;
     start_module((size_t)who, name);
     if (!is_opcode) {
         long f = function_of("_globals_init", 0);
@@ -566,7 +629,7 @@ static int32_t load_source(const char* src, size_t len, int is_temp) {
     if (!was_there && !is_temp) module_tell(name, len, 0);
     struct made m = msg();
     add(&m, "loaded "); add(&m, name); add(&m, ": "); add_number(&m, (int64_t)len); add(&m, " bytes of NB");
-    say("source: "); say(last_msg); say(is_temp ? ", until its window closes\n" : ", in memory: this image writes no card\n");
+    say("source: "); say(last_msg); say(is_temp ? ", until its window closes\n" : card_stat(0) ? ", to be saved on the card\n" : ", in memory: there is no card\n");
     say_pools();
     return 0;
 }
@@ -609,23 +672,109 @@ static int32_t load_last(const struct call* c, int op) {
     return mem_put(c->caller, c->args[1], (const uint8_t*)text, n) == 0 && mem_put(c->caller, c->args[1] + (uint32_t)n, &zero, 1) == 0 ? (int32_t)n : -1;
 }
 
-/* host_mod_unload(name): 0 done, -1 refused (its header says `unload: no`, or it is the caller), -2 no such module, or it is running. */
+/* host_mod_unload(name): 0 done, -1 refused (its header says `unload: no`, or it is the caller), -2 no such module, or it is running,
+ * -3 its changes could not be saved: it stays, since they are nowhere else. Its file stays on the card. */
 static int32_t mod_unload(const struct call* c, int op) {
     (void)op;
     char name[64];
     long m = module_named(name, mem_text(c->caller, c->args[0], name, sizeof name));
     if (m < 0) return -2;
     if ((size_t)m == c->caller || is_kept(&mods[m])) return -1;
+    if (card_stat(0)) {
+        save_changed(MODS);
+        if (mods[m].unsaved) saves_retry();
+        if (mods[m].unsaved) return -3;
+    }
     if (!unload((size_t)m)) return -2;
     say("source: "); say(name); say(" is unloaded\n");
     say_pools();
     return 0;
 }
 
+/* host_mod_delete(name): the module and its file, for good. As in NEos, only one whose category the caller's footer lists in
+ * `may_delete`, never the caller, nor one that the system keeps. 0 done, -1 refused, -2 no such module. */
+static int32_t mod_delete(const struct call* c, int op) {
+    (void)op;
+    char name[64], category[24], allowed[128], file[13];
+    long m = module_named(name, mem_text(c->caller, c->args[0], name, sizeof name));
+    if (m < 0) return -2;
+    if ((size_t)m == c->caller || is_kept(&mods[m]) || header_get(&mods[m], "category", category, sizeof category) <= 0
+        || footer_get(&mods[c->caller], "may_delete", allowed, sizeof allowed) <= 0) return -1;
+    int ok = 0;
+    for (const char* at = allowed; *at; ) {
+        size_t n = 0;
+        while (at[n] && at[n] != ' ') n++;
+        if (n == strlen(category) && memcmp(at, category, n) == 0) ok = 1;
+        at += n;
+        while (*at == ' ') at++;
+    }
+    if (!ok) { say("source: "); say_bytes((const uint8_t*)mods[c->caller].name, mods[c->caller].name_len); say(" may not delete "); say(name); say("\n"); return -1; }
+    memcpy(file, mods[m].file, sizeof file);
+    save_changed(MODS);
+    if (!unload((size_t)m)) return -1;
+    int gone = !file[0] || !card_stat(0) || card_delete(CARD_DIR, file);
+    say("source: "); say(name); say(gone ? " is deleted\n" : " is unloaded, but the card kept its file\n");
+    return 0;
+}
+
+/* host_card_rescan(): loads the files of the folder MODULES that are no module yet. How many. What is in FOREIGN is a module from
+ * elsewhere. NEos loads it into a domain of its own until the person trusts it. This kernel can't fence one yet, so it leaves it there. */
+static int32_t card_rescan(const struct call* c, int op) {
+    (void)c; (void)op;
+    static char files[64][13];
+    static uint32_t sizes[64];
+    static int busy;
+    const char* name;
+    uint32_t size;
+    int is_dir;
+    size_t n = 0;
+    int32_t loaded = 0;
+    if (busy || !card_stat(0)) return 0;
+    busy = 1;
+    for (uint32_t i = 0; card_entry(CARD_DIR, i, &name, &size, &is_dir); i++) {
+        size_t l = strlen(name);
+        if (is_dir || size == 0 || l < 4 || l > 12 || memcmp(name + l - 3, ".NB", 4) != 0) continue;
+        int known = 0;
+        for (size_t k = 1; k < mods_n && !known; k++) known = strcmp(mods[k].file, name) == 0;
+        for (size_t k = 0; k < refused_n && !known; k++) known = strcmp(refused[k].path, name) == 0;
+        if (known || n == 64) continue;
+        memcpy(files[n], name, l + 1);
+        sizes[n++] = size;
+    }
+    for (size_t i = 0; i < n; i++) {
+        uint8_t* text = text_room(sizes[i] + 1);
+        const uint8_t* built;
+        char called[64];
+        long who = -1, bytes;
+        if (!text) { say("source: no memory is free for "); say(files[i]); say("\n"); continue; }
+        text[sizes[i]] = 0;
+        if (card_read(CARD_DIR, files[i], 0, text, sizes[i]) == (long)sizes[i] && source_module_name((const char*)text, called, sizeof called) == 0
+            && module_named(called, strlen(called)) < 0) {
+            bytes = parse_text(files[i], (const char*)text, sizes[i], &built);
+            if (bytes >= 0) who = load_text(text, sizes[i], called, strlen(called), built, (size_t)bytes);
+            else if (same_name[0]) tell_twice(called, strlen(called), same_name);
+        }
+        if (who < 0) { say("source: "); say(files[i]); say(" is not loaded\n"); source_forget(text); continue; }
+        came_from((size_t)who, files[i]);
+        start_module((size_t)who, called);
+        say("source: "); say(files[i]); say(" is loaded: "); say(called); say("\n");
+        loaded++;
+    }
+    static uint32_t told;
+    uint32_t foreign = 0, last = 0;
+    for (; card_entry("FOREIGN", foreign, &name, &size, &is_dir); foreign++) last = foreign;
+    if (foreign > told && card_entry("FOREIGN", last, &name, &size, &is_dir))
+        tell(name, strlen(name), " is on the card, in FOREIGN, and is not loaded: ", "this kernel can't fence a new module yet");
+    told = foreign;
+    busy = 0;
+    return loaded;
+}
+
 service_fn source_service(const uint8_t* name, size_t len, int* op) {
     static const struct { const char* name; service_fn fn; int op; } all[] = {
         {"host_load_source", load_service, 0}, {"host_run_source", load_service, 1}, {"host_replace_source", load_service, 2},
-        {"host_load_last", load_last, 0}, {"host_mod_unload", mod_unload, 0},
+        {"host_load_last", load_last, 0}, {"host_mod_unload", mod_unload, 0}, {"host_mod_delete", mod_delete, 0},
+        {"host_card_rescan", card_rescan, 0},
     };
     for (size_t i = 0; i < sizeof all / sizeof all[0]; i++)
         if (strlen(all[i].name) == len && memcmp(all[i].name, name, len) == 0) { *op = all[i].op; return all[i].fn; }

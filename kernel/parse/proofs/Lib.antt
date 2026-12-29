@@ -1,12 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use Some, length, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from RattleGenerated.Prelude use Some, inl, inr, length, true, ℕ, ◌⊎◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
 from native.List use get_elem?, set
 from std.Path use ap, subst, sym, ◌∙◌
-from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.parse.specs use Again, Named
 from Rattle.parse.crate.needs use
+    at_or_0-returns-goal, twice-loop-j-preserved-goal,
     first_mark-returns-clause-kept-goal, first_mark-returns-clause-mark-goal, put-returns-clause-kept-goal, put-returns-clause-set-goal
 
 pub ruleset default_tactic = (auto)
@@ -46,3 +48,20 @@ first_mark-returns-clause-kept known = λ k high.
     let c = set b 2 87 in
     ap (λ l. get_elem? l k) known.end-out ∙ at_set_other c 3 k 49 (λ e. omega only (e, high)) ∙ at_set_other b 2 k 87 (λ e. omega only (e, high))
         ∙ at_set_other a 1 k 66 (λ e. omega only (e, high)) ∙ at_set_other o 0 k 78 (λ e. omega only (e, high))
+
+pub at_or_0-returns {𝓁} : at_or_0-returns-goal {𝓁}
+at_or_0-returns known = grind (with_elements)
+
+-- One more function that has no earlier one's name.
+pub twice-loop-j-preserved {𝓁} : twice-loop-j-preserved-goal {𝓁}
+twice-loop-j-preserved known j below again =
+    let cases : (j < known.loop-j.j) ⊎ (j ≡ known.loop-j.j) = omega only (below, known.j.is) in
+    elim cases
+      [ inl lt ↦ known.loop-j.invariant j lt again
+      | inr same ↦
+          let (g , at , i , lt , named) = again in
+          let one : Some g ≡ Some known.element-funcs.value =
+                sym at ∙ ap (λ k. get_elem? known.args.funcs.now k) same ∙ known.element-funcs.is in
+          let is : g ≡ known.element-funcs.value = grind only (one) in
+          known.is_taken.ensures.no known.if-is_taken.is i (omega only (lt, same))
+            (subst (λ h. Named known.args.text.now known.args.funcs.now i h.name) is named) ]

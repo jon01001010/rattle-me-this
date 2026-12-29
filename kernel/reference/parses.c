@@ -13,10 +13,14 @@
 static FILE* out; static void w(uint32_t v){ fwrite(&v,4,1,out); }
 static uint64_t seed=1; static uint32_t r(uint32_t n){ seed=(seed*1103515245u+12345u)%2147483648u; return n?(uint32_t)(seed>>8)%n:0; }
 static uint32_t sum(const void* p,size_t n){ const unsigned char* b=p; uint32_t s=2166136261u; for(size_t i=0;i<n;i++) s=(s^b[i])*16777619u; return s; }
-static long cases,built,want=-1; static const char* want_file;
+static long cases,built,twos,want=-1; static const char* want_file;
 static void one(const char* b,size_t n){ w((uint32_t)n); fwrite(b,1,n,out);
   char* t=calloc(n+1,1); memcpy(t,b,n); nb_module* m=nb_parse(t,"case"); nb_bytecode* bc=NULL; unsigned char* o=NULL; size_t len=0;
-  if(m&&nb_module_error_count(m)==0) bc=nb_emit_bytecode(m,1);
+  /* NEos's checker calls two functions of one name an error (nb_validate.c, check_module, 2026-12-28); its parser does not. */
+  int two=0; if(m) for(int i=0,nf=nb_module_func_count(m);i<nf&&!two;i++) for(int j=i+1;j<nf&&!two;j++){
+    const char *x=nb_module_func(m,i)->name,*y=nb_module_func(m,j)->name; two=x&&y&&!strcmp(x,y); }
+  twos+=two&&nb_module_error_count(m)==0;
+  if(m&&nb_module_error_count(m)==0&&!two) bc=nb_emit_bytecode(m,1);
   if(bc) o=nb_bytecode_write(bc,&len);
   if(o){ built++; printf("%ld %zu ok %zu %u\n",cases,n,len,sum(o,len)); if(cases==want){ FILE* f=fopen(want_file,"wb"); fwrite(o,1,len,f); fclose(f); } }
   else if(m&&nb_module_error_count(m)) printf("%ld %zu no\n",cases,n);
@@ -56,4 +60,4 @@ int main(int c,char** v){ if(c<2) return 1; out=fopen(v[1],"wb"); static char pa
      const char* wd=WORDS[r(NW)]; size_t wl=strlen(wd); memcpy(d,b,at); memcpy(d+at,wd,wl); size_t to=at+wl; if(e==at) d[to++]=' '; memcpy(d+to,b+e,n-e); one(d,to+(n-e)); }
   }
   free(d); free(b); }
- fclose(out); fprintf(stderr,"%d texts, %ld cases, %ld built by NEos\n",texts,cases,built); return 0; }
+ fclose(out); fprintf(stderr,"%d texts, %ld cases, %ld built by NEos, %ld with two functions of one name\n",texts,cases,built,twos); return 0; }

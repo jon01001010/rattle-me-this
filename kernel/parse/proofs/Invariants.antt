@@ -1,8 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use Bool, List, length, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, Some, length, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.parse.specs use Again, Named, byte
 from Rattle.parse.crate.given use
+    is_name-given, is_taken-given, line_of-given, twice-given,
     back-given, begin-given, close-given, code_line-given, comment-given, end-given, ending-given, extern_in-given,
     find_const-given, find_global-given, find_var-given, gather-given, is_same_start-given, is_word-given, line_out-given,
     put_bytes-given, put_kinds-given, seek-given, skip-given, words-given, write-given
@@ -138,4 +140,28 @@ write = record {
   loop-at = λ now. (4 ≤ now.place.at) × (now.place.at ≤ length now.args.out.old) × (length now.out.old ≡ length now.args.out.old) × (length now.toks.old ≡ length now.args.toks.old)
       × (length now.sites.old ≡ length now.args.sites.old);
   loop-at-measure = λ now. now.stop - now.at;
+}
+
+abbrev pub is_name {𝓁} : is_name-given {𝓁, _}
+is_name = record {
+  loop-k = λ now. (k : ℕ) → k < now.k → byte now.text.now (now.a.at + k) ≡ byte now.text.now (now.b.at + k);
+  loop-k-measure = λ now. now.a.end - now.a.at - now.k;
+}
+
+abbrev pub is_taken {𝓁} : is_taken-given {𝓁, _}
+is_taken = record {
+  loop-i = λ now. (i : ℕ) → i < now.i → ¬ Named now.text.now now.funcs.now i now.name;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub twice {𝓁} : twice-given {𝓁, _}
+twice = record {
+  loop-j = λ now. (j : ℕ) → j < now.j → ¬ Again now.text.now now.funcs.now j;
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub line_of {𝓁} : line_of-given {𝓁, _}
+line_of = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.at - now.i;
 }

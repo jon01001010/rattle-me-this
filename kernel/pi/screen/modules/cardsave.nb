@@ -1,0 +1,135 @@
+// cas9: 1
+// name: cardsave
+// memory: 1
+// description: a test of what the kernel writes to the SD card: test.sh save and cut
+// public: save_new save_twice save_block save_files save_look save_key save_both
+// extern void host_printnum(i32)
+// extern i32 host_load_source(i32, i32)
+// extern i32 host_data_read(i32, i32, i32, i32)
+// extern i32 host_data_size(i32, i32)
+// extern i32 host_data_write(i32, i32, i32, i32)
+// extern i32 host_card_append(i32, i32, i32, i32)
+// extern i32 host_card_delete(i32, i32)
+// extern i32 host_card_read(i32, i32, i32, i32, i32)
+// extern void host_cas10_put(i32, i32, i32)
+// extern i32 host_mod_unload(i32)
+string ME "cardsave"
+string ONE "one"
+string TWICE "twice"
+string NOTES "notes"
+string TOP ""
+string MODULES "MODULES"
+string UPDATE "UPDATE"
+string NEWDIR "MADE"
+string HELLO "HELLO.TXT"
+string BIG "BIG.BIN"
+string OWN "cardsave.nb"
+string FRESH "fresh"
+string KEY "mood"
+string KEYBAD "a b"
+string VALUE "fine"
+// loads the text in a block, as the IDE's SAVE does
+func load_block -> i32
+  param b
+  local n
+  push ME get b push 4096 push 4000 call host_data_read set n
+  push 4096 get n call host_load_source
+end
+// fills 30000 bytes at 8192: letters, and a line end after each 50
+func fill
+  local i
+  push 0 set i
+  block loop
+    get i push 30000 ge branch 1
+    push 8192 get i add
+    get i push 50 rem_u push 49 eq
+    if
+      push 10 store8
+    else
+      push 65 get i push 23 rem_u add store8
+    end
+    get i push 1 add set i
+    jump 0
+  end end
+end
+// a sum of n bytes at 8192
+func sum -> i32
+  param n
+  local i
+  local s
+  push 0 set i
+  block loop
+    get i get n ge branch 1
+    get s push 31 mul push 8192 get i add load8 add set s
+    get i push 1 add set i
+    jump 0
+  end end
+  get s
+end
+export func save_new -> i32
+  push ONE call load_block
+end
+export func save_twice -> i32
+  push TWICE call load_block
+end
+export func save_block -> i32
+  call fill
+  push ME push NOTES push 8192 push 30000 call host_data_write
+end
+export func save_key -> i32
+  push ME push KEY push VALUE call host_cas10_put
+  push ME push KEYBAD push VALUE call host_cas10_put
+  push 0
+end
+export func save_both -> i32
+  call save_key  drop
+  call save_block
+end
+export func save_files -> i32
+  call fill
+  push TOP push HELLO push 8192 push 5 call host_card_append call host_printnum
+  push TOP push HELLO push 8197 push 5 call host_card_append call host_printnum
+  push NEWDIR push BIG push 8192 push 30000 call host_card_append call host_printnum
+  push UPDATE push BIG push 8192 push 5 call host_card_append call host_printnum
+  push MODULES push OWN push 8192 push 5 call host_card_append call host_printnum
+  push MODULES push OWN call host_card_delete call host_printnum
+  push MODULES push BIG push 8192 push 5 call host_card_append call host_printnum
+  push MODULES push BIG call host_card_delete call host_printnum
+  push MODULES push BIG push 0 push 8192 push 5 call host_card_read call host_printnum
+  push TOP push HELLO push 0 push 100 push 99 call host_card_read call host_printnum
+  push 0
+end
+// what is there after a new start
+export func save_look -> i32
+  push ME push NOTES call host_data_size call host_printnum
+  push ME push NOTES push 8192 push 30500 call host_data_read call sum call host_printnum
+  push 0
+end
+
+// data one
+//| // name: fresh
+//| // category: app
+//| export func fresh_f -> i32
+//|   push 7177
+//| end
+// end one
+
+// data twice
+//| // name: twin
+//| // category: app
+//| export func twin_f -> i32
+//|   push 1
+//| end
+//| export func twin_f -> i32
+//|   push 2
+//| end
+// end twice
+
+// data notes
+//| short
+// end notes
+
+// cas10: 1
+// name: cardsave
+// cut: 999999
+// changed:

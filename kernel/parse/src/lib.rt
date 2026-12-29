@@ -71,6 +71,7 @@ pub enum Why {
     StructNoName, FieldOutside, FieldNoName, TopLevel,
     UnknownWord, UnknownGlobal, UnknownName, UnknownConst,
     ManyConsts, ManyGlobals, ManyExterns, ManyFuncs, ManyVars, ManyStrings, ManySites, NoRoom, Lost,
+    FuncTwice,
 }
 
 #[derive(Clone, Copy)]
@@ -933,6 +934,86 @@ pub fn gather(
     None
 }
 
+// ---------------------------------------------------------------- two functions of one name
+
+/// Whether two pieces of the text are the same bytes.
+#[total]
+fn is_name(text: &[u8], a: Span, b: Span) -> bool
+    ensures yes { result ≡ true → specs.Same text.now a b }
+    ensures no { result ≡ false → ¬ specs.Same text.now a b }
+{
+    if a.end < a.at || b.end < b.at {
+        return false;
+    }
+    if a.end - a.at != b.end - b.at {
+        return false;
+    }
+    let mut k = 0usize;
+    while k < a.end - a.at {
+        if at_or_0(text, a.at + k) != at_or_0(text, b.at + k) {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// The byte at `i`, or 0 past the end.
+#[total]
+fn at_or_0(text: &[u8], i: usize) -> u8
+    ensures { result ≡ specs.byte text.now i }
+{
+    if i < text.len() { text[i] } else { 0 }
+}
+
+/// Whether one of the first `n` functions has this name.
+#[total]
+fn is_taken(text: &[u8], funcs: &[Func], n: usize, name: Span) -> bool
+    requires { n ≤ length funcs.now }
+    ensures yes { result ≡ true → (i : ℕ) × (i < n) × specs.Named text.now funcs.now i name }
+    ensures no { result ≡ false → (i : ℕ) → i < n → ¬ specs.Named text.now funcs.now i name }
+{
+    let mut i = 0usize;
+    while i < n {
+        if is_name(text, funcs[i].name, name) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The first of the first `n` functions that has the name of an earlier one. A call says only a name: which of the two would run?
+#[total]
+pub fn twice(text: &[u8], funcs: &[Func], n: usize) -> Option<usize>
+    requires { n ≤ length funcs.now }
+    ensures found { (j : ℕ) → result ≡ Some j → (j < n) × specs.Again text.now funcs.now j }
+    ensures none { result ≡ None → (j : ℕ) → j < n → ¬ specs.Again text.now funcs.now j }
+{
+    let mut j = 0usize;
+    while j < n {
+        if is_taken(text, funcs, j, funcs[j].name) {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+/// The number of the line that `at` is in, from 1.
+#[total]
+fn line_of(text: &[u8], at: usize) -> u32 {
+    let mut line = 1u32;
+    let mut i = 0usize;
+    while i < at && i < text.len() {
+        if text[i] == 10 {
+            line = low(up(line as usize));
+        }
+        i += 1;
+    }
+    line
+}
+
 // ---------------------------------------------------------------- the second time through: the bytes
 
 /// Writes a byte. `false`: no room.
@@ -1397,6 +1478,13 @@ pub fn build(
     let mut head = Head { format: NO_TEXT, decoder: NO_TEXT, init: NO_TEXT, memory: 0 };
     match gather(text, stop, toks, consts, globals, externs, funcs, vars, strings, &mut tally, &mut head) {
         Some(refused) => return Err(refused),
+        None => {}
+    }
+    if tally.funcs > funcs.len() {
+        return Err(Refused { line: 1, why: Why::Lost });
+    }
+    match twice(text, funcs, tally.funcs) {
+        Some(j) => return Err(Refused { line: line_of(text, funcs[j].name.at), why: Why::FuncTwice }),
         None => {}
     }
     write(out, text, stop, toks, consts, globals, externs, funcs, vars, strings, sites, tally, head)

@@ -233,13 +233,38 @@ static void load_one(const struct carried* c) {
     say_notes();
 }
 
+/* The card's file that a module came from, as it is now. */
+void came_from(size_t who, const char* file) {
+    struct module* m = &mods[who];
+    size_t n = strlen(file);
+    if (n >= sizeof m->file) return;
+    memcpy(m->file, file, n + 1);
+    m->file_foot = m->footer;
+    m->file_len = m->text_len;
+}
+
+/* A file that was left out because two of its functions have one name: the person is told which (source.c). */
+static void left_twice(const char* path, const uint8_t* text, size_t len) {
+    static char whys[16][96];
+    static size_t n;
+    char* why = whys[n < 16 ? n++ : 15];
+    size_t l = strlen(same_name);
+    memcpy(why, same_name, l + 1);
+    struct module m = {0};
+    m.name = (const char*)line_value(text, len, "// name:", &m.name_len);
+    leave_out(&(struct carried){path, text, text + len, NULL, NULL}, &m, why);
+}
+
 /* Loads a module from its text alone, as a file of the card has it: `parse` makes its bytes here. The text stays where it is. */
 void load_file(const char* path, const uint8_t* text, size_t len) {
     const uint8_t* built;
     long n = parse_text(path, (const char*)text, len, &built);
     struct carried c = {path, text, text + len, built, built + (n < 0 ? 0 : n)};
-    if (n < 0) leave_out(&c, &(struct module){0}, "it could not be parsed");
+    size_t before = mods_n;
+    if (n < 0 && same_name[0]) left_twice(path, text, len);
+    else if (n < 0) leave_out(&c, &(struct module){0}, "it could not be parsed");
     else load_one(&c);
+    if (mods_n > before) came_from(before, path);
 }
 
 /* Puts a module's pieces of data into its memory. */

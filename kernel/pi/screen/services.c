@@ -182,7 +182,7 @@ static void number_text(int64_t value, char* to) {
     to[k] = 0;
 }
 
-/* host_cas10_set(module, key, number) and host_cas10_put(module, key, text): kept in memory only. */
+/* host_cas10_set(module, key, number) and host_cas10_put(module, key, text): kept in memory, and saved in the module's file (save.c). */
 static int32_t cas10_set(const struct call* c, int op) {
     char key[24], value[128];
     const struct module* m = module_at(c, c->args[0]);
@@ -234,7 +234,7 @@ static int32_t data_read(const struct call* c, int op) {
     return done;
 }
 
-/* host_data_write(module, block, from, len): the block's new content, kept in memory only. */
+/* host_data_write(module, block, from, len): the block's new content, kept in memory, and saved in the module's file (save.c). */
 static int32_t data_write(const struct call* c, int op) {
     (void)op;
     char name[24];
@@ -243,6 +243,14 @@ static int32_t data_write(const struct call* c, int op) {
     mem_text(c->caller, c->args[1], name, sizeof name);
     int32_t len = (int32_t)c->args[3];
     if (!m || len < 0 || (size_t)len > sizeof buffer || mem_get(c->caller, c->args[2], buffer, (size_t)len) != 0) return -1;
+    /* The same again is no change, and no write to the card. */
+    if (block_size(m, name) == len) {
+        long at = 0, got;
+        while (at < len && (got = block_read(m, name, (size_t)at, piece, sizeof piece)) > 0 && memcmp(piece, buffer + at, (size_t)got) == 0) at += got;
+        if (at >= len) return len;
+    }
+    /* One word, as NEos has it: with a blank in it, it would not be read back from the file. */
+    for (const char* n = name; *n; n++) if ((uint8_t)*n <= ' ') return -1;
     return block_write(m, name, buffer, (size_t)len) == 0 ? len : -1;
 }
 
@@ -498,6 +506,51 @@ static int32_t block_read_at(const struct call* c, int op) {
     return mem_put(c->caller, c->args[3], from_card, n * 512) == 0 ? 0 : -1;
 }
 
+/* host_block_write(volume, sector, count, from, len): 0, or -1. What storage.nb writes the card with. */
+static int32_t block_write_at(const struct call* c, int op) {
+    (void)op;
+    uint32_t n = c->args[2];
+    if (c->args[0] != 0 || n < 1 || n > 8 || (int32_t)c->args[4] < (int32_t)(n * 512) || mem_get(c->caller, c->args[3], from_card, n * 512) != 0) return -1;
+    return card_put_sectors(c->args[1], n, from_card) ? 0 : -1;
+}
+
+/* host_card_append(dir, name, from, n): n, or -1. host_card_delete(dir, name): 0, or -1. NEos's rules (its card_name_ok): a folder of
+ * the top, never UPDATE, and never the file that a loaded module came from. */
+static int32_t card_write(const struct call* c, int op) {
+    char dir[16], name[16];
+    mem_text(c->caller, c->args[0], dir, sizeof dir);
+    mem_text(c->caller, c->args[1], name, sizeof name);
+    if (!card_stat(0) || !name[0] || strcmp(dir, "UPDATE") == 0) return -1;
+    for (const char* p = name; *p; p++) if (*p == '/') return -1;
+    for (const char* p = dir; *p; p++) if (*p == '/' || *p == ':') return -1;
+    for (size_t i = 1; i < mods_n && strcmp(dir, CARD_DIR) == 0; i++) {
+        const char *a = mods[i].file, *b = name;
+        while (*a && *b && (*b >= 'a' && *b <= 'z' ? *b - 32 : *b) == *a) { a++; b++; }
+        if (mods[i].name && mods[i].file[0] && !*a && !*b) return -1;
+    }
+    if (op == 1) return card_delete(dir, name) ? 0 : -1;
+    int32_t n = (int32_t)c->args[3];
+    if (n < 0 || (size_t)n > sizeof piece || mem_get(c->caller, c->args[2], piece, (size_t)n) != 0) return -1;
+    return card_append(dir, name, piece, (size_t)n) ? n : -1;
+}
+
+/* host_unsaved(i, to, max): the i-th module whose changes the card did not take, and why. i = -1: how many wait for it.
+ * host_save_again(): tries them again. How many still wait. */
+static int32_t unsaved(const struct call* c, int op) {
+    if (op == 1) { save_changed(MODS); saves_retry(); return saves_waiting(); }
+    int32_t at = (int32_t)c->args[0];
+    if (at == -1) return saves_waiting();
+    for (size_t i = 1; i < mods_n && at >= 0; i++) {
+        if (!mods[i].name || !mods[i].unsaved || at--) continue;
+        char line[192];
+        size_t n = say_in(line, 0, sizeof line, mods[i].name, mods[i].name_len);
+        n = say_in(line, n, sizeof line, ": ", 2);
+        n = say_in(line, n, sizeof line, mods[i].unsaved, strlen(mods[i].unsaved));
+        return give_text(c, c->args[1], (int32_t)c->args[2], line, n);
+    }
+    return -1;
+}
+
 /* host_card_volume(i, to, max): the name of volume i. host_card_stat(what). */
 static int32_t card_volume(const struct call* c, int op) {
     if (op == 1) return card_stat(c->args[0]);
@@ -537,6 +590,8 @@ static const struct { const char* name; service_fn fn; int op; } real[] = {
     {"host_kmod_index", kmod, 2}, {"host_kfn_params", kfn, 2}, {"host_mod_trust", mod_trust, 0}, {"host_mem_copy", mem_copy, 0},
     {"host_random", random_bits, 0},
     {"host_card_list", card_list, 0}, {"host_card_read", card_read_at, 0}, {"host_block_read", block_read_at, 0},
+    {"host_block_write", block_write_at, 0}, {"host_card_append", card_write, 0}, {"host_card_delete", card_write, 1},
+    {"host_unsaved", unsaved, 0}, {"host_save_again", unsaved, 1},
     {"host_card_volume", card_volume, 0}, {"host_card_stat", card_volume, 1}, {"host_load_failed", load_failed, 0},
     {"host_screen_stat", screen_stat, 0},
     {"host_mod_domain_of", domain_of, 0}, {"host_providers", providers, 0}, {"host_call_ok", was_ok, 0},
@@ -551,10 +606,9 @@ static const struct { const char* name; service_fn fn; int op; } real[] = {
 static const struct { const char* name; int32_t answer; } absent[] = {
     {"host_kstat", -1},              /* 0 would be "core 0" and "no calls" for every index: sysinfo counts cores until -1 */
     {"host_kstat_row", -1}, {"host_kstat_fn", -1}, {"host_edge", -1}, {"host_caller", -1},
-    {"host_card_append", -1}, {"host_card_delete", -1}, {"host_card_rescan", -1},
     {"host_card_eject", -1}, {"host_card_mount", -1}, {"host_card_mounted", -1}, {"host_card_test", -1},
-    {"host_block_write", -1}, {"host_load_genesis", -1},
-    {"host_mod_text", -1}, {"host_mod_delete", -1}, {"host_mod_domain", -11}, {"host_fn_share", -11},
+    {"host_load_genesis", -1},
+    {"host_mod_text", -1}, {"host_mod_domain", -11}, {"host_fn_share", -11},
     {"host_on_change", -1}, {"host_clamp_set", -2}, {"host_clamp_allow", -2}, {"host_power", -1},
     {"host_log_text", -1}, {"host_restart_note", -1}, {"host_mem_stat", -1}, {"host_battery", -1}, {"host_usb_device", -1},
     {"host_serial_write", -1}, {"host_pbkdf2", -1},

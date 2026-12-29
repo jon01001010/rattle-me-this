@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use List, Some, length, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?, get_or
+from Rattle.parse.types use Func, Span
+
+-- The byte at `i`, or 0 past the end.
+abbrev pub byte : List ℕ → ℕ → ℕ
+byte text i = get_or text i 0
+
+-- The two pieces of the text are the same bytes.
+abbrev pub Same : List ℕ → Span → Span → Type 0
+Same text a b = (a.at ≤ a.end) × (b.at ≤ b.end) × (a.end - a.at ≡ b.end - b.at)
+    × ((k : ℕ) → k < a.end - a.at → byte text (a.at + k) ≡ byte text (b.at + k))
+
+-- Function `i` of the table has the name `name`.
+abbrev pub Named : List ℕ → List Func → ℕ → Span → Type 0
+Named text funcs i name = (f : Func) × (get_elem? funcs i ≡ Some f) × Same text f.name name
+
+-- Function `j` has the name of an earlier one.
+abbrev pub Again : List ℕ → List Func → ℕ → Type 0
+Again text funcs j = (g : Func) × (get_elem? funcs j ≡ Some g) × (i : ℕ) × (i < j) × Named text funcs i g.name

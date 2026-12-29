@@ -125,6 +125,6 @@ for f in pi_sdhost pi_emmc pi_block fat_boot; do
 done
 "${tool}gcc" "${common[@]}" -Wall -Wextra -Wno-unused-parameter -Wno-type-limits -nostdlib -static -Wl,--build-id=none,--no-warn-rwx-segments \
     -Wl,-T,"$here/../link.ld" "$@" "$here/start.S" "$out/modules.S" "$here/base.c" "$here/boot.c" "$here/mmu.c" "$here/fb.c" "$here/libm.c" "$here/canvas.c" \
-    "$here/files.c" "$here/card.c" "$glue/load.c" "${run[@]}" "$here/services.c" "$here/source.c" "$here/input.c" "$here/usb.c" "$here/meter.c" "$here/loop.c" "$here/main.c" "${code[@]}" "$out/draw_shapes.o" "${neos[@]}" -lgcc \
+    "$here/files.c" "$here/save.c" "$here/card.c" "$glue/load.c" "${run[@]}" "$here/services.c" "$here/source.c" "$here/input.c" "$here/usb.c" "$here/meter.c" "$here/loop.c" "$here/main.c" "${code[@]}" "$out/draw_shapes.o" "${neos[@]}" -lgcc \
     -o "$out/kernel8.elf"
 "${tool}objcopy" -O binary "$out/kernel8.elf" "$out/kernel8.img"

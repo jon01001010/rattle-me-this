@@ -133,8 +133,34 @@ without C (arm64) does not know `f64` yet.
 **The card, to look at (2026-12-28).** While the desktop runs, modules may read the SD card as in NEos: `host_card_list`,
 `host_card_read`, `host_block_read` (what storage.nb reads with; the kernel tells it to mount the card before the modules start),
 `host_card_volume`, `host_card_stat` and `host_load_failed` (pi/screen/card.c, services.c). It is C, and not proven. A folder is walked
-once and kept while its entries are asked for in turn, where NEos walks it again for each. Everything that writes, deletes, ejects or
-mounts is still a stub that says no, so the card is never written to (test.sh look compares it before and after).
+once and kept while its entries are asked for in turn, where NEos walks it again for each. Ejecting
+and mounting by a module are still stubs that say no.
+
+**Writing the card (2026-12-29).** As NEos's exo kernel does it (its fs/fat_call.c and the saving in shell_host.c): FAT is the work of the
+module storage.nb, with its journal, which the kernel calls by name, 4 KB a call; the kernel writes only the sectors that storage.nb hands
+it (`host_block_write`). It is C (pi/screen/save.c), and **nothing of it is proven**.
+- What is saved, 1.5 seconds after the last key: a module's footer values, its data blocks, and a module that was made while the system
+  runs (the IDE's SAVE). When only footer values changed, only the footer is written. `changed:` lists what changed, so that an update of
+  NEos keeps it.
+- A new file is the old one with the changed parts put in; the rest is carried over byte for byte. NEos builds the file anew from what it
+  keeps, in its own order of keys. A default that a module was only given is not written, and NEos writes it. The loop saves one module at
+  a time and looks after the pointer between two.
+- A save that fails is kept in memory with the reason: `host_unsaved`, `host_save_again`.
+- Modules write files with `host_card_append` and `host_card_delete`, under NEos's rules: folders of the top only, never UPDATE, never the
+  file of a loaded module. `host_card_rescan` loads new files of MODULES. `host_mod_delete` works as in NEos.
+- **Not there:** a new module from elsewhere (FOREIGN: sdinspect's "make it a module?") is written to the card and not loaded, because it
+  needs a fence until the person accepts it. The person is told so by a pop-up. The folder UPDATE is not merged at the start. The
+  listeners `footer_changed` and `block_changed` are not told, so rollback.nb's journal has only what modules were made or replaced.
+  `host_power` is still a stub: nothing is lost by it but what changed in the last 1.5 seconds.
+- Measured in QEMU: test.sh save (all of it there at a second start, FAT sound by fsck.vfat), and cut.py: the power gone after each of the
+  writes 0 to 72 of a save of 33 KB. The file was as before 65 times and as after 8 times, and never anything else. A write that is cut
+  off in the middle of its up to 8 sectors was not tried.
+
+**Two functions of one name (2026-12-29).** A call says only a name, so which of the two would run? NEos's checker calls it an error since
+2026-12-28. Here `parse::build` refuses such a text, and `parse::twice`, which finds them, is proven: it names the first function whose
+name an earlier one has, and if it names none, all names differ. That `build` asks it is plain to read and not part of a contract. The
+person sees a pop-up (NEos's notices.nb) with the module and the function to rename. NEos loads the module and refuses its first call; here
+it is not loaded. None of the 299 modules of NEos's card has two.
 
 **A module's `// budget: N` and its room to grow (2026-12-28).** NEos gives each module its own count of steps for a call, N if its
 header names one (a picture's decoder needs 2,000,000,000). Here the steps of one call from outside are one sum, so a call of a

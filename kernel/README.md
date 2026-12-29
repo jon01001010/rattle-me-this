@@ -209,14 +209,18 @@ twice, keeps no tree and uses no heap: every table is the caller's. `literal/` r
 | In words | Where it is proven |
 |---|---|
 | On any bytes at all, every function ends, and reads and writes only inside what it was given | Both crates are total, with every index and sum checked |
+| A text with two functions of one name: the one that `twice` names has the name of an earlier one, and when it names none, all differ. That `build` asks `twice` is not part of a contract | `twice`: `found`, `none` |
 | A table or the room that is full gives a refusal with the line and the reason | `Refused`, `Why` |
 | What it gives is at least 8 bytes, lies in the room, and begins and ends with the marks of an `NBW1` file | `build`: `inside`, `mark` |
 
 **Compared with NEos** (`reference/parses.c` runs NEos's own code, unchanged, and `reference/parses.rt` ours): the same yes or no and
 the same bytes on all 580 `.nb` files, on 85,000 damaged copies of them, and on 950,000 made-up texts and damaged copies of those.
-Numbers were compared with `strtoll`, `atol` and `strtof` on 254,707 cases. No case differed.
+Numbers were compared with `strtoll`, `atol` and `strtof` on 254,707 cases. No case differed. That was before `build` refused two
+functions of one name. NEos has that rule in its checker, not in its parser, so `parses.c` asks it too now. With it, 76,809 cases (the
+299 modules of the card of 2026-12-28, made-up texts, and damaged copies of both) came out the same; 130 of them had two functions of
+one name.
 
-`python3 parse/faults.py` plants 27 faults that are refused. Two more pass, and are listed there to show what the proof doesn't reach:
+`python3 parse/faults.py` plants 31 faults that are refused. Two more pass, and are listed there to show what the proof doesn't reach:
 a number with its bytes in the wrong order, and a negative real that loses its sign. Only the comparison finds those.
 
 **Not proven:**
@@ -329,7 +333,7 @@ No key is locked: a system module may change any, as in NEos.
 taskbar, and windows for the clock, sysinfo, terminal and todo. Every pixel comes from a module's own drawing call, through the
 proven loop. `pi/screen/test.sh` boots it in QEMU and checks the picture; `shots/` has the pictures.
 
-**All of that folder is unproven glue**, and much is a stand-in: there is no card, and services that aren't there yet answer
+**All of that folder is unproven glue**, and much is a stand-in: services that aren't there yet answer
 "none" and are counted on the serial line. A program typed in NEos's IDE is compiled, loaded, shown and unloaded while the desktop runs. Its `README.md` lists what is real and what is a stub, and what the
 proven crates can't do yet for real modules. The loading of modules, the footers and data blocks, and the queues of keys and
 pointer events are proven crates since: see "Loading modules" and "Footers, data blocks and input".

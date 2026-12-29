@@ -46,6 +46,11 @@ FAULTS = [
     ("parse", "the first mark is not set at the end", "    if !first_mark(out) {\n        return Err(Refused { line, why: Why::Lost });\n    }\n", ""),
     ("parse", "the marks have an X for the W", "    if !put(out, place, 87) {", "    if !put(out, place, 88) {"),
     ("parse", "the last mark ends in F", "    put_mark(out, place, 69)\n}", "    put_mark(out, place, 70)\n}"),
+    # parse: two functions of one name
+    ("parse", "a function is not compared with the one before it", "if is_taken(text, funcs, j, funcs[j].name) {", "if j > 0 && is_taken(text, funcs, j - 1, funcs[j].name) {"),
+    ("parse", "two names of which one is longer are the same", "    if a.end - a.at != b.end - b.at {\n        return false;\n    }\n", ""),
+    ("parse", "names are compared but for their last letter", "    while k < a.end - a.at {\n        if at_or_0", "    while k + 1 < a.end - a.at {\n        if at_or_0"),
+    ("parse", "the search for two of one name ends one early", "    while j < n {\n        if is_taken", "    while j + 1 < n {\n        if is_taken"),
     ("parse", "the last mark is left out", "    put_mark(out, place, 69)\n}", "    true\n}"),
 ]
 

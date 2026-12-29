@@ -1,7 +1,6 @@
 /* A module's footer (cas10), header (cas9) and data blocks. What a value or a block is, and what a change changes, is decided by the
  * proven crates footer and blocks. Here are only the tables that they work on, and the calls with C's texts.
- * A value or a block that a module writes is kept in memory, over what the text says, and is lost when the image stops: there is
- * no card. */
+ * A value or a block that a module writes is kept in memory, over what the text says, and save.c writes it into the module's file. */
 #include "glue.h"
 
 uint32_t dirty_seq;
@@ -59,13 +58,40 @@ int header_get(const struct module* m, const char* key, char* to, size_t max) {
 }
 
 enum { DONE, NOTHING, TOO_LONG, FULL };
-static void changed(footer_Did did) {
-    if (did.tag == NOTHING || did.tag == TOO_LONG) return;
+static int changed(footer_Did did) {
+    if (did.tag == NOTHING || did.tag == TOO_LONG) return 0;
     if (did.tag == FULL) say("files: no room for another footer value\n");
     dirty_seq++;
+    return did.tag == DONE;
 }
 
-void footer_set(const struct module* m, const char* key, const char* value) { changed(footer_change(CHANGE(m), KEY(key), KEY(value))); }
+/* May this key and value stand in a footer? A line of the file is `// KEY: VALUE`. A line break in either, or a blank or a colon in the
+ * key, would make another file than the one meant, and `cas10` begins a footer. NEos's c10_ok; its values have at most 79 letters. */
+static int may_stand(const char* key, const char* value) {
+    if (!key[0] || strcmp(key, "cas10") == 0 || strcmp(key, "changed") == 0 || strlen(value) >= 80) return 0;
+    for (; *key; key++) if ((uint8_t)*key <= ' ' || *key == ':') return 0;
+    for (; *value; value++) if (*value == '\n' || *value == '\r') return 0;
+    return 1;
+}
+
+void footer_set(const struct module* m, const char* key, const char* value) {
+    if (may_stand(key, value) && changed(footer_change(CHANGE(m), KEY(key), KEY(value)))) mods[WHO(m)].footer_dirty = 1;
+}
+
+/* For save.c: value `i` that is kept for the module, if it was set and is no default. -1: there are no more. 0: a default. */
+int footer_set_at(const struct module* m, size_t i, const char** key, size_t* key_len, const char** value, size_t* value_len) {
+    if (i >= set_counts[WHO(m)]) return -1;
+    const footer_Entry* e = &sets[WHO(m) * SETS + i];
+    *key = (const char*)&e->f0; *key_len = e->f1; *value = (const char*)&e->f2; *value_len = e->f3;
+    return !e->f4;
+}
+int footer_was_set(const struct module* m, const char* key, size_t len, size_t* which, const char** value, size_t* value_len) {
+    const char* k;
+    size_t n;
+    for (size_t i = 0; footer_set_at(m, i, &k, &n, value, value_len) >= 0; i++)
+        if (n == len && memcmp(k, key, len) == 0) { *which = i; return footer_set_at(m, i, &k, &n, value, value_len); }
+    return 0;
+}
 
 /* A default: it is the value only while the module's own footer has no such key, and no module has set one. */
 void footer_default(const struct module* m, const char* key, const char* value) { changed(footer_give_default(CHANGE(m), KEY(key), KEY(value))); }
@@ -121,8 +147,24 @@ int block_write(const struct module* m, const char* name, const uint8_t* from, s
         if (name[0] && strlen(name) < 24) say("files: no room for a written block\n");
         return -1;
     }
-    if (name[0] != '~') dirty_seq++;
+    if (name[0] != '~') { dirty_seq++; mods[WHO(m)].text_dirty = 1; }
     return 0;
+}
+
+/* For save.c: block `i` of all that were written. -1: there are no more. 0: another module's. */
+int block_at_place(const struct module* m, size_t i, const char** name, size_t* name_len, const uint8_t** at, size_t* n) {
+    if (i >= store.f0) return -1;
+    if (blocks[i].f0 != WHO(m)) return 0;
+    *name = (const char*)&blocks[i].f1; *name_len = blocks[i].f2; *at = arena + blocks[i].f3; *n = blocks[i].f4;
+    return 1;
+}
+const uint8_t* block_written(const struct module* m, const char* name, size_t len, size_t* which, size_t* n) {
+    const char* has;
+    size_t has_len;
+    const uint8_t* at;
+    for (int is; (is = block_at_place(m, *which, &has, &has_len, &at, n)) >= 0; ++*which)
+        if (is && has_len == len && memcmp(has, name, len) == 0) return at;
+    return NULL;
 }
 
 /* The module is taken out: the next one in its slot, or with its text's memory, starts with nothing of it. */

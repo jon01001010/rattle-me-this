@@ -35,12 +35,12 @@ for name in words modules crates; do
     roots="--root ${name}_lib::run"
     [ $name != crates ] || roots="--root crates_lib::clamps --root crates_lib::bridges --root crates_lib::tables"
     python3 "$here/mir2c.py" --out "$work/$name.c" $roots "$work"/mir/*.mir
-    gcc $flags -I"$here" -I"$work" "$t/${name}_main.c" -o "$work/$name.x86"
-    gcc $flags -O0 -I"$here" -I"$work" "$t/${name}_main.c" -o "$work/$name.x86-O0"
+    gcc $flags -I"$here" -I"$work" "$t/${name}_main.c" -o "$work/$name.x86" -lm
+    gcc $flags -O0 -I"$here" -I"$work" "$t/${name}_main.c" -o "$work/$name.x86-O0" -lm
     aarch64-linux-gnu-gcc $flags -mcpu=cortex-a53 -mno-outline-atomics -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -static \
-        -I"$here" -I"$work" "$t/${name}_main.c" -o "$work/$name.arm"
+        -I"$here" -I"$work" "$t/${name}_main.c" -o "$work/$name.arm" -lm
     aarch64-linux-gnu-gcc $flags -mcpu=cortex-a53 -mno-outline-atomics -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -static \
-        -DRT_NAN_AS_X86 -I"$here" -I"$work" "$t/${name}_main.c" -o "$work/$name.arm-nan"
+        -DRT_NAN_AS_X86 -I"$here" -I"$work" "$t/${name}_main.c" -o "$work/$name.arm-nan" -lm
 done
 arm() { qemu-aarch64 -cpu cortex-a53 "$@"; }
 
@@ -87,7 +87,7 @@ sed 's/rt_rem_u32(/rt_div_u32(/' "$work/words.c" > "$work/changed.c"
 ! cmp -s "$work/words.c" "$work/changed.c"
 mkdir "$work/changed"
 mv "$work/changed.c" "$work/changed/words.c"
-gcc $flags -I"$here" -I"$work/changed" "$t/words_main.c" -o "$work/changed.x86"
+gcc $flags -I"$here" -I"$work/changed" "$t/words_main.c" -o "$work/changed.x86" -lm
 if "$work/changed.x86" 2> /dev/null | cmp -s - "$work/words.txt"; then echo "a wrong translation went unnoticed"; exit 1; fi
 echo "a wrong translation: noticed"
 

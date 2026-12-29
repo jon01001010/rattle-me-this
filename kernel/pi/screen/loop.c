@@ -120,6 +120,7 @@ static int32_t pump(void) {
     return ran.has_value ? (int32_t)ran.value : 1000;
 }
 
+#define SAVE_QUIET_MS 1500
 void loop_run(uint64_t ms) {
     if (pump_function() < 0) { say("loop: no carried module has desktop_pump\n"); return; }
     int sleeps = idle_start();
@@ -128,7 +129,8 @@ void loop_run(uint64_t ms) {
     say("\n");
     cursor_load();
     boot_log_start();
-    uint64_t begin = milliseconds(), slept = 0;
+    uint64_t begin = milliseconds(), slept = 0, last_key = begin, keys = input_keys_taken;
+    int is_told = 0;
     int source = pointer_state[4];
     while (!input_quit && (!ms || milliseconds() - begin < ms)) {
         int32_t wait = pump();
@@ -144,6 +146,15 @@ void loop_run(uint64_t ms) {
             say("sync "); say_number((uint64_t)n); say(": the pump after it took "); say_number(steps_taken - steps); say(" steps, ");
             say_number(milliseconds() - start); say(" ms; pointer "); say_number((uint64_t)pointer_state[0]); say(" ");
             say_number((uint64_t)pointer_state[1]); say(" buttons "); say_number((uint64_t)pointer_state[2]); say("\n");
+        }
+        if (!is_told) { is_told = 1; tell_left_out(); wait = 0; }
+        /* As NEos: a changed module is saved into its file once the keyboard has been quiet for a moment, so that typing a note is one
+         * write and not one for each key. */
+        if (keys != input_keys_taken) { keys = input_keys_taken; last_key = milliseconds(); }
+        if (save_pending()) {
+            uint64_t quiet = milliseconds() - last_key;
+            if (quiet >= SAVE_QUIET_MS) { save_changed(1); if (save_pending()) wait = 0; }
+            else if ((uint64_t)wait > SAVE_QUIET_MS - quiet) wait = (int32_t)(SAVE_QUIET_MS - quiet);
         }
         /* The pointer's source changed (a mouse, a touch): the pointer module says the shape again. */
         if (pointer_state[4] != source) { source = pointer_state[4]; cursor_load(); cursor_show(); }

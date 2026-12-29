@@ -8,9 +8,9 @@
  *   3. pass 1: a module whose category is `service` or `library`, or whose header says `unload: no`, in the folder's order;
  *   4. pass 2: the rest, those that a person opens first, then the smaller first.
  *
- * Each text goes to the proven crate `parse`, which makes the module's bytes, and these to the proven crate `load` (load.c). Nothing
- * writes to the card. What is in FOREIGN is not looked at: a module from elsewhere needs the person's yes, and this image has no way
- * to ask for it yet. Nothing in this file is proven.
+ * Each text goes to the proven crate `parse`, which makes the module's bytes, and these to the proven crate `load` (load.c). Writing
+ * is storage.nb's work (save.c); here is only its last step, the sectors. What is in FOREIGN is not looked at: a module from
+ * elsewhere needs the person's yes, and this image has no way to ask for it yet. Nothing in this file is proven.
  *
  * Below that: what modules may read of the card later. */
 #include <stdarg.h>
@@ -197,8 +197,8 @@ void card_load(void) {
 }
 
 /* ── What modules may read of the card while the desktop runs ─────────
- * NEos's host_card_list, host_card_read and host_block_read (shell/cardsvc_core.h), with its boot reader in place of its fat.c. Only
- * reading: nothing here writes to the card. The boot reader knows folders of the top only; a path of more parts is walked here.
+ * NEos's host_card_list, host_card_read and host_block_read (shell/cardsvc_core.h), with its boot reader in place of its fat.c. The boot
+ * reader knows folders of the top only; a path of more parts is walked here.
  *
  * A folder is asked for one entry at a time, from 0 on. NEos walks the folder from its start for each (its docs/TODO-LOG.md of
  * 2026-12-28: 7 seconds for MODULES). Here the folder is walked when entry 0 is asked for, and kept for the others. */
@@ -207,6 +207,16 @@ static struct entry { char name[13]; uint8_t is_dir; uint32_t size; } entries[EN
 static size_t entries_n;
 static char listed[CARD_PATH];
 static int is_listed;
+
+/* Something was written: the kept folder may differ, and what the boot reader keeps of the card too. It is mounted again before the
+ * next look at the card, not for each sector. */
+static int is_old;
+void card_changed(void) { is_listed = 0; is_old = 1; }
+static void look_again(void) {
+    const char* why;
+    fatb_fs now;
+    if (is_old && fatb_mount(&now, &disk, &why) == 0) { fs = now; is_old = 0; }
+}
 
 static int keep_entry(void* user, const char* name, uint32_t size, int is_dir) {
     (void)user;
@@ -275,6 +285,7 @@ static int seen_from(const char* path, fatb_fs* as, const char** last) {
 /* "0:DIR" is DIR on volume 0, the card that the modules came from. There is no other. */
 static const char* on_card(const char* dir) {
     if (!there) return NULL;
+    look_again();
     if (dir[0] >= '0' && dir[0] <= '9' && dir[1] == ':') { if (dir[0] != '0') return NULL; dir += 2; }
     return dir;
 }
@@ -304,6 +315,25 @@ long card_read(const char* dir, const char* name, uint32_t offset, uint8_t* to, 
 }
 
 int card_sectors(uint32_t lba, uint32_t n, uint8_t* to) { return there && disk.read(disk.ctx, lba, n, to) == 0; }
+
+int card_put_sectors(uint32_t lba, uint32_t n, const uint8_t* from) {
+    if (!there || !disk.write) return 0;
+    card_changed();
+#ifdef CARD_CUT
+    /* For a test (cut.py): once cardsave has its key `mood`, the card takes as many writes as its key `cut` says, and then none, as if
+     * the power had gone at that place. */
+    static int is_on, left;
+    char v[16];
+    long who = module_named("cardsave", 8);
+    if (!is_on && who >= 0 && footer_get(&mods[who], "mood", v, sizeof v) > 0 && footer_get(&mods[who], "cut", v, sizeof v) > 0) {
+        is_on = 1;
+        for (int i = 0; v[i]; i++) left = left * 10 + (v[i] - '0');
+    }
+    if (is_on && left == 0) say("card: cut off here\n");
+    if (is_on && left-- <= 0) return 0;
+#endif
+    return disk.write(disk.ctx, lba, n, from) == 0;
+}
 
 /* 0: 16 or 32, FAT's kind. 1: its size in MB. */
 int32_t card_stat(uint32_t what) {
