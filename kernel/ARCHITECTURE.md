@@ -4,6 +4,30 @@ This is NEos's design, read from its `CLAUDE.md`, its `rings`, `checked` and `pr
 read-only for us. It gets about 40 commits a day, so fetch it before looking anything up. Read its notes whole: they are a diary, and the
 newest entry on a subject counts. What is still open for the new kernel is at the end.
 
+## How far we have followed NEos
+
+We follow the working kernel of `neos-os-`, branch `claude/lucid-gauss-w2uvo5`: copy only, never changed from here. NEos goes on
+meanwhile, and what it puts right in its kernel does not come here by itself, since ours is written anew. Two things were missed that
+way: the look (NEos 2026-12-26, seen by the person on 2026-12-29) and lines of more than 64 words. So this list is kept: **what NEos
+changed in `nb/`, `kernel/`, `host/`, `shell/`, `fs/` and `init/`, and what became of it here.** It is brought up to date at the daily check and before each card.
+
+    git log --oneline LAST..origin/claude/lucid-gauss-w2uvo5 -- nb kernel host shell fs init
+
+Modules on our cards: NEos 2261d609 (2026-12-28). Changes in the kernel looked at up to: 794503ee (2026-12-31).
+
+| NEos | What | Here |
+|---|---|---|
+| 3da5c3f9, 12-28 | A folder's list is walked once | Yes, card 16 |
+| 34bc31c4, 12-29 | Three wrong answers of the 64-bit words, in machine code only | Not needed: our machine code calls the interpreter's function, which was right. To be taken when these words get code of their own |
+| 34bc31c4, 12-29 | The checker's table of a call's kinds | Comes with `checker.nb`, on the next card with new modules |
+| 2e8d62b8, 12-29 | A line may have any number of words | Yes, card 19. Here at most 16,384, and more are refused |
+| b779b048, 12-29 | The screen goes dark; `host_pointer(7)` asks for the pointer's shape again | **No.** Only newer modules ask for it |
+| 53b40f38, 12-29 | Letters beyond English | Comes with `draw.nb`. **No** in the C that draws when there is no `draw.nb` |
+| ec578964, d04fe6e6, 2494e56f, a08c2c3a | Moving, copying, folders, a second card | In `fs/`, which here is the module `storage.nb`: comes with the modules. Not tried |
+| 3534cdaa, 12-29 | Texts of more than 32,000 bytes | In the modules. In the kernel only a line for tracing |
+
+What NEos's kernel had before that and ours has not is under "Open for the new kernel" and in `pi/screen/README.md` (the stubs).
+
 ## In one page
 
 - **There are two kinds of code: the kernel, and modules.** The kernel is a trampoline. Everything else is a module.

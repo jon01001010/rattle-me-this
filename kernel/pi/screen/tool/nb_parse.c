@@ -146,13 +146,16 @@ static void parse_err(nb_module* m, int line, int col, const char* fmt, ...) {
 /* ─── Tokenizer (whitespace-split, comment-aware) ─────────────────────── */
 
 /* A line cut into words: toks[i] point into buf, a 0 after each. One of
- * these serves a whole text: its two buffers grow to the longest line. */
+ * these serves a whole text: its buffers grow to the longest line. (The
+ * words were 64 at most, and the rest of a longer line was left out without
+ * a word: 2026-12-29.) */
 typedef struct {
     char*  buf;
     char*  comment;     /* the line's comment from its // on, for the
                          * metadata lines at a text's top */
     size_t cap, ccap;
-    char*  toks[64];
+    char** toks;
+    int    tcap;        /* room for so many words */
     int    n;
     int    line;
     int    has_comment;
@@ -191,7 +194,13 @@ static int tokenize_line(const char* src, size_t len, int lineno, int want_comme
             }
             if (c == '/' && i + 1 < len && src[i + 1] == '/') break;
             if (!in) {
-                if (out->n >= (int)(sizeof(out->toks)/sizeof(out->toks[0]))) break;
+                if (out->n == out->tcap) {
+                    int nc = out->tcap ? out->tcap * 2 : 64;
+                    char** p = realloc(out->toks, (size_t)nc * sizeof(char*));
+                    if (!p) return 0;
+                    out->toks = p;
+                    out->tcap = nc;
+                }
                 out->toks[out->n++] = w;
                 in = 1;
             }
@@ -200,7 +209,6 @@ static int tokenize_line(const char* src, size_t len, int lineno, int want_comme
         *w = 0;
     }
     if (want_comment) {
-        /* (past 64 words the comment is still found) */
         while (i + 1 < len && !(src[i] == '/' && src[i + 1] == '/')) i++;
         if (i + 1 < len) {
             if (!room_for(&out->comment, &out->ccap, len - i + 1)) return 0;
@@ -214,6 +222,7 @@ static int tokenize_line(const char* src, size_t len, int lineno, int want_comme
 static void free_line_tok(line_tok* lt) {
     free(lt->buf);
     free(lt->comment);
+    free(lt->toks);
 }
 
 /* ─── Number / float parsing ──────────────────────────────────────────── */

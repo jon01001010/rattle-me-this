@@ -22,9 +22,6 @@ ghost { from Rattle.built.specs use Mark };
 /// The most bytes that a built module can have: `built/` reads no more.
 pub const MOST: usize = 2147483647;
 
-/// The most words that count on one line, as in NEos. Any more are left out.
-pub const WORDS: usize = 64;
-
 /// A piece of the text: from `at` up to `end`.
 #[derive(Clone, Copy)]
 pub struct Span { pub at: usize, pub end: usize }
@@ -71,7 +68,7 @@ pub enum Why {
     StructNoName, FieldOutside, FieldNoName, TopLevel,
     UnknownWord, UnknownGlobal, UnknownName, UnknownConst,
     ManyConsts, ManyGlobals, ManyExterns, ManyFuncs, ManyVars, ManyStrings, ManySites, NoRoom, Lost,
-    FuncTwice,
+    FuncTwice, ManyWords,
 }
 
 #[derive(Clone, Copy)]
@@ -299,10 +296,11 @@ fn kind_of(text: &[u8], s: Span) -> u8
     }
 }
 
-/// The words of a line, up to its comment: at most as many as NEos counts, and as the table holds.
+/// The words of a line, up to its comment. `None`: it has more than the table holds. NEos's table grows, so there a line has no limit.
 #[total]
-fn words(text: &[u8], at: usize, end: usize, toks: &mut [Span]) -> usize
-    ensures { (result ≤ length toks.new) × (length toks.new ≡ length toks.old) × (result ≤ 64) }
+fn words(text: &[u8], at: usize, end: usize, toks: &mut [Span]) -> Option<usize>
+    ensures long { length toks.new ≡ length toks.old }
+    ensures inside { (n : ℕ) → result ≡ Some n → n ≤ length toks.new }
 {
     let mut n = 0usize;
     let mut start = at;
@@ -312,26 +310,26 @@ fn words(text: &[u8], at: usize, end: usize, toks: &mut [Span]) -> usize
         let is_blank = is_of(byte(text, p), 10);
         if is_inside {
             if is_blank {
-                if n < toks.len() && n < WORDS {
+                if n < toks.len() {
                     toks[n] = Span { at: start, end: p };
                     n += 1;
                 }
                 is_inside = false;
             }
         } else if !is_blank {
-            if n >= toks.len() || n >= WORDS {
-                return n;
+            if n >= toks.len() {
+                return None;
             }
             start = p;
             is_inside = true;
         }
         p += 1;
     }
-    if is_inside && n < toks.len() && n < WORDS {
+    if is_inside && n < toks.len() {
         toks[n] = Span { at: start, end: end };
         n += 1;
     }
-    n
+    Some(n)
 }
 
 /// Word `i` of the line, or an empty piece if there is none.
@@ -851,7 +849,10 @@ fn line_in(
             None => {}
         }
     }
-    let n = words(text, at, cut, toks);
+    let n = match words(text, at, cut, toks) {
+        Some(n) => n,
+        None => return Some(Why::ManyWords),
+    };
     if n == 0 {
         return None;
     }
@@ -1348,7 +1349,10 @@ fn line_out(
         Some(_) => return None,
         None => {}
     }
-    let n = words(text, at, comment(text, at, end), toks);
+    let n = match words(text, at, comment(text, at, end), toks) {
+        Some(n) => n,
+        None => return Some(Why::ManyWords),
+    };
     if n == 0 {
         return None;
     }
@@ -1455,7 +1459,8 @@ pub fn write(
 
 /// Makes a built module from NB text. `Ok`: how many bytes of `out` it is. `Err`: why not, and on which line.
 ///
-/// The tables are the caller's, and are only for the work. `toks` needs 64 entries for a line to count as in NEos.
+/// The tables are the caller's, and are only for the work. A line with more words than `toks`
+/// holds is refused.
 #[total]
 pub fn build(
     text: &[u8], out: &mut [u8], toks: &mut [Span], consts: &mut [Const], globals: &mut [Global], externs: &mut [Extern],

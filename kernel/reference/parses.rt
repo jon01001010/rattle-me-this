@@ -51,7 +51,7 @@ fn main() {
         at += len;
         // No text needs more of each than these, since each one takes at least so many bytes of it.
         let mut out = vec![0u8; 8 * len + 1024];
-        let mut toks = vec![no; 64];
+        let mut toks = vec![no; 16384];
         let mut consts = vec![Const { name: no, has_len: false, value: 0 }; len / 4 + 2];
         let mut globals = vec![Global { name: no, first: 0 }; len / 8 + 1];
         let mut externs = vec![Extern { name: no, ret: 0, params: 0, strs: 0, bufs: 0, outs: 0, line: 0 }; len / 10 + 1];

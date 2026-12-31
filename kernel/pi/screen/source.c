@@ -351,7 +351,8 @@ static int opcode_text(const char* src, size_t len, const char* name, int is_tem
 #define SOURCE_MOST (1u << 20)
 #define OUT_MOST (SOURCE_MOST * 8 + 1024)
 static uint8_t out_bytes[OUT_MOST];
-static parse_Span toks[64];
+#define TOKS 16384              /* the most words of a line: one with more is refused */
+static parse_Span toks[TOKS];
 static parse_Const consts[SOURCE_MOST / 4 + 2];
 static parse_Global p_globals[SOURCE_MOST / 8 + 1];
 static parse_Extern p_externs[SOURCE_MOST / 10 + 1];
@@ -368,8 +369,9 @@ static const char* const parse_words[] = {
     "unknown opcode", "unknown global", "unknown name", "unknown constant", "too many constants", "too many globals", "too many extern lines",
     "too many functions", "too many params and locals", "too many strings", "too many calls in a function", "no room for the built module",
     "it can't be built", "",
+    "more words on one line than there is room for",
 };
-enum { FUNC_TWICE = sizeof parse_words / sizeof parse_words[0] - 1 };
+enum { FUNC_TWICE = sizeof parse_words / sizeof parse_words[0] - 2 };
 
 /* What the loader module says of a text: NEos's loader_build. 0: it is good. 1: it is refused, and the serial line says why.
  * -1: it can't be asked, or could not answer. */
@@ -489,7 +491,7 @@ void tell_left_out(void) {
 long parse_text(const char* name, const char* text, size_t len, const uint8_t** built) {
     size_t for_len = len < SOURCE_MOST ? len : SOURCE_MOST;
     core_result_Result_of_usize_parse_Refused r = parse_build(
-        REF(u8, text, len), MUT(u8, out_bytes, for_len * 8 + 1024), MUT(parse_Span, toks, 64), MUT(parse_Const, consts, for_len / 4 + 2),
+        REF(u8, text, len), MUT(u8, out_bytes, for_len * 8 + 1024), MUT(parse_Span, toks, TOKS), MUT(parse_Const, consts, for_len / 4 + 2),
         MUT(parse_Global, p_globals, for_len / 8 + 1), MUT(parse_Extern, p_externs, for_len / 10 + 1), MUT(parse_Func, p_funcs, for_len / 7 + 1),
         MUT(parse_Var, p_vars, for_len / 8 + 1), MUT(parse_Data, p_strings, for_len / 10 + 1), MUT(parse_Site, p_sites, for_len / 7 + 1));
     *built = out_bytes;

@@ -26,7 +26,7 @@ FAULTS = [
     ("parse", "two names are compared past the end of the text", "if k >= text.len() || a >= text.len() - k || b >= text.len() - k {", "if a >= text.len() - k || b >= text.len() - k {"),
     ("parse", "the word after the last is read", "if i < toks.len() { toks[i] } else", "if i <= toks.len() { toks[i] } else"),
     ("parse", "a word is kept though the caller's table is full",
-     "                if n < toks.len() && n < WORDS {\n                    toks[n] = Span { at: start, end: p };",
+     "                if n < toks.len() {\n                    toks[n] = Span { at: start, end: p };",
      "                if n < WORDS {\n                    toks[n] = Span { at: start, end: p };"),
     # parse: writing
     ("parse", "a byte is written one past the room", "    if place.at >= out.len() {\n        return false;\n    }\n    out[place.at] = b;", "    if place.at > out.len() {\n        return false;\n    }\n    out[place.at] = b;"),
@@ -46,6 +46,8 @@ FAULTS = [
     ("parse", "the first mark is not set at the end", "    if !first_mark(out) {\n        return Err(Refused { line, why: Why::Lost });\n    }\n", ""),
     ("parse", "the marks have an X for the W", "    if !put(out, place, 87) {", "    if !put(out, place, 88) {"),
     ("parse", "the last mark ends in F", "    put_mark(out, place, 69)\n}", "    put_mark(out, place, 70)\n}"),
+    # parse: the words of a line
+    ("parse", "a line's words are counted past the table", "    if is_inside && n < toks.len() {\n        toks[n] = Span { at: start, end: end };\n        n += 1;\n    }\n    Some(n)", "    if is_inside && n < toks.len() {\n        toks[n] = Span { at: start, end: end };\n        n += 1;\n    }\n    Some(n + 1)"),
     # parse: two functions of one name
     ("parse", "a function is not compared with the one before it", "if is_taken(text, funcs, j, funcs[j].name) {", "if j > 0 && is_taken(text, funcs, j - 1, funcs[j].name) {"),
     ("parse", "two names of which one is longer are the same", "    if a.end - a.at != b.end - b.at {\n        return false;\n    }\n", ""),
@@ -55,6 +57,7 @@ FAULTS = [
 ]
 
 BEYOND = [
+    ("parse", "the words of a line past the table are left out, and nobody is told", "            if n >= toks.len() {\n                return None;", "            if n >= toks.len() {\n                return Some(n);"),
     ("parse", "a number is written with its second byte first", "    out[at] = (v % 256) as u8;", "    out[at] = (v / 256 % 256) as u8;"),
     ("literal", "a negative real number loses its sign", "if is_below { 2147483648 + bits } else { bits }", "if is_below { bits } else { bits }"),
 ]

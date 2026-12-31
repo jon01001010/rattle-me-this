@@ -53,7 +53,7 @@ is_same_start = record {
 
 abbrev pub words {𝓁} : words-given {𝓁, _}
 words = record {
-  loop-p = λ now. (now.n ≤ length now.toks.old) × (length now.toks.old ≡ length now.args.toks.old) × (now.n ≤ 64);
+  loop-p = λ now. (now.n ≤ length now.toks.old) × (length now.toks.old ≡ length now.args.toks.old);
   loop-p-measure = λ now. now.end - now.p;
 }
 

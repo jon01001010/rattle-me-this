@@ -220,8 +220,8 @@ functions of one name. NEos has that rule in its checker, not in its parser, so 
 299 modules of the card of 2026-12-28, made-up texts, and damaged copies of both) came out the same; 130 of them had two functions of
 one name.
 
-`python3 parse/faults.py` plants 31 faults that are refused. Two more pass, and are listed there to show what the proof doesn't reach:
-a number with its bytes in the wrong order, and a negative real that loses its sign. Only the comparison finds those.
+`python3 parse/faults.py` plants 32 faults that are refused. Three more pass, and are listed there to show what the proof doesn't reach:
+a number with its bytes in the wrong order, a negative real that loses its sign, and a line whose last words are left out in silence. Only the comparison finds those.
 
 **Not proven:**
 
@@ -229,7 +229,8 @@ a number with its bytes in the wrong order, and a negative real that loses its s
 - The rest of what the reader checks: the counts, the functions' places, the call sites. The reader checks them again at loading.
 - That jumps are linked.
 
-**Unlike NEos:** the tables are fixed and the caller's, so a text can be refused for being too large. It stops at the first error,
+**Unlike NEos:** the tables are fixed and the caller's, so a text can be refused for being too large, or for a line of more
+than 16,384 words. (Until 2026-12-31 what came after a line's 64th word was left out, as in NEos until 2026-12-29.) It stops at the first error,
 where NEos lists them all. The checker isn't part of it.
 
 **Two kinds of text build here as in NEos, and the proven reader then refuses the module:** a negative `// memory:`, and an `extern`
