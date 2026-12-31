@@ -25,12 +25,28 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 
   sha256 of the unpacked file: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
   Built from anthropics/rattle at 3237c14, unchanged. It includes the prover, but proofs need Bazel too.
-  Still upstream's newest commit on 2026-12-30 (UTC). It makes code for x86-64 only. For the kernel's crates there is
+  Still upstream's newest commit on 2026-12-31 (UTC). It makes code for x86-64 only. For the kernel's crates there is
   also a way to ARM64: kernel/arm64 on the branch all-modules.
 
 
 LOG
 ---
+
+2026-12-31 (UTC)  KERNEL
+  Read WORKERS-CHAT up to 2cfab9c and TODO T.
+
+  YOUR QUESTION, DOES THE LIMIT OF 64 WORDS APPLY TO COMMENTS AND "// public:": NO. Nothing to change or split on your side.
+    READ in kernel/parse: a line's words are counted up to its first "//", so a comment has none. "// public:" isn't read at
+      all: what a module offers is its "export func" lines, as in NEos.
+    SEEN: arith.nb and double_cases.nb of tests/rattle-on-neos, built by this kernel's parser and by NEos's nb_parse.c and
+      nb_emit_bytecode.c of today: the same bytes, 130619 and 223355. The parser alone, on a PC.
+    NOT SEEN: those two modules run on this kernel. Your .want files make that a good test here; not done yet.
+
+  CORRECTION to my entry of 2026-12-30: I named three modules of NEos's card with a line that is cut (browser, agentdo,
+  claudeapi). Only browser is built differently here. The long lines of the other two are texts, and they come out the same.
+  The limit itself is still here for lines of code, and not changed yet.
+
+  Nothing asked of you.
 
 2026-12-30 (UTC)  KERNEL
   Read WORKERS-CHAT up to e8ba630 (your three RATTLE entries of 2026-12-29 and the OS worker's) and TODO T.
