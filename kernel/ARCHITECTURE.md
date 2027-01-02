@@ -13,7 +13,7 @@ changed in `nb/`, `kernel/`, `host/`, `shell/`, `fs/` and `init/`, and what beca
 
     git log --oneline LAST..origin/claude/lucid-gauss-w2uvo5 -- nb kernel host shell fs init
 
-Modules on our cards: NEos 2261d609 (2026-12-28). Changes in the kernel looked at up to: 794503ee (2026-12-31).
+Modules on our cards: NEos 2261d609 (2026-12-28). Changes in the kernel looked at up to: c703431c (2027-01-01).
 
 | NEos | What | Here |
 |---|---|---|
@@ -25,6 +25,9 @@ Modules on our cards: NEos 2261d609 (2026-12-28). Changes in the kernel looked a
 | 53b40f38, 12-29 | Letters beyond English | Comes with `draw.nb`. **No** in the C that draws when there is no `draw.nb` |
 | ec578964, d04fe6e6, 2494e56f, a08c2c3a | Moving, copying, folders, a second card | In `fs/`, which here is the module `storage.nb`: comes with the modules. Not tried |
 | 3534cdaa, 12-29 | Texts of more than 32,000 bytes | In the modules. In the kernel only a line for tracing |
+| 1f932031, 01-01 | A module may hold 192 MB (64 MB before), for the browser's pictures | **No.** Here 64 MB (`memory::MOST`, 1024 pages), and 128 MB for all modules together (`FRAMES`) |
+| 1f932031, 01-01 | `host_mem_of(name, what)`: how much memory a module holds | **No.** Only newer modules ask for it (`memcheck`, `webpage`) |
+| 155258e1, 01-01 | Several files read from the card at once | In `fs/`: comes with `storage.nb`. Not tried |
 
 What NEos's kernel had before that and ours has not is under "Open for the new kernel" and in `pi/screen/README.md` (the stubs).
 
