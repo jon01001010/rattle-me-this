@@ -453,7 +453,7 @@ add-returns-clause-homes known =
         known.args.bfuncs.old known.borrow-take_in-6.new known.args.externs.old known.borrow-take_in-5.new known.args.sites.old known.borrow-take_in-7.new
         known.args.pieces.old known.borrow-take_in-8.new (length known.args.file.now) b known.map_len.result known.requires.loaded
         known.take_in.ensures.kept taken known.requires.homes pg known.in-Some.field-0 known.bridge_for-bridges.result
-        (some, omega only (known.if-pg.is), omega only (known.map_len.is)) ended.0 ended.1 known.bridge_for-bridges.ensures.value)
+        (some, omega only (known.if-pg-gt3072.is), omega only (known.map_len.is, known.room_to_grow.ensures.value)) ended.0 ended.1 known.bridge_for-bridges.ensures.value)
 
 pub add-returns-clause-kept {𝓁} : add-returns-clause-kept-goal {𝓁}
 add-returns-clause-kept known =

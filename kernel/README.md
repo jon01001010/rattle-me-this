@@ -140,7 +140,7 @@ were refused, and 529 had something cut.
 
 ## A module's memory
 
-As in NEos, `memory: N` says how far a module's addresses go, in pages of 64 KB. It holds only the granules of 4 KB where it wrote, and the
+As in NEos, `memory: N` says how far a module's addresses go, in pages of 64 KB, and it can ask for more, up to 3,072 pages (192 MB). It holds only the granules of 4 KB where it wrote, and the
 rest reads as 0.
 
 | In words | Where it is proven |
@@ -166,7 +166,8 @@ NEos's C (`reference/memories.c` and `memories.rt`).
 **What is still missing:**
 
 - Whoever calls these functions has to pass the module's own number, map and pages. The interpreter passes on what the kernel gives it.
-- Looking for a free frame goes through all of them, and each byte is looked up by itself. Speed comes later.
+- Looking for a free frame begins behind the frame of the granule before, so filling memory from one end to the other is quick (191 MB in
+  0.44 s in QEMU, 7.7 s before). A granule with nothing before it still goes through all of them, and each byte is looked up by itself.
 - NEos also gives modules outside the system 1,024 pages together. Here they are fenced, and run nothing.
 
 ## NB's interpreter
@@ -284,7 +285,7 @@ functions by name. The loop asks for much of its tables, and this is what makes 
 | Each piece of data is in the module's own memory at its address, and no other module's memory changed | `place_data`: `data`, `others`; `load_all`: `filled` |
 | Exactly the exported functions are offered, with their name, number, parameters and result | `offer_all`: `exports` |
 
-`python3 load/faults.py` plants 162 faults. 155 are refused. 7 pass, and the file lists them: they are what is not proven here.
+`python3 load/faults.py` plants 163 faults. 156 are refused. 7 pass, and the file lists them: they are what is not proven here.
 `reference/loads.sh` compares the tables with those of the C that did this before.
 
 **While the system runs,** `load_new` puts in one more module, and `take_out` takes one out:

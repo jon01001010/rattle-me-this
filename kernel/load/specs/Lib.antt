@@ -121,7 +121,7 @@ pub record Loaded (u : Used) (progs : List Program) (parts : List Part) (funcs :
 
 -- A module's addresses, `pg` pages of them, fit its map, and its bridge and its data are in them.
 pub record Home (pg : ℕ) (p : Program) (q : Part) (b : Bridge) (pieces : List Piece) : Type 0 where
-  pub size : (0 < pg) × (pg ≤ 1024) × (pg * 16 ≤ p.map_len)
+  pub size : (0 < pg) × (pg ≤ 3072) × (pg * 16 ≤ p.map_len)
   pub bridge : (b.base ≤ b.top) × (b.top ≤ pg * 65536)
   pub filled : DataBelow pieces q.pieces_at q.pieces_len (pg * 65536)
 

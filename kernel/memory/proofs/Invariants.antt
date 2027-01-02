@@ -7,7 +7,7 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
 from native.List use elements, get_elem?, get_elem?-eq-none, lengths, set
 from std.Path use ap, subst, sym, ◌∙◌
-from Rattle.memory.crate.given use clear-given, find_free-given, hold_all-given, read-given, release-given, write-given
+from Rattle.memory.crate.given use clear-given, find_free-given, find_from-given, hold_all-given, read-given, release-given, write-given
 from Rattle.memory.specs use IsHeld, Step, byte
 from Rattle.memory.types use Frame, Free, Held
 
@@ -22,6 +22,12 @@ clear = record {
 abbrev pub find_free {𝓁} : find_free-given {𝓁, _}
 find_free = record {
   loop-f = λ now. (j : ℕ) → j < now.f → get_elem? now.frames.now j ≢ Some Free;
+  loop-f-measure = λ now. length now.frames - now.f;
+}
+
+abbrev pub find_from {𝓁} : find_from-given {𝓁, _}
+find_from = record {
+  loop-f = λ now. now.frames.now ≡ now.args.frames.now;
   loop-f-measure = λ now. length now.frames - now.f;
 }
 

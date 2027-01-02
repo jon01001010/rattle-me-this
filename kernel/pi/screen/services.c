@@ -334,6 +334,34 @@ static int32_t domain_of(const struct call* c, int op) {
     return module_at(c, c->args[0]) ? -2 : -1;
 }
 
+/* host_mem_of(name, what), as in NEos since 2027-01-01: a module's memory. 0: KB held now. 1: the most KB it held, which is the same
+ * here, because a module gives nothing back before it goes. 2: KB its addresses reach. 3: how often it asked for more and got none.
+ * -1: no such module. Name "": the memory of all modules together, in KB: 0 held, 1 the most that was, 2 how much there is.
+ * NOT AS IN NEos: a mem_grow that is refused in an interpreted function is not counted in 3. */
+uint32_t mem_refused[MODS];
+extern uint64_t pages[];
+extern core_option_Option_of_usize maps[];
+extern memory_Frame frames[];
+static int32_t mem_of(const struct call* c, int op) {
+    (void)op;
+    static size_t most;
+    char name[64];
+    uint32_t what = c->args[1];
+    if (mem_text(c->caller, c->args[0], name, sizeof name) == 0) {
+        size_t held = 0;
+        for (size_t f = 0; f < FRAMES; f++) held += frames[f].tag != 0;
+        if (held > most) most = held;
+        return what == 0 ? (int32_t)(held * 4) : what == 1 ? (int32_t)(most * 4) : what == 2 ? FRAMES * 4 : -1;
+    }
+    const struct module* m = module_at(c, c->args[0]);
+    if (!m) return -1;
+    size_t who = (size_t)(m - mods), held = 0;
+    if (what == 2) return (int32_t)(pages[who] * 64);
+    if (what != 0 && what != 1) return (int32_t)mem_refused[who];
+    for (size_t g = 0; g < pages[who] * 16; g++) held += maps[progs[who].f8 + g].tag != 0;
+    return (int32_t)(held * 4);
+}
+
 /* The function that has the name, if it is one that really answers: a carried module's, or a real native one. */
 static long provider(const struct call* c, uint32_t addr) {
     char name[64];
@@ -631,7 +659,7 @@ static const struct { const char* name; service_fn fn; int op; } real[] = {
     {"host_unsaved", unsaved, 0}, {"host_save_again", unsaved, 1},
     {"host_card_volume", card_volume, 0}, {"host_card_stat", card_volume, 1}, {"host_load_failed", load_failed, 0},
     {"host_screen_stat", screen_stat, 0},
-    {"host_mod_domain_of", domain_of, 0}, {"host_providers", providers, 0}, {"host_call_ok", was_ok, 0},
+    {"host_mod_domain_of", domain_of, 0}, {"host_mem_of", mem_of, 0}, {"host_providers", providers, 0}, {"host_call_ok", was_ok, 0},
     {"host_call", call_by_name, 0}, {"host_post", post, 0},
 };
 

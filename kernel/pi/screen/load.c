@@ -29,7 +29,8 @@ uint64_t numbers[OFFERS], kinds_at[OFFERS];
 bridge_Kind kinds[KINDS];
 core_option_Option_of_usize maps[MAPS];
 memory_Frame frames[FRAMES];
-uint8_t bytes[FRAMES * 4096ull];
+/* Not zeroed at the start, which would take a while: a granule is cleared when a module gets it (memory::hold). */
+uint8_t bytes[FRAMES * 4096ull] __attribute__((section(".bss.noinit"), aligned(4096)));
 uint32_t globals[GLOBALS];
 /* How much of them is used: copies of what the crate counts, for the other parts of the glue. */
 uint64_t code_n, funcs_n, hosts_n, offers_n, kinds_n, maps_n, globals_n;
@@ -191,6 +192,23 @@ static void look_at(size_t who) {
         }
 }
 
+/* How many pages a module may have. NEos gives every module's memory room to grow when it grows. Here the room is a part of `maps`
+ * that is set aside at load, so only a module whose text has the word mem_grow gets any: as far as memory::MOST, or as far as
+ * there is room with some kept for the modules after it. */
+static size_t most_pages(const uint8_t* text, size_t len) {
+    static const char word[] = "mem_grow";
+    const size_t w = sizeof word - 1;
+    int is_comment = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (text[i] == '\n') is_comment = 0;
+        else if (text[i] == '/' && i + 1 < len && text[i + 1] == '/') is_comment = 1;
+        if (is_comment || text[i] != 'm' || len - i < w || memcmp(text + i, word, w) != 0) continue;
+        size_t left = (MAPS - maps_n) / 16, kept = 8192;
+        return left > kept ? left - kept : 0;
+    }
+    return 0;
+}
+
 /* Loads one module, and offers its functions. */
 static void load_one(const struct carried* c) {
     if (mods_n >= MODS) refuse("too many modules", c->path, strlen(c->path));
@@ -205,7 +223,7 @@ static void load_one(const struct carried* c) {
     if (module_named((const char*)name, name_len) >= 0) { leave_out(c, m, "a module of that name is loaded already"); return; }
     m->name_id = name_id(name, name_len, 1);
     load_Added added = load_add(
-        REF(u8, c->built, c->built_end - c->built), m->name_id, MUT(u8, code, CODE), MUT(u32, ends, CODE), MUT(u32, elses, CODE),
+        REF(u8, c->built, c->built_end - c->built), m->name_id, most_pages(m->text, m->text_len), MUT(u8, code, CODE), MUT(u32, ends, CODE), MUT(u32, elses, CODE),
         MUT(built_Extern, externs, EXTERNS), MUT(built_Function, bfuncs, FUNCS), MUT(built_Site, sites, SITES), MUT(built_Piece, pieces, PIECES),
         MUT(machine_Func, funcs, FUNCS), MUT(u32, globals, GLOBALS), REF(core_option_Option_of_usize, maps, MAPS), MUT(whole_Program, progs, MODS),
         MUT(load_Part, parts, MODS), MUT(usize, pages, MODS), MUT(whole_Bridge, bridges, MODS), MUT(registry_Module, modules, MODS),
@@ -214,7 +232,7 @@ static void load_one(const struct carried* c) {
     case 0: break;
     case 1: leave_out(c, m, "built::read refuses it"); return;
     case 2: leave_out(c, m, "built::lay refuses it"); return;
-    case 3: leave_out(c, m, "it asks for more than 896 pages, and memory::MOST is 1024 with the 128 to grow by"); return;
+    case 3: leave_out(c, m, "it asks for more than 3072 pages, which is memory::MOST"); return;
     case 4: leave_out(c, m, "a piece of its data is outside its memory"); return;
     case 5: leave_out(c, m, "two of its calls share bytes"); return;
     case 6: refuse("too many modules", c->path, strlen(c->path));
@@ -403,6 +421,7 @@ extern uint64_t marks[], acts_n;
 #define OPEN REF(u32, stack, STACK), REF(machine_Running, calls, CALLS), REF(u32, locals, LOCALS), REF(whole_Act, acts, ACTS), acts_n, \
     REF(route_Open, path, PATH), depth, REF(bridge_Piece, carried_pieces, ACTS * 4), REF(whole_Carried, jobs, ACTS)
 
+extern uint32_t mem_refused[];
 int is_loaded(size_t who) { return who < mods_n && modules[who].f1.tag != 0; }
 
 const char* text_error;           /* why load_text refused */
@@ -423,7 +442,7 @@ long load_text(const uint8_t* text, size_t len, const char* name, size_t name_le
     if (id == 0) { text_error = "there are too many names"; return -1; }
     size_t who = mods_n, offers_before = offers_n;
     load_Joined joined = load_load_new(
-        REF(u8, built, built_len), id, REF(bool, is_real, SERVICES), SERVICES, MUT(u8, code, CODE), MUT(u32, ends, CODE), MUT(u32, elses, CODE),
+        REF(u8, built, built_len), id, most_pages(text, len), REF(bool, is_real, SERVICES), SERVICES, MUT(u8, code, CODE), MUT(u32, ends, CODE), MUT(u32, elses, CODE),
         MUT(built_Extern, externs, EXTERNS), MUT(built_Function, bfuncs, FUNCS), MUT(built_Site, sites, SITES), MUT(built_Piece, pieces, PIECES),
         MUT(machine_Func, funcs, FUNCS), MUT(u32, globals, GLOBALS), MUT(core_option_Option_of_usize, maps, MAPS), MUT(memory_Frame, frames, FRAMES),
         MUT(u8, bytes, sizeof bytes), MUT(whole_Program, progs, MODS), MUT(load_Part, parts, MODS), MUT(usize, pages, MODS),
@@ -484,6 +503,7 @@ int unload(size_t who) {
         return 0;
     sync();
     files_forget(&mods[who]);
+    mem_refused[who] = 0;
     source_forget(mods[who].text);
     usb_forget(who);
     memset(&mods[who], 0, sizeof mods[who]);

@@ -30,5 +30,6 @@ module modules/calc.nb
 module modules/doc.nb
 module modules/nb64t.nb
 module modules/nb64go.nb
+module modules/bigmem.nb
 init
 loop

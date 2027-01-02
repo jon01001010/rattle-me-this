@@ -70,7 +70,7 @@ sound_less n n' progs pages maps frames bytes less all m pg p at_p at_pg =
 -- One more module, whose map says that it has no frame.
 pub sound_added : (n : ℕ) (progs progs' : List Program) (pages pages' : List ℕ) (maps maps' : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ)
     (p : Program) (pg : ℕ) → AllSound (take n progs) (take n pages) maps frames bytes → Kept n progs progs' → Kept n pages pages' →
-    get_elem? progs' n ≡ Some p → get_elem? pages' n ≡ Some pg → length bytes ≡ length frames * 4096 → pg * 16 ≤ p.map_len → pg ≤ 1024 →
+    get_elem? progs' n ≡ Some p → get_elem? pages' n ≡ Some pg → length bytes ≡ length frames * 4096 → pg * 16 ≤ p.map_len → pg ≤ 3072 →
     p.map_at + p.map_len ≤ length maps' → ((g : ℕ) → p.map_at ≤ g → g < p.map_at + p.map_len → get_elem? maps' g ≡ Some None) →
     ((m : ℕ) (q : Program) → m < n → get_elem? progs m ≡ Some q → part maps' q.map_at q.map_len ≡ part maps q.map_at q.map_len) →
     AllSound (take (n + 1) progs') (take (n + 1) pages') maps' frames bytes
@@ -100,7 +100,7 @@ sound_added n progs progs' pages pages' maps maps' frames bytes p pg all kept_p 
 -- Before any data is placed, every module's memory is as it should be: none has a frame.
 pub blank_sound : (progs : List Program) (pages : List ℕ) (maps : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) →
     ((m pg : ℕ) (p : Program) → get_elem? progs m ≡ Some p → get_elem? pages m ≡ Some pg →
-        (pg ≤ 1024) × (pg * 16 ≤ p.map_len) × (p.map_at + p.map_len ≤ length maps)) →
+        (pg ≤ 3072) × (pg * 16 ≤ p.map_len) × (p.map_at + p.map_len ≤ length maps)) →
     Blank maps → length bytes ≡ length frames * 4096 → AllSound progs pages maps frames bytes
 blank_sound progs pages maps frames bytes fits blank pool m pg p at_p at_pg =
     let fit = fits m pg p at_p at_pg in

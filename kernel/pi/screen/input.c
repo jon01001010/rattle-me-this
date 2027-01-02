@@ -189,13 +189,16 @@ void input_pointer_set(int x, int y, int buttons, int pressed, int released, int
 }
 
 /* host_pointer(which): 0 x, 1 y, 2 buttons held, 3 present, 4 where the last pointer input came from (0 none yet, 1 a mouse,
- * 2 touch), 5 x and 6 y from the window being drawn. */
+ * 2 touch), 5 x and 6 y from the window being drawn. 7: a module's pointer_shape has another answer now, so it is to be asked again
+ * (the desktop, when the screen goes dark). */
+int pointer_ask;
 static int32_t pointer(const struct call* c, int op) {
     (void)op;
     int i = (int32_t)c->args[0], org[2];
     canvas_origin(&org[0], &org[1]);
     if (i >= 0 && i < 5) return pointer_state[i];
     if (i == 5 || i == 6) return pointer_state[i - 5] - org[i - 5];
+    if (i == 7) pointer_ask = 1;
     return 0;
 }
 

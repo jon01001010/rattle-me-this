@@ -27,7 +27,7 @@ Full frames = (f : ℕ) → get_elem? frames f ≢ Some Free
 pub record Sound (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) : Type 0 where
   pub pool : length bytes ≡ length frames * 4096
   pub fits : pages * 16 ≤ length map
-  pub most : pages ≤ 1024
+  pub most : pages ≤ 3072
   pub mine : (g f : ℕ) → get_elem? map g ≡ Some (Some f) → (get_elem? frames f ≡ Some (Held me g)) × (g < pages * 16)
 
 -- Nothing of any other module has changed, and none got anything.

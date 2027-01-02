@@ -35,8 +35,6 @@ use whole::{drive, is_running, start, Act, Began, Bridge, Carried, Program, Turn
 
 /// In a call's 4 bytes: the function is outside. The rest is its place in the module's list.
 pub const OUT: u32 = 2147483648;
-/// The pages that a module can grow by, beyond those that it asks for.
-pub const SPARE: usize = 128;
 
 /// How much of each pool the modules have.
 #[derive(Clone, Copy)]
@@ -384,7 +382,7 @@ fn data_end(pieces: &[Piece], first: usize, n: usize, top: usize) -> Option<usiz
 /// 24 KB, where a module's texts are.
 #[total]
 fn bridge_for(pages: usize, end: usize) -> Bridge
-    requires { (0 < pages) × (pages ≤ 1024) × (end ≤ pages * 65536) }
+    requires { (0 < pages) × (pages ≤ 3072) × (end ≤ pages * 65536) }
     ensures { specs.Placed pages end result }
 {
     let top = pages * 65536;
@@ -480,11 +478,28 @@ fn take_in(
     Added::At(b)
 }
 
+/// How many pages a module may grow to, when it asks for `pg` and the caller allows `most`.
+#[total]
+fn room_to_grow(pg: usize, most: usize) -> usize
+    requires { pg ≤ 3072 }
+    ensures { (pg ≤ result) × (result ≤ 3072) }
+{
+    if most > memory::MOST {
+        memory::MOST
+    } else if most > pg {
+        most
+    } else {
+        pg
+    }
+}
+
 /// Loads one module: it gets its place in every pool, behind all others. Unless the answer is `At`, `used` stays as it was, so
 /// whatever was written into the tables is behind what counts.
+///
+/// `most` is how many pages the module may grow to. It can't be more than `memory::MOST`, nor less than what the module asks for.
 #[total]
 pub fn add(
-    file: &[u8], name: u32, code: &mut [u8], ends: &mut [u32], elses: &mut [u32], externs: &mut [Extern], bfuncs: &mut [BuiltFunction],
+    file: &[u8], name: u32, most: usize, code: &mut [u8], ends: &mut [u32], elses: &mut [u32], externs: &mut [Extern], bfuncs: &mut [BuiltFunction],
     sites: &mut [Site], pieces: &mut [Piece], funcs: &mut [Func], globals: &mut [u32], maps: &[Option<usize>], progs: &mut [Program],
     parts: &mut [Part], pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module], places: &mut [Place], counts: &mut [Count],
     used: &mut Used,
@@ -554,10 +569,10 @@ pub fn add(
     };
     let wanted = b.memory as usize;
     let pg = if wanted > 0 { wanted } else { 1 };
-    if pg > memory::MOST - SPARE {
+    if pg > memory::MOST {
         return Added::TooManyPages;
     }
-    let map_len = (pg + SPARE) * 16;
+    let map_len = room_to_grow(pg, most) * 16;
     if map_len > maps.len() - old.maps || b.globals > globals.len() - old.globals {
         return Added::NoMemory;
     }
@@ -1087,7 +1102,7 @@ pub fn place_data(
 /// Loads one module after the other, and offers its functions. A module that can't be loaded is left out. `false`: a pool is full.
 #[total]
 pub fn add_all(
-    files: &[&[u8]], ids: &[u32], code: &mut [u8], ends: &mut [u32], elses: &mut [u32], externs: &mut [Extern],
+    files: &[&[u8]], ids: &[u32], most: usize, code: &mut [u8], ends: &mut [u32], elses: &mut [u32], externs: &mut [Extern],
     bfuncs: &mut [BuiltFunction], sites: &mut [Site], pieces: &mut [Piece], funcs: &mut [Func], globals: &mut [u32], maps: &[Option<usize>],
     progs: &mut [Program], parts: &mut [Part], pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module], places: &mut [Place],
     counts: &mut [Count], texts: &mut [u8], names: &mut [Name], slots: &mut [usize], known: &mut Known, functions: &mut [Function],
@@ -1121,7 +1136,7 @@ pub fn add_all(
     while i < files.len() && i < ids.len() {
         let who = used.mods;
         match add(
-            files[i], ids[i], code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges,
+            files[i], ids[i], most, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges,
             modules, places, counts, used,
         ) {
             Added::At(_) => {
@@ -1283,7 +1298,7 @@ pub fn run_first(
 /// fit the others, a pool is full, or a call's name can't be found. `ids` are the names of the modules, and `native` that of module 0.
 #[total]
 pub fn load_all(
-    files: &[&[u8]], ids: &[u32], native: u32, most_natives: usize, code: &mut [u8], ends: &mut [u32], elses: &mut [u32],
+    files: &[&[u8]], ids: &[u32], most: usize, native: u32, most_natives: usize, code: &mut [u8], ends: &mut [u32], elses: &mut [u32],
     externs: &mut [Extern], bfuncs: &mut [BuiltFunction], sites: &mut [Site], pieces: &mut [Piece], funcs: &mut [Func],
     globals: &mut [u32], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], progs: &mut [Program], parts: &mut [Part],
     pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module], places: &mut [Place], counts: &mut [Count],
@@ -1332,8 +1347,8 @@ pub fn load_all(
         None => return None,
     };
     if !add_all(
-        files, ids, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges, modules, places,
-        counts, texts, names, slots, known, functions, shapes, numbers, kinds_at, kinds, offered, hosts, host_names, notes, notes_n,
+        files, ids, most, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges, modules,
+        places, counts, texts, names, slots, known, functions, shapes, numbers, kinds_at, kinds, offered, hosts, host_names, notes, notes_n,
         &mut used,
     ) {
         return None;
@@ -1963,10 +1978,10 @@ fn join(
 }
 
 /// Loads one more module while the system runs: it is added behind all others, offered, linked and filled. If any of that fails, it is
-/// taken out again, and the answer says why. The caller has made sure that no module of that name is there.
+/// taken out again, and the answer says why. The caller has made sure that no module of that name is there. `most` is as in `add`.
 #[total]
 pub fn load_new(
-    file: &[u8], id: u32, is_real: &[bool], most_natives: usize, code: &mut [u8], ends: &mut [u32], elses: &mut [u32],
+    file: &[u8], id: u32, most: usize, is_real: &[bool], most_natives: usize, code: &mut [u8], ends: &mut [u32], elses: &mut [u32],
     externs: &mut [Extern], bfuncs: &mut [BuiltFunction], sites: &mut [Site], pieces: &mut [Piece], funcs: &mut [Func],
     globals: &mut [u32], maps: &mut [Option<usize>], frames: &mut [Frame], bytes: &mut [u8], progs: &mut [Program], parts: &mut [Part],
     pages: &mut [usize], bridges: &mut [Bridge], modules: &mut [Module], places: &mut [Place], counts: &mut [Count],
@@ -2029,8 +2044,8 @@ pub fn load_new(
 {
     let who = used.mods;
     match add(
-        file, id, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges, modules, places,
-        counts, used,
+        file, id, most, code, ends, elses, externs, bfuncs, sites, pieces, funcs, globals, maps, progs, parts, pages, bridges, modules,
+        places, counts, used,
     ) {
         Added::At(_) => {}
         why => return Joined::Left(why),

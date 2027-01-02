@@ -52,6 +52,8 @@ static void nat_sync(const void* start, size_t len) {
     __asm__ volatile("dsb ish\n isb" : : : "memory");
 }
 
+extern uint32_t mem_refused[];
+
 static void nat_trap(struct native_run* x, uint32_t kind, uint32_t fi, uint32_t arg) {
     (void)fi; (void)arg;
     if (!x->trap) x->trap = kind + 1;
@@ -123,6 +125,7 @@ static int32_t nat_grow(struct native_run* x, uint32_t more) {
     if (more >= 0x80000000u) return -1;
     int ok = memory_grow(REF(core_option_Option_of_usize, maps + p->f8, p->f9), (uint8_t*)&pages[x->who], more);
     x->size = pages[x->who] * 65536;
+    if (!ok) mem_refused[x->who]++;
     return ok ? (int32_t)old : -1;
 }
 
@@ -134,6 +137,7 @@ static uint64_t nat_mem(struct native_run* x, uint32_t addr, uint32_t sizeop, ui
     if (sizeop & 256) {
         memory_Wrote wrote = memory_write(x->who, pages[x->who], MUT(core_option_Option_of_usize, maps + p->f8, p->f9),
                                           MUT(memory_Frame, frames, FRAMES), MUT(u8, bytes, sizeof bytes), addr, REF(u8, b, n));
+        if (wrote.tag == 2) mem_refused[x->who]++;
         return wrote.tag == 0 ? 0 : wrote.tag == 1 ? 6ull << 32 : 7ull << 32;
     }
     b[0] = b[1] = b[2] = b[3] = 0;

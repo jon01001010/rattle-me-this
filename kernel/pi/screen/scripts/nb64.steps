@@ -5,6 +5,8 @@ sleep 1
 click 180 300
 keys call nb64go\r
 wait [module nb64go] 120
+keys call bigmem\r
+wait [module bigmem] 120
 sync
 block terminal ~screen
 # The clock and sysinfo are closed, so that nothing on the screen moves by itself any more (as in tour.steps).

@@ -32,6 +32,9 @@ int pi_block_init_sdhost(pi_block_dev* out);
  * from, whether the firmware sets its divider, and the card's clock. */
 void pi_sdhost_clock_info(uint32_t* core_hz, int* fw_divider, uint32_t* sd_hz);
 
+/* how long 32 KB took both ways at the start ("" : another controller) */
+extern char pi_sdhost_runs[160];
+
 /* Find the SD card: power the slot, then try each controller until one
  * reads a boot sector. `via` is set to the controller's name. */
 int pi_block_init_card(pi_block_dev* out, const char** via);

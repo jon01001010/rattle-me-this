@@ -80,6 +80,17 @@ void cursor_show(void) {
     drawn_w = shape_w; drawn_h = shape_h;
 }
 
+/* The pointer came from something else than before, or a module asks for it: its shape is fetched again, as in NEos's main loop. */
+extern int pointer_ask;
+static void cursor_again(void) {
+    static int was;
+    if (pointer_state[4] == was && !pointer_ask) return;
+    pointer_ask = 0;
+    was = pointer_state[4];
+    cursor_load();
+    cursor_show();
+}
+
 static struct { uint64_t pumps, steps, ms, natives, worst_ms, worst_steps; } all, with_input;
 
 static long pump_function(void) {
@@ -97,7 +108,7 @@ static int32_t pump(void) {
     input_person_clear();
     struct ran ran = run_function(AS_KERNEL, f, NULL, 0, NULL);
     /* What a pump that was cut off has drawn is half a picture, or none: the last whole one stays. */
-    if (ran.how == RAN_DONE) { canvas_show(); cursor_show(); }
+    if (ran.how == RAN_DONE) { canvas_show(); cursor_show(); cursor_again(); }
     boot_log_show();
     uint64_t took = milliseconds() - start, did = steps_taken - steps;
     all.pumps++; all.steps += did; all.ms += took; all.natives += service_calls - calls;

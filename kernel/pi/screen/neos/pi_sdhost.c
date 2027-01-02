@@ -56,7 +56,9 @@
  */
 
 #include "pi_block.h"
+#include "sd_ahead.h"
 #include "pi_mailbox.h"
+#include "pi_timer.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -154,7 +156,9 @@
 #define CMD7_SELECT         7
 #define CMD8_SEND_IF_COND   8
 #define CMD9_SEND_CSD       9
+#define CMD12_STOP          12
 #define CMD17_READ_BLOCK    17
+#define CMD18_READ_RUN      18
 #define CMD24_WRITE_BLOCK   24
 #define CMD55_APP_CMD       55
 #define ACMD6_BUS_WIDTH     6
@@ -177,7 +181,7 @@ static inline void dmb(void) { __asm__ volatile ("dmb sy" ::: "memory"); }
 /* Calibrated against pi_emmc's udelay (same arithmetic). On 1.2GHz Pi 3B,
  * each iteration is ~1ns, * 1200 = 1µs. In QEMU each iter is much slower
  * but the bounded outer loops still terminate. */
-static void udelay(uint32_t us) {
+__attribute__((noinline)) static void udelay(uint32_t us) {
     volatile uint32_t i;
     for (i = 0; i < us * 1200; i++) {
         __asm__ volatile("nop");
@@ -363,7 +367,7 @@ static int sdhost_wait_cmd_done(void) {
 
 /* Issue a command. flags: bitwise OR of CMDR_NO_RESP / _LONG_RESPONSE /
  * _BUSYWAIT / _READ_CMD / _WRITE_CMD. Returns 0 on success, -1 on FAIL. */
-static int sdhost_send_cmd(uint32_t cmd_idx, uint32_t arg, uint32_t flags) {
+__attribute__((noinline)) static int sdhost_send_cmd(uint32_t cmd_idx, uint32_t arg, uint32_t flags) {
     /* Wait for any prior command to drain. */
     if (sdhost_wait_cmd_done() != 0) {
         printf("[sdhost] prior CMD still pending\n");
@@ -540,7 +544,7 @@ static int sdhost_card_init(void) {
     /* The data-mode divider is only 3 bits wide, too small when the
      * core clock is above 250 MHz; SLOW_CARD (set in sdhost_reset)
      * makes the controller use this divider in data mode too. */
-    uint32_t target = 12500000;
+    uint32_t target = 12500000;         /* (HZ_SAFE) */
     printf("[sdhost] SD clock %u Hz (asked %u)\n", sdhost_clock(target), target);
 
     return 0;
@@ -549,7 +553,7 @@ static int sdhost_card_init(void) {
 /* ─── Block I/O (PIO, single-block) ─────────────────────────────────── */
 
 /* Read a single 512-byte block via PIO. */
-static int sdhost_read_block(uint64_t lba, void* buf) {
+__attribute__((noinline)) static int sdhost_read_block(uint64_t lba, void* buf) {
     /* Set block size and count BEFORE issuing CMD17. */
     SDHBCT = PI_BLOCK_SIZE;
     SDHBLC = 1;
@@ -723,23 +727,156 @@ static int sdhost_write_block(uint64_t lba, const void* buf) {
     return 0;
 }
 
-/* Vtable adapters: pi_block_dev's read/write take a count of blocks.
- * SDHOST CMD17 is single-block; for multi-block we'd use CMD18. For our
- * use case (host_persist BLOCK backend, sectors at a time), a loop is
- * fine and avoids the extra CMD12 STOP_TRANSMISSION dance. */
-static int sdhost_read(void* ctx, uint64_t lba, uint32_t count, void* buf) {
-    (void)ctx;
-    uint8_t* p = (uint8_t*)buf;
-    for (uint32_t i = 0; i < count; i++) {
-        if (sdhost_read_block(lba + i, p + i * PI_BLOCK_SIZE) != 0) {
-            return -1;
+/* SEVERAL SECTORS WITH ONE COMMAND (CMD18, ended with CMD12; 2027-01-02).
+ * A card takes about a third of a millisecond to answer each command and
+ * a twelfth for a sector's bytes, so a command a sector (CMD17) read the
+ * person's card at 1.4 MB a second. 0, or -1: nothing in buf counts then
+ * (every sector's sum is looked at by the controller). */
+__attribute__((noinline)) static int sdhost_read_run(uint64_t lba, uint32_t count, void* buf) {
+    SDHBCT = PI_BLOCK_SIZE;
+    SDHBLC = count;
+    dmb();
+    uint32_t arg = g_card.is_sdhc ? (uint32_t)lba : (uint32_t)(lba * PI_BLOCK_SIZE);
+    int rc = sdhost_send_cmd(CMD18_READ_RUN, arg, CMDR_DATA_IN);
+    uint32_t* p = (uint32_t*)buf;
+    uint32_t left = count * (PI_BLOCK_SIZE / 4), bad = 0;
+    int t = 200000;                     /* 0.2 s without a word: given up */
+    while (rc == 0 && left) {
+        uint32_t words = (SDEDM >> 4) & 0x1F;
+        if (!words) {
+            bad = SDHSTS & ST_ANY_ERROR;
+            if (bad || --t <= 0) rc = -1;
+            else udelay(1);
+            continue;
         }
+        for (; words && left; words--, left--) *p++ = SDDATA;
+        t = 200000;
+    }
+    /* the controller done with the last sector (as for one, above), but never
+     * waited for long: CMD12 ends the run whatever it is at. Waiting 10 ms here
+     * after every 4 KB would be slower than a command a sector */
+    for (int settle = 50; settle > 0; settle--) {
+        uint32_t fsm = SDEDM & EDM_STATE_BITS;
+        if (fsm == 0 || fsm == 1 || fsm == 4 /* READWAIT */) break;
+        udelay(1);
+    }
+    bad |= SDHSTS & ST_ANY_ERROR;       /* (the next command clears it) */
+    if (sdhost_send_cmd(CMD12_STOP, 0, CMDR_WAIT_BUSY) != 0) rc = -1;
+    if (bad) rc = -1;
+    if ((SDEDM & EDM_STATE_BITS) > 1) { SDEDM = SDEDM | EDM_FORCE_DATA; dmb(); }
+    if (rc != 0) {
+        printf("[sdhost] %u sectors at once from %u: not read (hsts 0x%x, %u words left)\n",
+               (unsigned)count, (unsigned)lba, (unsigned)bad, (unsigned)left);
+        SDEDM = SDEDM | EDM_FORCE_DATA;
+        dmb();
+    }
+    return rc;
+}
+
+/* THE QUICKER WAYS, EACH ONLY WHERE IT PROVES ITSELF (2027-01-02). At each
+ * start the card's first 32 KB are read in four ways: a sector a command; 4 KB
+ * a command (what storage.nb asks for at once); the same at 25 MHz; 32 KB in
+ * one go at 25 MHz. A way is used only if its bytes are the first one's AND it
+ * is quicker; the third read of it that fails ends it until the next start.
+ * (The same day only the bytes had been looked at, in one run of 32 KB, and the
+ * person's Pi started very slowly.)
+ *
+ * 25 MHz IS FOR READING ONLY: on the person's Pi every WRITE at 25 MHz ended in
+ * a CRC error (2026-11, see sdhost_card_init), reads were right. So the clock
+ * goes back to 12.5 MHz before a write, and up again at the next longer read. */
+#define RUN_MOST 64
+#define RUN_TRY  8
+#define HZ_SAFE  12500000u
+#define HZ_READ  25000000u
+static int g_runs;                      /* tries left; 0: a sector a command */
+static int g_quick;                     /* tries left; 0: never above HZ_SAFE */
+static int g_is_quick;                  /* the clock now */
+static sd_ahead g_ahead;
+char pi_sdhost_runs[160];
+
+static void sdhost_rate(int quick) {
+    if (quick == g_is_quick) return;
+    /* nothing may be under way on the card's lines */
+    for (int t = 10000; t > 0 && (SDEDM & EDM_STATE_BITS) > 1; t--) udelay(1);
+    sdhost_clock(quick ? HZ_READ : HZ_SAFE);
+    g_is_quick = quick;
+}
+
+static uint32_t g_try_a[RUN_MOST * PI_BLOCK_SIZE / 4], g_try_b[RUN_MOST * PI_BLOCK_SIZE / 4];
+
+/* the first 32 KB read by `step` sectors: how long it took, 0 if the bytes
+ * are not the ones in g_try_a */
+static uint32_t sdhost_try(uint32_t step) {
+    uint64_t t0 = pi_timer_us();
+    uint32_t us;
+    for (uint32_t i = 0; i < RUN_MOST; i += step)
+        if (sdhost_read_run(i, step, (uint8_t*)g_try_b + i * PI_BLOCK_SIZE) != 0) return 0;
+    us = (uint32_t)(pi_timer_us() - t0);
+    return memcmp(g_try_a, g_try_b, sizeof g_try_a) ? 0 : us ? us : 1;
+}
+
+static void sdhost_try_runs(void) {
+    uint64_t t0 = pi_timer_us();
+    uint32_t one, by4, q4 = 0, q32 = 0;
+    for (uint32_t i = 0; i < RUN_MOST; i++)
+        if (sdhost_read_block(i, (uint8_t*)g_try_a + i * PI_BLOCK_SIZE) != 0) return;
+    one = (uint32_t)(pi_timer_us() - t0);
+    by4 = sdhost_try(RUN_TRY);
+    if (by4 && by4 < one) {
+        g_runs = 3;
+        sdhost_rate(1);
+        q4 = sdhost_try(RUN_TRY);
+        if (q4) q32 = sdhost_try(RUN_MOST);
+#ifdef NEOS_SD_QUICK_TEST
+        g_quick = q4 && q32 ? 3 : 0;    /* (QEMU's card knows no clock: used whatever it took) */
+#else
+        g_quick = q4 && q32 && q4 < by4 ? 3 : 0;
+#endif
+        sdhost_rate(0);
+    }
+    snprintf(pi_sdhost_runs, sizeof pi_sdhost_runs,
+             "32 KB: %u us a sector at a time, %u us by 4 KB%s; at 25 MHz %u, in one go %u%s",
+             (unsigned)one, (unsigned)by4, g_runs ? "" : by4 ? " (slower: not used)" : " (not right: not used)",
+             (unsigned)q4, (unsigned)q32, g_quick ? "" : " (not used)");
+}
+
+/* n sectors as the card gives them now, the quickest way that holds */
+static int sdhost_read_through(uint64_t lba, uint32_t count, void* buf) {
+    uint8_t* p = (uint8_t*)buf;
+    while (count) {
+        uint32_t n = count > RUN_MOST ? RUN_MOST : count;
+        if (n > 1 && g_runs) {
+            if (g_quick) sdhost_rate(1);
+            if (sdhost_read_run(lba, n, p) != 0) {
+                if (g_is_quick) { g_quick--; sdhost_rate(0); }
+                else g_runs--;
+                n = 1;                  /* once more, a sector at a time */
+                if (sdhost_read_block(lba, p) != 0) return -1;
+            }
+        } else {
+            n = 1;
+            if (sdhost_read_block(lba, p) != 0) {
+                if (!g_is_quick) return -1;
+                sdhost_rate(0);         /* once more, at the safe clock */
+                if (sdhost_read_block(lba, p) != 0) return -1;
+            }
+        }
+        lba += n; p += n * PI_BLOCK_SIZE; count -= n;
     }
     return 0;
+}
+
+/* Vtable adapters: pi_block_dev's read/write take a count of blocks. */
+static int sdhost_read(void* ctx, uint64_t lba, uint32_t count, void* buf) {
+    (void)ctx;
+    if (!g_runs) return sdhost_read_through(lba, count, buf);
+    return ahead_read(&g_ahead, sdhost_read_through, g_card.total_blocks, lba, count, buf);
 }
 static int sdhost_write(void* ctx, uint64_t lba, uint32_t count, const void* buf) {
     (void)ctx;
     const uint8_t* p = (const uint8_t*)buf;
+    ahead_written(&g_ahead, lba, count);
+    sdhost_rate(0);
     for (uint32_t i = 0; i < count; i++) {
         if (sdhost_write_block(lba + i, p + i * PI_BLOCK_SIZE) != 0) {
             return -1;
@@ -751,7 +888,10 @@ static int sdhost_write(void* ctx, uint64_t lba, uint32_t count, const void* buf
 /* Public entry point. */
 int pi_block_init_sdhost(pi_block_dev* out) {
     if (!out) return -1;
+    g_runs = g_quick = g_is_quick = 0;
+    ahead_forget(&g_ahead);
     if (sdhost_card_init() != 0) return -1;
+    sdhost_try_runs();
     out->read         = sdhost_read;
     out->write        = sdhost_write;
     out->ctx          = NULL;

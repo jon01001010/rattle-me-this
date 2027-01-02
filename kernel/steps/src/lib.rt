@@ -125,7 +125,7 @@ pub fn pop(stack: &[u32], sp: &mut usize, base: usize) -> Option<u32>
 pub fn values(
     op: Op, arg: u32, pages: usize, base: usize, stack: &mut [u32], sp: &mut usize, locals: &mut [u32], globals: &mut [u32],
 ) -> Option<Trap>
-    requires { (sp.old ≤ length stack.old) × (pages ≤ 1024) }
+    requires { (sp.old ≤ length stack.old) × (pages ≤ 3072) }
     ensures goes {
         result ≡ None → specs.effect op arg pages base (record { stack = stack.old; sp = sp.old; locals = locals.old; globals = globals.old; })
             ≡ inr (record { stack = stack.new; sp = sp.new; locals = locals.new; globals = globals.new; })

@@ -13,12 +13,13 @@
 #            is refused, STOP gives back all that it took, a wrong program and a module the system keeps are refused with NEos's
 #            words, SAVE keeps it in memory, and it opens again.
 #   card     The kernel itself, scripts/card.txt, which has no modules: it reads them from an SD card (mkcard.sh). The tour of `live` must
+#            come out the same, a broken file on the card is named and left out, and without a card the screen says why.
 #   look     What modules may read of the SD card (host_card_list, host_card_read, host_block_read), folders in folders and long names too.
 #   save     What the kernel writes to the SD card: modules' footers and data blocks, a new module, files of a module (host_card_append and
 #            _delete), all there at a second start, and FAT sound. A module with two functions of one name is refused. The card is a copy.
 #            Not here, since it takes a quarter of an hour: cut.py, the power gone after each single write of a save.
-#   nb64     The words of 64 bits (NEos's nb64): NEos's own test module for them, called with numbers that Python works out. All must answer right.
-#            come out the same, a broken file on the card is named and left out, and without a card the screen says why.
+#   nb64     The words of 64 bits (NEos's nb64): NEos's own test module for them, called with numbers that Python works out. All must
+#            answer right. And a module that fills 192 MB, the most one may have (memory::MOST).
 # In all, the sum that the image prints of what it shows must be the sum of the last screenshot.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -131,7 +132,11 @@ echo "PASS live: the clock ticks; the pointer, a click, a drag, an icon, typed l
 fi; if wants nb64; then
 drive nb64 nb64
 grep -q "^\[module nb64go\] 0$" "$log" || fail "nb64: NEos's test module for the words of 64 bits did not answer as Python works out ($(grep "^\[module nb64go\]" "$log"))"
-echo "PASS nb64: $(python3 "$here/../../words/pairs/make_go.py" /dev/null small | cut -d, -f1) of the words of 64 bits, in NEos's own test module, answer as worked out"
+# bigmem.nb: pages before, KB, 3071 pages more refused, 3070 had, one more refused, pages now, KB, numbers that did not come back (none),
+# ms, 191 MB held, the most it held, the KB of all memory, held by all, no such module, refusals (the interpreter's are not counted).
+got=$(sed -n 's/^\[module bigmem\] //p' "$log" | sed 9d | tr '\n' ' ')
+[[ $got =~ ^"2 128 -1 2 -1 3072 196608 0 1 1 262144 1 -1 "[02]" 4242 "$ ]] || fail "nb64: a module's memory did not grow to 192 MB as it should: $got"
+echo "PASS nb64: $(python3 "$here/../../words/pairs/make_go.py" /dev/null small | cut -d, -f1) of the words of 64 bits, in NEos's own test module, answer as worked out; a module's memory grows to 192 MB and no further"
 
 fi; if wants usb; then
 drive usb usb --usb
@@ -160,7 +165,7 @@ check "$shots" "assert differ('32_ide_run', '33_ide_run_later', $sun)" "ide: the
 sizes() { grep "^pools:" "$log" | sed 's/, [0-9]* names, .*//' | sed -n "$1p"; }
 [ "$(sizes 1)" = "$(sizes 2)" ] && [ "$(sizes 1)" = "$(sizes 3)" ] && [ "$(sizes 1)" = "$(sizes 5)" ] || fail "ide: a program that is replaced leaves something in the tables"
 grep -q "^source: sunb: there are too many modules" "$log" || fail "ide: one module more than there is room for was not refused"
-grep -A1 "^source: sun is unloaded" "$log" | grep -q "^pools: 30 modules, 31 slots, 486088 bytes of code, 1033 functions, 298 offers, 103 native, 580 kinds, 62192 granules, 25 globals" \
+grep -A1 "^source: sun is unloaded" "$log" | grep -q "^pools: 30 modules, 31 slots, 486088 bytes of code, 1033 functions, 298 offers, 103 native, 580 kinds, 49872 granules, 25 globals" \
     || fail "ide: STOP did not give back all that the program took"
 check "$shots" "assert not differ('31_ide_typed', '36_ide_stopped', $sun)" "ide: STOP did not take the program's window away"
 grep -q "^shell: compile error: desktop is a module the system keeps (unload: no); choose another name" "$log" || fail "ide: the desktop module was not kept"

@@ -13,15 +13,20 @@ and checked only by booting it and looking. It runs in QEMU, and starts on a rea
 
 `scripts/card.txt` builds the kernel, 0.24 MB. As in NEos, no module is in it: `card.c` reads every `.nb` file of the SD card's folder
 `modules` at the start, in NEos's order, and the proven crate `parse` makes each one's bytes on the device. The card's drivers and the
-FAT reader are NEos's own files, unchanged (`neos/pi_*.c`, `neos/fat_boot.c`; they are not proven). They only read: nothing is written
-to the card. A file that can't be parsed is named and left out. Without a card, or without the folder, the screen says so.
+FAT reader are NEos's own files, unchanged (`neos/pi_*.c`, `neos/fat_boot.c`; they are not proven). Writing
+is in `save.c`. A file that can't be parsed is named and left out. Without a card, or without the folder, the screen says so.
 
     ./build.sh OUT scripts/card.txt
     ./mkcard.sh card.img FOLDER_WITH_NB_FILES [MB]          # a card for QEMU. Needs dosfstools and mtools
     qemu-system-aarch64 -M raspi3b -kernel OUT/kernel8.img -drive file=card.img,if=sd,format=raw -serial null -serial stdio
 
 With the 261 modules of NEos's card, 52.8 MB of text, QEMU reads for 28 seconds and shows the desktop after 51. NEos reads only the top
-of a file whose module waits for its first call. This kernel still reads all of it.
+of a file whose module waits for its first call. This kernel still reads all of it: 80.7 MB in 39 seconds with the 320 modules of
+2027-01-02. On a Pi, NEos's driver reads more quickly since that day, if the card proves at the start that it can (the line `card: 32 KB`
+in the log); that is not seen on a Pi yet.
+
+**Memory.** The kernel's tables and the texts take 556 MB, and modules' memory 256 MB (`FRAMES` in `glue.h`), which ends at 811 MB; the
+screen's own part begins at 944.
 
 The other scripts name modules, and those are built into the image. That is for the tests only.
 
@@ -264,7 +269,7 @@ module or service is missing for it: `field`, which makes the edit line, is carr
   `_write`; `host_dirty_seq`; `host_kmod_count`, `_name`, `host_kfn_count`, `_name`; `host_providers`, `host_mod_domain_of`,
   `host_call`, `host_call_ok`; `host_screen_stat`; `host_key_poll`, `host_person_done`, `host_pointer`, `host_pointer_event`,
   `host_input_stat`; `host_load_source`, `host_run_source`, `host_replace_source`, `host_load_last`, `host_mod_unload` (`source.c`);
-  `host_post`, `host_mod_trust`, `host_mem_copy`, `host_random`, `host_kmod_index`, `host_kfn_params`; `host_mmio_read`, `_write`, `_wait`, `host_dma_open`, `_put`, `_get`, `host_fw_prop`.
+  `host_post`, `host_mod_trust`, `host_mem_copy`, `host_random`, `host_kmod_index`, `host_kfn_params`; `host_mmio_read`, `_write`, `_wait`, `host_dma_open`, `_put`, `_get`, `host_fw_prop`, `host_mem_of`.
 
 `host_input_stat` gives what NEos gives where this image has it: the serial bytes read as keys (4), the stand-in's pointer reports
 (7), and with the USB module its state and counters as NEos fills them. Without the USB module it says "USB not started" (-99)

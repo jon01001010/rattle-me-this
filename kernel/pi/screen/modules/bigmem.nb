@@ -1,0 +1,60 @@
+// cas9: 1
+// name: bigmem
+// memory: 2
+// description: a test of how far a module's memory grows: test.sh nb64
+// budget: 400
+// public: bigmem
+// extern void host_printnum(i32)
+// extern i32 host_mem_of(i32, i32)
+// extern i32 host_time_ms()
+string ME "bigmem"
+string ALL ""
+string NOBODY "nobodyhere"
+func note -> i32
+  param a
+  get a push 4095 add push 2654435 mul push 1 or
+end
+// Writes one number into every 4 KB from 1 MB up to 192 MB, and counts those that do not come back.
+func fill -> i32
+  local a
+  local wrong
+  push 1048576 set a
+  block loop
+    get a push 201326592 ge_u branch 1
+    get a get a call note store
+    get a push 4096 add set a
+    jump 0
+  end end
+  push 1048576 set a
+  block loop
+    get a push 201326592 ge_u branch 1
+    get a load get a call note ne get a push 4 add load or
+    if
+      get wrong push 1 add set wrong
+    end
+    get a push 4096 add set a
+    jump 0
+  end end
+  get wrong
+end
+export func bigmem -> i32
+  local t
+  mem_size call host_printnum
+  push ME push 2 call host_mem_of call host_printnum
+  push 3071 mem_grow call host_printnum
+  push 3070 mem_grow call host_printnum
+  push 1 mem_grow call host_printnum
+  mem_size call host_printnum
+  push ME push 2 call host_mem_of call host_printnum
+  call host_time_ms set t
+  call fill call host_printnum
+  call host_time_ms get t sub call host_printnum
+  push ME push 0 call host_mem_of push 195584 ge call host_printnum
+  push ME push 1 call host_mem_of push ME push 0 call host_mem_of eq call host_printnum
+  push ALL push 2 call host_mem_of call host_printnum
+  push ALL push 0 call host_mem_of push 195584 ge call host_printnum
+  push NOBODY push 0 call host_mem_of call host_printnum
+  push ME push 3 call host_mem_of call host_printnum
+  push 4242 call host_printnum
+  push 0
+end

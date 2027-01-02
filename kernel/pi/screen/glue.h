@@ -9,9 +9,9 @@
 
 /* How much of everything there is. A module set that needs more is refused at load, with the name of what ran out. */
 #ifndef MODS
-#define MODS 320
+#define MODS 384
 #endif
-#define CODE (16u << 20)          /* bytes of built modules, all together */
+#define CODE (20u << 20)          /* bytes of built modules, all together */
 #define FUNCS 65536               /* functions of modules */
 #define HOSTS 32768               /* names that modules ask for, each module's own list */
 #define SITES 1048576              /* calls in the modules' code */
@@ -22,8 +22,8 @@
 #define KINDS 131072
 #define NAMES 131072
 #define TEXTS (4u << 20)            /* bytes of all names together, each once */
-#define MAPS 786432               /* granules of address space, all modules together: 3 GB (each module has 128 pages to grow by) */
-#define FRAMES 32768              /* granules of memory that can be held: 128 MB */
+#define MAPS 4718592              /* granules of address space, all modules together: 18 GB. A module with mem_grow has all of memory::MOST */
+#define FRAMES 65536              /* granules of memory that can be held: 256 MB */
 #define SERVICES 4096
 #define STACK 16384
 #define CALLS 1024

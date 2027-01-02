@@ -13,21 +13,23 @@ changed in `nb/`, `kernel/`, `host/`, `shell/`, `fs/` and `init/`, and what beca
 
     git log --oneline LAST..origin/claude/lucid-gauss-w2uvo5 -- nb kernel host shell fs init
 
-Modules on our cards: NEos 2261d609 (2026-12-28). Changes in the kernel looked at up to: c703431c (2027-01-01).
+Modules on our cards: those of NEos's card of 2027-01-02 (2377606c), 320. Changes in the kernel looked at up to: 9137946e (2027-01-02).
 
 | NEos | What | Here |
 |---|---|---|
 | 3da5c3f9, 12-28 | A folder's list is walked once | Yes, card 16 |
 | 34bc31c4, 12-29 | Three wrong answers of the 64-bit words, in machine code only | Not needed: our machine code calls the interpreter's function, which was right. To be taken when these words get code of their own |
-| 34bc31c4, 12-29 | The checker's table of a call's kinds | Comes with `checker.nb`, on the next card with new modules |
+| 34bc31c4, 12-29 | The checker's table of a call's kinds | Yes, card 20, with `checker.nb` |
 | 2e8d62b8, 12-29 | A line may have any number of words | Yes, card 19. Here at most 16,384, and more are refused |
-| b779b048, 12-29 | The screen goes dark; `host_pointer(7)` asks for the pointer's shape again | **No.** Only newer modules ask for it |
+| b779b048, 12-29 | The screen goes dark; `host_pointer(7)` asks for the pointer's shape again | Yes, card 20 |
 | 53b40f38, 12-29 | Letters beyond English | Comes with `draw.nb`. **No** in the C that draws when there is no `draw.nb` |
-| ec578964, d04fe6e6, 2494e56f, a08c2c3a | Moving, copying, folders, a second card | In `fs/`, which here is the module `storage.nb`: comes with the modules. Not tried |
+| ec578964, d04fe6e6, 2494e56f, a08c2c3a | Moving, copying, folders, a second card | In `fs/`, which here is the module `storage.nb`: on card 20 with the modules. Not tried |
 | 3534cdaa, 12-29 | Texts of more than 32,000 bytes | In the modules. In the kernel only a line for tracing |
-| 1f932031, 01-01 | A module may hold 192 MB (64 MB before), for the browser's pictures | **No.** Here 64 MB (`memory::MOST`, 1024 pages), and 128 MB for all modules together (`FRAMES`) |
-| 1f932031, 01-01 | `host_mem_of(name, what)`: how much memory a module holds | **No.** Only newer modules ask for it (`memcheck`, `webpage`) |
-| 155258e1, 01-01 | Several files read from the card at once | In `fs/`: comes with `storage.nb`. Not tried |
+| 1f932031, 01-01 | A module may hold 192 MB (64 MB before), for the browser's pictures | Yes, card 20 (`memory::MOST`, 3072 pages). All modules together have 256 MB here (`FRAMES`); NEos's heap is 512 MB, with more in it than modules' memory |
+| 1f932031, 01-01 | `host_mem_of(name, what)`: how much memory a module holds | Yes, card 20. Here a `mem_grow` refused in an interpreted function isn't counted |
+| 155258e1, 01-01 | Several files read from the card at once | In `fs/`: on card 20 with `storage.nb`. Not tried |
+| d9059d15, 2d3ae1a2, 58eb0053, 01-02 | The card read many sectors a command, at 25 MHz, and ahead, each only where it proves itself at the start | Yes, card 20: NEos's `pi_sdhost.c`, unchanged. Not seen on a Pi here |
+| d9059d15, 01-02 | A `malloc` without room no longer stops the system | Not needed: there is no `malloc` here |
 
 What NEos's kernel had before that and ours has not is under "Open for the new kernel" and in `pi/screen/README.md` (the stubs).
 
@@ -205,8 +207,10 @@ it is not loaded. None of the 299 modules of NEos's card has two.
 **A module's `// budget: N` and its room to grow (2026-12-28).** NEos gives each module its own count of steps for a call, N if its
 header names one (a picture's decoder needs 2,000,000,000). Here the steps of one call from outside are one sum, so a call of a
 module that names N adds N to what is left: no module gets less than in NEos, and the sum of a call can be more. NEos lets any module
-grow to 1,024 pages; here a module has 128 pages (8 MB) beyond what it asks for, where it had 16, because every module's map is
-laid out at load (`load::SPARE`). The picture behind the windows needs 38. A module that wants more than that is told no, as before.
+grow to 3,072 pages (192 MB, since 2027-01-01), and so does this kernel: whoever loads a module says how far it may grow
+(`load::add`'s `most`), and the proven loader holds that to `memory::MOST`. Every module's map is laid out at load, and 3,072 pages
+of map are 0.75 MB, so the glue gives that room only to a module whose text has the word `mem_grow` (72 of the card's 320), and the
+others none, since they never ask.
 
 NEos's `// place:` lines (2026-12-24 there) are read by its own nb_place.h, copied as pi/screen/place.h: the data is in
 the module's memory before its first call, and a module whose data can't be placed does not run. After a trap the kernel calls the

@@ -82,7 +82,7 @@ mod _ (u : Used) (progs : List Program) (parts : List Part) (pages : List ℕ) (
                 subst (λ y. p.sites_at + p.sites_len ≤ y.sites_at) (sym a.1) within.sites
             | inr a ↦ good.behind j k p q before (omega only (lt, a.0)) old_p a.1 ] }
 
-  pub one_home : Homes u.mods progs parts pages bridges ds → (pg end : ℕ) (bridge : Bridge) → (0 < pg) × (pg ≤ 1024) × (pg * 16 ≤ map_len) →
+  pub one_home : Homes u.mods progs parts pages bridges ds → (pg end : ℕ) (bridge : Bridge) → (0 < pg) × (pg ≤ 3072) × (pg * 16 ≤ map_len) →
       end ≤ pg * 65536 → DataBelow ds' u.pieces b.pieces end → Placed pg end bridge →
       Homes (u.mods + 1) (set progs u.mods P) (set parts u.mods Q) (set pages u.mods pg) (set bridges u.mods bridge) ds'
   one_home homes pg end bridge size below reach placed m p q pg' b' lt at_p at_q at_pg at_b = elim (both m p q lt at_p at_q) [

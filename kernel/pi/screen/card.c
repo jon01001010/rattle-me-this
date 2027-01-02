@@ -67,6 +67,13 @@ char* strstr(const char* in, const char* what) {
     return NULL;
 }
 
+/* The clock of NEos's drivers (neos/pi_timer.h). */
+uint64_t pi_timer_us(void) {
+    uint64_t count, rate;
+    __asm__ volatile("isb\n mrs %0, cntvct_el0\n mrs %1, cntfrq_el0" : "=r"(count), "=r"(rate));
+    return rate ? count * 1000000 / rate : 0;
+}
+
 /* ── The card ───────────────────────────────────────────────────────── */
 
 static int note(void* user, const char* name, uint32_t size, int is_dir) {
@@ -147,6 +154,7 @@ void card_load(void) {
     if (fatb_mount(&fs, &disk, &why) != 0) no_modules("the SD card was not understood", why);
     if (fatb_list(&fs, "MODULES", note, NULL) != 0 || files_n == 0) no_modules("the card has no folder `modules` with .nb files in it", "");
     say("card: "); say(via); say(", FAT"); say_number((uint64_t)fs.bits); say(", "); say_number(files_n); say(" modules\n");
+    if (pi_sdhost_runs[0]) { say("card: "); say(pi_sdhost_runs); say("\n"); }
     there = 1;
     if (passed_over) { say("card: "); say_number(passed_over); say(" files more than there is room for\n"); }
 

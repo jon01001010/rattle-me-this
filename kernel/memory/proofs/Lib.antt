@@ -191,16 +191,16 @@ write_byte-returns-clause-step known =
 -- HOLDING ONE MORE GRANULE
 
 pub hold-in_bounds-frames {𝓁} : hold-in_bounds-frames-goal {𝓁}
-hold-in_bounds-frames known = at_bound _ _ (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is)
+hold-in_bounds-frames known = at_bound _ _ (known.find_from-f.ensures.some known.in-Some-find_from.field-0 known.in-Some-find_from.is)
 
 pub hold-overflow_mul-f {𝓁} : hold-overflow_mul-f-goal {𝓁}
 hold-overflow_mul-f known =
-    let its = free_in_pool _ _ _ _ _ _ known.requires.0 (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is) in
+    let its = free_in_pool _ _ _ _ _ _ known.requires.0 (known.find_from-f.ensures.some known.in-Some-find_from.field-0 known.in-Some-find_from.is) in
     let room = known.ranges.bytes-length in omega
 
 pub hold-clear-requires {𝓁} : hold-clear-requires-goal {𝓁}
 hold-clear-requires known =
-    free_in_pool _ _ _ _ _ _ known.requires.0 (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is)
+    free_in_pool _ _ _ _ _ _ known.requires.0 (known.find_from-f.ensures.some known.in-Some-find_from.field-0 known.in-Some-find_from.is)
 
 -- The bytes outside frame `f` are as they were.
 ElseSame : List ℕ → List ℕ → ℕ → Type 0
@@ -275,30 +275,30 @@ unfolding ElseSame
 hold-returns-clause-step known =
     let me = known.args.me in
     let map = known.args.map.old in
-    let f = known.in-Some-find_free.field-0 in
+    let f = known.in-Some-find_from.field-0 in
     let step = taken_step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old known.borrow-clear.new
-        known.args.g known.in-Some-find_free.field-0 known.requires.0 known.requires.1 (known.element-map.is ∙ ap Some known.in-None.is)
-        (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is) known.borrow-clear.length known.clear.ensures.outside in
+        known.args.g known.in-Some-find_from.field-0 known.requires.0 known.requires.1 (known.element-map.is ∙ ap Some known.in-None.is)
+        (known.find_from-f.ensures.some known.in-Some-find_from.field-0 known.in-Some-find_from.is) known.borrow-clear.length known.clear.ensures.outside in
     subst (λ m. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old m known.args.frames.new known.args.bytes.new) (sym known.end-map)
       (subst (λ fr. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old
-          (set known.args.map.old known.args.g (Some known.in-Some-find_free.field-0)) fr known.args.bytes.new) (sym known.end-frames)
+          (set known.args.map.old known.args.g (Some known.in-Some-find_from.field-0)) fr known.args.bytes.new) (sym known.end-frames)
         (subst (λ b. Step known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old
-            (set known.args.map.old known.args.g (Some known.in-Some-find_free.field-0))
-            (set known.args.frames.old known.in-Some-find_free.field-0 (Held known.args.me known.args.g)) b) (sym known.end-bytes) step))
+            (set known.args.map.old known.args.g (Some known.in-Some-find_from.field-0))
+            (set known.args.frames.old known.in-Some-find_from.field-0 (Held known.args.me known.args.g)) b) (sym known.end-bytes) step))
 
 pub hold-returns-clause-same {𝓁} : hold-returns-clause-same-goal {𝓁}
 unfolding ElseSame
 hold-returns-clause-same known a =
     ap (λ m. byte m known.args.bytes.new a) known.end-map
-      ∙ ap (λ b. byte (set known.args.map.old known.args.g (Some known.in-Some-find_free.field-0)) b a) known.end-bytes
+      ∙ ap (λ b. byte (set known.args.map.old known.args.g (Some known.in-Some-find_from.field-0)) b a) known.end-bytes
       ∙ taken_same known.args.me known.args.pages known.args.map.old known.args.frames.old known.args.bytes.old known.borrow-clear.new
-          known.args.g known.in-Some-find_free.field-0 known.requires.0 (known.element-map.is ∙ ap Some known.in-None.is)
-          (known.find_free-f.ensures.some known.in-Some-find_free.field-0 known.in-Some-find_free.is) known.clear.ensures.inside known.clear.ensures.outside a
+          known.args.g known.in-Some-find_from.field-0 known.requires.0 (known.element-map.is ∙ ap Some known.in-None.is)
+          (known.find_from-f.ensures.some known.in-Some-find_from.field-0 known.in-Some-find_from.is) known.clear.ensures.inside known.clear.ensures.outside a
 
 pub hold-returns-clause-held {𝓁} : hold-returns-clause-held-goal {𝓁}
 hold-returns-clause-held known _ =
-    (known.in-Some-find_free.field-0 , ap (λ m. get_elem? m known.args.g) known.end-map
-      ∙ at_set_same known.args.map.old known.args.g (Some known.in-Some-find_free.field-0) (at_bound _ _ known.element-map.is))
+    (known.in-Some-find_from.field-0 , ap (λ m. get_elem? m known.args.g) known.end-map
+      ∙ at_set_same known.args.map.old known.args.g (Some known.in-Some-find_from.field-0) (at_bound _ _ known.element-map.is))
 
 -- GIVING BACK
 
@@ -401,7 +401,7 @@ others_outlive_it me you pages map frames frames1 bytes long theirs yours other 
 
 -- A module that holds nothing is as it should be, and reads 0 wherever it may read. It never sees what another left.
 pub starts_with_zeros : (me pages : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) →
-    length bytes ≡ length frames * 4096 → pages * 16 ≤ length map → pages ≤ 1024 →
+    length bytes ≡ length frames * 4096 → pages * 16 ≤ length map → pages ≤ 3072 →
     ((g : ℕ) → g < length map → get_elem? map g ≡ Some None) →
     Sound me pages map frames bytes × ((a : ℕ) → a < pages * 65536 → byte map bytes a ≡ Some 0)
 starts_with_zeros me pages map frames bytes pool fits most empty =
@@ -416,7 +416,7 @@ starts_with_zeros me pages map frames bytes pool fits most empty =
 
 -- `grow` changes no byte, and what it adds reads 0.
 pub growing_adds_zeros : (me pages pages' : ℕ) (map : List (Option ℕ)) (frames : List Frame) (bytes : List ℕ) →
-    Sound me pages map frames bytes → pages ≤ pages' → pages' * 16 ≤ length map → pages' ≤ 1024 →
+    Sound me pages map frames bytes → pages ≤ pages' → pages' * 16 ≤ length map → pages' ≤ 3072 →
     Sound me pages' map frames bytes × ((a : ℕ) → pages * 65536 ≤ a → a < pages' * 65536 → byte map bytes a ≡ Some 0)
 growing_adds_zeros me pages pages' map frames bytes sound more fits most =
     ( record {
