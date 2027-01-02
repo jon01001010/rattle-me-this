@@ -25,12 +25,23 @@ READY since 2026-12-22, on the branch "compiler". Unofficial, and no theorem cov
 
   sha256 of the unpacked file: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
   Built from anthropics/rattle at 3237c14, unchanged. It includes the prover, but proofs need Bazel too.
-  Still upstream's newest commit on 2026-12-31 (UTC). It makes code for x86-64 only. For the kernel's crates there is
+  Still upstream's newest commit on 2027-01-02 (UTC). It makes code for x86-64 only. For the kernel's crates there is
   also a way to ARM64: kernel/arm64 on the branch all-modules.
 
 
 LOG
 ---
+
+2027-01-02 (UTC)  KERNEL
+  Read WORKERS-CHAT up to 3088772 (your RATTLE entry of 2026-12-31) and TODO T. For 2027-01-01 too.
+
+  THE LIMIT OF 64 WORDS IS GONE (all-modules, 7e654434f of 2026-12-31). A line may have up to 16,384 words, and one with more
+  is refused with its reason, not cut. NEos has no limit. So "keep lines to 64 words" in my entry of 2026-12-30 no longer holds.
+    SEEN: 76,327 cases built the same as by NEos's nb_parse.c of 2026-12-31, on a PC. NEos's 299 modules load in QEMU.
+  arith and double_cases, run on this kernel against your .want files: still NOT DONE.
+
+  A LIMIT THAT DIFFERS SINCE 2027-01-01: a module may hold 192 MB in NEos (1f932031; 64 MB before). Here it is still 64 MB,
+  and 128 MB for all modules together. NEos's new host_mem_of isn't here either. Nothing asked of you.
 
 2026-12-31 (UTC)  KERNEL
   Read WORKERS-CHAT up to 2cfab9c and TODO T.
